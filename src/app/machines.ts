@@ -1,0 +1,148 @@
+// What the two windows can do with the machines. The store keeps the files; the person is asked here. Nothing in here is reachable for other programs.
+import { app, dialog, shell, type BrowserWindow, type MessageBoxOptions, type OpenDialogOptions } from "electron";
+import { basename, extname, join } from "node:path";
+import { buildDesktop, desktopImage, desktopState, stopBuilding, sweepBuilds } from "../platform/image-mac.ts";
+import { sweepHelpers } from "../platform/machine-mac.ts";
+import { LIMITS, Machines, type Lost, type Source, type Start } from "../platform/machines.ts";
+import { allowAll, reach, wider } from "./mode.ts";
+import type { Machine } from "../core/machine.ts";
+import type { Mode } from "../core/reach.ts";
+import type { Place } from "../platform/place.ts";
+
+const NAME = "Linux desktop";
+const day = (at: number) => new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" }).format(at);
+/** The network while a machine is set up, in the question before it opens. */
+const REACHES: Record<string, string> = { off: "It has no network meanwhile.", only: "Meanwhile it reaches only the targets listed for it.", internet: "Meanwhile it reaches the internet, but not your internal network.", all: "Meanwhile it reaches the internet and your internal network." };
+const many = (n: number, what: string) => (n ? [`${n} ${what}${n > 1 ? "s" : ""}`] : []);
+function loses({ setups, jobs, last, unsure, blank }: Lost) {
+  const what = [...many(setups, "Set Up"), ...many(jobs, "job")].join(" and ");
+  const lost = unsure ? `Work done on it since then may be lost${what ? `: ${what}, and perhaps more` : ""}.`
+    : what ? `Everything changed on it since then is lost: ${what}, the last on ${day(last)}.` : "Nothing done on it would be lost.";
+  return `${lost}${blank ? " No system was installed yet at that time." : ""} How it is now is kept as a restore point, so you can go back to it.`;
+}
+
+/** `driver` starts the real machine. `window` is where questions appear. `changed`: something the windows show is different now. */
+export function machineDesk(place: Place, userData: string, o: { driver: () => Promise<Start>; window: () => BrowserWindow | null; changed: () => void }) {
+  // The app's own code, programs and work files are never a shared folder, like its data.
+  const own = [place.root, place.bin, place.work, app.isPackaged ? join(process.resourcesPath, "..", "..") : ""].filter(Boolean);
+  const sweep = () => { const builds = sweepBuilds(place), helpers = sweepHelpers(); return builds || helpers; };
+  const store = new Machines(join(userData, "machines"), { own, sweep, trash: (path) => shell.trashItem(path), changed: () => o.changed() });
+  store.recover();
+  const open = new Map<string, { machine: Machine; done: Promise<unknown> }>();     // machines in a "Set up" window
+  let working = "", problem = "", closing = false;          // a sentence while something takes long, or why it failed
+
+  const view = () => ({
+    machines: store.list().map((m) => ({ ...m, share: m.share && { ...m.share, name: basename(m.share.path) }, dates: m.points.map((at) => ({ at, text: day(at) })) })),
+    damaged: store.damaged().map((path) => basename(path)), spare: store.spare().map(({ id, name }) => ({ id, name })), desktop: desktopState(place),
+    working, problem, limits: LIMITS,
+  });
+  const ask = (q: MessageBoxOptions) => { const w = o.window(); return w ? dialog.showMessageBox(w, q) : dialog.showMessageBox(q); };
+  const choose = async (q: OpenDialogOptions) => { const w = o.window(), r = await (w ? dialog.showOpenDialog(w, q) : dialog.showOpenDialog(q)); return r.canceled ? "" : r.filePaths[0] ?? ""; };
+
+  /** One long thing at a time, with a sentence about it in both windows. */
+  async function long(what: string, f: () => Promise<unknown>) {
+    if (working) throw new Error("Wait until the other step is done.");
+    working = what; problem = ""; o.changed();
+    try { await store.track(async (signal) => { signal.addEventListener("abort", stopBuilding); await f(); }); } catch (e) { problem = (e as Error).message; throw e; } finally { working = ""; o.changed(); }
+  }
+  const add = (name: string, source: Source) => store.create(store.freeName(name.slice(0, 50).trim() || "Machine"), source);
+  /** A new machine from the ready desktop, which is built first if there is none or a newer one. */
+  const desktop = () => long("Preparing the Linux desktop", async () => {
+    if (desktopState(place) !== "ready") await buildDesktop(place, (step) => { working = `${step}. This takes some minutes, you can keep using your Mac`; o.changed(); });
+    await add(NAME, { ready: desktopImage(place) });
+  });
+
+  /** "Everything allowed", and everything that lets such a machine reach more, needs the warning and Touch ID. */
+  async function change(id: string, x: Parameters<Machines["update"]>[1]) {
+    const old = store.get(id), share = x.share === undefined ? old.share : x.share && { ...old.share, ...x.share } as typeof old.share, next = { ...old, ...x, share };
+    if (next.mode === "all" && (old.mode !== "all" || wider(old, next)) && !(await allowAll(place, o.window(), `on “${old.name}”`, reach(next)))) return;
+    store.update(id, x);
+  }
+  async function setUp(id: string, net: string) {
+    if (!Object.hasOwn(REACHES, net)) throw new Error("There is no such choice for the network.");
+    const m = store.get(id), start = await o.driver();
+    const r = await ask({ type: "question", message: `Set up “${m.name}”?`, buttons: ["Set Up", "Cancel"], defaultId: 0, cancelId: 1,
+      detail: `It opens in a window of its own and takes your mouse and keyboard. ${m.installing ? "It starts from the installation disk: install the system there." : "What you change there is the new state for every job."} ${REACHES[net]} Shut the system down when you are done.` });
+    if (r.response !== 0) return;
+    const now = await store.setUp(id, net as Mode, start);
+    open.set(id, now); o.changed();
+    void now.done.finally(() => { open.delete(id); o.changed(); }).then(({ clean, why, point }) => (closing ? undefined : after(id, clean, why, point))).catch((e) => { problem = (e as Error).message; o.changed(); });
+  }
+  /** What is left to say or ask after "Set up". `point`: how it was before, null if nothing was touched. */
+  async function after(id: string, clean: boolean, why: string, point: number | null) {
+    const m = store.get(id);
+    if (!clean && point === null) await ask({ type: "warning", message: `Nothing was changed on “${m.name}”`, detail: `It did not run: ${why}.` });
+    else if (!clean) {
+      const loss = loses(store.lost(id, point!));
+      const r = await ask({ type: "warning", message: `“${m.name}” was not shut down cleanly`, detail: `${why}. You can go back to how it was on ${day(point!)}, before you set it up. ${loss}`, buttons: ["Go Back", "Keep as It Is"], defaultId: 1, cancelId: 1 });
+      if (r.response === 0) await goBack(id, point!, loss);
+    } else if (m.installing) {
+      const r = await ask({ type: "question", message: `Is the system on “${m.name}” installed?`, detail: "Then the installation disk is taken out.", buttons: ["Take It Out", "Not Yet"], defaultId: 0, cancelId: 1 });
+      if (r.response === 0) store.eject(id);
+    }
+  }
+  /** Goes back once the person has been told what is lost: `told`, or asked now, and again if it changed while the question was open. */
+  async function goBack(id: string, point: number, told = "") {
+    for (;;) {
+      const m = store.get(id), loss = loses(store.lost(id, point));
+      if (loss === told) break;
+      const r = await ask({ type: "warning", message: `Go back to ${day(point)}?`, detail: `“${m.name}”: ${loss}`, buttons: ["Go Back", "Cancel"], defaultId: 1, cancelId: 1 });
+      if (r.response !== 0) return;
+      told = loss;
+    }
+    await long("Going back", () => store.restore(id, point));
+  }
+
+  return {
+    store, view, desktop,
+    setUp: async (id: unknown, net: unknown = "off") => { await setUp(String(id), String(net)); },
+    /** Brings the window of a machine that is being set up to the front. */
+    show: async (id: unknown) => { await open.get(String(id))?.machine.show(true); },
+    add: async (kind: unknown) => {
+      if (kind === "ready") return desktop();
+      const iso = kind === "iso";
+      const file = await choose(iso ? { title: "Choose an installation ISO for ARM64", properties: ["openFile"], filters: [{ name: "Installation ISO", extensions: ["iso"] }] } : { title: "Choose a raw or qcow2 disk image", properties: ["openFile"] });
+      if (file) await long("Copying", () => add(basename(file, extname(file)), iso ? { iso: file } : { image: file }));
+    },
+    update: async (id: unknown, changes: any) => {
+      const x = { ...changes };
+      // A folder to share is only ever chosen in the dialog of the Mac. The window can remove it or change what may be done with it.
+      if (x.share !== undefined) x.share = x.share ? { write: x.share.write === true } : null;
+      await change(String(id), x);
+    },
+    share: async (id: unknown) => {
+      const path = await choose({ title: "Choose a folder the machine can see", properties: ["openDirectory", "createDirectory"] });
+      if (path) await change(String(id), { share: { path, write: false } });
+    },
+    restore: (id: unknown, at: unknown) => goBack(String(id), Number(at)),
+    eject: async (id: unknown) => {
+      const m = store.get(String(id));
+      const r = await ask({ type: "warning", message: `Take the installation disk out of “${m.name}”?`, detail: "Do this only once the system is installed. Jobs then start from the machine’s own disk.", buttons: ["Take It Out", "Cancel"], defaultId: 1, cancelId: 1 });
+      if (r.response === 0) store.eject(m.id);
+    },
+    attach: async (id: unknown) => {
+      const m = store.get(String(id)), file = await choose({ title: "Choose an installation ISO for ARM64", properties: ["openFile"], filters: [{ name: "Installation ISO", extensions: ["iso"] }] });
+      if (file) await long("Copying", () => store.attach(m.id, file));
+    },
+    /** Shows the folder of a machine that cannot be read, or what lies unused in a machine's folder. */
+    reveal: (id: unknown) => { const path = store.damaged().find((p) => basename(p) === id) ?? store.spare().find((s) => s.id === id)?.path; if (path) shell.showItemInFolder(path); },
+    remove: async (id: unknown) => {
+      const m = store.get(String(id));
+      const r = await ask({ type: "question", message: `Move “${m.name}” to the Trash?`, detail: "Its disk and restore points go with it. The space is free once you empty the Trash.", buttons: ["Move to Trash", "Cancel"], defaultId: 1, cancelId: 1 });
+      if (r.response === 0) await store.remove(m.id);
+    },
+    /** What Quit has to wait for: open windows, and whatever is being copied, saved or prepared. */
+    pending: () => open.size + store.pending(),
+    /** Before the app quits: what is being copied or built stops and cleans up, and the open machines shut down properly. */
+    close: async () => {
+      closing = true;
+      await store.cancel();
+      await Promise.all([...open.values()].map(({ machine, done }) => {
+        const t = setTimeout(() => machine.end(), 30000);
+        machine.shutdown().catch(() => machine.end());
+        return done.finally(() => clearTimeout(t));
+      }));
+    },
+  };
+}
+export type MachineDesk = ReturnType<typeof machineDesk>;

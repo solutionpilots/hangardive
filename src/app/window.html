@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:">
+<title>HangarDive</title>
+<link rel="stylesheet" href="window.css"><link rel="stylesheet" href="picker.css">
+</head>
+<body class="idle">
+<nav aria-label="Jobs">
+  <button id="fresh" class="item"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>New job</button>
+  <h2 id="jobs-title" hidden>Jobs</h2>
+  <div id="jobs"></div>
+  <button id="open-settings" class="item"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 5h6M12 5h2M2 11h2M8 11h6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="10" cy="5" r="1.9" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="6" cy="11" r="1.9" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>Settings</button>
+</nav>
+<div id="content">
+  <header>
+    <h1 id="title">HangarDive</h1><p id="status" role="status">No job yet</p><span id="from"></span><select id="mode" aria-label="Questions in this job" hidden><option value="ask">Asks about everything</option><option value="usual">Asks as usual</option><option value="all">Everything allowed</option></select>
+  </header>
+  <main>
+    <section id="chat" aria-label="Job">
+      <div id="thread">
+        <div id="hello"><img src="../../assets/icon.png" alt="" width="72" height="72"><h2><label for="what">What should the agent do?</label></h2></div>
+        <div id="column">
+          <p id="asked"></p>
+          <details id="trail" open><summary></summary><ol id="steps" aria-label="Steps"></ol></details>
+          <p id="busy" hidden><span></span><b id="busy-text"></b></p>
+          <div id="result" role="region" aria-label="Answer"></div>
+          <div id="after"><p id="ended"></p><button id="back" hidden>Review Restore Points</button><button id="copy" hidden>Copy</button></div>
+          <section class="card" id="ask" aria-label="Approval" hidden>
+            <h2 id="question"></h2>
+            <p id="reasons"></p>
+            <p id="second"></p>
+            <dl id="facts"></dl>
+            <details id="rest"><summary>Details</summary><dl id="all"></dl></details>
+            <label id="repeat"><input id="for-job" type="checkbox"> Allow this for the rest of the job</label>
+            <div class="end"><p id="counts"></p><button id="no">Refuse</button><button id="yes" class="go"></button></div>
+          </section>
+          <section class="card" id="help" aria-label="The agent needs you" hidden>
+            <h2>The agent needs you</h2>
+            <p id="help-text"></p>
+            <div class="end"><p>Take over, do this step in the live view, then give back.</p><button id="help-take" class="go">Take Over</button></div>
+          </section>
+          <section class="card" id="paused" aria-label="Paused" hidden>
+            <h2>Paused</h2>
+            <p id="paused-why"></p>
+            <div class="end"><p>The agent then looks at the page again.</p><button id="resume" class="go">Continue</button></div>
+          </section>
+          <section class="card" id="mine" aria-label="You are in control" hidden>
+            <h2>You are in control</h2>
+            <p id="goes">Mouse and keyboard go to the browser while you are in the live view. The agent waits.</p>
+            <p id="notice" role="alert"></p>
+          </section>
+        </div>
+      </div>
+      <div id="foot">
+        <div id="setup" hidden><p id="setup-text" role="status"></p><progress id="setup-busy" hidden></progress><button id="build" class="go">Set Up</button></div>
+        <form id="new">
+          <textarea id="what" rows="1" maxlength="4000" placeholder="Describe a job for the browser" required autofocus></textarea>
+          <div>
+            <button type="button" class="pick" id="machine" aria-haspopup="menu"><span>On</span> <b>Browser</b></button>
+            <button type="button" class="pick" id="acts"><span>Agent</span> <b></b></button>
+            <button type="button" class="pick" id="checks"><span>Checked by</span> <b></b></button>
+            <button type="button" id="stop" class="round" aria-label="Stop the job" title="Stop the job" hidden><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect x="1" y="1" width="10" height="10" rx="2" fill="currentColor"/></svg></button>
+            <button class="go round" id="go" aria-label="Start" title="Start"><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 13V1.5M2 6.5l5-5 5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          </div>
+        </form>
+        <p id="models" role="status"></p>
+      </div>
+    </section>
+    <section id="live" aria-label="Live view" hidden>
+      <div id="bar"><p id="page"></p><button id="take" hidden>Take Over</button><button id="give" class="go" hidden title="Command-Escape">Give Back</button></div>
+      <div id="stage" tabindex="-1">
+        <img id="screen" alt="Browser in the VM" hidden>
+        <svg id="pointer" width="22" height="28" viewBox="0 0 22 28" aria-hidden="true" hidden><path d="M2 2v20l5-5 4 9 4-2-4-8h7z"/></svg>
+        <p id="starting">The virtual machine is starting.</p>
+      </div>
+      <div id="under">
+        <details id="sites" hidden><summary></summary><ul></ul></details>
+        <div id="allowed" hidden><h2>Allowed for this job</h2><ul></ul><button id="forget">Ask Again</button></div>
+      </div>
+    </section>
+  </main>
+</div>
+<script src="picker.js"></script>
+<script src="window.js"></script>
+</body>
+</html>

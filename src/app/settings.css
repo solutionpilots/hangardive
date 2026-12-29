@@ -1,0 +1,42 @@
+nav { flex-basis: 190px; } nav .item[aria-current=true] { background: var(--chosen); }
+main { display: block; overflow-y: auto; background: var(--page); padding: 0 28px 28px; }
+main > div { max-width: 600px; margin: 0 auto; }
+h2 { padding: 30px 0 4px; font-size: 20px; font-weight: 600; letter-spacing: -.01em; }
+h2 + .soft { margin-bottom: 16px; font-size: 13px; }
+h3 { margin: 24px 0 8px; font-size: 13px; font-weight: 600; }
+section, form { background: var(--card); border: 1px solid var(--line); border-radius: 12px; margin-bottom: 14px; overflow: hidden; }
+form { margin-bottom: 8px; }
+form details { margin: 0; } form summary { margin: 0; color: var(--ink); font-size: 14px; list-style: none; } form summary::-webkit-details-marker { display: none; } form summary b { font-weight: 500; }
+form summary::after { content: ""; flex: 0 0 6px; height: 6px; margin-right: 4px; border: solid var(--soft); border-width: 0 1.5px 1.5px 0; rotate: -45deg; } form [open] summary::after { rotate: 45deg; }
+form summary:hover { background: var(--hover); } form summary:focus-visible { outline-offset: -3px; border-radius: 12px; } form summary + .row { border-top: 1px solid var(--line); }
+.row { display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 7px 12px; }
+.row + .row { border-top: 1px solid var(--line); }
+.row > span { flex: 1; }
+small { display: block; font-size: 11px; color: var(--soft); }
+input, select { flex: 0 1 340px; height: 28px; padding: 0 8px; border: 1px solid light-dark(#cfcfd4, #55555a); border-radius: 6px; background: var(--card); color: var(--ink); font: inherit; user-select: text; }
+input:focus-visible, select:focus-visible { outline: 3px solid light-dark(#7fb4f5, #4a90e2); outline-offset: 0; }
+.result { flex: 1; font-size: 12px; color: var(--soft); overflow-wrap: anywhere; }
+.bad { color: var(--red); }
+.soft { font-size: 12px; color: var(--soft); }
+#warnings { margin: 0 0 8px; padding: 0; list-style: none; color: var(--warn); font-size: 12px; }
+.add { display: flex; gap: 8px; }
+.row > input[type=search] { flex: 1; }
+#found { max-height: 280px; overflow-y: auto; border-top: 1px solid var(--line); }
+#login-notice:empty { display: none; }
+code { flex: 1; font: 12px ui-monospace, monospace; overflow-wrap: anywhere; user-select: text; }
+details { margin: 10px 0; } summary { font-size: 12px; color: var(--soft); margin-bottom: 8px; }
+/* A machine folds like a provider. */
+section details { margin: 0; } section summary { margin: 0; color: var(--ink); font-size: 14px; list-style: none; } section summary::-webkit-details-marker { display: none; } section summary b { font-weight: 500; }
+section summary::after { content: ""; flex: 0 0 6px; height: 6px; margin-right: 4px; border: solid var(--soft); border-width: 0 1.5px 1.5px 0; rotate: -45deg; } section [open] summary::after { rotate: 45deg; }
+section summary:hover { background: var(--hover); } section summary:focus-visible { outline-offset: -3px; border-radius: 12px; } section summary + .row { border-top: 1px solid var(--line); }
+.machine select { flex: 0 1 200px; } .machine input[name=name] { flex-basis: 200px; } .machine :is(input, select):disabled { opacity: .4; }
+.machine small.warn { color: var(--warn); }
+.machine .write { display: flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; } .write input { flex: none; height: auto; margin: 0; accent-color: var(--go); }
+.machine .write small { max-width: 210px; white-space: normal; }
+.machine .actions > span { flex: 1; } .machine .actions select { flex-basis: 190px; }
+.targets { border-top: 1px solid var(--line); } .targets ul { margin: 0; padding: 0; list-style: none; } .targets ul:not(:empty) + .row { border-top: 1px solid var(--line); }
+.targets + .row { border-top: 1px solid var(--line); } .targets .row { padding-left: 24px; } .targets b { font-weight: 500; overflow-wrap: anywhere; } .targets input[name=target] { flex: 1; }
+.targets .inside { display: flex; align-items: center; gap: 6px; font-size: 12px; } .targets .inside[hidden] { display: none; } .inside input { flex: none; height: auto; margin: 0; accent-color: var(--go); }
+#machine-status { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; } #machine-status progress { width: 120px; accent-color: var(--go); }
+#own { margin-top: 18px; } #own section { margin-top: 8px; }
+#logins select, #clients select { flex: 0 1 200px; }

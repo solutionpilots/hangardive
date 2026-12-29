@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'">
+<title>Settings</title>
+<link rel="stylesheet" href="window.css"><link rel="stylesheet" href="picker.css"><link rel="stylesheet" href="settings.css">
+</head>
+<body>
+<nav aria-label="Settings">
+  <button class="item" data-tab="models" aria-current="true"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8l5.4 3.1v6.2L8 14.2l-5.4-3.1V4.9zM2.6 4.9L8 8l5.4-3.1M8 8v6.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Models</button>
+  <button class="item" data-tab="machines"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3h12v8H2zM6 14h4M8 11v3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Machines</button>
+  <button class="item" data-tab="signin"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 9.5a4 4 0 1 0-3.6-2.3L2 12.1V14h2.4v-1.6H6v-1.6h1.4l1-1.5c.6.2 1.3.2 2.1.2zM11.3 4.7h.01" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Logins</button>
+  <button class="item" data-tab="asks"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8l5 1.8v4.2c0 3.1-2.1 5.3-5 6.4-2.9-1.1-5-3.3-5-6.4V3.6zM5.9 8l1.5 1.5 2.8-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Approvals</button>
+  <button class="item" data-tab="programs"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5h12v9H2zM4.5 6.5L6.5 8l-2 1.5M8.5 10h3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Other programs</button>
+</nav>
+<main>
+  <p id="notice" role="alert"></p>
+  <div data-page="models">
+    <h2>Models</h2>
+    <p class="soft">The agent plans the steps, the second model judges them. What the agent sees goes to the providers of both, unless they run on this Mac.</p>
+    <section>
+      <div class="row"><span>Agent<small>Sees the page and proposes the next step</small></span><button class="pick" id="acts"><b></b></button></div>
+      <div class="row"><span>Checked by<small>Judges steps before they happen, except scrolling and saved logins</small></span><button class="pick" id="checks"><b></b></button></div>
+    </section>
+    <ul id="warnings"></ul>
+    <h3>Providers</h3>
+    <div id="providers"></div>
+    <div class="add"><button id="add">Add Provider</button></div>
+  </div>
+  <div data-page="machines" hidden>
+    <h2>Machines</h2>
+    <p class="soft">A machine is a whole computer on this Mac, operated from outside: any program in it, not only websites. The browser is built in and needs nothing here.</p>
+    <div id="machine-status" hidden><p class="result" role="status"></p><progress></progress></div>
+    <section id="ready"><div class="row"><span>Linux desktop<small>Ready to use, with a file manager, a text editor and spreadsheets. Nothing to set up.</small></span><button id="get" class="go">Get</button></div></section>
+    <section id="renew" hidden><div class="row"><span>A newer Linux desktop<small>The ready desktop has changed since yours was built. You get it as a new machine, yours stay as they are.</small></span><button id="newer">Get</button></div></section>
+    <div id="machines"></div>
+    <section id="damaged" hidden></section>
+    <section class="machine" id="browser"><details><summary class="row"><span><b>Browser</b><small></small></span></summary>
+    <label class="row"><span>Network<small class="network"></small></span><select name="network"><option value="internet">Internet</option><option value="only">Only these</option><option value="all">Internet and internal network</option></select></label>
+    <div class="targets" hidden><ul></ul><div class="row"><input name="target" maxlength="280" spellcheck="false" placeholder="shop.example.com, *.example.com, 10.1.0.0/16" aria-label="A name, an address or a range, with ports if you like"><button type="button" name="allow">Add</button></div></div>
+    </details></section>
+    <details id="own"><summary>Make a machine of your own</summary>
+      <section>
+        <div class="row"><span>From an installation ISO<small>An empty machine: you install the system in its window. For Apple silicon (ARM64) only.</small></span><button data-add="iso">Choose ISO…</button></div>
+        <div class="row"><span>From a disk image<small>A copy of a raw or qcow2 image. Your file stays as it is.</small></span><button data-add="image">Choose Image…</button></div>
+        <div class="row"><span>Another Linux desktop<small>A second ready one, for other programs or data.</small></span><button data-add="ready">Add</button></div>
+      </section>
+    </details>
+  </div>
+  <div data-page="signin" hidden>
+    <h2>Logins</h2>
+    <p class="soft">The agent sees the name and which parts a login has, never the values. Each sign-in needs Touch ID or your password, and only pages of the websites listed with a login can get it. A login you release also works without you, on its websites, where everything is allowed.</p>
+  <section id="logins"></section>
+  <div class="add"><button id="from-op">Add from 1Password…</button><button id="from-key">New in Keychain…</button></div>
+  <p id="login-notice" class="result" role="status"></p>
+  <section id="vault" hidden><div class="row"><input id="find" type="search" placeholder="Search your 1Password logins" aria-label="Search your 1Password logins"></div><div id="found"></div></section>
+  <section id="fresh" hidden>
+    <label class="row"><span>Name</span><input id="k-name" maxlength="80"></label>
+    <label class="row"><span>Website</span><input id="k-site" placeholder="https://" spellcheck="false"></label>
+    <label class="row"><span>User name</span><input id="k-user" autocomplete="off" spellcheck="false"></label>
+    <label class="row"><span>Password</span><input id="k-password" type="password" autocomplete="off"></label>
+    <label class="row"><span>Setup key<small>Optional, for one-time codes</small></span><input id="k-code" type="password" autocomplete="off"></label>
+    <div class="row"><p class="result"></p><button id="k-cancel">Cancel</button><button id="k-save" class="go">Save</button></div>
+  </section>
+  <details><summary>1Password without its app</summary><section><label class="row"><span>Service account token<small>Give it read access to one vault only</small></span><input id="op-token" type="password" autocomplete="off"></label><div class="row"><p class="result"></p><button id="op-save">Save</button></div></section></details>
+  </div>
+  <div data-page="asks" hidden>
+    <h2>Approvals</h2>
+    <p class="soft">Reading and searching run by themselves. Sending, uploading or saving asks you first. Many steps you can allow for the rest of a job. Payments, account changes and saved logins need Touch ID or your password every time. Each machine has its own choice, on its page.</p>
+  <section><label class="row"><span>In the browser<small id="browser-mode-about"></small></span><select id="browser-mode"><option value="ask">Ask about everything</option><option value="usual">As usual</option><option value="all">Everything allowed</option></select></label></section>
+  <section><label class="row"><span>Your words<small>A step with one of these asks you. Separate with commas</small></span><input id="words"></label></section>
+  </div>
+  <div data-page="programs" hidden>
+    <h2>Other programs</h2>
+    <p class="soft">Claude Code and other programs that speak MCP can hand over jobs. They can never approve a step or choose how much a job asks.</p>
+  <section id="clients"></section>
+  <h3>Connect a program</h3>
+  <section><div class="row"><code id="mcp"></code><button id="copy">Copy</button></div></section>
+  </div>
+</main>
+<template id="provider">
+  <form autocomplete="off"><details><summary class="row"><span><b></b><small></small></span></summary>
+    <label class="row"><span>Name</span><input name="name" maxlength="60" required></label>
+    <label class="row"><span>API style</span><select name="style"></select></label>
+    <label class="row"><span>Address</span><input name="url" spellcheck="false" required></label>
+    <label class="row names"><span>Models<small>Only if the provider sends no list. Separate with commas</small></span><input name="models" spellcheck="false"></label>
+    <div class="row count"><span>Models</span><output></output></div>
+    <label class="row"><span>API key</span><input name="key" type="password" autocomplete="off"></label>
+    <div class="row"><p class="result" role="status"></p><button type="button" class="remove stop">Remove</button><button type="button" class="test">Test</button><button class="go save">Save</button></div>
+  </details></form>
+</template>
+<template id="target"><li class="row"><span><b></b><small></small></span><label class="inside"><input type="checkbox"><span>Internal</span></label><button type="button">Remove</button></li></template>
+<template id="machine">
+  <section class="machine"><details><summary class="row"><span><b></b><small></small></span></summary>
+    <label class="row"><span>Name</span><input name="name" maxlength="60"></label>
+    <label class="row"><span>After a job<small class="after"></small></span><select name="after"><option value="reset">Reset</option><option value="keep">Keep changes</option></select></label>
+    <label class="row"><span>Network<small class="network"></small></span><select name="network"><option value="off">Off</option><option value="only">Only these</option><option value="internet">Internet</option><option value="all">Internet and internal network</option></select></label>
+    <div class="targets" hidden><ul></ul><div class="row"><input name="target" maxlength="280" spellcheck="false" placeholder="db.example.com:1433, *.example.com, 10.1.0.0/16" aria-label="A name, an address or a range, with ports if you like"><button type="button" name="allow">Add</button></div></div>
+    <label class="row"><span>Memory<small>How much of your Mac’s memory it takes while it runs.</small></span><select name="memoryMb"></select></label>
+    <label class="row"><span>Processors<small>More makes it faster and leaves less for your Mac.</small></span><select name="cpus"></select></label>
+    <label class="row"><span>Screen size<small>What the agent sees. Bigger shows more and is slower to read.</small></span><select name="screen"></select></label>
+    <div class="row"><span>Shared folder<small class="share"></small></span><label class="write"><input type="checkbox" name="write"><span>May change files<small>The machine can leave programs and links here. Opening them on your Mac can run code without warning.</small></span></label><button type="button" name="unshare">Remove</button><button type="button" name="share">Choose…</button></div>
+    <label class="row"><span>Other programs<small>Whether a program you allowed, such as an assistant, may hand over jobs for this machine.</small></span><select name="others"><option value="no">Not this machine</option><option value="yes">May use it</option></select></label>
+    <label class="row"><span>Questions<small class="mode"></small></span><select name="mode"><option value="ask">Ask about everything</option><option value="usual">As usual</option><option value="all">Everything allowed</option></select></label>
+    <div class="row installing"><span>Installation disk<small>Still in. Take it out once the system is installed.</small></span><button type="button" name="eject">Take Out</button></div>
+    <div class="row blank"><span>Installation disk<small>No system is installed yet. Put an installation ISO in again.</small></span><button type="button" name="attach">Attach ISO…</button></div>
+    <label class="row"><span>Network during Set Up<small>Only while its window is open. Not saved.</small></span><select name="during"><option value="off">Off</option><option value="only">Only these</option><option value="internet">Internet</option><option value="all">Internet and internal network</option></select></label>
+    <div class="row actions"><button type="button" name="remove">Delete…</button><span></span><select name="back" aria-label="Go back to a restore point"></select><button type="button" name="setup" class="go">Set Up…</button></div>
+  </details></section>
+</template>
+<script src="picker.js"></script>
+<script src="settings.js"></script>
+<script src="settings-machines.js"></script>
+</body>
+</html>
