@@ -1,0 +1,86 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { judge, sameAction } from "../src/core/rules.ts";
+import type { Facts } from "../src/core/guest.ts";
+
+const f = (x: Partial<Facts>): Facts => ({ label: "", role: "button", type: "", secret: false, disabled: false, page: "https://a.example/", query: "", href: "", submits_to: "", form: [], dialog: "", near: "", same: "", choice: "", ...x });
+const HEAVY: Partial<Facts>[] = [
+  { label: "Pay invoice" }, { label: "Zahlungspflichtig bestellen" }, { label: "Jetzt kaufen" }, { label: "LÖSCHEN" }, { label: "Konto endgültig löschen" }, { label: "Delete" },
+  { label: "OK", dialog: "Delete 3 files?" }, { label: "Weiter", near: "Betrag 20 € überweisen" }, { label: "", near: "Entfernen" }, { label: "Details", href: "https://a.example/item?do=delete&id=4" },
+  { label: "Go on", submits_to: "https://a.example/api/removeUser" }, { label: "Abo kündigen" }, { label: "Change e-mail", href: "/x/delete%20me" }, { label: "Passwort ändern" },
+  { label: "Weiter", form: [["user", "me"], ["pw", "<secret>"]] }, { label: "Reset  Password" },
+  { label: "Confirm", near: "Pay invoice Confirm" }, { label: "Ja, bitte", near: "Datei löschen? Ja, bitte" }, { label: "Send money" }, { label: "Confirm deletion" }, { label: "Change e-mail" }, { label: "Close my account" }, { label: "Update your password" }, { label: "Confirm your order" }, { label: "E-Mail-Adresse ändern" }, { label: "Mein Konto schließen" }, { label: "Upgrade now" }, { label: "Rechnung begleichen" }, { label: "Abo beenden" }, { label: "Konto schliessen" }, { label: "Disable two-step verification" }, { label: "Cancel my trial" }, { label: "Geld senden" },
+  { label: "Änderungen speichern", submits_to: "https://a.example/profile", form: [["email", "new@a.example"]] }, { label: "Save", form: [["email", "new@a.example"]] }, { label: "Place your order" }, { label: "Go", submits_to: "https://a.example/x", form: [["action", "delete"], ["id", "4"]] },
+];
+const LIGHT: [Partial<Facts>, string][] = [[{ label: "Absenden" }, "Sending"], [{ label: "Accept all" }, "Accepting"], [{ label: "Anmelden" }, "Signing in"], [{ label: "Choose", type: "file" }, "Uploading"], [{ label: "OK" }, "A button that only says “OK”"], [{ label: "Save", form: [["title", "My note"]] }, "A button that only says “Save”"], [{ label: "" }, "A button without a name"], [{ label: "🗑" }, "A button that only says “🗑”"]];
+
+for (const x of HEAVY) test(`needs Touch ID: ${JSON.stringify(x)}`, () => assert.equal(judge(f(x)).heavy, true));
+for (const [x, why] of LIGHT) test(`asks: ${JSON.stringify(x)}`, () => assert.deepEqual(judge(f(x)), { reasons: [why], heavy: false, repeat: !why.startsWith("A button") && !["Absenden", "Accept all"].includes(x.label!) }));
+test("words that only begin like a dangerous one ask for no rule, the dangerous ones still do", () => {
+  for (const label of ["Dropdown (select)", "Drop-down menus", "DropDownList1", "Dropbox", "Drop-off points", "Wireless headphones", "Wireframes", "Biden", "Bidirectional", "Postcode", "Postal address", "Posters", "Important information", "Signal", "Significant changes"])
+    assert.deepEqual(judge(f({ label })).reasons, [], label);
+  for (const [label, reason] of [["Drop table", "Deleting"], ["Drop", "Deleting"], ["Drop box 3", "Deleting"], ["Drop off the waitlist", "Deleting"], ["Drop off this shift", "Deleting"], ["Drop down to Basic", "Deleting"], ["Drop down by one tier", "Deleting"], ["Drop down 2 levels", "Deleting"], ["Drop down my subscription", "Deleting"], ["BIDNOW", "Paying"], ["Wired funds", "Paying"], ["Postcard to client", "Sending"], ["Dropped", "Deleting"], ["Wire funds", "Paying"], ["Wire transfer", "Paying"], ["Bid now", "Paying"], ["Bids", "Paying"], ["Place bid", "Paying"], ["Post", "Sending"], ["Posting", "Sending"], ["Import file", "Uploading"], ["Import another", "Uploading"], ["Sign", "Accepting"], ["Sign document", "Accepting"], ["Add signature", "Accepting"]])
+    assert.ok(judge(f({ label })).reasons.includes(reason), label);
+  for (const x of [{ label: "Place", submits_to: "https://a.example/bidnow" }, { label: "Switch to Basic", submits_to: "https://a.example/plan/drop-down-to-basic" }, { label: "Change plan", form: [["action", "drop-down"]] as [string, string][] }, { label: "Leave waitlist", submits_to: "https://a.example/waitlist/drop-off" }]) assert.ok(judge(f(x)).heavy, x.label);
+  assert.ok(judge(f({ label: "Place", submits_to: "https://a.example/auction", form: [["bidamount", "150"]] })).heavy);
+  // A form with a dropdown in it is sent, nothing is deleted.
+  assert.deepEqual(judge(f({ label: "Submit", submits_to: "https://a.example/done", form: [["Dropdown (select)", "Two"], ["Postcode", "1150"]] })), { reasons: ["Sending"], heavy: false, repeat: true });
+});
+test("nothing special: no reason, also when a delete button is somewhere near or in the host name", () => {
+  const plain: Partial<Facts>[] = [{ label: "Invoice 7" }, { label: "Show details", near: "Invoice 7 Delete" }, { label: "Display" }, { label: "Track your order" }, { label: "New e-mail" }, { label: "My account" }, { label: "Search", submits_to: "https://a.example/s", form: [["q", "how do I delete my account"]] }, { label: "Help", href: "https://pay.example/help" }];
+  for (const x of plain) assert.deepEqual(judge(f(x)), { reasons: [], heavy: false, repeat: true }, x.label);
+});
+test("the same action: other text or file yes; other page, button, destination, dialog or ticked box no", () => {
+  const a: Partial<Facts> = { label: "Upload", submits_to: "https://a.example/up", form: [["file", "1.pdf"], ["public", "false"]], same: "1" };
+  const same = (x: Partial<Facts>) => sameAction(f({ ...a, ...x })) === sameAction(f(a));
+  assert.equal(same({ form: [["file", "2.pdf"], ["public", "false"]] }), true);
+  const others: Partial<Facts>[] = [{ page: "https://a.example/2" }, { query: "?x=1" }, { label: "Upload all" }, { submits_to: "https://b.example/up" }, { dialog: "Replace?" }, { same: "2" }, { top: "https://b.example/" }, { form: [["file", "1.pdf"]] }];
+  for (const x of others) assert.equal(same(x), false, JSON.stringify(x));
+});
+test("Submit can be approved for the job only when it sends a form", () => {
+  assert.equal(judge(f({ label: "Submit" })).repeat, false); assert.equal(judge(f({ label: "Submit", submits_to: "https://a.example/up" })).repeat, true);
+});
+
+test("filling in asks for no rule, a choice counts by its words, and each kind of step is its own approval", () => {
+  const f = { label: "Pay to", role: "input", type: "text", secret: false, disabled: false, page: "p", query: "", href: "", submits_to: "", form: [["action", "delete"]], dialog: "", near: "", same: "", choice: "" } as Facts;
+  assert.deepEqual(judge(f, { do: "type", text: "delete everything" }), { reasons: [], heavy: false, repeat: true });
+  assert.deepEqual(judge(f, { do: "choose", text: "Delete" }), { reasons: ["Deleting"], heavy: true, repeat: false });
+  assert.equal(judge({ ...f, choice: "delete_all" }, { do: "choose", text: "Option 2" }).heavy, true); assert.notEqual(sameAction({ ...f, choice: "1" }, { do: "choose", text: "a" }), sameAction({ ...f, choice: "2" }, { do: "choose", text: "a" }));
+  assert.equal(sameAction(f, { do: "type", text: "a" }), sameAction(f, { do: "type", text: "b" }));
+  assert.notEqual(sameAction(f, { do: "choose", text: "a" }), sameAction(f, { do: "choose", text: "b" })); assert.notEqual(sameAction(f), sameAction(f, { do: "type", text: "a" }));
+});
+
+test("opening an address: the name of the site does not count, what comes after it does", () => {
+  const f = { label: "paypal.com", role: "address", href: "https://paypal.com/en/home", form: [], choice: "" } as unknown as Facts;
+  assert.deepEqual(judge(f, { do: "open", text: f.href }), { reasons: [], heavy: false, repeat: true });
+  assert.equal(judge({ ...f, href: "https://a.example/account/delete?id=1" }, { do: "open", text: "" }).heavy, true);
+});
+test("turning pages with a plain link needs no question; the same word on a button or to another site does", () => {
+  const next = { label: "next", role: "a", type: "", secret: false, disabled: false, page: "https://a.example/list", query: "", href: "https://a.example/list?page=2", submits_to: "", form: [], dialog: "", near: "", same: "", choice: "" } as any;
+  assert.deepEqual(judge(next).reasons, []);
+  for (const label of ["Next page", "Previous", "Zurück", "Nächste Seite"]) { assert.deepEqual(judge({ ...next, label }).reasons, []); assert.ok(judge({ ...next, label, role: "button" }).reasons.length, label); }
+  for (const x of [{ role: "button" }, { href: "https://b.example/" }, { href: "https://a.example/list#" }, { submits_to: "https://a.example/x" }, { dialog: "Buy" }, { href: "https://a.example/checkout/pay" }]) assert.ok(judge({ ...next, ...x }).reasons.length, JSON.stringify(x));
+});
+test("the address of a sign-in through OAuth says nothing, other words in it still do", () => {
+  const f = { label: "Select Google Authenticator.", role: "a", type: "", secret: false, disabled: false, page: "https://a.example/oauth2/v1/authorize", query: "?x=1", href: "https://a.example/oauth2/v1/authorize?x=1#", submits_to: "", form: [], dialog: "", near: "", same: "", choice: "" } as Facts;
+  assert.deepEqual(judge(f).reasons, []); assert.deepEqual(judge({ ...f, label: "Go", href: "", role: "button", submits_to: "https://a.example/oauth2/v1/authorize" }).reasons, ["A button that only says “Go”"]);
+  assert.deepEqual(judge({ ...f, label: "Allow access" }).reasons, ["Accepting"]); assert.deepEqual(judge({ ...f, label: "Sign in" }).reasons, ["Signing in"]); assert.deepEqual(judge({ ...f, label: "Sign out" }).reasons, []); for (const label of ["Sign contract", "Sign", "Sign incoming order"]) assert.ok(judge({ ...f, label }).reasons.includes("Accepting"), label); assert.deepEqual(judge({ ...f, href: f.page + "?x=1#/delete" }).reasons, ["Deleting"]); assert.deepEqual(judge({ ...f, href: "https://a.example/authorize" }).reasons, ["Accepting"]); assert.deepEqual(judge({ ...f, href: "https://a.example/oauth2/delete/authorize" }).reasons, ["Deleting", "Accepting"]); assert.equal(judge({ ...f, href: f.page }, { do: "click" }, ["oauth2"]).reasons.length, 1);
+});
+test("closing a dialog asks only if the dialog is about something dangerous", () => {
+  const f = { label: "Cancel", role: "button", type: "button", secret: false, disabled: false, page: "https://a.example/", query: "", href: "", submits_to: "", form: [["comment", ""]], dialog: "Check in. Comment", near: "", same: "", choice: "" } as Facts;
+  assert.deepEqual(judge(f).reasons, []); assert.deepEqual(judge({ ...f, label: "OK" }).reasons, ["Sending"]); assert.deepEqual(judge({ ...f, dialog: "Delete the account?" }).reasons, ["Deleting"]); assert.ok(judge({ ...f, submits_to: "https://a.example/send" }).reasons.length);
+  assert.deepEqual(judge({ ...f, label: "Close", dialog: "", href: "https://a.example/send" }).reasons, ["Sending"]); assert.deepEqual(judge({ ...f, label: "Close", href: "https://a.example/send" }).reasons, ["Sending"]); assert.ok(judge({ ...f, dialog: "" , label: "Cancel", form: [["send", "x"]] }).reasons.length);
+});
+
+test("refusing cookies asks for no rule; the same word about something else does, and so does accepting", () => {
+  const cookies = "We share data with partners. Cookies are stored on your device.";
+  assert.deepEqual(judge(f({ label: "Decline", dialog: "We seek your consent to use your personal data, shared with partners." })).reasons, []);
+  assert.deepEqual(judge(f({ label: "Decline", near: cookies, form: [["submitter", "save"]], submits_to: "about:blank" })).reasons, []); assert.deepEqual(judge(f({ label: "Decline", dialog: cookies, submits_to: "https://a.example/send" })).reasons, ["Sending"]);
+  for (const label of ["Decline", "Reject all", "Alle ablehnen", "Nur notwendige Cookies"]) assert.deepEqual(judge(f({ label, dialog: cookies })).reasons, [], label);
+  assert.deepEqual(judge(f({ label: "Reject", dialog: "Reject this application? We will send an email. We keep personal data for six months." })).reasons, ["Sending"]);
+  assert.deepEqual(judge(f({ label: "Decline", dialog: "Bob wants to share a folder with you" })).reasons, ["Sending"]); assert.ok(judge(f({ label: "Accept all", dialog: cookies })).reasons.length); assert.ok(judge(f({ label: "Decline", dialog: cookies, submits_to: "https://a.example/delete" })).heavy);
+});
+
+test("a link around a button hides none of its fields", () => {
+  assert.ok(judge(f({ label: "Go", role: "button", href: "https://a.example/#", form: [["action", "delete"]] })).heavy);
+});
