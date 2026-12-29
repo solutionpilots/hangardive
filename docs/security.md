@@ -1,0 +1,64 @@
+# Security
+
+HangarDive assumes that web pages may try to trick the agent, and that a model can be wrong. So several independent parts look at a step. None of them is perfect, and together they lower the risk, they do not remove it.
+
+## What protects you
+
+**The virtual machine.** The browser runs in a Debian virtual machine on Apple's Virtualization framework. It has no shared folders, no shared clipboard and no network card. Each job starts from a clean copy, which is deleted at the end, also if the job fails. If the Mac itself or the starter is killed, the copy can stay behind in the app’s folder.
+
+**The network.** The browser reaches the internet only through a relay on your Mac: public addresses, ports 80 and 443. Local networks and your own machine are refused, for IPv4 and IPv6. The app lists the contacted sites. In **Settings, Machines, Browser** you can choose targets of your own instead, or add your internal network. Both also lift the limit to ports 80 and 443. With the internal network, any page the browser opens can send requests to the devices there, such as a router or a printer. If the settings file is damaged, the browser reaches only the targets that can still be read, never more. Permission for another program includes what the browser reached at that time: if it reaches more later, the app asks again.
+
+**The network of a machine.** A saved machine has none until you choose what it reaches. The choice is enforced on your Mac, outside the machine, so an administrator inside it cannot get around it: every connection ends in the helper, and only for an allowed one does a new connection go out. HangarDive looks names up itself. An allowed name opens only the addresses found for it, and one that suddenly leads into your internal network is refused unless you marked it as internal. With “Only these”, other name servers, also encrypted ones, are refused like any address you did not list, and a name you did not allow is never asked outside. Your Mac itself is refused unless you name its address. While a job runs, and only then, you can see what it contacted and what was refused, up to 500 of each, and the list says so if there was more. It shows connections. A name that was only looked up and allowed is not in it, nor is ping or anything else that is neither TCP nor UDP: that never leaves the machine.
+
+**The decision is outside.** The virtual machine cannot approve anything. For each step on an element of the page the app gets the real facts of the element from the browser, decides, and gives a permission that works once and for about a second. Right before the step, the virtual machine compares element, page and values again. If something changed, nothing happens. Scrolling moves only the view and is not checked. Opening an address is checked, but has no element to compare.
+
+**On a machine there is only the picture.** No program inside tells the app what a button is. The app reads the text of the picture on your Mac, applies its rules to it and asks the second model, which gets the text of the whole screen. Right before the step it compares a new picture: the place, an open dialog, the titles of the windows, the command line. What the agent reads on the screen never becomes part of the job it was given. It gets no saved login there and types into no password field.
+
+Commands in a terminal, or in the window that starts programs, ask unless the whole line is known to only show something or to open an ordinary program. The app has to recognise that window by its title, and that the keyboard is in it by the last click or shortcut. Everywhere else on a machine it is the other way round: the rules know words on buttons, menu entries, dialogs and some keys, and **where no rule knows the step, the second model alone decides whether you are asked**. It can be wrong. Text you click in a document of LibreOffice or a text editor, and changes to it, are left to it on purpose, because words such as "payment" stand there without doing anything. This counts only if the last click went into that document and the bar of windows names no other window. In any doubt the ordinary rules apply, with one exception: after a click into the text of a document, Delete and Backspace ask without Touch ID even if another window is open, or if the app cannot see where the window ends. If the click went to a file after all, or the keyboard is in a file manager the app did not recognise, that key could delete a file. Choose "Ask about everything" for a machine where that is not enough.
+
+**What these rules are.** They know words and windows from a picture. They do not know what a program really does, and they can be fooled: by a misread word, by a button that says something else than it does, by a program that looks like another. They catch mistakes and most accidents, not somebody who builds a screen to get past them. The wall is the machine itself: its network, the reset after the job and the folders you share. Give it only what you could bear to lose or to see sent out.
+
+**Fixed rules, then a second model, then you.** The rules recognise words, not effects: such as pay, delete or send in English and German, plus your own words. They look at the button, its form and where it leads. The second model can add a question. It can never remove one that the rules raised. Two things run without a new question: what you allowed for the rest of the job, as long as the second model still finds that it fits, and the steps of a sign-in you just approved, which the second model does not check. With "Ask about everything" the steps of a sign-in ask one by one, too. No answer, or an unclear one, means that you are asked.
+
+**What you switch off.** With "Everything allowed", for the browser or for one machine, the last two parts are gone: no second model, and no question except for a saved login that is not released or cannot be opened. What is left is the virtual machine, its network and its folders, so give such a machine only what it needs. Switching this on takes a warning and Touch ID, and no other program can do it. If another program adds an instruction to such a job and may not use this mode itself, the job goes back to "As usual". In the browser a job then acts on every website it can reach, with every account it is signed in to.
+
+**Touch ID.** Unless everything is allowed, steps recognised as paying, deleting or account changes, and saved logins, need Touch ID or your Mac password, in a macOS dialog that no web page and no model can operate.
+
+**Logins.** A password is read after your confirmation, for one field, on one of the websites you listed, if the form also sends there. It goes to the virtual machine only with the permission for that step. The approval belongs to one form that only signs in, on one website, and to where that form sends. After its button was pressed, the next sign-in form that sends to the same site may take the parts that are left, for example the code: on a new page, or on the same page once no other sign-in form can be seen. Such a next form only goes forward, from the user name to the password to the code, never back. Choosing how to verify in between keeps the approval, if the button says so, the address or title still says that this is a sign-in page, and no rule objects. The approval ends after three minutes, when you take over, with every new instruction, and when the agent goes on to something else. HangarDive knows that the button was pressed, not whether the website accepted the login. Without a real form, each field is asked for on its own and nothing is sent without a question. Forms whose method would write a login into the address are refused. What the website’s own code does with a filled field cannot be prevented.
+
+The models learn which parts a login has, not what is in them. To learn the parts of a 1Password entry, the app reads the whole entry once when you add it and keeps nothing of the contents. After you confirmed a use, it keeps the opened entry for at most three minutes. The values it filled in stay in memory until the job ends, because it needs them to hide them from the models. The list of earlier jobs keeps your words, the steps and the answers in memory until you quit. None of it is written to disk.
+
+From the first use on, HangarDive replaces user name, password and code in the text the models receive and sends them no more pictures in this job. You still see the page in the live view.
+
+A login you release is the exception: where everything is allowed in the browser it goes in without you, still only on its websites and hidden from the models. For that, a Keychain login is kept a second time in the settings file, encrypted with a key from your Keychain.
+
+For Keychain logins, the small program that reads them asks for Touch ID or your password itself. Another program cannot use it to read a login without that dialog.
+
+**Keys.** API keys are encrypted with a key from your Keychain, bound to the address you entered, and never sent into the virtual machine.
+
+**Other programs.** The MCP connection is a socket that only your user account can open. A program needs your permission once, sees only its own jobs, and has no tool to approve anything or read a login. That permission is for the browser. A saved machine takes a job from another program only after you allow it for that machine.
+
+## What you have to trust
+
+- **The model providers.** They receive what the agent sees: the text of the pages, and pictures when it asks for one. The app says who before each job, and asks before a change during a job adds someone. With two local models, no page content goes to a model provider. The browser still uses the internet, and the app still loads the model lists of the providers you set up.
+- **The website you sign in to.** It gets the login, as it always does. After signing in, the agent acts as you. An account with few rights is the better choice.
+- **Your own Mac.** Programs that run under your account can do what you can do. The name a program gives itself over MCP is not proven.
+- **The virtual machine's report.** If a page took over the whole virtual machine, it could lie about what it shows. That is one more reason to delete it after every job.
+
+## Known limits
+
+- On a machine, text recognition can misread a word, and a program can draw a button that says something else than it does. Where the keyboard goes cannot be seen. A few milliseconds remain between the last picture and the step.
+- A document is recognised by its title, its menus and the bar of windows in the picture. A program that draws all three would have its buttons judged by the second model alone. A window without an entry in that bar can lie over a document unseen.
+- The rules know English and German. In other languages only the second model and your own words find dangerous steps.
+- The agent also works in pages embedded in others. The question then names both addresses. A login is filled in there only if both belong to the same website.
+- A harmless click that opens something on the same website runs without a question, even if the job may not need it. Whether it is harmless is judged by the second model, and a website could count it as something else.
+- A page can change what a button does without changing how it looks. Nothing can see that from outside.
+- Hiding a login works for the text as it was filled in, and for its common encodings. A page that shows a password in pieces or in a different form could still reveal it to the models. User names, passwords and codes of up to four characters are replaced only where they stand alone, not inside a longer word.
+- If your router answers on its public address from inside, neither the relay nor the network of a machine can recognise it as yours.
+- “Internet” and “internal network” are told apart by address: private and special ranges and the networks your Mac is in are internal. A company network that uses public addresses and is reached through a VPN counts as internet. Use “Only these” there.
+- “Only these” works by address and port. Many websites share addresses, so a program in the machine may reach another website at the address of an allowed one.
+- An allowed target can carry data out, that is what it is for. With `*.example.com`, the names asked for reach the name servers of example.com. With “Internet”, a machine can send anything to any public address.
+- An address found for an allowed name stays open until the machine ends, also if the name moves on.
+- A machine with access to your internal network can do there what any computer in it can do.
+- The virtual machine rarely stops answering. The job then ends. Whether the last step happened is reported as unknown, never guessed.
+- HangarDive has not been examined by an outside security firm.

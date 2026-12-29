@@ -1,0 +1,50 @@
+# Architecture
+
+The app has two paths. A job in the **browser** runs in a machine that holds nothing but Chromium, with a small program inside that reports real page elements. A job on a **machine** knows only its picture. Both share questions, approvals, takeover and models.
+
+## Parts
+
+| Folder | What |
+|---|---|
+| `src/core` | jobs, rules, models, logins, the relay. Knows neither Electron nor macOS |
+| `src/app` | the Electron app and its two windows |
+| `src/platform` | what only macOS can do: start the VM, Touch ID, Keychain, 1Password, building the image |
+| `src/mcp` | the MCP server and its tools |
+| `guest` | runs inside the VM: the executor that controls Chromium, and the way to the relay |
+| `Sources` | three small Swift programs: the VM starter, Touch ID with the Keychain, and the text recognition for steps on a machine |
+| `test` | tests, a stand-in for the 1Password tool, and cases to compare checking models |
+
+The TypeScript runs as it is, without a build step. `npm run check` only checks types.
+
+A step on an element takes two kinds of messages. `prepare` returns the facts about an element and a one-time number. After the decision the app prepares the step again, and the facts must still be the same. `commit` sends the latest number back, and the executor acts only if element, page and values are still the same. Both directions are signed with a key made for the job.
+
+## Jobs on a machine
+
+`src/core/desktop.ts` runs a job on a machine that is only known as a picture (see [Machines](machines.md)). It shares `work.ts` with the job in the browser: questions, approvals, takeover, pause, later instructions, stop. For each line of the engine:
+
+1. `readStep` in `screen.ts` reads the line. Moving, scrolling, waiting and a few keys that have no effect in any program go out at once: arrows, Home, End, Page Up and Down, Tab, Escape, the menu of programs, select all, copy, find. In a dialog only Tab does.
+2. `look` finds the facts in the recognised text: the name at the target, what is written around it, the title of the window, an open dialog, the command line of a terminal, what was typed since the last click.
+3. `judgeStep` applies the rules and `approve` in `work.ts` decides, with the second model, as in the browser. What no rule knows, the second model decides. It gets the text of the whole screen, and for a place without words a small picture.
+4. Right before the step goes out, a new picture is compared with the judged one: the area around the target, an open dialog, the titles of the windows, the command line. If one of them says something else, the engine gets `stale_target` with the reason and plans again. A step that went out only partly is `cut_short`: the engine must not repeat it, and one that needed an approval waits until the person has looked. A clock or a caret elsewhere does not count. After five such steps in a row the person is asked for help.
+
+How the rules stay short:
+
+- **A rule can only be switched off by what it belongs to.** The dialog for files is one because its own row of buttons says Save or Open and it asks nothing. Words of a file manager behind a question change nothing.
+- **A question is a question.** In a dialog with a question mark, or one that says something will be lost, every button asks except those that only leave and Save in a question about saving.
+- **A line end is Enter.** Text goes out line by line, and before every Enter the screen is compared again. Several clicks begin with the pointer alone.
+- **A terminal is judged by the line that stands there**, together with what is typed, also after ctrl+j or with a prompt nobody has seen before. If there is a terminal and no line can be read, it asks. A password it asks for is the person's.
+- **An approval for the rest of the job** belongs to one button in one window with the same text around it. It is not offered for heavy steps or when a rule for machines spoke, and it ends with a takeover, a pause or an instruction. In a terminal it belongs to one program, for programs such as `gh` or `kubectl` to one of their commands.
+- **Holding means now.** With a pause, a takeover or a stop, all planned lines that have not gone out are dropped. With a pause or a takeover every key and button is released, a stop ends the machine.
+- **Opening is not doing.** A double-click on a folder called Dropbox is no deletion, and the menu File may open even if the job does not mention it.
+
+What a picture cannot tell: where the keyboard goes. The facts of a key or of typed text come from the last click. A dialog is recognised by its row of buttons, in English and German. Text recognition can misread. Between the last picture and the step a few milliseconds remain.
+
+The engine is `loopWith` in `loop.ts`. It asks the model with the newest picture, the text recognised in it in rows, and what happened so far. The answer is a list of commands, and each line goes through the four steps above as soon as it is complete. A model call takes about a second, a line almost nothing, so the model writes on past a change of the screen:
+
+- `expect "text"` waits on this Mac until the text is there. Text that was there before the last step, or that the agent has just typed itself, does not count: otherwise every step proves itself. `gone "text"` is the opposite, for a window that has to close. `if "text" COMMAND` is for a window that comes only sometimes.
+- The first line that fails ends the answer. The model gets a new picture and the reason. After a failed `expect` it is told that the steps before it did happen, or it does them again.
+- From the second answer on, the model first says in one line what of the job is already there. Without that small models start over with work that is finished.
+- `done` only counts after a new picture or a fulfilled `expect`.
+- The same steps nine times in a row, or four answers without a step, end with a question to the person.
+
+It has no process of its own and works with every provider in `models.ts`. It was measured against Freefall on the same tasks and was faster.

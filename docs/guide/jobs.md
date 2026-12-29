@@ -1,0 +1,25 @@
+# Jobs
+
+Write what the agent should do, as you would tell a colleague. Name the website if you know it.
+
+> Look up the opening hours of the Technical Museum in Vienna on its website and tell me when it is open on Sunday.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="../images/start-dark.png"><img src="../images/start.png" alt="The start page: a field for the job, and below it the machine and the two models"></picture>
+
+Below the text you choose the two models and see who receives what the agent sees.
+
+## While it runs
+
+While the job runs, its steps appear one below the other, with the live view of the browser beside them. Below the live view you find the contacted sites, folded up, and what you allowed. Write into the same field to add an instruction.
+
+You can also choose other models there: they count from the next step on, and the app asks first if someone new would receive what the agent sees.
+
+The last 30 jobs stay in the list on the left until you quit the app. You can close the window: the job goes on, and **Stop Job** is in the menu bar.
+
+One job runs at a time.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="../images/answer-dark.png"><img src="../images/answer.png" alt="A finished job with its answer"></picture>
+
+## Taking over
+
+Press **Take Over**, then click and type in the live view. Command-Escape or **Give Back** returns control. The agent looks at the page again before it goes on. This is also the way for steps it cannot do, such as picture puzzles or a code from your phone. The agent tries to tick “I'm not a robot” itself. That does not work everywhere; if it fails or a puzzle follows, it should ask you. The clipboard of your Mac does not reach the browser.

@@ -1,0 +1,56 @@
+# Getting started
+
+## What you need
+
+- A Mac with Apple silicon, macOS 15 or later, 16 GB of memory
+- 8 GB of free space for the browser, 12 GB more while the Linux desktop is built
+- Two models, one that acts and one that checks. Each needs an API key from Anthropic, OpenAI, OpenRouter or a compatible service, or runs in [Ollama](https://ollama.com) on your Mac. For the Linux desktop the first one has to see pictures
+- Only to build it yourself: [Node.js](https://nodejs.org) 22.18 or later, and Xcode or its command line tools
+
+## 1. Install the app
+
+Download [HangarDive.dmg](https://github.com/solutionpilots/hangardive/releases/latest/download/HangarDive.dmg), open it and drag HangarDive to Applications.
+
+This release is not notarised by Apple yet, so macOS blocks the first start. Open **System Settings, Privacy & Security**, scroll down and click **Open Anyway**. Once is enough. To check the download first, compare `shasum -a 256 HangarDive.dmg` with `SHA256SUMS` on the [release page](https://github.com/solutionpilots/hangardive/releases).
+
+Or build it yourself, in a copy of this repository:
+
+```sh
+npm install
+scripts/make-app.sh          # builds /Applications/HangarDive.app
+```
+
+## 2. Set up the browser machine
+
+Open HangarDive and press **Set Up**. It downloads Debian and Chromium once, about 350 MB, and builds the machine for the browser. That takes a minute or two.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/setup-dark.png"><img src="images/setup.png" alt="The first start, with the button Set Up"></picture>
+
+## 3. Choose the models
+
+Open **Settings, Models**, unfold a provider, enter its API key and save. Ollama appears by itself while it runs. Then choose two models:
+
+- **Agent** sees the page and plans the steps.
+- **Checked by** judges the steps. Take one of a different family.
+
+[Models](guide/models.md) says which pairs we tried.
+
+## 4. Give it a job
+
+Write what you want and press Return:
+
+> Look up on Wikipedia when the Eiffel Tower was finished and how tall it is.
+
+[![The agent looks something up on Wikipedia, with the live view beside the steps](images/browser.gif)](images/browser.mp4)
+
+<sub>A real job, in real time. Only the start of the machine is sped up. Click for the video.</sub>
+
+When a step matters, it asks you first. [Approvals](guide/approvals.md) says when.
+
+## 5. Try the Linux desktop
+
+For programs that are not websites. Next to the text field, change **On Browser** to **Linux desktop** and press **Get** once. Then write the job as before:
+
+> Open the text editor, write a packing list with five things for a weekend at the sea, and save it as packing.txt in the home folder.
+
+Files saved inside the machine are gone after the job, unless you choose otherwise: see [Machines](guide/machines.md).
