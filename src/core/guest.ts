@@ -1,0 +1,174 @@
+// The host's end of the channel to the VM, and the only place that can release an action.
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { createInterface } from "node:readline";
+import type { Readable, Writable } from "node:stream";
+
+export type Facts = {
+  label: string; role: string; type: string; secret: boolean; disabled: boolean; page: string; query: string;
+  href: string; submits_to: string; form: [string, string][]; dialog: string; near: string; same: string;
+  choice: string;                                          // the value behind the entry that is to be chosen from a list; for a login the part that belongs here; for Enter the button
+  entry?: boolean;                                         // the address or title says that this page is for signing in
+  top?: string;                                            // set for an element of an embedded page: the address of the page around it. `page` is then the embedded one
+  alone?: boolean;                                         // no other sign-in form can be seen
+  screen?: string; window?: string; cut?: string;                           // only for a machine known as a picture: all text on it, and a JPEG of the place if nothing is written there
+  signin?: string;                                         // names the form if it only signs in and this step fills it in or sends it
+};
+export type View = { title: string; page: string; query: string; doc: string; text: string; loading?: boolean; frames?: { page: string; text: string }[]; asked?: { kind: string; text: string; answer: string }[]; logins?: { name: string; has?: string[] }[]; above: boolean; below: boolean;   // above, below: there is more to scroll to
+  elements: { id: number; label: string; role: string; type: string; href: string; frame?: string; away?: boolean;   // frame: the embedded page it is in. away: that one is covered or outside the window right now
+    disabled?: boolean; secret?: boolean; checked?: boolean; value?: string; options?: string[] }[] };
+/** What to do with an element. Typing replaces what the field holds; choosing takes one entry of a list by its name;
+ *  opening goes to the address in `text` and needs no element.
+ *  Enter presses the key in a field. Login fills in the part of the saved login named in `text` that belongs there; what it is, only the Mac knows.
+ *  Confirm is a click whose question on the page, exactly `text`, gets an OK. Only on a machine: press is the shortcut in `text`, drag goes to the place in `text`. */
+export type Action = { do: "click" | "enter" } | { do: "type" | "choose" | "open" | "login" | "confirm" | "press" | "drag"; text: string };
+/** A picture of the page, and where the wanted element sits in it, as fractions of width and height. */
+export type Screen = { jpeg: string; point: [number, number] | null };
+/** What the person does in the live view during a takeover. x and y are fractions of the picture. */
+export type Input =
+  | { t: "move" | "down" | "up"; x: number; y: number; button: number; buttons: number; clicks: number; mods: number }
+  | { t: "wheel"; x: number; y: number; dx: number; dy: number; mods: number }
+  | { t: "key"; down: boolean; key: string; code: string; vk: number; text: string; repeat: boolean; mods: number };
+/** Decides about one action. `true` means yes, a text says why it is not possible, anything else means no. */
+export type Decide = (facts: Facts) => Promise<boolean | string>;
+export type Outcome = { result: "done" | "refused" | "changed" | "unknown"; why?: string; takeover?: boolean; unsure?: boolean };
+
+/** The VM is not trusted: what it says about an element is only used in exactly the expected shape. */
+function isFacts(f: any): f is Facts {
+  const text = ["label", "role", "type", "page", "query", "href", "submits_to", "dialog", "near", "same", "choice"];
+  return !!f && [f.signin, f.top].every((s) => ["string", "undefined"].includes(typeof s)) && [f.entry, f.alone].every((b) => ["boolean", "undefined"].includes(typeof b)) && text.every((k) => typeof f[k] === "string") && typeof f.secret === "boolean" && typeof f.disabled === "boolean" &&
+    Array.isArray(f.form) && f.form.every((x: unknown) => Array.isArray(x) && x.length === 2 && x.every((y) => typeof y === "string"));
+}
+
+export class Guest {
+  private key = randomBytes(32);
+  private run = randomUUID();
+  private seq = 0;
+  private waiting: { resolve: (v: any) => void; reject: (e: Error) => void } | null = null;
+  private queue: Promise<unknown> = Promise.resolve();
+  private closed: Error | null = null;
+  private at = { doc: "", page: "", query: "" };                      // the page of the last look
+  private tellLost: (e: Error) => void = () => {};
+  /** Resolves once the channel is closed, for whatever reason. */
+  readonly lost = new Promise<Error>((r) => (this.tellLost = r));
+  private out: Writable;
+  private timeoutMs: number;
+
+  constructor(input: Readable, out: Writable, timeoutMs = 5000, blank = false) {
+    this.out = out;
+    this.timeoutMs = timeoutMs;
+    out.on("error", () => this.close("the VM is not reachable"));
+    for (const end of [input, out]) end.on("close", () => this.close("the VM is not reachable"));
+    const lines = createInterface({ input });
+    lines.on("line", (l) => this.receive(l));
+    lines.on("close", () => this.close("the VM is not reachable"));
+    out.write(JSON.stringify({ key: this.key.toString("hex"), run: this.run, blank }) + "\n");
+  }
+
+  private mac(side: string, seq: number, body: string) {
+    return createHmac("sha256", this.key).update(`${side}|${this.run}|${seq}|${body}`).digest();
+  }
+  close(why: string) {
+    this.closed ??= new Error(why);
+    this.tellLost(this.closed);
+    this.waiting?.reject(this.closed);
+    this.waiting = null;
+  }
+  private receive(line: string) {
+    try {
+      const m = JSON.parse(line);
+      const mac = Buffer.from(String(m.mac), "hex"), want = this.mac("guest", this.seq, m.body);
+      if (m.run !== this.run || m.seq !== this.seq || mac.length !== want.length || !timingSafeEqual(mac, want)) throw 0;
+      const body = JSON.parse(m.body);
+      this.waiting?.resolve(body);
+      this.waiting = null;
+    } catch { this.close("the VM sent something that is not signed or not in order"); }
+  }
+  /** One request at a time. `still` is asked at the moment of sending, however long the request had to wait. After a timeout the channel stays closed: a late answer must not be taken for another. */
+  private ask(body: object, still = () => true): Promise<any> {
+    const next = this.queue.then(() => new Promise<any>((resolve, reject) => {
+      if (this.closed) return reject(this.closed);
+      if (!still()) return resolve({ ok: false, why: "it was called back before it was sent" });
+      const text = JSON.stringify(body), seq = ++this.seq;
+      const t = setTimeout(() => this.close("the VM did not answer"), this.timeoutMs);
+      this.waiting = { resolve: (v) => { clearTimeout(t); resolve(v); }, reject: (e) => { clearTimeout(t); reject(e); } };
+      this.out.write(JSON.stringify({ run: this.run, seq, body: text, mac: this.mac("host", seq, text).toString("hex") }) + "\n");
+    }));
+    this.queue = next.catch(() => {});
+    return next;
+  }
+
+  async view(): Promise<View> {
+    const v = await this.ask({ do: "view" });
+    if (!v.ok) throw new Error(v.why);
+    this.at = { doc: String(v.doc), page: String(v.page), query: String(v.query ?? "") };
+    return v;
+  }
+
+  async screen(target: { doc: string; id: number } | null = null): Promise<Screen> {
+    const s = await this.ask({ do: "screen", ...target });
+    if (!s.ok || typeof s.jpeg !== "string" || !/^[A-Za-z0-9+/=]*$/.test(s.jpeg)) throw new Error(s.why ?? "no picture");
+    const p = s.point, good = Array.isArray(p) && p.length === 2 && p.every((x: unknown) => typeof x === "number" && x >= 0 && x <= 1);
+    return { jpeg: s.jpeg, point: good ? [p[0], p[1]] : null };
+  }
+
+  /** Only for a person who has taken over. */
+  async input(events: Input[]): Promise<void> {
+    const r = await this.ask({ do: "input", events });
+    if (!r.ok) throw new Error(r.why);
+  }
+
+  /** Moves the view and nothing else, so nobody is asked. */
+  async scroll(doc: string, down: boolean, still = () => true): Promise<Outcome> {
+    const r = await this.ask({ do: "scroll", doc, down }, still);
+    return r.ok ? { result: "done" } : r.unsure ? { result: "changed", why: "the view may have moved", unsure: true } : { result: "changed", why: r.why };
+  }
+
+  click(doc: string, id: number, decide: Decide, still?: () => boolean) { return this.act(doc, id, { do: "click" }, decide, still); }
+
+  /** Looks at the element, asks for a decision, looks again, and acts only if nothing changed in between.
+   *  `still` is asked right before the step leaves: false if the approval was called back meanwhile. */
+  async act(doc: string, id: number, act: Action, decide: Decide, still = () => true, fill?: (f: Facts) => Promise<string>, left?: () => number): Promise<Outcome> {
+    act = Object.freeze("text" in act ? { do: act.do, text: act.text } : { do: act.do });      // what is approved is what is sent
+    if ("text" in act && (typeof act.text !== "string" || act.text.length > 5000 || /[^\P{Cc}\n\t]|[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/u.test(act.text))) return { result: "changed", why: "the text is too long or has characters nobody can see" };
+    if (act.do === "open") return this.open(doc, act.text, decide, still);
+    const sent = act.do === "login" ? { do: "login" } : act;             // the VM need not know which login
+    const first = await this.ask({ do: "prepare", doc, id, act: sent });
+    if (!first.ok) return { result: "changed", why: first.why };
+    if (!isFacts(first.facts)) return { result: "changed", why: "the element could not be read" };
+    if ((act.do === "type" || act.do === "choose") && first.facts.secret) return { result: "changed", why: "the agent does not fill in passwords, codes or cards" };
+    // Behind `same` are raw values of hidden fields. Nobody but the comparison below needs them.
+    const facts: Facts = { ...first.facts, same: createHash("sha256").update(first.facts.same).digest("hex") }, yes = await decide(facts);
+    if (typeof yes === "string") return { result: "changed", why: yes };
+    if (yes !== true) return { result: "refused" };
+    let text: string | undefined;
+    if (act.do === "login") {
+      if (!fill) return { result: "changed", why: "there are no saved logins" };
+      try { text = await fill(facts); } catch (e) { return { result: "changed", why: (e as Error).message }; }
+    }
+    const now = await this.ask({ do: "prepare", doc, id, act: sent });
+    if (!now.ok) return { result: "changed", why: now.why };
+    if (JSON.stringify(now.facts) !== JSON.stringify(first.facts)) return { result: "changed", why: "the page changed" };
+    if (!still()) return { result: "changed", why: "the approval was taken back before the step" };
+    try {
+      const r = await this.ask({ do: "commit", nonce: now.nonce, action: randomUUID(), ...(text === undefined ? {} : { text }), ...(left ? { within: Math.max(0, left()) } : {}) }, still);
+      if (r.ok) return r.note ? { result: "done", why: String(r.note).slice(0, 200) } : { result: "done" };
+      return { result: r.unsure ? "unknown" : "changed", why: r.why };
+    } catch (e) {
+      return { result: "unknown", why: (e as Error).message }; // it may have happened: never try again by itself
+    }
+  }
+
+  private async open(doc: string, text: string, decide: Decide, still: () => boolean): Promise<Outcome> {
+    let u: URL;
+    try { u = new URL(text); } catch { return { result: "changed", why: "this is not a complete address" }; }
+    if (!/^https?:$/.test(u.protocol) || u.username || u.password || u.port) return { result: "changed", why: "only plain web addresses can be opened" };
+    const from = this.at;
+    if (from.doc !== doc) return { result: "changed", why: "another page is open" };
+    const facts: Facts = { label: u.host, role: "address", type: "", secret: false, disabled: false, page: from.page, query: from.query, href: u.href, submits_to: "", form: [], dialog: "", near: "", same: "", choice: "" };
+    const yes = await decide(facts);
+    if (typeof yes === "string") return { result: "changed", why: yes };
+    if (yes !== true) return { result: "refused" };
+    const r = await this.ask({ do: "open", doc, url: u.href, from: [from.page, from.query] }, still);
+    return r.ok ? { result: "done" } : r.unsure ? { result: "unknown", why: "the page may still open" } : { result: "changed", why: r.why };
+  }
+}

@@ -1,0 +1,196 @@
+"""What the executor reports when the page goes away at the worst moment. Uses a stand-in for the browser."""
+import http.server, json, os, subprocess, sys, tempfile, threading, time, unittest
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "guest"))
+import executor as x
+
+FACTS = {"label": "Pay"}
+
+
+class Fake(x.Browser):
+    """`fail(expression, n)` returns an error text for the n-th evaluation of that kind, or None."""
+    def __init__(self, fail):
+        self.asked, self.accept = [], None; self.session, self.world, self.fail, self.sent, self.worlds = "s", None, fail, [], 0
+
+    def attach(self): pass
+
+    def call(self, method, params=None, session=None):
+        if method == "Page.getFrameTree": return {"frameTree": {"frame": {"id": "f", "loaderId": "d"}}}
+        if method == "Page.createIsolatedWorld": self.worlds += 1; return {"executionContextId": self.worlds}
+        if method == "Input.dispatchKeyEvent": self.keys = getattr(self, "keys", 0) + 1; return {}
+        e = params["expression"]
+        if e == x.JS: return {"result": {}}
+        kind = e.split("(")[0]; self.sent.append(kind)
+        why = self.fail(kind, self.sent.count(kind))
+        if isinstance(why, Exception): raise why
+        if why: raise (x.NoWorld if "context" in why.lower() else x.Refused)(why)
+        return {"result": {"value": {"hangardive.view": {"elements": []}, "hangardive.size": [100, 100], "hangardive.look": FACTS, "hangardive.act": {"done": True}}[kind]}}
+
+
+def ask(ex, *messages):
+    """Runs messages through the signed channel and returns the answers."""
+    key, out = b"k" * 32, []
+    def lines():
+        for n, m in enumerate(messages, 1):
+            body = json.dumps(m(out) if callable(m) else m)
+            yield json.dumps({"run": "r", "seq": n, "body": body, "mac": x.mac(key, "host", "r", n, body)})
+    x.serve(lines(), lambda t: out.append(json.loads(json.loads(t)["body"])), key, "r", ex)
+    return out
+
+
+PREPARE = {"do": "prepare", "doc": "d", "id": 1}
+COMMIT = lambda out: {"do": "commit", "nonce": out[-1]["nonce"], "action": "a"}
+
+
+class Test(unittest.TestCase):
+    def test_a_stuck_browser_is_reported_and_its_late_answer_is_not_taken_for_another(self):
+        b = object.__new__(x.Browser); (r, b.w), (b.r, w) = os.pipe(), os.pipe(); b.n, b.buf = 0, b""
+        old, x.BROWSER_S = x.BROWSER_S, 0.2
+        try:
+            with self.assertRaisesRegex(x.Refused, "did not answer .Some.read"): b.call("Some.read")
+            os.write(w, b'{"id":1,"result":"late"}\0{"id":2,"result":"right"}\0')
+            self.assertEqual(b.call("Some.read"), "right")
+            x.BROWSER_S = -1; b.buf = b'{"id":3,"result":"in the buffer, but too late"}\0'
+            with self.assertRaises(x.Refused): b.call("Some.read")
+        finally: x.BROWSER_S = old
+
+    def test_input_cancels_an_open_permission_and_bad_input_does_nothing(self):
+        b = Fake(lambda *_: None); ex = x.Executor(b)
+        key = {"t": "key", "down": True, "key": "a", "code": "KeyA", "vk": 65, "text": "a"}
+        got = ask(ex, {"do": "input", "events": [key, {"t": "other", "x": 0, "y": 0}]}, PREPARE, {"do": "input", "events": [key]}, lambda out: {"do": "commit", "nonce": out[1]["nonce"], "action": "a"})
+        self.assertEqual([g["ok"] for g in got], [False, True, True, False]); self.assertEqual(b.keys, 1)
+
+    def test_reading_is_repeated_when_the_page_goes_away(self):
+        b = Fake(lambda kind, n: "Cannot find context with specified id" if n == 1 else None)
+        self.assertTrue(ask(x.Executor(b), {"do": "view"})[0]["ok"])
+        self.assertEqual(b.sent, ["hangardive.view"] * 2); self.assertEqual(b.worlds, 2)
+
+    def test_a_click_that_may_have_happened_is_unsure_and_sent_once(self):
+        for why in ("Cannot find context with specified id", "Execution context was destroyed.", "Internal error", "the browser is gone", ValueError("broken answer")):
+            b = Fake(lambda kind, n: why if kind == "hangardive.act" else None)
+            got = ask(x.Executor(b), PREPARE, COMMIT)[-1]
+            self.assertEqual((got["ok"], got.get("unsure")), (False, True), why)
+            self.assertEqual(b.sent.count("hangardive.act"), 1)
+
+    def test_a_permission_does_not_outlive_its_second_while_the_page_keeps_changing(self):
+        b = Fake(lambda *_: None); ex = x.Executor(b); enter = b.enter
+        def restless(doc=None):
+            if b.sent: time.sleep(0.02); raise x.NoWorld("the page changed")
+            enter(doc)
+        def late(doc=None):
+            enter(doc)
+            if b.sent: time.sleep(x.COMMIT_S + 0.1)
+        for how in (restless, late):
+            b.sent, b.enter = [], how
+            got = ask(ex, PREPARE, COMMIT)[-1]
+            self.assertFalse(got["ok"]); self.assertNotIn("unsure", got); self.assertNotIn("hangardive.act", b.sent)
+
+    @unittest.skipUnless(os.environ.get("CHROMIUM"), "needs CHROMIUM")
+    def test_the_browser_itself_refuses_a_late_click(self):
+        page = "data:text/html,<title>0</title><button onclick='document.title=1'>Pay</button>"
+        b = x.Browser([os.environ["CHROMIUM"], "--headless=new", "--no-first-run", "--use-mock-keychain", "--user-data-dir=" + tempfile.mkdtemp(prefix="al-"), page])
+        try:
+            for _ in range(50):
+                v, doc = b.run("hangardive.view()")
+                if v["elements"]: break
+                time.sleep(0.1)
+            facts, _ = b.run(f"hangardive.look({v['elements'][0]['id']})", doc)
+            want = json.dumps(json.dumps(facts, ensure_ascii=False, separators=(",", ":")))
+            click = lambda ms: b.run(f"hangardive.act({v['elements'][0]['id']}, {{do: 'click'}}, {want}, Date.now() + {ms})", doc)[0]
+            self.assertEqual(click(-1), {"gone": "the permission expired"}); self.assertEqual(b.run("hangardive.view()")[0]["title"], "0")
+            self.assertEqual(click(500), {"done": True}); self.assertEqual(b.run("hangardive.view()")[0]["title"], "1")
+        finally: b.proc.kill(); b.proc.wait()
+
+    @unittest.skipUnless(os.environ.get("CHROMIUM"), "needs CHROMIUM")
+    def test_a_page_that_has_only_just_begun_is_read_a_moment_later(self):
+        b = x.Browser([os.environ["CHROMIUM"], "--headless=new", "--no-first-run", "--use-mock-keychain", "--user-data-dir=" + tempfile.mkdtemp(prefix="al-"), "data:text/html,<button>Hi</button>"])
+        try:
+            for _ in range(50):
+                if b.run("hangardive.view()")[0]["elements"]: break
+                time.sleep(0.1)
+            b.call("Runtime.evaluate", {"expression": "const r = document.documentElement; r.remove(); setTimeout(() => document.append(r), 600)"}, b.session)
+            self.assertEqual([e["label"] for e in b.run("hangardive.view()")[0]["elements"]], ["Hi"])
+            b.call("Runtime.evaluate", {"expression": "document.documentElement.remove()"}, b.session); began = time.monotonic()
+            got = ask(x.Executor(b), {"do": "view"})[0]
+            self.assertEqual((got["ok"], got["why"]), (False, "the page could not be read")); self.assertLess(time.monotonic() - began, 4)
+        finally: b.proc.kill(); b.proc.wait()
+
+    @unittest.skipUnless(os.environ.get("CHROMIUM"), "needs CHROMIUM")
+    def test_embedded_pages_and_web_components(self):
+        done = "onclick='parent.document.title += this.id' "
+        pages = {
+            "/": "<title>t</title><h1>Shop</h1><iframe src=/same></iframe><iframe src=http://localhost:%d/other></iframe><iframe src=/same?hidden style='display:none'></iframe><my-card><b>Card text</b></my-card><my-card>Bare text</my-card><my-chat></my-chat><a href=//else.example/x><span role=button>Wrapped</span></a><a href=//else.example/x><button type=button>Wrapped</button></a><x-link><span role=button>Wrapped</span></x-link><form action=/x><button><span role=button>Save</span></button></form>"
+                 "<div style='position:relative;width:300px;height:150px'><iframe src=/covered></iframe><div style='position:absolute;inset:0;background:white'>on top</div></div><div style='height:3000px'></div><iframe src=http://localhost:%d/far style='height:900px'></iframe>"
+                 "<script>class C extends HTMLElement { constructor() { super(); const r = this.attachShadow({mode: 'open'}); r.innerHTML = '<style>b{color:red}</style><p>Inside the card</p><form action=/go><input name=q aria-label=Search><button type=button><slot></slot></button></form>'; r.querySelector('button').onclick = () => document.title += 'card'; } } customElements.define('my-card', C); class M extends HTMLElement { constructor() { super(); this.attachShadow({mode: 'open'}).innerHTML = '<p>To Ada, about the invoice</p><div contenteditable=true aria-label=Message>Hello Ada</div><button type=button>Send</button>'; } } customElements.define('my-chat', M); customElements.define('x-link', class extends HTMLElement { constructor() { super(); this.attachShadow({mode: 'open'}).innerHTML = '<a href=//else.example/x><slot></slot></a>'; } })</script>",
+            "/same": "<p>Same site</p><button id=S " + done + ">Accept same</button>", "/covered": "<button>Below</button>",
+            "/other": "<p>Other site</p><button onclick='this.textContent = \"Accepted other\"'>Accept other</button><iframe src=http://127.0.0.1:%d/deep></iframe>",
+            "/deep": "<button onclick='this.textContent = \"Deep done\"'>Deep</button>", "/far": "<div style='height:700px'></div><button onclick='this.textContent = \"Far done\"'>Far</button>"}
+        class Web(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                t = pages.get(self.path.split("?")[0], ""); self.send_response(200); self.send_header("content-type", "text/html"); self.end_headers(); self.wfile.write((t % ((port,) * t.count("%d"))).encode())
+            def log_message(self, *_): pass
+        web = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Web); port = web.server_port; threading.Thread(target=web.serve_forever, daemon=True).start()
+        b = x.Browser([os.environ["CHROMIUM"], "--headless=new", "--no-first-run", "--use-mock-keychain", "--window-size=1000,900", "--user-data-dir=" + tempfile.mkdtemp(prefix="al-"), f"http://127.0.0.1:{port}/"])
+        ex = x.Executor(b); names = lambda v: [e["label"] for e in v["elements"]]
+        def click(label):
+            v = ex.handle({"do": "view"}); e = next(e for e in v["elements"] if e["label"] == label); m = {"do": "prepare", "doc": v["doc"], "id": e["id"]}
+            ready = ex.handle(m); self.assertEqual(ex.handle({"do": "commit", "nonce": ready["nonce"], "action": label})["done"], label); return ready["facts"], m
+        try:
+            for _ in range(60):
+                try: v = ex.handle({"do": "view"})
+                except x.Refused: v = {"elements": []}
+                if {"Accept same", "Accept other", "Deep", "Far", "Card text"} <= set(names(v)): break
+                time.sleep(0.1)
+            self.assertEqual(sorted(names(v)), sorted(["Search", "Search", "Bare text", "Card text", "Accept same", "Accept other", "Deep", "Below", "Far", "Message", "Send", "Wrapped", "Wrapped", "Wrapped", "Wrapped", "Wrapped", "Wrapped", "Save", "Save"]))
+            self.assertIn("Inside the card", v["text"]); self.assertNotIn("color:red", v["text"]); self.assertLessEqual({"Same site Accept same", "Other site Accept other"}, {f["text"] for f in v["frames"]})
+            self.assertEqual({e["label"] for e in v["elements"] if e.get("away")}, {"Below", "Far"}); click("Bare text"); facts, _ = click("Card text"); self.assertNotIn("top", facts); self.assertEqual(facts["form"], [["q", ""]])
+            ready = [ex.handle({"do": "prepare", "doc": v["doc"], "id": e["id"]})["facts"]["href"] for e in v["elements"] if e["label"] == "Wrapped"]; self.assertEqual(ready, ["http://else.example/x"] * 6)
+            outer, inner = [{"do": "prepare", "doc": v["doc"], "id": e["id"]} for e in v["elements"] if e["label"] == "Save"]; self.assertTrue(ex.handle(outer)["facts"]["submits_to"].endswith("/x"))
+            with self.assertRaisesRegex(x.Refused, "inside another button"): ex.handle(inner)
+            facts, _ = click("Send"); self.assertEqual(facts["form"], [["Message", "Hello Ada"]]); self.assertIn("To Ada, about the invoice", facts["near"])
+            facts, old = click("Accept same"); self.assertEqual((facts["page"], facts["top"]), (f"http://127.0.0.1:{port}/same", f"http://127.0.0.1:{port}/"))
+            facts, _ = click("Accept other"); self.assertEqual(facts["page"], f"http://localhost:{port}/other")
+            click("Deep"); click("Far"); v = ex.handle({"do": "view"})
+            self.assertEqual(v["title"], "tcardcardS"); self.assertLessEqual({"Accepted other", "Deep done", "Far done"}, set(names(v)))
+            with self.assertRaisesRegex(x.Refused, "hidden or covered"): click("Below")
+            point = ex.handle({"do": "screen", "doc": v["doc"], "id": next(e["id"] for e in v["elements"] if e["label"] == "Accept same")})["point"]; self.assertEqual(len(point), 2)
+            # Another page in the same place: the old id must not reach it.
+            b.call("Runtime.evaluate", {"expression": "document.querySelector('iframe').src = '/same?2'"}, b.session); time.sleep(0.5)
+            with self.assertRaisesRegex(x.Refused, "no longer there"): ex.handle(old)
+        finally: b.proc.kill(); b.proc.wait(); web.shutdown()
+
+    def test_reading_gives_up_before_the_host_does(self):
+        b = Fake(lambda kind, n: "Cannot find context with specified id"); began = time.monotonic()
+        self.assertFalse(ask(x.Executor(b), {"do": "view"})[0]["ok"]); self.assertLess(time.monotonic() - began, 4)
+
+    def test_another_document_is_a_plain_refusal(self):
+        got = ask(x.Executor(Fake(lambda *_: None)), {**PREPARE, "doc": "old"})[0]
+        self.assertFalse(got["ok"]); self.assertNotIn("unsure", got)
+
+
+class Stop(unittest.TestCase):
+    def test_a_stop_at_any_line_of_the_main_part_leaves_no_browser(self):
+        """Sends SIGTERM to the executor right before each line of its main part, one run per line."""
+        path = x.__file__
+        with open(path) as f: src = f.read().split("\n")
+        first = next(n for n, l in enumerate(src, 1) if "signal.signal(signal.SIGTERM" in l) + 1
+        driver = ("import os,runpy,signal,sys\npath,line=sys.argv[1],int(sys.argv[2]); sys.argv=[path]+sys.argv[3:]; hit=[0]\n"
+                  "def t(f,e,a):\n if f.f_code.co_filename!=path or f.f_code.co_name!='<module>': return None\n"
+                  " if e=='line' and f.f_lineno==line and not hit[0]: hit[0]=1; os.kill(os.getpid(),signal.SIGTERM)\n return t\n"
+                  "sys.settrace(t); runpy.run_path(path,run_name='__main__')")
+        runs = []
+        for line in range(first, len(src) + 1):
+            pid = tempfile.mktemp()
+            p = subprocess.Popen([sys.executable, "-c", driver, path, str(line), "/bin/sh", "-c", f"echo $$ > {pid}; exec sleep 20"],
+                                 stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, env={**os.environ, "HANGARDIVE_STDIO": "1"}, text=True)
+            p.stdin.write(json.dumps({"key": "ab" * 32, "run": "r"}) + "\n"); p.stdin.close()
+            runs.append((line, p, pid))
+        for line, p, pid in runs:
+            p.wait(15); time.sleep(0.05)
+            text = open(pid).read() if os.path.exists(pid) else ""
+            if not text.strip(): continue                # stopped before the browser ran a single command
+            os.unlink(pid)
+            with self.assertRaises(ProcessLookupError, msg=f"line {line}"): os.kill(int(text), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

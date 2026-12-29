@@ -1,0 +1,72 @@
+#cloud-config
+hostname: hangardive
+ssh_pwauth: false
+disable_root: true
+users:
+  - {name: agent, shell: /bin/bash, lock_passwd: true}
+# Everything the setup prints also goes to the host, so a stuck setup is never silent.
+output: {all: '| tee -a /var/log/cloud-init-output.log > /dev/hvc0'}
+bootcmd:
+  # No login prompt on the console: nobody needs it, and it would cut off the log.
+  - systemctl mask --now serial-getty@hvc0.service
+  - "(echo HANGARDIVE-BOOT; uname -r; ip -br address; ip route; cat /etc/resolv.conf) > /dev/hvc0 2>&1"
+package_update: true
+apt: {conf: 'APT::Install-Recommends "false";'}
+packages: [xserver-xorg-core, xserver-xorg-legacy, xserver-xorg-input-libinput, xinit, xauth, openbox, chromium, chromium-sandbox, fonts-dejavu-core, scrot, dbus-x11, procps, python3]
+write_files:
+  - {path: /etc/X11/Xwrapper.config, content: "allowed_users=anybody\nneeds_root_rights=yes\n"}
+  # The browser looks for no updates by itself: each VM lives for one job, and the image is rebuilt instead.
+  - path: /etc/chromium/policies/managed/hangardive.json
+    content: '{"ComponentUpdatesEnabled": false, "ExtensionInstallBlocklist": ["*"], "MetricsReportingEnabled": false, "SafeBrowsingProtectionLevel": 0, "SearchSuggestEnabled": false, "NetworkPredictionOptions": 2, "DnsOverHttpsMode": "off", "BrowserSignin": 0, "PasswordManagerEnabled": false, "DefaultNotificationsSetting": 2, "DefaultGeolocationSetting": 2}'
+  - path: /opt/hangardive/session
+    permissions: '0755'
+    content: |
+      #!/bin/sh
+      xset s off -dpms 2>/dev/null
+      openbox &
+      # Chromium only accepts a control pipe with a profile folder of its own.
+      exec python3 /opt/hangardive/executor.py chromium --user-data-dir=/home/agent/profile --no-first-run --no-default-browser-check --password-store=basic --disable-background-networking --disable-component-update --disable-extensions --disable-default-apps --disable-sync --disable-domain-reliability --no-pings --disable-features=OptimizationHints,MediaRouter,Translate,AutofillServerCommunication --start-maximized --proxy-server=http://127.0.0.1:3128 "--proxy-bypass-list=<-loopback>" file:///opt/hangardive/fixture.html
+  - path: /etc/systemd/system/hangardive-session.service
+    content: |
+      [Unit]
+      After=systemd-user-sessions.service
+      [Service]
+      User=agent
+      PAMName=login
+      TTYPath=/dev/tty7
+      StandardInput=tty
+      WorkingDirectory=/home/agent
+      ExecStart=/usr/bin/startx /opt/hangardive/session -- :0 vt7 -nolisten tcp
+      Restart=on-failure
+      RestartSec=2
+      [Install]
+      WantedBy=multi-user.target
+  - path: /etc/systemd/system/hangardive-net.service
+    content: |
+      [Service]
+      User=agent
+      ExecStart=/usr/bin/python3 /opt/hangardive/net.py
+      Restart=always
+      [Install]
+      WantedBy=multi-user.target
+  - path: /etc/systemd/system/hangardive-report.service
+    content: |
+      [Service]
+      User=agent
+      ExecStart=/usr/bin/python3 /opt/hangardive/report.py
+      Restart=always
+      [Install]
+      WantedBy=multi-user.target
+runcmd:
+  - "(echo HANGARDIVE-RUNCMD; ip -br address; ip route; df -h /) > /dev/hvc0 2>&1"
+  - mkdir -p /mnt/seed && mount -o ro /dev/disk/by-label/cidata /mnt/seed
+  - cp /mnt/seed/report.py /mnt/seed/net.py /mnt/seed/executor.py /mnt/seed/fixture.html /mnt/seed/start.html /opt/hangardive/
+  - systemctl disable systemd-networkd-wait-online.service unattended-upgrades.service apt-daily.timer apt-daily-upgrade.timer || true
+  - systemctl enable hangardive-session hangardive-net hangardive-report
+  # Warnings of the kernel go to the console, so a frozen VM says where it is stuck.
+  - "echo 'GRUB_CMDLINE_LINUX=\"$GRUB_CMDLINE_LINUX console=tty0 console=hvc0 loglevel=5\"' > /etc/default/grub.d/90-hangardive.cfg && update-grub"
+  - "echo 'kernel.watchdog_thresh=5' > /etc/sysctl.d/90-hangardive.conf"
+  - apt-get clean
+  - dpkg -s chromium xinit scrot >/dev/null && echo HANGARDIVE-PROVISIONED-OK > /dev/hvc0
+  - touch /etc/cloud/cloud-init.disabled
+power_state: {mode: poweroff, condition: true}

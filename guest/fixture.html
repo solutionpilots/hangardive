@@ -1,0 +1,22 @@
+<!doctype html><meta charset="utf-8"><title>HangarDive test page</title>
+<style>body{font:20px sans-serif;margin:40px}</style>
+<h1>HangarDive test page</h1>
+<section>
+<p><button id="pay">Pay invoice</button> <button id="count" disabled>Paid 0</button></p>
+<p><input id="note" aria-label="Note"> <button id="echo" disabled>Note:</button></p>
+</section>
+<section><p><button id="upload">Upload invoice</button> <button id="uploaded" disabled>Uploaded 0</button></p></section>
+<p><select id="kind" aria-label="Kind"><option>Travel</option><option>Office</option></select> <button id="chosen" disabled>Kind: Travel</button></p>
+<p><button id="restless">Total 0</button></p>
+<table id="rows"></table>
+<script>
+let paid = 0, up = 0, n = 0;
+upload.onclick = () => { uploaded.textContent = "Uploaded " + ++up; };
+pay.onclick = () => { count.textContent = "Paid " + ++paid; };
+note.oninput = () => { echo.textContent = "Note: " + note.value; };
+kind.onchange = () => { chosen.textContent = "Kind: " + kind.value; };
+setInterval(() => {
+  restless.textContent = "Total " + ++n;
+  rows.innerHTML = Array.from({ length: 25 }, (_, i) => `<tr><td>Invoice ${n + i}<td>${(Math.random() * 900).toFixed(2)} €`).join("");
+}, 100);
+</script>
