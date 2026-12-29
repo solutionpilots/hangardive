@@ -1,0 +1,10 @@
+#!/bin/sh
+# The MCP server for Claude Code and others. It talks to the running HangarDive app and starts nothing itself.
+# In the installed app it runs with the app's own Node, while developing with the one from node_modules or PATH.
+D=$(cd "$(dirname "$0")/.." && pwd)
+export ELECTRON_RUN_AS_NODE=1
+for E in "$D/../../MacOS/HangarDive" "$D/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"; do
+  [ -x "$E" ] && exec "$E" "$D/src/mcp/server.ts"
+done
+unset ELECTRON_RUN_AS_NODE
+exec node "$D/src/mcp/server.ts"
