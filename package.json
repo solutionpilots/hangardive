@@ -1,0 +1,25 @@
+{
+  "name": "hangardive",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "main": "src/app/main.ts",
+  "scripts": {
+    "start": "electron .",
+    "check": "tsc",
+    "test": "scripts/test.sh 'tsc && python3 test/test_executor.py && node --test test/one-click.test.ts test/job.test.ts test/rules.test.ts test/models.test.ts test/engine.test.ts test/logins.test.ts test/signin.test.ts test/relay.test.ts test/mcp.test.ts test/machines.test.ts test/reach.test.ts test/frames.test.ts test/desktop.test.ts'",
+    "test:vm": "scripts/test.sh 'node --test --test-concurrency=1 test/vm.test.ts test/net.test.ts'",
+    "test:app": "scripts/test.sh 'node --test --test-concurrency=1 --test-force-exit test/app.test.ts test/machines-app.test.ts'"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "electron": "45.8.2",
+    "playwright-core": "1.66.1",
+    "typescript": "7.1.2"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.25.0",
+    "openai": "7.82.1"
+  }
+}
