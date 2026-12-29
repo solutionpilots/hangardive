@@ -1,0 +1,52 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { readSaved } from "../src/app/saved.ts";
+import { DEFAULTS } from "../src/core/models.ts";
+import { loginsAt, matchLogin, oneTimeCode, readLogin, readSite, Veil, type Login } from "../src/core/logins.ts";
+import { judge, readMode } from "../src/core/rules.ts";
+import type { Facts } from "../src/core/guest.ts";
+
+const l: Login = { id: "1", name: "Shop", sites: ["https://shop.example"], source: "keychain", ref: "1" };
+const f = (page: string, submits_to = "", choice = "password") => ({ page, submits_to, choice }) as Facts;
+test("a login goes only to its own site, and only if the form sends there", () => {
+  assert.equal(matchLogin([l], "Shop", f("https://shop.example/login")), l); assert.equal(matchLogin([l], "Shop", f("https://shop.example/login", "https://shop.example/do")), l);
+  for (const x of [f("https://shop.example.evil.example/"), f("http://shop.example/"), f("https://www.shop.example/"), f("https://shop.example:444/"), f("https://shop.example/", "https://evil.example/"), f("https://shop.example/", "javascript:1"), f("https://shop.example/", "", "x"), f("file:///a")]) assert.equal(typeof matchLogin([l], "Shop", x), "string", JSON.stringify(x));
+  assert.equal(typeof matchLogin([l], "Other", f("https://shop.example/")), "string");
+  assert.deepEqual(loginsAt([l], "https://shop.example/x"), [{ name: "Shop" }]); assert.deepEqual(loginsAt([{ ...l, has: ["user", "code"] }], "https://shop.example/x"), [{ name: "Shop", has: ["user name", "one-time code"] }]); assert.deepEqual(loginsAt([l], "https://a.example/"), []);
+});
+test("what the settings accept", () => {
+  assert.equal(readSite("shop.example/login?a=1"), "https://shop.example"); for (const s of ["http://shop.example", "ftp://x.example", "https://a:b@x.example", ""]) assert.throws(() => readSite(s), Error, s);
+  assert.deepEqual(readLogin({ ...l, sites: ["shop.example", "https://shop.example/x"], secret: "x" }), l); assert.deepEqual(readLogin({ ...l, has: ["code", "x", "user"] }).has, ["user", "code"]);
+  for (const bad of [{ ref: "--vault" }, { vault: "-x" }, { sites: [] }, { name: "" }, { name: "a\u202eb" }, { source: "x" }]) assert.throws(() => readLogin({ ...l, ...bad }));
+});
+test("one-time codes: the examples of RFC 6238", () => {
+  const key = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+  for (const [s, code] of [[59, "94287082"], [1111111109, "07081804"], [20000000000, "65353130"]] as const) { assert.equal(oneTimeCode(`otpauth://totp/a?secret=${key}&digits=8`, s * 1000), code); assert.equal(oneTimeCode(key, s * 1000), code.slice(2)); }
+  for (const bad of ["", "1", "otpauth://totp/a", `otpauth://totp/a?secret=${key}&digits=50`]) assert.throws(() => oneTimeCode(bad));
+});
+test("the veil hides secrets everywhere, also inside addresses", () => {
+  const v = new Veil(), x = { a: ["my p@ss word!", 1], b: { c: "https://a.example/?q=my%20p%40ss%20word!&r=my+p%40ss+word!" } }; assert.equal(v.over(x), x);
+  v.add("my p@ss word!", "password"); v.add("bob", "user name"); v.add("bob@a.example", "user name");
+  assert.ok(!/p@ss|p%40ss/.test(JSON.stringify(v.over(x)))); assert.equal(v.over("bob, bobby and bob@a.example"), "<user name>, bobby and <user name>"); assert.equal((v.over(x) as any).a[1], 1);
+  assert.deepEqual(v.over({ query: "?u=1", text: "see https://a.example/x?user=bob#t now", href: "https://a.example/" }), { query: "?u=1", text: "see https://a.example/x?user=<user name>#t now", href: "https://a.example/" });
+  v.add("a b(!'~c", "password"); assert.ok(!v.over(`x=${new URLSearchParams({ p: "a b(!'~c" })}`).includes("%7Ec"));
+});
+test("rules: a saved login always needs the person; Enter counts as the button; own words always ask", () => {
+  const b = { label: "Search", role: "input", type: "text", secret: false, disabled: false, page: "https://a.example/", query: "", href: "", submits_to: "", form: [], dialog: "", near: "", same: "", choice: "" } as Facts;
+  assert.deepEqual(judge(b, { do: "login", text: "Shop" }), { reasons: ["Using the saved login “Shop”"], heavy: true, repeat: false });
+  assert.deepEqual(judge({ ...b, choice: "Search" }, { do: "enter" }).reasons, []); assert.equal(judge({ ...b, choice: "Pay now" }, { do: "enter" }).heavy, true);
+  assert.equal(judge(b, { do: "confirm", text: "Really delete this?" }).heavy, true); assert.equal(judge(b, { do: "confirm", text: "Sure?" }).reasons.length, 1);
+  assert.deepEqual(judge({ ...b, near: "Project Falcon" }, { do: "click" }, ["falcon"]).reasons, ["your word “falcon”"]); assert.deepEqual(judge(b, { do: "type", text: "for falcon" }, ["Falcon", " "]).reasons.length, 1);
+});
+
+test("damaged settings never make a job freer, and keep what can be read", () => {
+  const login = { id: "1", name: "Shop", sites: ["https://shop.example"], source: "keychain", ref: "1" }, more = { browser: { mode: "only", only: [] }, logins: [login], words: ["project falcon"], clients: [{ name: "Tester", agreed: "x" }], token: "", mode: "usual", released: [] };
+  const read = (change: object, cut = 0) => { const t = JSON.stringify({ settings: DEFAULTS, keys: {}, more: { ...more, ...change } }); return readSaved(t.slice(0, t.length - cut)); };
+  assert.deepEqual([read({}).lost, read({}).more.mode], [[], "usual"]);
+  for (const mode of ["usual", "all", "ask"]) for (let cut = 1; cut < 330; cut++) { const r = read({ mode }, cut); assert.equal(r.more.mode, "ask", String(cut)); assert.equal(r.more.browser.mode, "only", String(cut)); assert.ok(r.lost.length); }
+  const cut = read({ mode: "ask" }, 20); assert.deepEqual([cut.more.words, cut.more.logins.length, cut.more.clients.length], [["project falcon"], 1, 1]);
+  const bad = read({ logins: [{}, login] }); assert.deepEqual([bad.more.logins.map((l) => l.name), bad.more.words, bad.more.mode, bad.lost], [["Shop"], ["project falcon"], "ask", ["saved logins"]]);
+  assert.deepEqual([read({ mode: "alll" }).more.mode, readMode("alll"), readMode(undefined)], ["ask", "ask", "usual"]); assert.equal(readSaved("not a file").more.mode, "ask");
+  // A file from before there were modes, words or clients is whole.
+  const old = readSaved(JSON.stringify({ settings: DEFAULTS, keys: {}, more: { logins: [login] } })); assert.deepEqual([old.lost, old.more.mode, old.more.logins.length], [[], "usual", 1]);
+});

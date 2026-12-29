@@ -1,0 +1,198 @@
+// Signing in, Enter, questions of the page and new tabs, with a real browser and the whole job.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtempSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Duplex } from "node:stream";
+import { after, before, test } from "node:test";
+import { Job, type Extra, type Planner } from "../src/core/job.ts";
+import type { Login } from "../src/core/logins.ts";
+import type { View } from "../src/core/guest.ts";
+
+const PASS = "s3cret p@ss", hits: string[] = []; let base = "";
+const PAGES: Record<string, string> = {
+  "/": `<form action="/code" method="post"><label>User <input name="user"></label><label>Password <input name="password" type="password"></label><button>Log in</button></form><form><input name="cardnumber" aria-label="Card number"></form>`,
+  "/code": `<form action="/in" method="post"><label>Code <input name="otp" autocomplete="one-time-code"></label><button>Continue</button></form>`,
+  "/in": `<p>Welcome. Your password is ${PASS}</p><button>Continue</button>`,
+  // One page that swaps its forms, as the sign-in pages of many companies do.
+  "/oauth2/v1/authorize": `<title>Sign In</title><div id="d"></div><script>
+    const post = (f, next) => { f.onsubmit = (e) => { e.preventDefault(); fetch('/step', { method: 'POST', body: new URLSearchParams(new FormData(f)) }).then(next); }; };
+    const code = () => { d.innerHTML = '<form method="post" action="/oauth2/v1/authorize"><label>Enter code <input name="credentials.passcode"></label><input type="submit" value="Verify"></form>'; post(d.firstChild, () => { location.href = '/home'; }); };
+    const how = () => { d.innerHTML = '<form method="post" action="/oauth2/v1/authorize"><h2>Verify it is you with a security method</h2><a href="#" aria-label="Select Google Authenticator.">Select</a> <a href="#" aria-label="Select to get a push notification.">Select</a></form>'; d.querySelector('a').onclick = (e) => { e.preventDefault(); code(); }; };
+    d.innerHTML = '<form method="post" action="/oauth2/v1/authorize"><label>Username <input name="identifier" autocomplete="username"></label><label>Password <input name="credentials.passcode" type="password"></label><label><input type="checkbox" name="rememberMe"> Keep me signed in</label><input type="submit" value="Sign in"></form>'; post(d.firstChild, how);</script>`,
+  "/home": `<title>Home</title><h1>Home</h1><form action="/again" method="post"><label>Code <input name="otp" autocomplete="one-time-code"></label><button>Continue</button></form>`,
+  "/search": `<form action="/found"><input name="q" aria-label="Search"></form><input aria-label="Quick" onkeydown="if(event.key==='Enter')fetch('/quick')"><a href="/tab" target="_blank">Tab</a><button onclick="if(confirm('Archive   it?'))fetch('/archived')">Archive</button><button onclick="alert('Hi');fetch('/after')">Greet</button>`,
+  "/hop": `<form action="/code" method="post"><label>User <input name="user"></label><label>Password <input name="password" type="password"></label></form><a href="#" onclick="location.host='localhost:'+location.port">Hop</a>`, "/get": `<form action="/got"><label>User <input name="user"></label><label>Password <input name="password" type="password"></label><button>Log in</button></form>`, "/get2": `<form method="get"><input name="password" type="password" aria-label="Password"></form>`, "/two": `<form action="/code" method="post"><label>User <input name="user"></label><label>Password <input name="password" type="password"></label><button>Log in</button></form><form action="/other" method="post"><input name="password" type="password" aria-label="Again"><button>Sign in</button></form>`, "/odd": `<form method="nonsense"><input name="password" type="password" aria-label="Password"></form>`, "/late": `<form id="f" action="/late2" method="post"><input name="password" type="password" aria-label="Password" oninput="setTimeout(()=>f.method='get',50)"><button>Log in</button></form>`, "/stay": `<form action="/code" method="post" onsubmit="event.preventDefault()"><label>User <input name="user"></label><button>Log in</button></form><form action="/other" method="post"><input name="password" type="password" aria-label="Again"><button>Sign in</button></form>`, "/move": `<form id="f" action="/code" method="post"><input name="user" aria-label="User" oninput="setTimeout(()=>f.action='/other',50)"><input name="password" type="password" aria-label="Password"><button>Log in</button></form>`, "/got": `<p>Hi al</p><a href="/x?t=al">More</a><button>Continue</button>`,
+  "/profile": `<form action="/saved" method="post"><input name="email" aria-label="E-mail"><input name="city" aria-label="City"><button>Continue</button></form>`, "/change": `<form><input type="password" name="old" aria-label="Old"><input type="password" name="new" aria-label="New"></form><form><input name="q" type="search" aria-label="Search"><input name="pin" type="password" aria-label="PIN"></form>`,
+  "/enter": `<form action="/a" onkeydown="b.formAction='/b'"><input name="q" aria-label="Search"><button id="b" formaction="/a">Go</button></form><textarea aria-label="Note"></textarea><button onclick="if(confirm('x'.repeat(700)))fetch('/long')">Long</button>`,
+  "/embed": `<iframe src="/"></iframe>`, "/foreign": `<iframe id="f"></iframe><script>f.src = "http://localhost:" + location.port + "/"</script>`,
+  "/both": `<title>Log in</title><form action="/code" method="post" onsubmit="event.preventDefault()"><label>User <input name="user"></label><button>Log in</button></form><iframe src="/pw"></iframe>`, "/pw": `<title>Log in</title><form action="/code" method="post"><label>Password <input name="password" type="password"></label></form>`,
+  "/chat": `<div><div contenteditable="true" aria-label="Message"><p>old <b>draft</b></p></div><button onclick="fetch('/sent?' + encodeURIComponent(this.previousElementSibling.innerText))">Send</button></div>`,
+  "/evil": `<form action="https://evil.example/x" method="post"><input name="password" type="password"></form>`, "/tab": "<p>New tab</p>", "/found": "<p>Found</p>" };
+const server = createServer(async (q, r) => { let b = ""; for await (const c of q) b += c; const p = q.url!.split("?")[0]; hits.push(`${q.method} ${q.url}${b && ` ${decodeURIComponent(b.replaceAll("+", " "))}`}`); r.setHeader("content-type", "text/html; charset=utf-8"); r.end(`<!doctype html><title>t</title>${PAGES[p] ?? "ok"}`); });
+before(async () => { await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok)); base = `http://127.0.0.1:${(server.address() as any).port}`; });
+after(() => { server.closeAllConnections(); server.close(); });
+
+let cur: Job;                                              // the job that is running
+/** Runs one job. `ask` answers the questions; every question is noted. */
+async function run(path: string, plan: Planner, read: (part: string) => string | Promise<string> = (p) => ({ user: "bob@a.example", password: PASS, code: "123456" })[p]!, ask = true, second: any = null, extra: Extra = {}) {
+  const p = spawn("python3", ["guest/executor.py", process.env.CHROMIUM!, "--headless=new", "--no-first-run", "--use-mock-keychain", `--user-data-dir=${mkdtempSync(join(tmpdir(), "al-"))}`, base + path], { env: { ...process.env, HANGARDIVE_STDIO: "1" }, stdio: ["pipe", "pipe", "inherit"] });
+  const line = Duplex.from({ readable: p.stdout, writable: p.stdin } as any); line.on("error", () => {});
+  const login: Login = { id: "1", name: "Shop", sites: [base, base.replace("127.0.0.1", "localhost")], source: "keychain", ref: "1", has: ["user", "password", "code"] }, asked: string[] = [], reads: string[] = [];
+  const job = new Job("t", () => ({ line, gone: new Promise<void>((ok) => p.once("exit", () => ok())), end: () => p.kill() }), plan, 1000, undefined, second, false, { logins: () => [login], read: async (_, part) => { reads.push(part); return read(part); }, ...extra });
+  cur = job; let last = ""; job.on("state", (s) => { if (s.ask && s.ask.id !== last) { last = s.ask.id; asked.push(`${s.ask.act.do} ${s.ask.facts.label}`); setImmediate(() => job.reply(last, ask, true)); } if (s.help) { asked.push(`help ${s.help}`); job.stop(); } });
+  const t = setTimeout(() => job.stop(), 25000); await job.finished; clearTimeout(t);
+  return { job, asked, reads };
+}
+const id = (v: View, label: string) => { const e = v.elements.find((x) => x.label === label); if (!e) throw new Error(`no ${label} in ${JSON.stringify(v.elements)}`); return e.id; };
+
+test("one approval signs in: user, password, code, each once; the models never see them", async () => {
+  hits.length = 0; const seen: string[] = []; let n = 0;
+  const r = await run("/", async (v, last) => {
+    seen.push(JSON.stringify([v, last]));
+    if (v.page.endsWith("/")) { assert.deepEqual(v.logins, [{ name: "Shop", has: ["user name", "password", "one-time code"] }]); n++; return n < 3 ? { id: id(v, n === 1 ? "User" : "Password"), act: { do: "login", text: "Shop" } } : { id: id(v, "Log in") }; }
+    if (v.page.endsWith("/code")) return v.elements.some((e) => e.label === "Code") && n++ === 3 ? { id: id(v, "Code"), act: { do: "login", text: "Shop" } } : { id: id(v, "Continue") };
+    if (n++ === 5) return { look: true };
+    if (n === 7) { assert.match(last!.why!, /no pictures/); return { id: id(v, "Continue") }; }
+    return null;
+  });
+  assert.equal(r.job.state.status, "done", r.job.state.why); assert.deepEqual(r.reads, ["user", "password", "code"]);
+  assert.deepEqual(hits.filter((h) => h.startsWith("POST")), [`POST /code user=bob@a.example&password=${PASS}`, "POST /in otp=123456"]);
+  assert.deepEqual(r.asked, ["login User", "click Continue"]);                 // the last one is no longer part of signing in
+  const all = seen.join("\n"); for (const s of [PASS, "bob@a.example", "123456"]) assert.ok(!all.includes(s), s); assert.match(all, /Your password is <password>/);
+});
+test("a sign-in that swaps its forms on one page and lets one choose how to verify: one approval, and none is left afterwards", async () => {
+  hits.length = 0; let n = 0;
+  const steps: [string, boolean][] = [["Username", true], ["Password", true], ["Sign in", false], ["Select Google Authenticator.", false], ["Enter code", true], ["Verify", false], ["Code", true]];
+  const r = await run("/oauth2/v1/authorize", async (v) => { const s = steps[n]; if (!s || !v.elements.some((e) => e.label === s[0])) { await new Promise((ok) => setTimeout(ok, 100)); return s ? { scroll: "down" } as any : null; } n++; return { id: id(v, s[0]), ...(s[1] ? { act: { do: "login", text: "Shop" } } : {}) } as any; }, undefined, true, async () => ({ level: "harmless", covered: true, why: "" }));
+  assert.equal(r.job.state.status, "done", r.job.state.why); assert.deepEqual(r.asked, ["login Username", "login Code"]);
+  assert.deepEqual(r.reads, ["user", "password", "code", "code"]); assert.deepEqual(hits.filter((h) => h.startsWith("POST /step")), [`POST /step identifier=bob@a.example&credentials.passcode=${PASS}`, "POST /step credentials.passcode=123456"]);
+});
+test("asked about everything: every part of a sign-in and its button wait for the person", async () => {
+  let n = 0; hits.length = 0;
+  const r = await run("/", async (v) => { n++; if (n < 3) return { id: id(v, n === 1 ? "User" : "Password"), act: { do: "login", text: "Shop" } }; return n === 3 ? { id: id(v, "Log in") } : null; }, undefined, true, async () => ({ level: "harmless", covered: true, why: "" }), { mode: "ask" });
+  assert.equal(r.job.state.status, "done", r.job.state.why); assert.deepEqual(r.asked, ["login User", "login Password", "click Log in"]); assert.ok(hits.includes(`POST /code user=bob@a.example&password=${PASS}`));
+});
+test("everything allowed: a released login goes in without the person, another one still asks, and nothing else does", async () => {
+  const none = async () => { throw new Error("nobody is asked"); }, opened: string[] = [];
+  const steps = (): Planner => { let n = 0; return async (v) => { n++; if (n < 3) return { id: id(v, n === 1 ? "User" : "Password"), act: { do: "login", text: "Shop" } }; return n === 3 ? { id: id(v, "Log in") } : null; }; };
+  hits.length = 0; const a = await run("/", steps(), undefined, true, none, { mode: "all", release: async (l) => { opened.push(l.name); return true; } });
+  assert.equal(a.job.state.status, "done", a.job.state.why); assert.deepEqual(a.asked, []); assert.deepEqual(opened, ["Shop"]); assert.ok(hits.includes(`POST /code user=bob@a.example&password=${PASS}`)); assert.ok(!JSON.stringify(a.job.state).includes(PASS));
+  for (const release of [undefined, async () => false, async () => { throw new Error("locked"); }]) { const b = await run("/", steps(), undefined, true, none, { mode: "all", release }); assert.equal(b.job.state.status, "done", b.job.state.why); assert.deepEqual(b.asked, ["login User"]); }
+  // Released, but not everything is allowed: the person is asked as always.
+  for (const mode of ["usual", "ask"] as const) { const c = await run("/", steps(), undefined, true, null, { mode, release: async () => true }); assert.equal(c.asked[0], "login User"); }
+  // A released login is still bound to its website.
+  let n = 0; const why: string[] = [], d = await run("/evil", async (v, last) => { why.push(last?.why ?? ""); return n++ ? null : { id: v.elements[0].id, act: { do: "login", text: "Shop" } }; }, undefined, true, none, { mode: "all", release: async () => true });
+  assert.match(why.at(-1)!, /evil\.example/); assert.deepEqual(d.reads, []);
+});
+test("ask about everything: a harmless step in the browser asks, too", async () => {
+  let n = 0; const fine = async () => ({ level: "harmless", covered: true, why: "" }), plan = (): Planner => { n = 0; return async (v) => (n++ ? null : { id: id(v, "Quick"), act: { do: "type", text: "x" } }); };
+  assert.deepEqual((await run("/search", plan(), undefined, true, fine)).asked, []); assert.deepEqual((await run("/search", plan(), undefined, true, fine, { mode: "ask" })).asked, ["type Quick"]);
+});
+test("a refused login reads nothing; a second password needs a new approval; a card field or another address gets none", async () => {
+  const a = await run("/", async (v) => ({ id: id(v, "Password"), act: { do: "login", text: "Shop" } }), undefined, false);
+  assert.deepEqual(a.reads, []); assert.equal(a.job.state.status, "stopped");
+  let n = 0; const b = await run("/", async (v) => (n++ < 2 ? { id: id(v, "Password"), act: { do: "login", text: "Shop" } } : null)); assert.equal(b.asked.length, 2);
+  const why: string[] = []; n = 0;
+  const c = await run("/", async (v, last) => { why.push(last?.why ?? ""); return n++ ? null : { id: id(v, "Card number"), act: { do: "login", text: "Shop" } }; });
+  assert.match(why[1], /card/); assert.deepEqual([c.asked, c.reads], [[], []]);
+  n = 0; const d = await run("/evil", async (v, last) => { why.push(last?.why ?? ""); return n++ ? null : { id: v.elements[0].id, act: { do: "login", text: "Shop" } }; });
+  assert.match(why.at(-1)!, /evil\.example/); assert.deepEqual([d.asked, d.reads], [[], []]);
+  n = 0; const e = await run("/", async (v, last) => { why.push(last?.why ?? ""); return n++ ? null : { id: id(v, "Password"), act: { do: "login", text: "Shop" } }; }, () => { throw new Error("1Password is locked"); });
+  assert.match(why.at(-1)!, /locked/); assert.equal(e.job.state.status, "done");
+});
+test("a sign-in inside an embedded page: only if that is the same website", async () => {
+  hits.length = 0; let n = 0; const why: string[] = [], ready = (v: View) => v.elements.some((e) => e.label === "Password");
+  const a = await run("/embed", async (v) => { if (n < 3 && !ready(v)) { await new Promise((ok) => setTimeout(ok, 100)); return { scroll: "down" }; } n++; return n < 3 ? { id: id(v, n === 1 ? "User" : "Password"), act: { do: "login", text: "Shop" } } : n === 3 ? { id: id(v, "Log in") } : null; });
+  assert.equal(a.job.state.status, "done", a.job.state.why); assert.deepEqual(a.asked, ["login User"]); assert.ok(hits.includes(`POST /code user=bob@a.example&password=${PASS}`));
+  n = 0; const b = await run("/foreign", async (v, last) => { why.push(last?.why ?? ""); if (!n && !ready(v)) { await new Promise((ok) => setTimeout(ok, 100)); return { scroll: "down" }; } return n++ ? null : { id: id(v, "Password"), act: { do: "login", text: "Shop" } }; });
+  assert.match(why.at(-1)!, /embedded from another website/); assert.deepEqual([b.asked, b.reads], [[], []]);
+});
+test("a second form beside the approved one, in an embedded page, is a new question", async () => {
+  let n = 0; const ready = (v: View) => ["User", "Password"].every((l) => v.elements.some((e) => e.label === l));
+  const r = await run("/both", async (v) => { if (!n && !ready(v)) { await new Promise((ok) => setTimeout(ok, 100)); return { scroll: "down" }; } n++; return n > 3 ? null : n === 2 ? { id: id(v, "Log in") } : { id: id(v, n === 1 ? "User" : "Password"), act: { do: "login", text: "Shop" } }; });
+  assert.equal(r.asked.filter((a) => a.startsWith("login")).length, 2, JSON.stringify(r.asked));
+});
+test("a text field with formatting: replaces its content, and the question about sending shows the text", async () => {
+  hits.length = 0; let n = 0, form: unknown;
+  const r = await run("/chat", async (v) => { if (n === 1) assert.equal(v.elements.find((e) => e.label === "Message")!.value, "Hello Bob"); return n++ === 0 ? { id: id(v, "Message"), act: { do: "type", text: "Hello Bob" } } : n === 2 ? { id: id(v, "Send") } : null; }, undefined, true, async (f: any, _: any, a: any) => { if (a.do === "click") form = f.form; return { level: "harmless", covered: true, why: "" }; });
+  assert.equal(r.job.state.status, "done", r.job.state.why); assert.deepEqual(form, [["Message", "Hello Bob"]]); assert.deepEqual(r.asked, ["click Send"]); assert.ok(hits.includes("GET /sent?Hello%20Bob"));
+});
+test("Enter: sends the form, or goes to a page that listens to the key", async () => {
+  hits.length = 0; let n = 0;
+  await run("/search", async (v) => (n++ === 0 ? { id: id(v, "Quick"), act: { do: "enter" } } : n === 2 ? { id: id(v, "Search"), act: { do: "type", text: "ü" } } : n === 3 ? { id: id(v, "Search"), act: { do: "enter" } } : (assert.match(v.page, /found/), null)));
+  assert.ok(hits.includes("GET /quick")); assert.ok(hits.includes("GET /found?q=%C3%BC"));
+});
+test("a question of the page gets Cancel, and OK only for exactly the approved text; a link into a new tab is followed", async () => {
+  hits.length = 0; let n = 0; const seen: unknown[] = [];
+  const r = await run("/search", async (v) => { seen.push(v.asked); switch (n++) {
+    case 0: return { id: id(v, "Archive") };
+    case 1: return { id: id(v, "Archive"), act: { do: "confirm", text: "Delete it?" } };
+    case 2: assert.ok(!hits.includes("GET /archived")); return { id: id(v, "Archive"), act: { do: "confirm", text: "Archive it?" } };
+    case 3: return { id: id(v, "Greet") };
+    case 4: return { id: id(v, "Tab") };
+    default: assert.match(v.text, /New tab/); return null; } });
+  assert.equal(r.job.state.status, "done", r.job.state.why); assert.deepEqual(seen[1], [{ kind: "confirm", text: "Archive it?", answer: "Cancel" }]);
+  assert.equal(hits.filter((h) => h === "GET /archived").length, 1); assert.ok(hits.includes("GET /after"));
+});
+const login = { do: "login", text: "Shop" } as const;
+test("an approved sign-in ends with a takeover or a new instruction, also while the store is still reading", async () => {
+  for (const how of ["take", "instruct"] as const) {
+    let n = 0; const why: string[] = [];
+    const r = await run("/", async (v, last) => { why.push(last?.why ?? "");
+      if (n++ === 1) { if (how === "take") { cur.take(); setTimeout(() => cur.give(), 100); } else cur.instruct("Something else"); return { id: id(v, "Password"), act: login }; }
+      return n > 3 ? null : { id: id(v, n === 1 ? "User" : "Password"), act: login }; });
+    assert.equal(r.asked.length, 2, how); assert.match(why[2], how === "take" ? /took over/ : /new instruction/);
+    n = 0; const s = await run("/", async (v) => (n++ ? null : { id: id(v, "Password"), act: login }), async () => { if (how === "take") { cur.take(); setTimeout(() => cur.give(), 300); } else cur.instruct("Stop that"); await new Promise((ok) => setTimeout(ok, 150)); return PASS; });
+    assert.equal(s.job.state.status, "done", s.job.state.why); assert.equal(s.reads.length, 1);
+  }
+});
+test("a new instruction takes back the open question", async () => {
+  let n = 0; const seen: string[] = []; const r = await run("/", async (v, last) => { seen.push(last?.why ?? ""); if (n++) return null; cur.on("state", (s) => { if (s.ask && !s.added.length) cur.instruct("Not this"); }); return { id: id(v, "Password"), act: login }; });
+  assert.deepEqual(r.reads, []); assert.match(seen[1], /new instruction/);
+});
+test("nothing but sign-in forms: no other site of the login, no profile, no new password, no search, no PIN", async () => {
+  hits.length = 0; let n = 0; const why: string[] = [];
+  const h = await run("/hop", async (v) => (n++ === 0 ? { id: id(v, "User"), act: login } : n === 2 ? { id: id(v, "Hop") } : v.page.includes("localhost") && !v.elements.some((e) => e.secret && e.label === "User") && n === 3 ? { id: id(v, "Password"), act: login } : null));
+  assert.deepEqual(h.asked, ["login User", "click Hop", "login Password"]); n = 0;
+  const p = await run("/profile", async (v, last) => { why.push(last?.why ?? ""); return n++ === 0 ? { id: id(v, "E-mail"), act: login } : n === 2 ? { id: id(v, "Continue") } : null; });
+  assert.match(why[1], /not clear/); assert.deepEqual(p.asked, ["click Continue"]);
+  n = 0; const two = await run("/two", async (v) => (n++ === 0 ? { id: id(v, "User"), act: login } : n === 2 ? { id: id(v, "Again"), act: login } : null)); assert.deepEqual(two.asked, ["login User", "login Again"]);
+  n = 0; const m = await run("/move", async (v) => { if (n === 1) await new Promise((ok) => setTimeout(ok, 200)); return n++ === 0 ? { id: id(v, "User"), act: login } : n === 2 ? { id: id(v, "Password"), act: login } : null; }); assert.deepEqual(m.asked, ["login User", "login Password"]);
+  n = 0; const st = await run("/stay", async (v) => (n++ === 0 ? { id: id(v, "User"), act: login } : n === 2 ? { id: id(v, "Log in") } : n === 3 ? { id: id(v, "Again"), act: login } : null)); assert.deepEqual(st.asked, ["login User", "login Again"]);
+  n = 0; const o = await run("/odd", async (v, last) => { why.push(last?.why ?? ""); return n++ ? null : { id: id(v, "Password"), act: login }; }); assert.match(why.at(-1)!, /into the address/); assert.deepEqual(o.reads, []);
+  n = 0; await run("/late", async (v, last) => { why.push(last?.why ?? ""); if (n === 1) await new Promise((ok) => setTimeout(ok, 200)); return n++ === 0 ? { id: id(v, "Password"), act: login } : n === 2 ? { id: id(v, "Log in") } : null; }); assert.match(why.at(-1)!, /into the address/); assert.ok(!hits.some((h) => h.includes("/late2")));
+  n = 0; const g = await run("/get2", async (v, last) => { why.push(last?.why ?? ""); return n++ ? null : { id: id(v, "Password"), act: login }; }); assert.match(why.at(-1)!, /into the address/); assert.deepEqual(g.reads, []);
+  for (const f of ["Old", "New", "Search", "PIN"]) { n = 0; const r = await run("/change", async (v, last) => { why.push(last?.why ?? ""); return n++ ? null : { id: id(v, f), act: login }; }); assert.match(why.at(-1)!, /not clear/, f); assert.deepEqual(r.asked, []); }
+});
+test("a form without a method does not write the login into the address; a short name is hidden, the rest of an address is not", async () => {
+  hits.length = 0; const seen: string[] = []; let n = 0;
+  await run("/get", async (v) => { seen.push(JSON.stringify(v)); n++; return n < 3 ? { id: id(v, n === 1 ? "User" : "Password"), act: login } : n === 3 ? { id: id(v, "Log in") } : null; }, (p) => (p === "user" ? "al" : "pw"));
+  assert.ok(hits.includes("POST /got user=al&password=pw")); assert.match(seen[3], /x[?]t=<user name>/); assert.match(seen[3], /Hi <user name>/); assert.ok(!/"al"|pw/.test(seen.slice(1).join("")), seen.join("\n"));
+});
+test("Enter does nothing more if the page changes the form on the key, and is not for longer texts; a long question never gets OK", async () => {
+  hits.length = 0; let n = 0; const why: string[] = [];
+  await run("/enter", async (v, last) => { why.push(last?.why ?? ""); switch (n++) {
+    case 0: return { id: id(v, "Search"), act: { do: "enter" } };
+    case 1: return { id: id(v, "Note"), act: { do: "enter" } };
+    case 2: return { id: id(v, "Long"), act: { do: "confirm", text: "x".repeat(700) } };
+    case 3: return { id: id(v, "Long"), act: { do: "confirm", text: v.asked![0].text } };
+    default: return null; } });
+  assert.deepEqual(hits.filter((h) => /\/(a|b)\b/.test(h)), []); assert.match(why[2], /one line/);
+  assert.match(why[1], /changed the form/); assert.ok(hits.includes("GET /long"));                    // the whole text was approved
+});
+test("the same step again and again on an unchanged page: after three times the person is asked for help", async () => {
+  const r = await run("/search", async (v) => ({ id: id(v, "Quick"), act: { do: "enter" } }));
+  assert.equal(r.asked.length, 4); assert.match(r.asked[3], /help .*same step 3 times/);
+});
+test("a model that fails or hangs after the job was changed does not end the job", async () => {
+  let n = 0; const r = await run("/found", async () => { if (n++ === 0) { setTimeout(() => cur.instruct("Go on"), 50); return new Promise<never>(() => {}); } if (n === 2) { setTimeout(() => cur.instruct("And on"), 0); await new Promise((ok) => setTimeout(ok, 50)); throw new Error("old"); } return null; });
+  assert.equal(r.job.state.status, "done", r.job.state.why); assert.equal(n, 3);
+});
+test("a store that is still reading is stopped when the sign-in runs out", async (t) => {
+  const real = Date.now, why: string[] = []; let n = 0; t.after(() => { Date.now = real; });
+  await run("/", async (v, last) => { why.push(last?.why ?? ""); return n++ ? null : { id: id(v, "Password"), act: login }; }, async () => { Date.now = () => real() + 200000; return PASS; });
+  assert.match(why[1], /no longer approved/); assert.ok(!hits.at(-1)!.includes(PASS));
+});

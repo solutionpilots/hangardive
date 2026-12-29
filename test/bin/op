@@ -1,0 +1,8 @@
+#!/bin/sh
+[ -z "$OP_LOG" ] || echo "$@" >> "$OP_LOG"   # never set by the app
+case "$*" in
+"item list"*) echo '[{"id":"abc","title":"Shop","additional_information":"bob@a.example","vault":{"id":"v1","name":"Private"},"urls":[{"href":"http://shop.example/login"},{"href":"nonsense space"}]},{"id":"def","title":"No site","vault":{"id":"v1","name":"Private"}}]';;
+*--otp*) echo 123456;;
+"item get abc"*) echo '{"fields":[{"purpose":"USERNAME","value":"bob@a.example"},{"purpose":"PASSWORD","value":"p w"},{"id":"TOTP_1","type":"OTP","value":"otpauth://totp/Shop?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ","totp":"123456"}]}';;
+*) echo '[ERROR] 2026/12/28 10:00:00 no such item' >&2; exit 1;;
+esac
