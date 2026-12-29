@@ -1,0 +1,139 @@
+#!/bin/sh
+# Build the ready desktop once. The seed and the network card are used only here.
+set -eu
+cd "$(dirname "$0")/.."
+B=${HD_BIN:-.build/release}
+W=${HD_WORK:-.work}
+N=debian-13-generic-arm64
+U=https://cloud.debian.org/images/cloud/trixie/latest
+mkdir -p "$W"
+[ "$(df -Pk "$W" | awk 'END {print $4}')" -ge 11718750 ] || {
+    echo "The Linux desktop needs 12 GB of free space while it is built." >&2
+    exit 1
+}
+D=$(mktemp -d "$W/tmp-desktop.XXXXXX")
+# Who builds here, so that the app can remove the folder if this is killed.
+echo "$$ $(env -u TZ LC_ALL=C /bin/ps -o lstart= -p $$)" > "$D/owner"
+vm=
+cleanup() {
+    if [ -n "$vm" ]; then kill "$vm" 2>/dev/null || true; wait "$vm" 2>/dev/null || true; fi
+    rm -rf "$D"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
+download() {
+    curl -fsSL --connect-timeout 20 -o "$D/$1" "$U/$1" || {
+        echo "Could not download Debian. Check the Mac's internet connection and free space." >&2
+        exit 1
+    }
+}
+echo "Downloading Debian"
+download "$N.tar.xz"
+download SHA512SUMS
+echo "Checking the download"
+grep " $N.tar.xz\$" "$D/SHA512SUMS" > "$D/sum"
+(cd "$D" && shasum -a 512 -c sum)
+echo "Preparing the disk"
+tar -xJf "$D/$N.tar.xz" -C "$D"
+truncate -s 16G "$D/disk.raw"
+mkdir "$D/seed"
+echo "instance-id: desktop-$(date +%s)" > "$D/seed/meta-data"
+# Linux checks the owner's ID on a shared folder.
+sed "s/HOST_UID/$(id -u)/" > "$D/seed/user-data" <<'CLOUD'
+#cloud-config
+hostname: desktop
+ssh_pwauth: false
+disable_root: true
+users:
+  - {name: user, uid: HOST_UID, shell: /bin/bash, lock_passwd: true, sudo: 'ALL=(ALL) NOPASSWD:ALL'}
+output: {all: '| tee -a /var/log/cloud-init-output.log > /dev/hvc0'}
+bootcmd:
+  - systemctl mask --now serial-getty@hvc0.service
+apt: {conf: 'APT::Install-Recommends "false";'}
+package_update: true
+packages: [xserver-xorg-core, xserver-xorg-input-libinput, x11-xserver-utils, xauth, lightdm, lightdm-gtk-greeter, xfce4, xfce4-terminal, dbus-x11, fonts-dejavu-core, mousepad, libreoffice-calc, libreoffice-writer, libreoffice-gtk3, sudo, firefox-esr, xarchiver, thunar-archive-plugin, zip, unzip, synaptic, spice-vdagent, curl]
+write_files:
+  - path: /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-desktop.xml
+    content: |
+      <channel name="xfce4-desktop" version="1.0">
+        <property name="backdrop" type="empty">
+          <property name="screen0" type="empty">
+            <property name="monitorVirtual-1" type="empty">
+              <property name="workspace0" type="empty">
+                <property name="last-image" type="string" value="/usr/share/backgrounds/xfce/xfce-blue.jpg"/>
+                <property name="image-style" type="int" value="5"/>
+              </property>
+            </property>
+          </property>
+        </property>
+      </channel>
+  - path: /etc/systemd/network/10-wired.network
+    content: |
+      [Match]
+      Type=ether
+      [Network]
+      DHCP=yes
+  - path: /etc/lightdm/lightdm.conf.d/90-desktop.conf
+    content: |
+      [Seat:*]
+      autologin-user=user
+      autologin-user-timeout=0
+      user-session=xfce
+  - path: /etc/xdg/autostart/screen.desktop
+    content: |
+      [Desktop Entry]
+      Type=Application
+      Name=Keep the screen on
+      Exec=sh -c "xset s off -dpms"
+  - path: /etc/systemd/system/shared-folder.service
+    content: |
+      [Unit]
+      After=home-user-Shared.mount
+      ConditionPathIsMountPoint=/home/user/Shared
+      [Service]
+      Type=oneshot
+      User=user
+      ExecStart=/usr/bin/ln -sfn /home/user/Shared /home/user/Desktop/Shared
+      RemainAfterExit=yes
+      ExecStop=/usr/bin/unlink /home/user/Desktop/Shared
+      [Install]
+      WantedBy=home-user-Shared.mount
+runcmd:
+  - sed -i 's/name="autohide-behavior" type="uint" value="1"/name="autohide-behavior" type="uint" value="0"/' /etc/xdg/xfce4/panel/default.xml
+  - sed -i 's|^Exec=.*|Exec=sudo -n /usr/sbin/synaptic|' /usr/share/applications/synaptic.desktop
+  - install -d -o user -g user /home/user/Desktop
+  - install -d -m 0555 /home/user/Shared
+  - "echo 'hangardive /home/user/Shared virtiofs nofail,nosuid,nodev 0 0' >> /etc/fstab"
+  - systemctl enable shared-folder.service
+  - systemctl disable systemd-networkd-wait-online.service unattended-upgrades.service apt-daily.timer apt-daily-upgrade.timer ssh.service || true
+  - systemctl set-default graphical.target
+  - apt-get clean
+  - touch /etc/cloud/cloud-init.disabled
+  - |
+    set -e
+    dpkg -s lightdm xfce4 mousepad libreoffice-calc libreoffice-writer firefox-esr xarchiver synaptic sudo spice-vdagent >/dev/null
+    grep -q '^Exec=sudo' /usr/share/applications/synaptic.desktop
+    sudo -u user sudo -n true
+    test -d /home/user/Desktop
+    test -d /home/user/Shared
+    grep -q '^hangardive /home/user/Shared virtiofs nofail' /etc/fstab
+    systemctl is-enabled shared-folder.service
+    grep -q '^DHCP=yes' /etc/systemd/network/10-wired.network
+    echo DESKTOP-READY > /dev/hvc0
+power_state: {mode: poweroff, condition: true}
+CLOUD
+hdiutil makehybrid -quiet -iso -joliet -default-volume-name cidata -o "$D/seed.iso" "$D/seed"
+echo "Installing Xfce and applications"
+"$B/hangardive-vm" --provision --work "$D" --disk "$D/disk.raw" --seed "$D/seed.iso" --memory-mb 4096 --seconds 1800 &
+vm=$!
+wait "$vm"
+vm=
+grep -q DESKTOP-READY "$D/console.log" || { echo "The desktop did not finish installing. Check the internet connection and free space." >&2; exit 1; }
+echo "Saving the desktop"
+# Tells the app which version of this script built the desktop. Another one means: there is a newer desktop.
+shasum -a 256 scripts/make-desktop.sh | cut -c1-64 > "$D/version"
+rm -f "$W/desktop.version"
+mv -f "$D/disk.raw.efi" "$W/desktop.raw.efi"
+mv -f "$D/disk.raw" "$W/desktop.raw"
+mv -f "$D/version" "$W/desktop.version"
+echo "desktop ready"
