@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld("hangardive", {
   role: (which, role, fresh, place) => ipcRenderer.invoke("role", which, role, fresh, place),
   image: () => ipcRenderer.invoke("image"),
   build: () => ipcRenderer.invoke("build"),
+  setupLog: () => ipcRenderer.invoke("setup-log"),
   report: () => ipcRenderer.invoke("report"),
   onFar: (f) => ipcRenderer.on("far", (_, p) => f(p)),
   onImage: (f) => ipcRenderer.on("image", (_, s) => f(s)),

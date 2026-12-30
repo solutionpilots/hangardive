@@ -62,9 +62,12 @@ export function left(part: number, ms: number): string {
 const building = new Map<string, ChildProcess>();
 /** Downloads Debian and sets it up, some minutes with a normal connection. `tell` hears how far it is. */
 export function buildImage(p: Place, tell: Tell): Promise<void> {
+  if (!building.has("scripts/make-image.sh")) rmSync(join(p.work, "setup-failed.log"), { force: true });      // the log of an earlier try says nothing about this one
   // Measured: up to 2.7 GB at the first setup, 2.1 GB afterwards. A later one keeps the old image until the new one works.
   return build(p, "scripts/make-image.sh", 8e9, "The VM needs 8 GB of free space while it is set up, and about 3 GB afterwards.", tell, IMAGE, () => join(p.work, "setup/console.log")).finally(() => finishImage(p));
 }
+/** What the VM wrote during the last setup of the browser, if that failed, else "". */
+export const setupLog = (p: Place) => { const log = join(p.work, "setup-failed.log"); return existsSync(log) ? log : ""; };
 /** The ready Linux desktop, which new machines are copied from. */
 export const desktopImage = (p: Place) => join(p.work, "desktop.raw");
 export const desktopBuilt = (p: Place) => existsSync(desktopImage(p)) && existsSync(`${desktopImage(p)}.efi`);
