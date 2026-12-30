@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Help, Report a Problem shows what we need to know about a problem, with the lines of the log that say most, and opens the form on GitHub filled in. Or it saves a file. The app itself sends nothing
 - If no login is saved for a website, you can enter one right in the job. It goes into your Keychain, and the agent goes on with it at once
 - Saved logins can be edited: name, websites and, for those in the Keychain, user name, password and setup key
 
