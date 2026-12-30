@@ -255,6 +255,42 @@ test("a call for help goes away when another page opens by itself, but not becau
   let d = 0, calls = 0; const always: Record<string, object> = {}; Object.defineProperty(always, "view", { get: () => pageNow(`p${d++}`), enumerable: true });
   const b = setup(always, async () => { calls++; return { help: "x" }; }); while (calls < 6) await new Promise((r) => setTimeout(r, 5)); await new Promise((r) => setTimeout(r, 200)); assert.equal(calls, 6); assert.equal(b.job.state.status, "waiting"); b.job.stop(); await b.job.finished;
 });
+const signsIn = { title: "Shop", page: "https://shop.example/account", doc: "d", text: "", elements: [{ id: 1, label: "E-mail", role: "input", type: "email" }, { id: 2, label: "Password", role: "input", type: "password", secret: true }] };
+test("a login can be saved at the sign-in form the agent needs it for, and the agent goes on", async () => {
+  const saved: any[] = [], asked: any[] = [], add = { may: () => true, save: async (site: string, x: object, still: () => boolean) => { assert.equal(still(), true); saved.push([site, x]); return "n"; } };
+  const t = setup({ view: signsIn }, async (_, last) => { asked.push(last?.why); return asked.length > 1 ? null : { help: "A login is needed." }; }, undefined, undefined, 0, { add });
+  await t.until("waiting"); assert.equal(t.job.state.login, "https://shop.example"); const x = { user: "u", password: "p", code: "" };
+  await assert.rejects(t.job.addLogin("https://evil.example", x), /Nothing was saved/); assert.equal(saved.length, 0);
+  await t.job.addLogin("https://shop.example", x); assert.deepEqual(saved, [["https://shop.example", x]]); await t.job.finished;
+  assert.match(asked[1], /just saved a login/); assert.ok(!JSON.stringify(t.job.state).includes('"p"')); await assert.rejects(t.job.addLogin("https://shop.example", x), /Nothing was saved/);
+  // The store refuses: the question stays.
+  const b = setup({ view: signsIn }, async () => ({ help: "x" }), undefined, undefined, 0, { add: { may: () => true, save: async (): Promise<string> => { throw new Error("no"); } } }); await b.until("waiting"); await assert.rejects(b.job.addLogin("https://shop.example", x), /no/); assert.equal(b.job.state.help, "x"); b.job.stop(); await b.job.finished;
+});
+test("a login that was just entered goes in once without a question, only on that page and with nothing in between", async () => {
+  const login = { id: "n", name: "shop", sites: ["https://shop.example"], source: "keychain" as const, ref: "n", has: ["user" as const, "password" as const] }, field = { ...facts, label: "E-mail", role: "input", type: "email", page: signsIn.page, submits_to: "https://shop.example/in", choice: "user", signin: "f1", alone: true };
+  const run = async (o: { extra?: Extra; view?: object; facts?: object; between?: (j: Job) => void } = {}) => {
+    const answers: Record<string, object> = { view: signsIn, prepare: { nonce: "n", facts: { ...field, ...o.facts } } }; let on = false, n = 0;
+    const add = { may: () => true, save: async () => { on = true; return "n"; } };
+    const t = setup(answers, async () => { if (!n++) return { help: "x" }; if (n === 2 && o.between) { o.between(t.job); } return n > (o.between ? 3 : 2) ? { help: "end" } : { id: 1, act: { do: "login", text: "shop" } }; }, undefined, undefined, 0, { add, logins: () => (on ? [login] : []), read: async () => "secret", ...o.extra });
+    while (!t.job.state.login) await once(t.job, "state");
+    await t.job.addLogin("https://shop.example", { user: "u", password: "p", code: "" }); if (o.view) answers.view = { ...signsIn, ...o.view };
+    while (!t.job.state.ask && t.job.state.help !== "end") await once(t.job, "state");
+    const asked = !!t.job.state.ask; t.job.stop(); await t.job.finished; return asked;
+  };
+  assert.equal(await run(), false); assert.equal(await run({ extra: { mode: "all" } }), false);
+  assert.equal(await run({ view: { doc: "other" } }), true); assert.equal(await run({ facts: { signin: undefined } }), true); assert.equal(await run({ facts: { alone: false } }), true); assert.equal(await run({ facts: { page: "https://shop.example/else" } }), true); assert.equal(await run({ facts: { query: "?account=B" } }), true); assert.equal(await run({ facts: { top: "https://shop.example/account" } }), true); assert.equal(await run({ extra: { mode: "ask" } }), true); assert.equal(await run({ extra: { client: "Tester", mode: "all" } }), true); assert.equal(await run({ between: (j) => j.instruct("Something else") }), true);
+});
+test("nothing is saved when the page is another one by the time the person presses the button", async () => {
+  const answers: Record<string, object> = { view: signsIn }, saved: string[] = [], t = setup(answers, async () => ({ help: "x" }), undefined, undefined, 0, { add: { may: () => true, save: async (s) => { saved.push(s); return "n"; } } });
+  await t.until("waiting"); answers.view = { ...signsIn, doc: "other", page: "https://evil.example/login" }; await assert.rejects(t.job.addLogin("https://shop.example", { user: "u", password: "p", code: "" }), /Nothing was saved/); assert.deepEqual(saved, []); t.job.stop(); await t.job.finished;
+});
+test("saving a login is offered only where somebody can sign in and none is known", async () => {
+  const add = { may: (s: string) => s !== "https://known.example", save: async () => "n" }, [mail, pass] = signsIn.elements, text = (label: string) => ({ ...mail, label, type: "text" });
+  for (const [view, site] of [[{ elements: [mail] }, "https://shop.example"], [{ elements: [pass], page: "https://shop.example/x" }, "https://shop.example"], [{ page: "https://known.example/login" }, ""], [{ page: "http://shop.example/login" }, ""], [{ page: "https://shop.example/", elements: [text("Search")] }, ""],
+    [{ page: "https://shop.example/", elements: signsIn.elements.map((e) => ({ ...e, frame: "https://other.example/login" })) }, ""], [{ page: "about:blank" }, ""], [{ elements: signsIn.elements.map((e) => ({ ...e, disabled: true })) }, ""]] as const) {
+    const t = setup({ view: { ...signsIn, ...view } }, async () => ({ help: "x" }), undefined, undefined, 0, { add }); await t.until("waiting"); assert.equal(t.job.state.login, site, JSON.stringify(view)); t.job.stop(); await t.job.finished;
+  }
+});
 test("stop works while the person is in control and while the agent waits for help", async () => {
   const a = setup(); await a.until("waiting"); a.job.take(); a.job.stop(); await a.job.finished; assert.equal(a.job.state.status, "stopped");
   const b = setup({}, async () => ({ help: "x" })); await b.until("waiting"); b.job.stop(); await b.job.finished; assert.equal(b.job.state.status, "stopped");
@@ -275,6 +311,22 @@ test("too much input at once is not dropped silently", async () => {
   const t = setup(); await t.until("waiting"); t.job.take();
   t.job.input(Array(2001).fill(move(0.1))); assert.match(t.job.state.notice, /did not reach/);
   t.job.stop(); await t.job.finished;
+});
+test("paste types the clipboard only while the person is in control, and asks before a line break", async () => {
+  const t = setup(), got: any[] = [], notice = () => t.job.state.notice, asked: string[] = [], how = (x: "keep" | "join" | null) => async () => { asked.push(String(x)); return x; };
+  (t.job as any).pass = async (e: unknown[]) => { got.push(...e); }; const typed = () => got.splice(0).filter((e) => e.down).map((e) => (e.key === "Enter" ? `<${e.mods}>` : e.text)).join(""), quiet = () => new Promise((r) => setTimeout(r, 20));
+  await t.until("waiting"); await t.job.paste("no", how("keep")); await quiet(); assert.equal(typed(), "");
+  t.job.take(); await t.job.paste("Grüße 😀\tx\u0007\r\n", how("keep")); await quiet(); assert.equal(typed(), "Grüße 😀 x"); assert.deepEqual(asked, []);
+  await t.job.paste("a\r\n  b\n", how("keep")); await quiet(); assert.equal(typed(), "a<8>  b"); await t.job.paste("a\n\n b", how("join")); await quiet(); assert.equal(typed(), "a b");
+  await t.job.paste("a\nb", how(null)); await quiet(); assert.equal(typed(), ""); assert.equal(asked.length, 3);
+  await t.job.paste("\n", how("keep")); assert.match(notice(), /no text/); await t.job.paste("x".repeat(4001), how("keep")); assert.match(notice(), /too long/);
+  // A long one goes in whole, and what is typed right after it comes behind it.
+  const long = t.job.paste("x".repeat(4000), how("keep")); t.job.input([{ t: "key", down: true, key: "y", code: "", vk: 0, text: "y", repeat: false, mods: 0 }]); await long; await quiet(); assert.equal(typed(), `${"x".repeat(4000)}y`); assert.equal(notice(), "");
+  // Only one at a time, and a flood of keys after it is still refused.
+  await t.job.paste("😀".repeat(4000), how("keep")); await t.job.paste("again", how("keep")); assert.match(notice(), /still being typed/);
+  while ((t.job as any).pasting) await quiet(); await quiet(); assert.equal(typed(), "😀".repeat(4000)); t.job.input(Array(2001).fill(move(0.1))); assert.match(notice(), /did not reach/); t.job.give(); await quiet(); got.length = 0;
+  // Given back while the question about the lines is open: nothing arrives.
+  await t.job.paste("a\nb", async () => { t.job.give(); return "keep"; }); await quiet(); assert.equal(typed(), ""); t.job.stop(); await t.job.finished;
 });
 const again: Planner = async (_, last) => (last?.result === "done" ? null : { id: 1 });
 test("pause: the question goes away, nothing happens, no input; continue asks anew", async () => {

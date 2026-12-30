@@ -31,6 +31,10 @@ test("on a machine a double click, a triple click and another button are named, 
   assert.equal(headline(machine("")), "Click “Report”?"); assert.equal(new Map(rows(machine(""))).has("Click"), false);
   assert.equal(headline(ask({})), "Click “Save”?"); assert.equal(new Map(rows(ask({}))).has("Click"), false);      // in the browser type and role are those of the element
 });
+test("a step on something without a name says so", () => {
+  const no = (act: object, href = "") => { const a = ask({}) as any; return headline({ ...a, act, facts: { ...a.facts, label: "", href } }); };
+  assert.equal(no({ do: "click" }, "https://a.example/x"), "Click a link without a name?"); assert.equal(no({ do: "click" }), "Click a button without a name?"); assert.equal(no({ do: "type", text: "x" }), "Type into a field without a name?");
+});
 test("only on a machine does typing a line break press Enter", () => {
   const type = (text: string, label = "", screen?: string) => ask({ label, screen }, { do: "type", text });
   assert.equal(headline(type("git push\n", "", "")), "Type this text and press Enter?");

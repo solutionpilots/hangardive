@@ -43,15 +43,7 @@ find "$A" -name __pycache__ -prune -exec rm -rf {} +
 (cd "$A" && npm ci --omit=dev --ignore-scripts --prefer-offline --no-audit --no-fund >/dev/null)
 cp node_modules/electron/dist/LICENSE "$C/Resources/LICENSE.electron.txt"; cp node_modules/electron/dist/LICENSES.chromium.html THIRD-PARTY.md "$C/Resources/"
 cp LICENSE "$C/Resources/LICENSE.txt"; cp NOTICE "$C/Resources/NOTICE.txt"
-sign() { codesign -f -s "${SIGN:--}" ${SIGN:+--options runtime --timestamp} "$@" 2>/dev/null || { echo "signing failed: $*" >&2; exit 1; }; }
-sign -i $ID.vm --entitlements scripts/vm.entitlements "$A/bin/hangardive-vm"; sign -i $ID.presence "$A/bin/HangarDive"; sign -i $ID.read "$A/bin/hangardive-read"; sign -i $ID.panel "$A/bin/hangardive-panel.node"
-# Every part by itself, from the inside out. codesign --deep leaves out libraries inside frameworks, and other Macs then refuse to load them.
-find "$C"/Frameworks/*.framework -type f \( -name '*.dylib' -o -perm +111 \) > "$T/parts"; [ -s "$T/parts" ]
-while read -r f; do kind=$(file -b -E "$f"); case $kind in Mach-O*) sign "$f" ;; esac; done < "$T/parts"
-for f in "$C"/Frameworks/*.framework; do sign "$f"; done
-for f in "$C"/Frameworks/*.app; do sign --entitlements scripts/app.entitlements "$f"; done
-sign --entitlements scripts/app.entitlements "$T/HangarDive.app"
-codesign --verify --deep --strict "$T/HangarDive.app"
+scripts/sign-app.sh "$T/HangarDive.app"
 # Only a HangarDive is replaced, and the old one goes to the Trash.
 if [ -e "$APP" ]; then [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")" = $ID ] || { echo "$APP is something else" >&2; exit 1; }; mv "$APP" "$HOME/.Trash/HangarDive $(date +%Y-%m-%d\ %H.%M.%S).app"; fi
 mkdir -p "$(dirname "$APP")"; mv "$T/HangarDive.app" "$APP"; echo "$APP"

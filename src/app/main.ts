@@ -1,6 +1,6 @@
 // The desktop app. This process owns the job and every decision; the window only shows and sends clicks.
 import "./packaged.ts";
-import { app, autoUpdater, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, powerSaveBlocker, shell, Tray, type IpcMainInvokeEvent } from "electron";
+import { app, autoUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, powerSaveBlocker, shell, Tray, type IpcMainInvokeEvent } from "electron";
 import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -25,7 +25,7 @@ import { machineDesk, type MachineDesk } from "./machines.ts";
 import { allowAll, reach, web } from "./mode.ts";
 import { readMode, type Mode } from "../core/rules.ts";
 import { startVm } from "../platform/vm-mac.ts";
-import { buildImage, finishImage, imageBuilt, imageDue, imageState, isBuilding, renewImage, stopBuilding, type Progress } from "../platform/image-mac.ts";
+import { buildImage, finishImage, imageBuilt, imageDue, imageState, isBuilding, renewImage, setupLog, stopBuilding, type Progress } from "../platform/image-mac.ts";
 import { placeFor } from "../platform/place.ts";
 import type { Action, Facts, Screen } from "../core/guest.ts";
 import { later, type Lease, type MachineSpec, type Start } from "../platform/machines.ts";
@@ -365,13 +365,13 @@ async function permitted(who: Caller, id: string, gone: AbortSignal): Promise<st
 }
 
 /** What the window shows about the VM image, and the one time it is made. */
-type Setup = { state: ReturnType<typeof imageState> | "building"; text: string; far?: Progress };
+type Setup = { state: ReturnType<typeof imageState> | "building"; text: string; far?: Progress; log?: boolean };        // log: the setup failed and there is a log to look at
 let setup: Setup = { state: "ready", text: "" };
 function setUp() {
   if (closing || setup.state === "building") return;
-  const tell = (state: Setup["state"], text: string, far?: Progress) => { const same = setup.state === state && setup.text === text; setup = { state, text, ...(far ? { far } : {}) }; if (same) return send("far", far); send("image", setup); send("update", update()); tellSettings("updates"); };
+  const tell = (state: Setup["state"], text: string, far?: Progress, log = false) => { const same = setup.state === state && setup.text === text; setup = { state, text, ...(far ? { far } : {}), ...(log ? { log } : {}) }; if (same) return send("far", far); send("image", setup); send("update", update()); tellSettings("updates"); };
   tell("building", "Preparing");
-  buildImage(place, (now) => tell("building", now.step, now)).then(() => { const now = imageState(place); tell(now, now === "ready" ? "" : "The app changed meanwhile. Set it up again."); }, (e) => tell(imageState(place), (e as Error).message));
+  buildImage(place, (now) => tell("building", now.step, now)).then(() => { const now = imageState(place); tell(now, now === "ready" ? "" : "The app changed meanwhile. Set it up again."); }, (e) => tell(imageState(place), (e as Error).message, undefined, !!setupLog(place)));
 }
 
 /** A browser that is too old is made again by itself while nothing else runs. The one from before works until then, so a job may begin meanwhile. */
@@ -468,6 +468,8 @@ else {
     handle("image", () => setup);
     handle("build", setUp);
     startReport(place, async () => (setup.state === "building" ? "" : setup.text) || (await desk.view()).problem || failed.trim(), async () => (await desk.view()).machines.map((m) => m.name));
+    // Opens in the Mac's program for logs. If there is none, the Finder shows the file.
+    handle("setup-log", async () => { const log = setupLog(place); if (log && await shell.openPath(log)) shell.showItemInFolder(log); });
     handle("report", () => openReport(setup.state === "building" ? "" : setup.text));
     /** Who will receive the content of the pages, or what is missing. Shown before a job starts. */
     handle("models", async (fresh: unknown, place: unknown) => {                // fresh: for the next job, also while the last one is still open
@@ -515,10 +517,25 @@ else {
     handle("resume", () => job?.resume());
     handle("take", () => job?.take());
     handle("give", () => job?.give());
+    handle("add-login", async (id: unknown, site: unknown, x: any) => {
+      const j = job; if (!(j instanceof Job) || j.state.id !== id) throw new Error("The job has ended meanwhile. Nothing was saved.");
+      try { await j.addLogin(String(site), { user: x?.user, password: x?.password, code: x?.code }); return ""; } catch (e) { return (e as Error).message; }
+    });
     handle("input", (events: unknown) => {
       let list;
       try { list = readInput(events); } catch { return job?.inputLost(); }
       job?.input(list);
+    });
+    let pasting = false;
+    handle("paste", async () => {
+      const j = job; if (pasting || j?.state.status !== "takeover") return;
+      pasting = true;
+      try {
+        await j.paste(await clipboard.readText(), async () => {
+          const { response } = await dialog.showMessageBox(win!, { message: "The text has more than one line. Paste the line breaks, too?", detail: "In a form or a chat a line break can send what you have entered so far.", buttons: ["Paste as One Line", "Paste with Line Breaks", "Cancel"], defaultId: 0, cancelId: 2 });
+          return response === 0 ? "join" : response === 1 ? "keep" : null;
+        });
+      } finally { pasting = false; }
     });
     handle("reply", (ask: unknown, yes: unknown, forJob: unknown) => reply(String(ask), yes === true, forJob === true));
     // Fewer questions in a running job: the person confirms that, and for "Everything allowed" after the warning. A newer choice counts, also the one that is set already. An instruction added meanwhile is not what they confirmed.

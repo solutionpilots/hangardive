@@ -2,11 +2,18 @@
 
 ## Unreleased
 
+- The two chosen models are still chosen after a restart. Before, the choice was gone at every start unless both models ran on your Mac
 - The list of the last 30 jobs stays when you quit the app, encrypted on your Mac
 - Jobs that have ended can be deleted from the list, with × beside their name
 - Finish, which ends a job after its answer and deletes its machine, is easy to find now: beside the arrow for sending, and in the list of jobs. Stop is in the same places. A virtual machine that no longer answers is ended by force
 - You can write the next jobs while one runs. They wait under Next and start one after the other. What is typed for one job stays with it when you look at another
+- If setting up the browser’s machine fails, Show Log opens what the machine wrote
 - Help, Report a Problem shows what we need to know about a problem, with the lines of the log that say most, and opens the form on GitHub filled in. Or it saves a file. The app itself sends nothing
+- Paste, beside Give Back, types the text from the clipboard of your Mac into the page or the machine while you are in control
+- A link that is only a picture no longer asks just because it has no name, if it leads to another page of the same website and the second model finds it harmless. Questions about steps without a name say so
+- If no login is saved for a website, you can enter one right in the job. It goes into your Keychain, and the agent goes on with it at once
+- Logins from Apple’s Passwords app can be imported from the file it exports. You choose which ones
+- Saved logins can be edited: name, websites and, for those in the Keychain, user name, password and setup key
 
 ## 0.3.1 (2026-12-30)
 
