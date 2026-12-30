@@ -4,7 +4,6 @@
 
 - If no login is saved for a website, you can enter one right in the job. It goes into your Keychain, and the agent goes on with it at once
 - Saved logins can be edited: name, websites and, for those in the Keychain, user name, password and setup key
-- If no login is saved for a website, you can enter one right in the job. It goes into your Keychain, and the agent goes on with it at once
 
 ## 0.3.1 (2026-12-30)
 
