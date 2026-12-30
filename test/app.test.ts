@@ -402,11 +402,11 @@ test("a job can be stopped from the list, also while another one is shown, and S
   const end = win.locator("#jobs .end"); assert.equal(await end.count(), 1); assert.equal(await end.textContent(), "Stop"); await shot("stop"); await end.click();
   await win.waitForFunction(async () => (await (window as any).hangardive.state()).status === "stopped"); await end.waitFor({ state: "detached" }); assert.deepEqual(copies(), []);
   // What has ended can be deleted: the last job, also while it is shown, and an earlier one.
+  await win.evaluate(() => (window as any).hangardive.stop("another"));
   const list = win.locator("#jobs > div"), n = await list.count(), id = (await win.evaluate(() => (window as any).hangardive.state())).id; assert.ok(n > 1);
   await assert.rejects(async () => { await start("pay"); await status(/Waiting for approval/); await win.evaluate(async () => { const h = (window as any).hangardive; await h.remove((await h.state()).id); }); }, /still runs/);
-  await win.click("#stop"); await status(/^Stopped/); assert.equal(await list.count(), n + 1); await win.waitForTimeout(800);
-  await list.first().hover(); await shot("delete"); await list.first().locator(".remove").click(); await win.waitForSelector("#hello", { state: "visible" }); assert.equal(await list.count(), n); assert.equal(await win.evaluate(() => (window as any).hangardive.state()), null);
-  await win.waitForTimeout(800); await list.first().hover(); await list.first().locator(".remove").click(); await win.waitForFunction((n) => document.querySelectorAll("#jobs > div").length === n, n - 1);
+  await win.click("#stop"); await status(/^Stopped/); assert.equal(await list.count(), n + 1); await list.first().hover(); await shot("delete"); await list.first().locator(".remove").click(); await win.waitForSelector("#hello", { state: "visible" }); assert.equal(await list.count(), n); assert.equal(await win.evaluate(() => (window as any).hangardive.state()), null);
+  await list.first().hover(); await list.first().locator(".remove").click(); await win.waitForFunction((n) => document.querySelectorAll("#jobs > div").length === n, n - 1);
   assert.ok(!(await win.evaluate(async () => (await (window as any).hangardive.past()).map((p: any) => p.id))).includes(id));
 });
 test("takeover: type in the live view, then hand back", async () => {
