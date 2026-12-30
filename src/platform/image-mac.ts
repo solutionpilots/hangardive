@@ -60,8 +60,9 @@ export function left(part: number, ms: number): string {
 }
 /** What is being built right now. The browser's machine and the desktop do not wait for each other. */
 const building = new Map<string, ChildProcess>();
-/** Downloads Debian and sets it up, some minutes with a normal connection. `tell` hears how far it is. */
+/** When the last setup of the browser began. */
 let tried = 0;
+/** Downloads Debian and sets it up, some minutes with a normal connection. `tell` hears how far it is. */
 export function buildImage(p: Place, tell: Tell): Promise<void> {
   // The log of an earlier try says nothing about this one, also if it cannot be deleted.
   if (!building.has("scripts/make-image.sh")) { tried = Date.now(); try { rmSync(join(p.work, "setup-failed.log"), { force: true }); } catch { /* too old for setupLog */ } }
