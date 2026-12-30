@@ -29,14 +29,14 @@ const over = (s) => !s || ENDED.includes(s.status);
 let cur = null, past = [], chosen = "", drawn = "", shownModels = "";      // shownModels: the job whose models are on show, or "" for the next one
 function state(s) {
   // A new job, or one that needs the person, comes to the front. Not while they write the next one, else its words would go to this job, and not if it only moved up from the queue.
-  if ((sending || running() || !$("what").value.trim()) && (s && s.id !== cur?.id && !s.queued || s?.ask && s.ask.id !== cur?.ask?.id || s?.help && !cur?.help)) view(s.id);
+  if ((sending === "job" || running() || !$("what").value.trim()) && (s && s.id !== cur?.id && !s.queued || s?.ask && s.ask.id !== cur?.ask?.id || s?.help && !cur?.help)) view(s.id);
   const ended = cur && !over(cur) && over(s), before = shownModels, mode = cur?.mode;
   cur = s && { ...s }; draw(); if (ended || before !== (running() ? cur.id : "")) void models();      // a running job may have other models than the next one
   if (running() && mode !== cur.mode) tellAbout();
 }
 /** What is written for one page stays there when another one is shown. */
-const drafts = new Map(); let sending = false;
-function view(id) { if (id === chosen) return; drafts.set(chosen, $("what").value); chosen = id; $("what").value = drafts.get(id) ?? ""; }
+const drafts = new Map(); let sending = "", meant = "";       // meant: the running job that the words in the field were written for
+function view(id) { if (id === chosen) return; drafts.set(chosen, [$("what").value, meant]); chosen = id; [$("what").value, meant] = drafts.get(id) ?? ["", ""]; }
 /** The job before has not given its answer yet: a new one waits for it. */
 const waits = () => !over(cur) && cur.status !== "open" || next.some((q) => !q.problem);
 let next = [];
@@ -45,7 +45,7 @@ function queue(list) {
   $("next").replaceChildren(...list.map((q) => {
     const d = document.createElement("div"), b = document.createElement("button"), t = document.createElement("span"), x = document.createElement("button"); d.role = "listitem";
     t.textContent = q.title; b.append(t); b.title = `${q.title.slice(0, 300)}\n\nClick to change it`; if (q.on || q.problem) { const s = document.createElement("small"); s.textContent = q.problem || `On ${q.on}`; s.className = q.problem ? "bad" : ""; t.append(s); }
-    b.onclick = async () => { view(""); draw(); if ($("what").value.trim()) return said(new Error("Send or delete the text here first. Then this job can be changed.")); const words = await window.hangardive.unqueue(q.id); if (words) { $("what").value = words; go(); $("what").focus(); } };
+    b.onclick = async () => { view(""); draw(); if ($("what").value.trim()) return said(new Error("Send or delete the text here first. Then this job can be changed.")); const was = await window.hangardive.unqueue(q.id); if (!was) return; view(""); $("what").value = [was.what, $("what").value].filter(Boolean).join("\n"); chosenName = was.on; choosePlace(was.place); };
     x.className = "remove"; x.textContent = "×"; x.title = "Remove"; x.setAttribute("aria-label", `Remove ${q.title.slice(0, 80)}`); x.onclick = () => window.hangardive.unqueue(q.id);
     d.append(b, x); return d;
   }));
@@ -301,17 +301,18 @@ $("build").onclick = () => window.hangardive.build(); $("report").onclick = () =
 $("back").onclick = () => window.hangardive.settings("machines");
 $("calls").querySelector("button").onclick = () => { view(cur.id); draw(); void models(); };
 $("fresh").onclick = () => { view(""); draw(); void models(); $("what").focus(); };
-$("what").oninput = go;
+$("what").oninput = () => { meant = running() && $("what").value ? cur.id : ""; go(); };
 $("what").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!$("go").disabled) $("new").requestSubmit(); } };
 const said = (x) => { $("models").textContent = x.message.replace(/^.*?Error: /, ""); };
 $("new").onsubmit = async (e) => {
   e.preventDefault(); const t = $("what").value, id = running() ? cur.id : "", from = chosen;
-  if (!id && chosenMachine === null) return;
+  if (sending || !id && chosenMachine === null) return;
+  if (!id && meant) { meant = ""; return said(new Error("That job has ended. Send it again to start a new job with these words.")); }
   if (id && t.length > 4000) return said(new Error("An instruction can be at most 4,000 characters long."));
-  sending = !id;
-  try { if (id ? await window.hangardive.instruct(t, id) : (await window.hangardive.job(t, agreed, chosenMachine), true)) { drafts.delete(from); if (chosen === from) $("what").value = ""; tellAbout(); go(); } else said(new Error("The job takes no more instructions.")); }
+  sending = id ? "words" : "job";
+  try { if (id ? await window.hangardive.instruct(t, id) : (await window.hangardive.job(t, agreed, chosenMachine), true)) { if (chosen === from) { if ($("what").value === t) { $("what").value = ""; meant = ""; } } else if (drafts.get(from)?.[0] === t) drafts.delete(from); tellAbout(); go(); } else said(new Error("The job takes no more instructions.")); }
   catch (x) { await models(); if (!/models changed/.test(x.message)) said(x); }
-  finally { sending = false; }
+  finally { sending = ""; }
 };
 window.hangardive.onModels(models);
 $("open-settings").onclick = () => window.hangardive.settings();

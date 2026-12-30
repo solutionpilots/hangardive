@@ -24,7 +24,7 @@ A job has no time limit: while it is paused or waits for you, the machine stays 
 
 ## Asking more
 
-After the answer the page stays open for 15 minutes, with the machine and everything you are signed in to. Write into the same field to ask more about it, for example “show me the whole list”. The agent goes on from there. **Finish** ends the job at once and deletes the machine, and so does starting another job.
+After the answer the page stays open for 15 minutes, unless another job waits, with the machine and everything you are signed in to. Write into the same field to ask more about it, for example “show me the whole list”. The agent goes on from there. **Finish** ends the job at once and deletes the machine, and so does starting another job.
 
 ## Taking over
 

@@ -198,20 +198,20 @@ async function clicked(id: string, what: Click): Promise<boolean> {
 
 /** Jobs of the person that wait for the one before them. They start one after the other, as they were written. `problem`: this one could not start and lets the others pass. */
 type Waiting = { id: string; what: string; agreed: string; machine?: string; space: string; on: string; problem: string };
-let queue: Waiting[] = [], loggingOut = false, moving = false, numbered = 0;
+let queue: Waiting[] = [], loggingOut = false, moving = false, direct = 0, numbered = 0;
 const fromQueue = new WeakSet<Work>();
 const queueShown = () => queue.map(({ id, what, on, problem }) => ({ id, title: what, on, problem }));
 const tellQueue = () => { send("queue", queueShown()); send("update", update()); };
 const queued = () => queue.some((q) => !q.problem);
 /** Is there a job that has not given its answer yet, or one about to start? */
-const taken = () => preparing || moving || busy() && job!.state.status !== "open";
+const taken = () => preparing || moving || direct > 0 || busy() && job!.state.status !== "open";
 function enqueue(w: Omit<Waiting, "id" | "problem">) {
   if (queue.length >= 30) throw new Error("There are 30 jobs waiting already.");
   queue.push({ ...w, id: `next ${++numbered}`, problem: "" }); tellQueue(); void next();
 }
-/** Takes a job out of the queue and gives its words back. */
-function unqueue(id: unknown) { const q = queue.find((o) => o.id === id); if (!q || q === going) return null; queue = queue.filter((o) => o !== q); tellQueue(); return q.what; }
-let going: Waiting | null = null;
+/** Takes a job out of the queue and gives back its words and where it was meant to run. */
+function unqueue(id: unknown) { const q = queue.find((o) => o.id === id); if (!q || q === going) return null; queue = queue.filter((o) => o !== q); tellQueue(); return { what: q.what, on: q.on, place: q.machine ?? (q.space ? `space:${q.space}` : "") }; }
+let going: Waiting | null = null, begins = false;            // `begins`: the job that is being made right now comes from the queue
 async function next() {
   if (closing || loggingOut || taken() || !queued()) return;
   moving = true;
@@ -220,8 +220,8 @@ async function next() {
     // The machine of the job before is given back first.
     if (job && !busy()) { await job.finished.catch(() => {}); await dropped; }
     const roles = await rolesForJob(n.space); if (n.agreed !== terms(roles)) throw new Error("The models changed since you wrote this job. Send it again.");
-    await startOn(n.what, roles, null, n.machine, n.space); queue = queue.filter((q) => q !== n);
-  } catch (e) { if (!closing && !(busy() && job!.state.status !== "open") && !preparing) n.problem = (e as Error).message; }        // another program was faster: it waits on
+    await startOn(n.what, roles, null, n.machine, n.space, undefined, true); queue = queue.filter((q) => q !== n);
+  } catch (e) { if (!closing && !loggingOut && !(busy() && job!.state.status !== "open") && !preparing) n.problem = (e as Error).message; }        // another program was faster: it waits on
   finally { moving = false; going = null; tellQueue(); send("state", shown()); setImmediate(() => void next()); }
 }
 
@@ -233,7 +233,7 @@ function begin(make: () => Work): Work {
   const now = make();                                       // if this fails, the list stays as it is
   // Only what the list shows. The words of the person are in the title and the steps already.
   if (job) { past = [structuredClone({ ...job.state, ask: null, added: [], hosts: [], page: "", machine: where(job), space: spaceName(job) }), ...past].slice(0, 30); send("past", past); }
-  job = now; if (going) fromQueue.add(now);
+  job = now; if (begins) fromQueue.add(now);
   now.on("state", changed);
   last = null; now.on("screen", (s) => { if (job === now) { last = s; panel.picture(s); } send("screen", s); });
   changed();
@@ -274,7 +274,7 @@ const linger = () => (process.env.HANGARDIVE_TEST_PAGE ? Number(process.env.HANG
 let dropped: Promise<unknown> = Promise.resolve();
 const CHANGED = "The models or the permission changed meanwhile. Try again.";
 /** The one way a job in words starts. The slot is taken before anything is prepared. */
-async function startOn(what: string, roles: Roles, client: Caller | null, machine?: string, space = "", still: (at: Workspace) => boolean = () => true): Promise<Work> {
+async function startOn(what: string, roles: Roles, client: Caller | null, machine?: string, space = "", still: (at: Workspace) => boolean = () => true, waited = false): Promise<Work> {
   if (client && queued()) throw new Error("The person has more jobs waiting. Try again later.");
   // A job that has given its answer makes room. The page of the person's own job is not taken away by another program.
   if (job?.state.status === "open") {
@@ -283,11 +283,12 @@ async function startOn(what: string, roles: Roles, client: Caller | null, machin
   }
   const at = spaceOf(space); if (!at) throw new Error("This workspace was deleted.");       // never another one instead
   free(); let desktop: Desktop | undefined;
-  if (machine) { preparing = true; try { desktop = await prepare(machine); } finally { preparing = false; } }
+  if (machine) { preparing = true; try { desktop = await prepare(machine); } finally { preparing = false; setImmediate(() => void next()); } }
   // Making room and preparing take a moment. What another program was allowed must still be so, and the models must still be the chosen ones, at the same addresses.
   try {
     const chosen = await rolesForJob(space), now = spaceOf(space); if (!now || !still(now) || terms(chosen) !== terms(roles)) throw new Error(CHANGED);
-    return startWords(what, chosen, client, now, desktop);
+    if (loggingOut) throw new Error("The Mac is shutting down."); if (client && queued()) throw new Error("The person has more jobs waiting. Try again later.");
+    begins = waited; try { return startWords(what, chosen, client, now, desktop); } finally { begins = false; }
   } catch (e) { desktop?.stop.abort(); void desktop?.lease.then((l) => l.drop(), () => {}); setImmediate(() => void next()); throw e; }
 }
 /** The models of the running job. The person can choose others in the window meanwhile; they count from the next step on. */
@@ -465,7 +466,7 @@ else {
       const roles = await rolesForJob(space);
       if (agreed !== terms(roles)) throw new Error("the models changed");          // the person agreed to others
       const on = machine && !space ? String(machine) : undefined;
-      if (!taken() && !queued()) { await startOn(what, roles, null, on, space); return false; }
+      if (!taken() && !queued()) { direct++; try { await startOn(what, roles, null, on, space); return false; } finally { direct--; setImmediate(() => void next()); } }
       enqueue({ what, agreed, machine: on, space, on: on ? desk.store.get(on).name : space ? spaceOf(space)!.name : "" }); return true;
     });
     handle("role", async (which: unknown, role: unknown, fresh: unknown, place: unknown) => {
