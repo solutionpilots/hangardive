@@ -25,6 +25,11 @@ export function together(events: Input[]): Input[] {
   return out;
 }
 
+export const PASTE_LIMIT = 4000;
+/** Text from the clipboard of the Mac as it can be typed: a tab would leave the field, and a line break at the end would only send something. */
+export const typable = (text: string) => text.replace(/\r\n?|[\u2028\u2029]/g, "\n").replace(/\t/g, " ").replace(/[^\P{Cc}\n]/gu, "").replace(/\n+$/, "");
+const key = (key: string, code: string, vk: number, text: string, mods = 0): Input[] => [true, false].map((down) => ({ t: "key", down, key, code, vk, text: down ? text : "", repeat: false, mods }));
+
 /** Events: "state" after every change, "screen" for every picture. */
 export abstract class Work extends EventEmitter {
   readonly state: State;
@@ -117,9 +122,9 @@ export abstract class Work extends EventEmitter {
   protected newTurn(why: string) { this.takes++; this.why = why; this.turn.abort(); this.turn = new AbortController(); }
   protected untilBack() { return Promise.race([this.handedBack, this.lost.then((e) => { throw e; })]); }
 
-  protected async askForHelp(help: string) {
+  protected async askForHelp(help: string, login = "") {
     const taken = new Promise<void>((r) => (this.taken = r));
-    this.set({ status: "waiting", help });
+    this.set({ status: "waiting", help, login });
     const park = this.parkLater();
     try { await Promise.race([taken, this.lost.then((e) => { throw e; })]); } finally { clearTimeout(park); }
   }
@@ -190,7 +195,7 @@ export abstract class Work extends EventEmitter {
   /** Mouse and keys from the person. Counts only while they are in control. */
   input(events: Input[]) {
     if (this.over || this.state.status !== "takeover" || this.giving) return;
-    if (this.typed.length + events.length > 2000) return this.inputLost();
+    if (this.typed.length + events.length > 2000 + this.pasting) return this.inputLost();
     for (const e of events) {
       this.typed.push(e);
       if (e.t === "down") this.held = e;
@@ -199,24 +204,43 @@ export abstract class Work extends EventEmitter {
     }
     void this.sendInput();
   }
+  /** Types text from the clipboard of the Mac, only because the person in control pressed the button for it. `lines`: asks what to do with line breaks, as in a form or a chat they can send. */
+  async paste(clipboard: string, lines: () => Promise<"keep" | "join" | null>) {
+    const mine = this.back, may = () => !this.over && !!this.back && this.back === mine && this.state.status === "takeover" && !this.giving;
+    if (!may()) return;
+    let text = typable(clipboard);
+    const no = this.pasting ? "The text before is still being typed. Wait a moment, then paste again." : !text ? "There is no text on the clipboard of your Mac." : [...text].length > PASTE_LIMIT ? `This text is too long to paste. ${PASTE_LIMIT} characters are possible at once.` : this.unpastable(text);
+    if (no) return this.set({ notice: no });
+    if (text.includes("\n")) { const how = await lines(); if (!how || !may() || this.pasting) return; if (how === "join") text = text.replace(/\s*\n\s*/g, " "); }
+    if (!this.missed) this.set({ notice: "" });
+    const all = [...text].flatMap((c) => (c === "\n" ? key("Enter", "Enter", 13, "\r", this.breaks) : key(c, "", 0, c)));
+    this.pasting = all.length; this.typed.push(...all);
+    void this.sendInput();
+  }
+  /** Why this text cannot be typed here, or "". */
+  protected unpastable(_: string) { return ""; }
+  /** The keys held for a line break. With Shift most chats begin a new line and do not send. */
+  protected breaks = 8;
+  private pasting = 0;                                     // so much more than usual may wait to go out
+
   /** Never silently: the person may have typed something that matters. */
   inputLost(notice = "Some of your last clicks or keys did not reach the page. Please check it before you give back.") {
     if (this.over || !this.back) return;
     this.missed = Date.now();
-    this.typed = [];                                       // the rest would arrive without its beginning
+    this.typed = []; this.pasting = 0;                     // the rest would arrive without its beginning
     this.set({ notice });
   }
   protected sendInput(): Promise<void> {
     return this.sending ??= (async () => {
       while (!this.over && this.typed.length) {
         // The browser takes a whole frame for each event, and a trackpad sends more than that. So what came in meanwhile goes out as one.
-        const all = together(this.typed.splice(0, 200));
+        const next = this.typed.splice(0, 200), all = together(next); this.pasting = Math.max(0, this.pasting - next.length);
         try { await this.pass(all); }
         catch {                                              // a lost channel ends the job elsewhere
           this.inputLost();
         }
       }
-      this.typed = [];
+      this.typed = []; this.pasting = 0;
     })().finally(() => { this.sending = null; });
   }
 

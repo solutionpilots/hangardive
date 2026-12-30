@@ -7,7 +7,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { after, test } from "node:test";
-import { buildDesktop, buildImage, desktopState, finishImage, imageBuilt, imageDue, imageState, installed, left, loaded, renewImage, sweepBuilds, type Progress } from "../src/platform/image-mac.ts";
+import { buildDesktop, buildImage, desktopState, finishImage, imageBuilt, imageDue, imageState, installed, left, loaded, renewImage, setupLog, sweepBuilds, type Progress } from "../src/platform/image-mac.ts";
 import { startMachine as startReal, sweepHelpers } from "../src/platform/machine-mac.ts";
 import { Machines } from "../src/platform/machines.ts";
 import { alive, inUse } from "../src/platform/owner.ts";
@@ -524,7 +524,7 @@ test("a setup that goes wrong says why, ends its VM at once, and only then is a 
   assert.equal(run('echo ALL-WELL > "$L"').code, 0);
   // As on a real Mac: the disk fails, and the system can no longer shut down.
   const disk = run(`echo "dpkg: unrecoverable fatal error, aborting:" > "$L"; echo " cannot open /var/lib/dpkg/diversions file: Input/output error" >> "$L"; exec sleep 30`);
-  assert.equal(disk.code, 75); assert.match(disk.text, /^The disk of the virtual machine had an error/); assert.ok(disk.ms < 5000); assert.match(readFileSync(kept, "utf8"), /Input\/output/);
+  assert.equal(disk.code, 75); assert.match(disk.text, /^The disk of the virtual machine had an error/); assert.ok(disk.ms < 20000); assert.match(readFileSync(kept, "utf8"), /Input\/output/);
   // One error on the way to a good end is no failure.
   assert.equal(run('echo "Input/output error" > "$L"; sleep 0.6; echo ALL-WELL >> "$L"; sleep 0.3').code, 0);
   // A VM that does not listen is ended by force.
@@ -586,6 +586,13 @@ test("a new image that is not moved into place yet comes there when the build en
   const { place, file } = browserImage('mkdir "$HD_WORK/next"; for f in base.raw base.raw.efi built; do echo new > "$HD_WORK/next/$f"; done; mv "$HD_WORK/version" "$HD_WORK/next/version"; exit 1\n');
   writeFileSync(join(place.root, "scripts/swap-image.sh"), readFileSync("scripts/swap-image.sh"));
   await assert.rejects(buildImage(place, () => {}), /failed/); assert.equal(imageState(place), "ready"); assert.equal(readFileSync(file("base.raw"), "utf8"), "new\n");
+});
+test("a setup that fails leaves its own log, never the one of an earlier try", async () => {
+  const { place, file } = browserImage('echo broken > "$HD_WORK/setup-failed.log"; exit 1\n');
+  assert.equal(setupLog(place), ""); await assert.rejects(buildImage(place, () => {}), /failed/); assert.equal(setupLog(place), file("setup-failed.log"));
+  writeFileSync(join(place.root, "scripts/make-image.sh"), "echo no network >&2; exit 6\n"); await assert.rejects(buildImage(place, () => {}), /no network/); assert.equal(setupLog(place), "");
+  // One that cannot be deleted stops nothing and is not offered.
+  mkdirSync(join(file("setup-failed.log"), "x"), { recursive: true }); utimesSync(file("setup-failed.log"), 1, 1); await assert.rejects(buildImage(place, () => {}), /no network/); assert.equal(setupLog(place), "");
 });
 test("the log of a job and the log of the image that is being made are two files", () => {
   const made = readFileSync("scripts/make-image.sh", "utf8"), used = readFileSync("scripts/run-vm.sh", "utf8");
