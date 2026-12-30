@@ -267,7 +267,7 @@ test("a login can be saved at the sign-in form the agent needs it for, and the a
   const b = setup({ view: signsIn }, async () => ({ help: "x" }), undefined, undefined, 0, { add: { may: () => true, save: async (): Promise<string> => { throw new Error("no"); } } }); await b.until("waiting"); await assert.rejects(b.job.addLogin("https://shop.example", x), /no/); assert.equal(b.job.state.help, "x"); b.job.stop(); await b.job.finished;
 });
 test("a login that was just entered goes in once without a question, only on that page and with nothing in between", async () => {
-  const login = { id: "n", name: "shop", sites: ["https://shop.example"], source: "keychain" as const, ref: "n", has: ["user" as const, "password" as const] }, field = { ...facts, label: "E-mail", role: "input", type: "email", page: signsIn.page, submits_to: "https://shop.example/in", choice: "user", signin: "f1" };
+  const login = { id: "n", name: "shop", sites: ["https://shop.example"], source: "keychain" as const, ref: "n", has: ["user" as const, "password" as const] }, field = { ...facts, label: "E-mail", role: "input", type: "email", page: signsIn.page, submits_to: "https://shop.example/in", choice: "user", signin: "f1", alone: true };
   const run = async (o: { extra?: Extra; view?: object; facts?: object; between?: (j: Job) => void } = {}) => {
     const answers: Record<string, object> = { view: signsIn, prepare: { nonce: "n", facts: { ...field, ...o.facts } } }; let on = false, n = 0;
     const add = { may: () => true, save: async () => { on = true; return "n"; } };
@@ -278,7 +278,7 @@ test("a login that was just entered goes in once without a question, only on tha
     const asked = !!t.job.state.ask; t.job.stop(); await t.job.finished; return asked;
   };
   assert.equal(await run(), false); assert.equal(await run({ extra: { mode: "all" } }), false);
-  assert.equal(await run({ view: { doc: "other" } }), true); assert.equal(await run({ facts: { signin: undefined } }), true); assert.equal(await run({ extra: { mode: "ask" } }), true); assert.equal(await run({ extra: { client: "Tester", mode: "all" } }), true); assert.equal(await run({ between: (j) => j.instruct("Something else") }), true);
+  assert.equal(await run({ view: { doc: "other" } }), true); assert.equal(await run({ facts: { signin: undefined } }), true); assert.equal(await run({ facts: { alone: false } }), true); assert.equal(await run({ facts: { page: "https://shop.example/else" } }), true); assert.equal(await run({ facts: { top: "https://shop.example/account" } }), true); assert.equal(await run({ extra: { mode: "ask" } }), true); assert.equal(await run({ extra: { client: "Tester", mode: "all" } }), true); assert.equal(await run({ between: (j) => j.instruct("Something else") }), true);
 });
 test("nothing is saved when the page is another one by the time the person presses the button", async () => {
   const answers: Record<string, object> = { view: signsIn }, saved: string[] = [], t = setup(answers, async () => ({ help: "x" }), undefined, undefined, 0, { add: { may: () => true, save: async (s) => { saved.push(s); return "n"; } } });
