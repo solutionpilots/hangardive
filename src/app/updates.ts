@@ -36,7 +36,7 @@ export class Updates {
   }
   private set(phase: State["phase"], text: string, version = this.state.version) { this.state = { phase, version, text }; this.p.tell(); }
   private failed(e: Error) {
-    if (this.state.phase === "installing") { this.trouble = true; this.set("ready", `The restart did not work: ${e.message.slice(0, 200)} Quit HangarDive and open it again.`); this.stuck(); return; }
+    if (this.state.phase === "installing") { this.trouble = true; this.set("ready", `The restart did not work: ${e.message.slice(0, 200).replace(/([^.!?])$/, "$1.")} Quit HangarDive and open it again.`); this.stuck(); return; }
     if (this.state.phase === "ready") return;              // what is loaded stays loaded
     this.due = this.now() + HOUR;
     this.set("failed", this.p.movable() && /read-only/i.test(e.message) ? "HangarDive cannot update itself where it is now. Move it to the Applications folder and open it again." : `${this.state.phase === "loading" ? `Version ${this.state.version} was not installed` : "Looking for updates did not work"}: ${e.message.slice(0, 200)}`);

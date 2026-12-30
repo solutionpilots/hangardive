@@ -146,13 +146,14 @@ function changed() {
   send("state", shown()); send("update", update());
   tray.setTitle(program || job?.state.ask || job?.state.help ? " 1" : "");
   void next();
+  const mine = job;                                        // an open menu stays with the job it was made for
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: "Open HangarDive", click: show },
     { label: "Settings…", click: openSettings },
     ...(update().phase === "ready" && !update().waits ? [{ label: `Restart for Version ${update().version}`, click: () => { try { restart(); } catch { /* a job began meanwhile */ } } }] : []),
-    { label: "Take Over", enabled: ["running", "waiting", "paused", "open"].includes(job?.state.status ?? ""), click: () => { job?.take(); show(); } },
-    { label: "Continue", enabled: job?.state.status === "paused", click: () => job?.resume() },
-    { label: job?.state.status === "open" ? "Finish Job" : "Stop Job", enabled: busy(), click: () => job?.stop() },
+    { label: "Take Over", enabled: ["running", "waiting", "paused", "open"].includes(job?.state.status ?? ""), click: () => { if (job === mine) mine?.take(); show(); } },
+    { label: "Continue", enabled: job?.state.status === "paused", click: () => { if (job === mine) mine?.resume(); } },
+    { label: job?.state.status === "open" ? "Finish Job" : "Stop Job", enabled: busy(), click: () => { if (job === mine) mine?.stop(); } },
     { type: "separator" },
     { label: "Quit HangarDive", role: "quit" },
   ]));

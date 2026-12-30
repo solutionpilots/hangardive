@@ -347,6 +347,8 @@ test("a provider of one's own and the models chosen from it are there after ever
     list = l; status = st; s = await launch(); const said = s.loadSettings(); s.open(); await s.call("look"); assert.equal(said, "", what); assert.deepEqual(saved(), [big, small], what);
     s = await launch(); s.loadSettings(); const r = await s.rolesForJob().catch((e: Error) => assert.fail(`${what}: ${e.message} ${readFileSync(file(), "utf8").slice(0, 900)}`)); assert.deepEqual([r.acts.model, r.checks.model], ["big", "small"], what);
   }
+  // The same model also checks, and its provider says for once that it only decides.
+  await s.chooseRole("checks", big); list = { data: [typed("big", ["decisions"])] }; s = await launch(); s.loadSettings(); s.open(); await s.call("look"); assert.deepEqual(saved(), [big, big]); list = { data: [{ id: "big" }, { id: "small" }] }; await s.call("look"); await s.chooseRole("checks", small);
   // Its key is gone, and something else is saved: the choice waits for the key.
   const x = JSON.parse(readFileSync(file(), "utf8")); delete x.keys.mine; writeFileSync(file(), JSON.stringify(x)); s = await launch(); s.loadSettings(); s.open(); await assert.rejects(s.rolesForJob(), /Mine has no API key yet/);
   await s.call("save", { id: "other", name: "Other", style: "chat", url: "https://other.example/v1", models: ["claude-haiku-5-5"] }, "k-87654321"); assert.deepEqual(saved(), [big, small]);
