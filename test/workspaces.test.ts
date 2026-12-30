@@ -278,12 +278,12 @@ test("a running job in Default gets no login that was added or released after it
   const login = { id: "1", name: "Old", sites: ["https://old.example"], source: "1password", ref: "abc" }; plant({ logins: [login] }); touch(true);
   const s = await launch(); t.after(s.lock); s.loadSettings(); s.open(); const job = s.extra(), names = (e = job) => e.logins!().map((l) => l.name), free = (e = job) => e.release!(e.logins!()[0], AbortSignal.timeout(5000));
   await s.call("login", { source: "1password", name: "New", sites: ["https://new.example"], ref: "abc" }); assert.deepEqual(names(), ["Old"]); assert.deepEqual(names(s.extra()), ["Old", "New"]);
-  await s.call("release", "1", true); assert.equal(await free(), false); const next = s.extra(); assert.equal(await free(next), true);
-  await s.call("release", "1", false); assert.equal(await free(next), false);
+  await s.call("release", "1", true); assert.equal(await free(), false); const next = s.extra(), still = (e = next) => e.released!(e.logins!()[0]); assert.equal(await free(next), true); assert.deepEqual([still(), still(job)], [true, false]);
+  await s.call("release", "1", false); assert.equal(await free(next), false); assert.equal(still(), false);
   // Given again, it counts from the next job on, also in a workspace.
   await s.call("release", "1", true); assert.equal(await free(next), false); assert.equal(await free(s.extra()), true);
-  await s.call("space-update", "a", { login: "1", use: "alone" }); const there = s.extra("a"); assert.equal(await free(there), true);
-  for (const use of ["ask", "alone"]) { await s.call("space-update", "a", { login: "1", use }); assert.equal(await free(there), false); }
+  await s.call("space-update", "a", { login: "1", use: "alone" }); const there = s.extra("a"); assert.equal(await free(there), true); assert.equal(still(there), true);
+  for (const use of ["ask", "alone"]) { await s.call("space-update", "a", { login: "1", use }); assert.equal(await free(there), false); assert.equal(still(there), false); }
   // Taken back while the sensor still waits: it stays taken back.
   await s.call("release", "1", false); touch(null); const seen = readFileSync(at("asked"), "utf8").length, late = s.call("release", "1", true); await until(() => readFileSync(at("asked"), "utf8").length > seen);
   await s.call("release", "1", false); touch(true); await late; assert.deepEqual(onDisk().released, []);

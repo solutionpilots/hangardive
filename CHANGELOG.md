@@ -17,6 +17,10 @@
 - Logins from Apple’s Passwords app can be imported from the file it exports. You choose which ones
 - Saved logins can be edited: name, websites and, for those in the Keychain, user name, password and setup key
 
+Safety:
+
+- If you take back **Signs in without asking** while a job signs in, the rest of that sign-in asks you
+
 ## 0.3.1 (2026-12-30)
 
 - Setting up the browser’s machine or the Linux desktop shows the step, how far it is and, for the download, about how long it still takes

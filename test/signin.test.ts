@@ -253,3 +253,11 @@ test("a login that is switched off in the middle of its sign-in gives nothing mo
     assert.equal(r.job.state.status, "done", r.job.state.why); assert.deepEqual(reads, late ? ["user", "password"] : ["user"]); assert.deepEqual(hits.filter((h) => h.startsWith("POST")), []);
   }
 });
+test("a login that is no longer released while it signs in: the rest asks the person", async () => {
+  const none = async () => ({ level: "harmless", covered: true, why: "" }); let released = true, n = 0;
+  const steps: Planner = async (v) => { n++; if (n === 2) released = false; return n < 3 ? { id: id(v, n === 1 ? "User" : "Password"), act: login } : null; };
+  const r = await run("/", steps, undefined, true, none, { mode: "all", release: async () => released, released: () => released }); assert.deepEqual(r.asked, ["login Password"]); assert.deepEqual(r.reads, ["user", "password"]);
+  // Taken back while the store is still reading: nothing goes in.
+  released = true; n = 0; const why: string[] = [], late = await run("/", async (v, last) => { why.push(last?.why ?? ""); return n++ ? null : { id: id(v, "Password"), act: login }; }, async () => { released = false; return PASS; }, true, none, { mode: "all", release: async () => released, released: () => released });
+  assert.match(why[1], /no longer approved/); assert.deepEqual(late.asked, []);
+});
