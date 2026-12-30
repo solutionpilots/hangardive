@@ -66,6 +66,8 @@ function told(act: Action, label: string): string {
 }
 
 const KEEP_MS = 10000;
+/** The whole address, also what stands after ? and #. */
+const address = (at: { page: string; query?: string }) => at.page + (at.query ?? "");
 export class Job extends Work {
   private vm: Vm;
   private guest: Guest;
@@ -253,7 +255,7 @@ export class Job extends Work {
       }
     };
     void look();
-    this.offeredAt = login ? { doc: was.doc, page: was.page } : { doc: "", page: "" };
+    this.offeredAt = login ? { doc: was.doc, page: address(was) } : { doc: "", page: "" };
     try { await this.askForHelp(help, login); } finally { open = false; }
     return moved;
   }
@@ -275,7 +277,7 @@ export class Job extends Work {
   async addLogin(site: string, x: NewLogin) {
     const { help } = this.state, open = () => !this.over && !!help && this.state.help === help && this.state.login === site;
     const gone = "The page has changed meanwhile. Nothing was saved.", { doc, page } = this.offeredAt, takes = this.takes; if (!this.extra.add || !open()) throw new Error(gone);
-    const v = await this.guest.view().catch(() => null); if (!open() || v?.doc !== doc || v.page !== page || siteOf(page) !== site) throw new Error(gone);
+    const v = await this.guest.view().catch(() => null); if (!open() || v?.doc !== doc || address(v) !== page || siteOf(v.page) !== site) throw new Error(gone);
     const until = Date.now() + LOGIN_MS, id = await this.extra.add.save(site, x, () => open() && takes === this.takes);
     if (!open()) return;                                   // saved, and there for the next step
     this.fresh = { id, doc, page, takes, until }; this.added = true; this.set({ status: "running", help: "", login: "" }); this.taken();
@@ -327,7 +329,7 @@ export class Job extends Work {
     // With "Auto" their own words still count, and a job from another program asks: it got that far only with "Everything allowed".
     const free = () => this.state.mode === "all" || this.state.mode === "usual" && !this.extra.client && verdict.reasons.length === 1;
     const entered = login ? this.fresh : null; if (login) this.fresh = null;
-    const now = !!entered && entered.id === login!.id && entered.doc === top && entered.page === facts.page && facts.top === undefined && !!facts.alone && entered.takes === takes && Date.now() < entered.until && !!facts.signin && !this.extra.client && free();
+    const now = !!entered && entered.id === login!.id && entered.doc === top && entered.page === address(facts) && facts.top === undefined && !!facts.alone && entered.takes === takes && Date.now() < entered.until && !!facts.signin && !this.extra.client && free();
     const alone = now || !!login && free() && !!this.extra.release && await this.thisTurn((signal) => this.extra.release!(login, signal)).catch(() => false);
     if (this.over || takes !== this.takes) return false;
     const yes = alone ? (this.acting = free() && !this.recalled) : await this.approve(facts, act, takes, verdict, { here, ...(login ? { has: login.has ?? null } : {}) });
