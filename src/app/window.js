@@ -45,7 +45,7 @@ function queue(list) {
   $("next").replaceChildren(...list.map((q) => {
     const d = document.createElement("div"), b = document.createElement("button"), t = document.createElement("span"), x = document.createElement("button"); d.role = "listitem";
     t.textContent = q.title; b.append(t); b.title = `${q.title.slice(0, 300)}\n\nClick to change it`; if (q.on || q.problem) { const s = document.createElement("small"); s.textContent = q.problem || `On ${q.on}`; s.className = q.problem ? "bad" : ""; t.append(s); }
-    b.onclick = async () => { view(""); draw(); if ($("what").value.trim()) return said(new Error("Send or delete the text here first. Then this job can be changed.")); $("what").readOnly = true; const was = await window.hangardive.unqueue(q.id).finally(() => { $("what").readOnly = false; }); if (!was) return; view(""); $("what").value = was.what; chosenName = was.on; choosePlace(was.place); };
+    b.onclick = async () => { if ($("what").readOnly) return; view(""); draw(); if ($("what").value.trim()) return said(new Error("Send or delete the text here first. Then this job can be changed.")); $("what").readOnly = true; const was = await window.hangardive.unqueue(q.id).finally(() => { $("what").readOnly = false; }); if (!was) return; view(""); $("what").value = was.what; chosenName = was.on; choosePlace(was.place); };
     x.className = "remove"; x.textContent = "×"; x.title = "Remove"; x.setAttribute("aria-label", `Remove ${q.title.slice(0, 80)}`); x.onclick = () => window.hangardive.unqueue(q.id);
     d.append(b, x); return d;
   }));
