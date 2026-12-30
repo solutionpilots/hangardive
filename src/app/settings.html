@@ -59,9 +59,10 @@
   </div>
   <div data-page="signin" hidden>
     <h2>Logins</h2>
-    <p class="soft">The agent sees the name and which parts a login has, never the values. Each sign-in needs Touch ID or your password, and only pages of the websites listed with a login can get it. If you choose “Signs in without asking” for a login, the agent uses it without you, on its websites. It still asks where jobs ask about everything, and with Auto if one of your own words is part of the step or the job comes from another program.</p>
+    <p class="soft">The agent sees the name and which parts a login has, never the values. Each sign-in needs Touch ID or your password, except the first one right after you entered the login in a job, if it is still the same page, and only pages of the websites listed with a login can get it. If you choose “Signs in without asking” for a login, the agent uses it without you, on its websites. It still asks where jobs ask about everything, and with Auto if one of your own words is part of the step or the job comes from another program.</p>
   <section id="logins"></section>
   <div class="add"><button id="from-op">Add from 1Password…</button><button id="from-key">New in Keychain…</button></div>
+  <p class="soft">macOS does not let other apps read the logins in Apple’s Passwords app. Those have to be entered here once.</p>
   <p id="login-notice" class="result" role="status"></p>
   <section id="op-help" hidden aria-label="Connect 1Password">
     <div class="row"><span>1. Let 1Password talk to other programs<small>In the 1Password app: Settings, Developer, then turn on “Integrate with 1Password CLI”.</small></span><button data-open="op-settings">Open 1Password</button></div>
@@ -73,17 +74,19 @@
   <section id="vault" hidden><div class="row"><input id="find" type="search" placeholder="Search your 1Password logins" aria-label="Search your 1Password logins"></div><div id="found"></div></section>
   <section id="fresh" hidden>
     <label class="row"><span>Name</span><input id="k-name" maxlength="80"></label>
-    <label class="row"><span>Website</span><input id="k-site" placeholder="https://" spellcheck="false"></label>
+    <label class="row"><span>Websites<small>Several with commas between them</small></span><input id="k-site" placeholder="https://" spellcheck="false"></label>
     <label class="row"><span>User name</span><input id="k-user" autocomplete="off" spellcheck="false"></label>
     <label class="row"><span>Password</span><input id="k-password" type="password" autocomplete="off"></label>
     <label class="row"><span>Setup key<small>Optional, for one-time codes</small></span><input id="k-code" type="password" autocomplete="off"></label>
+    <label class="row"><span>Remove the setup key</span><input id="k-drop" type="checkbox"></label>
+    <p class="soft" id="k-there" hidden>User name, password and one-time code are changed in 1Password.</p>
     <div class="row"><p class="result"></p><button id="k-cancel">Cancel</button><button id="k-save" class="go">Save</button></div>
   </section>
   <details><summary>1Password without its app</summary><section><label class="row"><span>Service account token<small>Give it read access to one vault only</small></span><input id="op-token" type="password" autocomplete="off"></label><div class="row"><p class="result"></p><button id="op-save">Save</button></div></section></details>
   </div>
   <div data-page="asks" hidden>
     <h2>Approvals</h2>
-    <p class="soft">Reading and searching run by themselves. Sending, uploading or saving asks you first. Many steps you can allow for the rest of a job. Payments, deletions and account changes need Touch ID or your password every time, unless you chose “Everything allowed”. Saved logins need it too. Those set to sign in without asking need it only in some cases, for example in jobs from other programs. Each machine has its own choice, on its page.</p>
+    <p class="soft">Reading and searching run by themselves. Sending, uploading or saving asks you first. Many steps you can allow for the rest of a job. Payments, deletions and account changes need Touch ID or your password every time, unless you chose “Everything allowed”. Saved logins need it too. Those set to sign in without asking need it only in some cases, for example in jobs from other programs, and one you have just entered in a job goes in once without it. Each machine has its own choice, on its page.</p>
   <section><label class="row"><span>In the browser<small id="browser-mode-about"></small></span><select id="browser-mode"><option value="ask">Ask about everything</option><option value="usual">Auto</option><option value="all">Everything allowed</option></select></label></section>
   <section><label class="row"><span>When the agent needs you<small id="panel-about"></small></span><select id="panel"><option value="panel">Show it above other apps</option><option value="note">Notification only</option></select></label></section>
   <section><label class="row"><span>Your words<small>A step with one of these asks you. Separate with commas</small></span><input id="words"></label></section>

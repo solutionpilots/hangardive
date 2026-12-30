@@ -208,7 +208,13 @@ test("logins: from 1Password and into the Keychain, no secret in the settings fi
   const seen = JSON.stringify(await s.evaluate(() => (window as any).settings.get())), raw = readFileSync(join(data, "settings.json"), "utf8");
   assert.ok(!raw.includes("otpauth")); for (const x of [seen, raw]) { assert.match(x, /shop\.example/); assert.match(x, /https:\/\/bank\.example/); assert.ok(!/very-secret|carla|GEZD|p w/.test(x)); }
   await s.click("[data-tab=signin]");
-  for (let n = 2; n; n--) { await s.locator("#logins button").first().click(); await s.waitForFunction((k) => document.querySelectorAll("#logins button").length === k, n - 1); }
+  // Edit: a new name needs no confirmation, another website does, and what is not confirmed changes nothing.
+  const says = (t: RegExp) => s.waitForFunction((r) => new RegExp(r).test(document.getElementById("login-notice")!.textContent!), t.source), asked = () => app.evaluate(() => (globalThis as any).asked.splice(0));
+  await asked(); await s.click("[aria-label='Edit Shop']"); assert.equal(await s.isVisible("#k-password"), false); assert.equal(await s.inputValue("#k-site"), "https://shop.example"); await s.fill("#k-name", "Shop 2"); await s.click("#k-save"); await says(/^Changed/); assert.deepEqual(await asked(), []);
+  await s.click("[aria-label='Edit Shop 2']"); await s.fill("#k-site", "shop.example, login.shop.example"); await app.evaluate(() => { (globalThis as any).confirm = false; }); await s.click("#k-save"); await says(/not confirmed/); assert.doesNotMatch((await s.textContent("#logins"))!, /login\.shop/);
+  await app.evaluate(() => { (globalThis as any).confirm = true; }); await asked(); await s.click("#k-save"); await says(/^Changed/); assert.match((await s.textContent("#logins"))!, /shop\.example, login\.shop\.example/); assert.match(JSON.stringify(await asked()), /use it on login\.shop\.example/);
+  await s.click(`[aria-label='Edit ${name}']`); assert.equal(await s.inputValue("#k-password"), ""); assert.equal(await s.isVisible("#k-drop"), true); await s.fill("#k-name", "Shop 2"); await s.click("#k-save"); await says(/already a login/); if (pictures) await s.screenshot({ path: `${pictures}/edit.png` }); await s.click("#k-cancel");
+  for (let n = 2; n; n--) { await s.locator("#logins").getByRole("button", { name: "Remove" }).first().click(); await s.waitForFunction((k) => document.querySelectorAll("#logins select").length === k, n - 1); }
   await s.close();
 });
 test("after the answer the page stays open: ask more in the same thread, start another job, or finish", async () => {
@@ -304,7 +310,7 @@ test("everything allowed in the browser: the warning, Touch ID, then a payment w
   await app.evaluate(() => { const g = globalThis as any; g.asked = []; g.confirm = false; }); await s.selectOption("#logins select", "yes"); await s.waitForFunction(() => (document.querySelector("#logins select") as HTMLSelectElement).value === "no"); assert.equal((await sensor()).length, 1);
   await app.evaluate(() => { (globalThis as any).confirm = true; }); await s.selectOption("#logins select", "yes"); await s.waitForFunction(async () => (await (window as any).settings.get()).ok.logins[0].released); if (pictures) await s.screenshot({ path: `${pictures}/released.png` });
   assert.match((await sensor()).at(-1)[1], /use “Shop” without you on shop\.example/); const raw = readFileSync(join(data, "settings.json"), "utf8"); assert.match(raw, /"released"/); assert.ok(!/bob@a|p w|GEZD/.test(raw));
-  await s.locator("#logins button").first().click(); await s.waitForFunction(() => !document.querySelector("#logins button")); assert.deepEqual(JSON.parse(readFileSync(join(data, "settings.json"), "utf8")).more.released, []);
+  await s.locator("#logins").getByRole("button", { name: "Remove" }).first().click(); await s.waitForFunction(() => !document.querySelector("#logins button")); assert.deepEqual(JSON.parse(readFileSync(join(data, "settings.json"), "utf8")).more.released, []);
   await win.click("#fresh"); await win.fill("#what", "Pay the invoice"); await win.click("#go"); await status(/^Running/); assert.equal(await win.inputValue("#mode"), "all"); await shot("everything");
   await status(/^Done/); assert.ok(!calls.includes("judgement")); assert.deepEqual(await win.locator("#steps li:not(.person)").allTextContents(), ["Clicked “Pay invoice”"]);
   await s.click("[data-tab=asks]"); await s.selectOption("#browser-mode", "usual"); await s.waitForFunction(() => /Harmless/.test(document.getElementById("browser-mode-about")!.textContent!)); await s.close(); await app.evaluate(() => { (globalThis as any).asked = []; }); server.closeAllConnections(); server.close();
@@ -400,10 +406,12 @@ test("takeover: type in the live view, then hand back", async () => {
   const same = await win.locator("#screen").boundingBox();
   await win.mouse.click(same!.x + 60, same!.y + 30);       // the heading; from there Tab leads to the button and the field
   await win.keyboard.press("Tab"); await win.keyboard.press("Tab"); await win.keyboard.type("Hello @ 56"); await win.keyboard.press("Backspace");
+  await app.evaluate(({ clipboard }) => { const g = globalThis as any; g.kept = clipboard.readText; clipboard.readText = async () => " Grüße €"; });       // the clipboard of this Mac stays as it is
+  await win.click("#paste"); await app.evaluate(({ clipboard }) => { clipboard.readText = (globalThis as any).kept; });
   await win.waitForTimeout(500); await shot("takeover");
   assert.deepEqual(await win.locator("#screen").boundingBox(), same);
   await win.locator("#stage").focus(); await win.keyboard.press("Meta+Escape"); await status(/Waiting for approval/);
-  assert.match((await win.textContent("#all"))!, /Paid 0.*Note: Hello @ 5(?!6)/s);
+  assert.match((await win.textContent("#all"))!, /Paid 0.*Note: Hello @ 5 Grüße €/s);
   await win.click("#stop"); await status(/^Stopped/);
 });
 test("the person pays during the takeover: the agent sees it and does not ask to pay again", async () => {

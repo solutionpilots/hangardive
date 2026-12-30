@@ -82,14 +82,17 @@ function earlier(t) {
 const word = (s) => (s.help ? "Needs you" : WORDS[s.status]);
 /** What is left of a job that has ended: the browser's machine, a copy, or the machine itself. */
 const after = (m) => (!m ? "The VM and its data are deleted." : m.trouble === "unclean" ? `“${m.name}” was not shut down cleanly. Review its restore points.` : m.keep ? `Everything stays on “${m.name}”.` : m.trouble ? `The copy of “${m.name}” could not be deleted yet. HangarDive tries again.` : `The copy of “${m.name}” and its data are deleted.`);
+/** For which job and website a login can be entered right now. What was typed goes away with that. */
+let loginFor = "";
+const LOGIN = ["user", "password", "code"], clearLogin = () => { for (const f of LOGIN) $(`login-${f}`).value = ""; $("login-problem").textContent = ""; };
 function show(s) {
   const live = !!s && !over(s), open = s?.status === "open", body = document.body.classList, thread = $("thread"), low = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 60, other = drawn !== (s?.id ?? "");
   drawn = s?.id ?? "";
   body.toggle("live", live); body.toggle("idle", !live); body.toggle("ended", !!s && !live); $("hello").hidden = !!s; offer(); $("live").hidden = !live;
   $("stop").hidden = !live || open; $("stop").disabled = s?.status === "stopping"; $("machine").hidden = live; go();     // a running job cannot move
   if (live) $("what").removeAttribute("maxlength"); else $("what").maxLength = 4000;
-  $("what").placeholder = open ? "Ask more about this" : live ? "Add an instruction" : s ? "Describe another job" : chosenMachine === null ? "Describe a job" : `Describe a job for ${machine()?.name ?? space()?.name ?? "the browser"}`; 
-  $("take").hidden = !["running", "waiting", "paused", "open"].includes(s?.status); $("give").hidden = s?.status !== "takeover";
+  $("what").placeholder = open ? "Ask more about this" : live ? "Add an instruction" : s ? "Describe another job" : chosenMachine === null ? "Describe a job" : `Describe a job for ${machine()?.name ?? space()?.name ?? "the browser"}`;
+  $("take").hidden = !["running", "waiting", "paused", "open"].includes(s?.status); $("give").hidden = $("paste").hidden = s?.status !== "takeover";
   $("allowed").hidden = !live || !s.allowed.length; $("sites").hidden = !live || !s.hosts.length;
   const no = s?.hosts.filter((h) => h.endsWith(" (blocked)")).length ?? 0, cut = s?.unlisted ?? {}, plus = (on) => (on ? "+" : "");
   $("sites").querySelector("summary").textContent = !s ? "" : s.machine ? [`${s.hosts.length - no}${plus(cut.reached)} contacted`, no && `${no}${plus(cut.refused)} refused`].filter(Boolean).join(", ") : `${s.hosts.length}${plus(cut.reached || cut.refused)} ${s.hosts.length === 1 ? "site" : "sites"} contacted`;
@@ -116,7 +119,8 @@ function show(s) {
   $("paused").querySelector(".end p").textContent = `The agent then looks at the ${s?.machine ? "screen" : "page"} again.`;
   $("paused").hidden = s?.status !== "paused"; $("notice").textContent = $("paused-why").textContent = s?.notice ?? "";
   $("mine").hidden = s?.status !== "takeover";
-  $("help").hidden = !s?.help; $("help-text").textContent = s?.help ?? "";
+  $("help").hidden = !s?.help; $("help-text").textContent = s?.help ?? ""; const wants = s?.help && s.login ? `${s.id} ${s.login}` : "";
+  if (wants !== loginFor) { loginFor = wants; clearLogin(); $("login").hidden = !wants; $("login-site").textContent = wants ? s.login : ""; }
   if (mine !== (s?.status === "takeover")) {
     mine = !mine; events = [];
     body.toggle("mine", mine);
@@ -210,6 +214,14 @@ $("stage").addEventListener("keyup", key(false));
 $("take").onclick = $("help-take").onclick = () => window.hangardive.take();
 $("resume").onclick = () => window.hangardive.resume();
 $("give").onclick = give;
+$("paste").onclick = async () => { flush(); $("stage").focus(); $("paste").disabled = true; await window.hangardive.paste().catch(() => {}); $("paste").disabled = false; };      // keys typed meanwhile still count
+$("login").onsubmit = async (e) => {
+  e.preventDefault(); const { id, login } = cur, [user, password, code] = LOGIN.map((f) => $(`login-${f}`).value), was = loginFor;
+  $("login-save").disabled = true; $("login-problem").textContent = "";
+  const bad = await window.hangardive.addLogin(id, login, { user, password, code }).catch(() => "This did not work. The job may have ended.");
+  $("login-save").disabled = false; if (was !== loginFor) return;
+  if (bad) $("login-problem").textContent = bad; else clearLogin();
+};
 $("copy").onclick = async () => { await navigator.clipboard.writeText(shownAnswer); $("copy").textContent = "Copied"; };
 window.hangardive.onState(state);
 window.hangardive.onScreen((s) => { if (over(cur) || cur.status === "starting" || chosen !== cur.id) return; point = s.point; $("screen").src = `data:image/jpeg;base64,${s.jpeg}`; $("screen").hidden = false; });

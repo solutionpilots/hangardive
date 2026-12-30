@@ -1,6 +1,6 @@
 // The desktop app. This process owns the job and every decision; the window only shows and sends clicks.
 import "./packaged.ts";
-import { app, autoUpdater, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, powerSaveBlocker, shell, Tray, type IpcMainInvokeEvent } from "electron";
+import { app, autoUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, powerSaveBlocker, shell, Tray, type IpcMainInvokeEvent } from "electron";
 import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -496,10 +496,25 @@ else {
     handle("resume", () => job?.resume());
     handle("take", () => job?.take());
     handle("give", () => job?.give());
+    handle("add-login", async (id: unknown, site: unknown, x: any) => {
+      const j = job; if (!(j instanceof Job) || j.state.id !== id) throw new Error("The job has ended meanwhile. Nothing was saved.");
+      try { await j.addLogin(String(site), { user: x?.user, password: x?.password, code: x?.code }); return ""; } catch (e) { return (e as Error).message; }
+    });
     handle("input", (events: unknown) => {
       let list;
       try { list = readInput(events); } catch { return job?.inputLost(); }
       job?.input(list);
+    });
+    let pasting = false;
+    handle("paste", async () => {
+      const j = job; if (pasting || j?.state.status !== "takeover") return;
+      pasting = true;
+      try {
+        await j.paste(await clipboard.readText(), async () => {
+          const { response } = await dialog.showMessageBox(win!, { message: "The text has more than one line. Paste the line breaks, too?", detail: "In a form or a chat a line break can send what you have entered so far.", buttons: ["Paste as One Line", "Paste with Line Breaks", "Cancel"], defaultId: 0, cancelId: 2 });
+          return response === 0 ? "join" : response === 1 ? "keep" : null;
+        });
+      } finally { pasting = false; }
     });
     handle("reply", (ask: unknown, yes: unknown, forJob: unknown) => reply(String(ask), yes === true, forJob === true));
     // Fewer questions in a running job: the person confirms that, and for "Everything allowed" after the warning. A newer choice counts, also the one that is set already. An instruction added meanwhile is not what they confirmed.
