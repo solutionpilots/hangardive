@@ -255,6 +255,24 @@ test("a call for help goes away when another page opens by itself, but not becau
   let d = 0, calls = 0; const always: Record<string, object> = {}; Object.defineProperty(always, "view", { get: () => pageNow(`p${d++}`), enumerable: true });
   const b = setup(always, async () => { calls++; return { help: "x" }; }); while (calls < 6) await new Promise((r) => setTimeout(r, 5)); await new Promise((r) => setTimeout(r, 200)); assert.equal(calls, 6); assert.equal(b.job.state.status, "waiting"); b.job.stop(); await b.job.finished;
 });
+const signsIn = { title: "Shop", page: "https://shop.example/account", doc: "d", text: "", elements: [{ id: 1, label: "E-mail", role: "input", type: "email" }, { id: 2, label: "Password", role: "input", type: "password", secret: true }] };
+test("a login can be saved at the sign-in form the agent needs it for, and the agent goes on", async () => {
+  const saved: any[] = [], asked: any[] = [], add = { may: () => true, save: async (site: string, x: object) => { saved.push([site, x]); } };
+  const t = setup({ view: signsIn }, async (_, last) => { asked.push(last?.why); return asked.length > 1 ? null : { help: "A login is needed." }; }, undefined, undefined, 0, { add });
+  await t.until("waiting"); assert.equal(t.job.state.login, "https://shop.example"); const x = { user: "u", password: "p", code: "" };
+  await assert.rejects(t.job.addLogin("https://evil.example", x), /Nothing was saved/); assert.equal(saved.length, 0);
+  await t.job.addLogin("https://shop.example", x); assert.deepEqual(saved, [["https://shop.example", x]]); await t.job.finished;
+  assert.match(asked[1], /just saved a login/); assert.ok(!JSON.stringify(t.job.state).includes('"p"')); await assert.rejects(t.job.addLogin("https://shop.example", x), /Nothing was saved/);
+  // The store refuses: the question stays.
+  const b = setup({ view: signsIn }, async () => ({ help: "x" }), undefined, undefined, 0, { add: { may: () => true, save: async () => { throw new Error("no"); } } }); await b.until("waiting"); await assert.rejects(b.job.addLogin("https://shop.example", x), /no/); assert.equal(b.job.state.help, "x"); b.job.stop(); await b.job.finished;
+});
+test("saving a login is offered only where somebody can sign in and none is known", async () => {
+  const add = { may: (s: string) => s !== "https://known.example", save: async () => {} }, [mail, pass] = signsIn.elements, text = (label: string) => ({ ...mail, label, type: "text" });
+  for (const [view, site] of [[{ elements: [mail] }, "https://shop.example"], [{ elements: [pass], page: "https://shop.example/x" }, "https://shop.example"], [{ page: "https://known.example/login" }, ""], [{ page: "http://shop.example/login" }, ""], [{ page: "https://shop.example/", elements: [text("Search")] }, ""],
+    [{ page: "https://shop.example/", elements: signsIn.elements.map((e) => ({ ...e, frame: "https://other.example/login" })) }, ""], [{ page: "about:blank" }, ""], [{ elements: signsIn.elements.map((e) => ({ ...e, disabled: true })) }, ""]] as const) {
+    const t = setup({ view: { ...signsIn, ...view } }, async () => ({ help: "x" }), undefined, undefined, 0, { add }); await t.until("waiting"); assert.equal(t.job.state.login, site, JSON.stringify(view)); t.job.stop(); await t.job.finished;
+  }
+});
 test("stop works while the person is in control and while the agent waits for help", async () => {
   const a = setup(); await a.until("waiting"); a.job.take(); a.job.stop(); await a.job.finished; assert.equal(a.job.state.status, "stopped");
   const b = setup({}, async () => ({ help: "x" })); await b.until("waiting"); b.job.stop(); await b.job.finished; assert.equal(b.job.state.status, "stopped");

@@ -133,18 +133,30 @@ const token = async () => (more.token ? (await safeStorage.decryptStringAsync(Bu
 /** The permissions to use a login without the person. Each time they give one it is a new entry. */
 const releasedIn = (space: string) => (space ? more.opened : more.released);
 /** What a job in this workspace gets: its logins, as far as they are still on at that moment, the person's own words, and sign-ins that were kept. */
-export const extra = (space = "", at = spaceOf(space)!, given = releasedIn(space)): Extra => ({ logins: () => loginsIn(more.logins, at, spaceOf(space)), remember: at.remember, ...(at.stay ? { kept: signIns(space, () => spaceOf(space)?.stay === true) } : {}), read: async (l, part, signal) => {
+export const extra = (space = "", at = spaceOf(space)!, given = releasedIn(space)): Extra => {
+  /** Logins the person saved while this job waited for them, and the one that may go in once without another question, as they have just entered it for this website. */
+  const added = new Set<string>(); let once = "";
+  return { logins: () => { const now = spaceOf(space); return more.logins.filter((l) => added.has(l.id) && !!now && Object.hasOwn(now.logins, l.id)).concat(loginsIn(more.logins, at, now)); }, add: {
+  // One that is saved but switched off here stays off: that was the person's choice.
+  may: (site) => !!spaceOf(space) && !more.logins.some((l) => l.sites.includes(site)),
+  save: (site, x) => inTurn(async () => {
+    const host = new URL(site).host.replace(/^www\./, ""); let name = host; for (let n = 2; more.logins.some((l) => l.name === name); n++) name = `${host} ${n}`;
+    const { login, secret } = await newKeychain({ ...x, name, sites: [site] }), w = space ? spaceOf(space) : undefined;
+    save(settings, keys, { ...more, logins: [...more.logins, login], ...(w ? { spaces: more.spaces.map((o) => (o.id === w.id ? { ...o, logins: { ...o.logins, [login.id]: "ask" as const } } : o)) } : {}) });
+    added.add(login.id); once = login.id; keep(login.id, secret);
+  })() as Promise<void> }, remember: at.remember, ...(at.stay ? { kept: signIns(space, () => spaceOf(space)?.stay === true) } : {}), read: async (l, part, signal) => {
   const mine = opened?.id === l.id && Date.now() <= opened.until;
   if (l.source === "1password" && (!mine || part === "code" && !opened!.secret.code)) return readOnePassword(l, part, await token(), signal);
   if (!opened || opened.id !== l.id || Date.now() > opened.until) throw new Error("the login has to be confirmed again");
   return partOf(opened.secret, part);
 }, words: [...more.words, ...at.words], release: async (l, signal) => {
+  if (once === l.id) { once = ""; if (opened?.id === l.id && Date.now() <= opened.until) return true; }
   // The one from the start of the job. Taken away and given again, it counts from the next job on.
   const r = given.find((o) => o.id === l.id), may = () => !!r && releasedIn(space).includes(r) && at.logins[l.id] === "alone" && spaceOf(space)?.logins[l.id] === "alone"; if (!r || !may()) return false;
   const secret: Secret = l.source === "1password" ? (await openOnePassword(l, await token(), signal)).secret : JSON.parse((await safeStorage.decryptStringAsync(Buffer.from(r.data, "base64"))).result);
   if (signal.aborted || !may()) return false;
   keep(l.id, secret); return true;
-} });
+} }; };
 const isClient = (who: Caller) => (c: More["clients"][number]) => c.name === who.name && (c.id ?? "") === who.id;
 /** Whether this program may use "Everything allowed", in this workspace. */
 export const mayAll = (who: Caller, agreed: string, space?: Workspace) => more.clients.some((c) => isClient(who)(c) && c.all === true && (space?.id ? granted(space, who.id, agreed) : c.agreed === agreed));
@@ -186,18 +198,23 @@ export const allowClient = (who: Caller, agreed: string, reach: Reach) => inTurn
 /** The same for a workspace the person had opened to this program. */
 export const allowIn = (space: string, who: Caller, agreed: string, reach: Reach) => inTurn(() => { const w = spaceOf(space); if (space && w?.others.some((g) => g.id === who.id)) save(settings, keys, withSpace({ ...w, others: w.others.map((g) => (g.id === who.id ? { id: g.id, agreed, reach } : g)) })); })();
 
+const text = (v: unknown) => { const t = typeof v === "string" ? v : ""; if (t.length > 2000) throw new Error("This is too long for a login."); return t; };
+/** A new entry in the Keychain. It still has to be put into the settings. */
+async function newKeychain(x: any): Promise<{ login: Login; secret: Secret }> {
+  const id = randomUUID(), l = readLogin({ id, name: x?.name, sites: (Array.isArray(x?.sites) ? x.sites : []).map(readSite), source: "keychain", ref: id });
+  if (more.logins.some((o) => o.name === l.name)) throw new Error("There is already a login with this name.");
+  const secret = { user: text(x.user).trim(), password: text(x.password), code: text(x.code).trim() };
+  if (!secret.user && !secret.password) throw new Error("Enter a user name or a password.");
+  await saveKeychain(place, id, secret); return { login: { ...l, has: held(secret) }, secret };
+}
 /** Adds a login. The secrets of a Keychain login go straight into the Keychain and never into the settings file. */
 async function addLogin(x: any) {
-  const id = randomUUID(), mine = x?.source === "keychain", text = (v: unknown) => { const t = typeof v === "string" ? v : ""; if (t.length > 2000) throw new Error("This is too long for a login."); return t; };
+  if (x?.source === "keychain") { const { login } = await newKeychain(x); save(settings, keys, { ...more, logins: [...more.logins, login] }); return shown(); }
   // 1Password keeps whatever address was typed. Those that cannot work here are left out.
-  const sites = (Array.isArray(x?.sites) ? x.sites : []).flatMap((s: unknown) => { try { return [readSite(mine ? s : String(s).replace(/^http:\/\/(?!localhost|127\.)/i, "https://"))]; } catch (e) { if (mine) throw e; return []; } });
-  let l = readLogin({ ...x, id, sites, ref: mine ? id : x?.ref, has: undefined });
+  const sites = (Array.isArray(x?.sites) ? x.sites : []).flatMap((s: unknown) => { try { return [readSite(String(s).replace(/^http:\/\/(?!localhost|127\.)/i, "https://"))]; } catch { return []; } });
+  let l = readLogin({ ...x, id: randomUUID(), sites, has: undefined });
   if (more.logins.some((o) => o.name === l.name)) throw new Error("There is already a login with this name.");
-  if (mine) {
-    const s = { user: text(x.user).trim(), password: text(x.password), code: text(x.code).trim() };
-    if (!s.user && !s.password) throw new Error("Enter a user name or a password.");
-    await saveKeychain(place, id, s); l = { ...l, has: held(s) };
-  } else l = { ...l, has: (await openOnePassword(l, await token(), AbortSignal.timeout(90000))).has };      // only which parts there are
+  l = { ...l, has: (await openOnePassword(l, await token(), AbortSignal.timeout(90000))).has };      // only which parts there are
   save(settings, keys, { ...more, logins: [...more.logins, l] });
   return shown();
 }

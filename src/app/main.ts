@@ -459,6 +459,10 @@ else {
     handle("resume", () => job?.resume());
     handle("take", () => job?.take());
     handle("give", () => job?.give());
+    handle("add-login", async (id: unknown, site: unknown, x: any) => {
+      const j = job; if (!(j instanceof Job) || j.state.id !== id) throw new Error("The job has ended meanwhile. Nothing was saved.");
+      try { await j.addLogin(String(site), { user: x?.user, password: x?.password, code: x?.code }); return ""; } catch (e) { return (e as Error).message; }
+    });
     handle("input", (events: unknown) => {
       let list;
       try { list = readInput(events); } catch { return job?.inputLost(); }

@@ -41,6 +41,14 @@
           <section class="card" id="help" aria-label="The agent needs you" hidden>
             <h2>The agent needs you</h2>
             <p id="help-text"></p>
+            <form id="login" autocomplete="off" hidden>
+              <p>Or save a login for <b id="login-site"></b>. It goes into your Keychain and is used right away, only on this website. The models never see it.</p>
+              <label>User name<input id="login-user" autocomplete="off" spellcheck="false" maxlength="2000"></label>
+              <label>Password<input id="login-password" type="password" autocomplete="off" maxlength="2000"></label>
+              <details><summary>One-time codes</summary><label>Setup key<input id="login-code" type="password" autocomplete="off" maxlength="2000"></label></details>
+              <p id="login-problem" role="alert"></p>
+              <div class="end"><p></p><button id="login-save">Save and Sign In</button></div>
+            </form>
             <div class="end"><p>Take over, do this step in the live view, then give back.</p><button id="help-take" class="go">Take Over</button></div>
           </section>
           <section class="card" id="paused" aria-label="Paused" hidden>

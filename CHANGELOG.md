@@ -6,6 +6,7 @@
 - If a setup goes wrong, the app notices it soon, tries once more by itself with a fresh disk where that can help, and then says what the reason was. Try Again, or Get for the desktop, starts it once more
 - The disks of the machines use another cache mode, which avoids read and write errors that Linux can meet on Apple silicon
 - A login set to sign in without asking now does so with Auto, too, not only with Everything allowed. This also counts for logins you released before. It still asks with Ask about everything, and with Auto if one of your own words is part of the step or the job comes from another program. The next fields of a sign-in you approved now also ask if one of your own words is part of them
+- If no login is saved for a website, you can enter one right in the job. It goes into your Keychain, and the agent goes on with it at once
 - The agent waits by itself while a page is still loading or signing in, and takes back a call for help if the page moves on without you
 - With Stay signed in, the agent also accepts “Trust this browser” and the like, and presses Skip only if that does not work
 - Long lists are faster: the agent scrolls on without asking the model until something new shows up. While a step takes long the window says for how many seconds
