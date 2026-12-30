@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Help, Report a Problem shows what we need to know about a problem, with the lines of the log that say most, and opens the form on GitHub filled in. Or it saves a file. The app itself sends nothing
+- Paste, beside Give Back, types the text from the clipboard of your Mac into the page or the machine while you are in control
 
 ## 0.3.1 (2026-12-30)
 

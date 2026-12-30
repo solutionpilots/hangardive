@@ -204,6 +204,12 @@ test("the person hears why a letter cannot be typed on the machine", async () =>
   const { notice, status } = t.job.state; t.job.stop(); await t.job.finished;
   assert.equal(status, "takeover"); assert.match(notice, /US keyboard/);
 });
+test("paste on a machine: a line break is a plain Enter, and a character it cannot type stops all of it", async () => {
+  const t = setup([["ask help"]]); await t.until("waiting"); t.job.take(); t.sent.length = 0;
+  await t.job.paste("schön", async () => "keep"); await new Promise((r) => setTimeout(r, 20)); assert.match(t.job.state.notice, /nothing was pasted/); assert.equal(t.sent.length, 0);
+  await t.job.paste("aB\nc", async () => "keep"); await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(t.sent.flat().map((e: any) => (e.t === "text" ? e.text : `${e.key} ${e.down}`)), ["a", "B", "enter true", "enter false", "c"]); assert.equal(t.job.state.notice, ""); t.job.stop(); await t.job.finished;
+});
 test("a new instruction during a series of keys drops the rest", async () => {
   const t = setup([["press down 3"], ["done ok"]], { onInput: () => { if (t.sent.length === 1) t.job.instruct("Stop here."); } });
   await t.job.finished; assert.equal(t.job.state.answer, "ok"); assert.equal(t.keys(), "down");

@@ -304,6 +304,8 @@ export class DesktopJob extends Work {
     }
   }
 
+  protected unpastable(text: string) { return /^[\x20-\x7e\n]*$/.test(text) ? "" : "This text has characters a US keyboard does not have, so nothing was pasted."; }
+  protected breaks = 0;
   /** The person's mouse and keys. The place of a key on their keyboard does not matter, only what it writes. */
   protected async pass(events: Input[]) {
     const { width, height } = await this.machine.frame(), out: HostInput[] = [];

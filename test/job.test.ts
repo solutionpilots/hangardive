@@ -276,6 +276,22 @@ test("too much input at once is not dropped silently", async () => {
   t.job.input(Array(2001).fill(move(0.1))); assert.match(t.job.state.notice, /did not reach/);
   t.job.stop(); await t.job.finished;
 });
+test("paste types the clipboard only while the person is in control, and asks before a line break", async () => {
+  const t = setup(), got: any[] = [], notice = () => t.job.state.notice, asked: string[] = [], how = (x: "keep" | "join" | null) => async () => { asked.push(String(x)); return x; };
+  (t.job as any).pass = async (e: unknown[]) => { got.push(...e); }; const typed = () => got.splice(0).filter((e) => e.down).map((e) => (e.key === "Enter" ? `<${e.mods}>` : e.text)).join(""), quiet = () => new Promise((r) => setTimeout(r, 20));
+  await t.until("waiting"); await t.job.paste("no", how("keep")); await quiet(); assert.equal(typed(), "");
+  t.job.take(); await t.job.paste("Grüße 😀\tx\u0007\r\n", how("keep")); await quiet(); assert.equal(typed(), "Grüße 😀 x"); assert.deepEqual(asked, []);
+  await t.job.paste("a\r\n  b\n", how("keep")); await quiet(); assert.equal(typed(), "a<8>  b"); await t.job.paste("a\n\n b", how("join")); await quiet(); assert.equal(typed(), "a b");
+  await t.job.paste("a\nb", how(null)); await quiet(); assert.equal(typed(), ""); assert.equal(asked.length, 3);
+  await t.job.paste("\n", how("keep")); assert.match(notice(), /no text/); await t.job.paste("x".repeat(4001), how("keep")); assert.match(notice(), /too long/);
+  // A long one goes in whole, and what is typed right after it comes behind it.
+  const long = t.job.paste("x".repeat(4000), how("keep")); t.job.input([{ t: "key", down: true, key: "y", code: "", vk: 0, text: "y", repeat: false, mods: 0 }]); await long; await quiet(); assert.equal(typed(), `${"x".repeat(4000)}y`); assert.equal(notice(), "");
+  // Only one at a time, and a flood of keys after it is still refused.
+  await t.job.paste("😀".repeat(4000), how("keep")); await t.job.paste("again", how("keep")); assert.match(notice(), /still being typed/);
+  while ((t.job as any).pasting) await quiet(); await quiet(); assert.equal(typed(), "😀".repeat(4000)); t.job.input(Array(2001).fill(move(0.1))); assert.match(notice(), /did not reach/); t.job.give(); await quiet(); got.length = 0;
+  // Given back while the question about the lines is open: nothing arrives.
+  await t.job.paste("a\nb", async () => { t.job.give(); return "keep"; }); await quiet(); assert.equal(typed(), ""); t.job.stop(); await t.job.finished;
+});
 const again: Planner = async (_, last) => (last?.result === "done" ? null : { id: 1 });
 test("pause: the question goes away, nothing happens, no input; continue asks anew", async () => {
   const t = setup({}, again); await t.until("waiting"); const id = t.job.state.ask!.id;
