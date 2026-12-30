@@ -266,7 +266,13 @@ test("models that changed while the last job makes room: the next one does not s
     await late(() => mode("all"), () => { const s = jobs()[2].state; s.added = [...s.added, "Something else"]; }); assert.equal(now(), "usual", "what was added meanwhile is not covered");
     await late(() => mode("all"), () => {}); assert.equal(now(), "all");
   });
-  jobs()[2].leave();
+  // The next ones wait, also behind one that could not start, and a program cannot step in.
+  const waiting = () => window("queue").map((q: any) => [q.title, q.problem ? "problem" : ""]), begun = () => jobs().map((j) => j.state.title);
+  jobs()[2].state.status = "running"; await job("Sixth"); await window("role", "acts", two, true, ""); await job("Seventh"); await job("Eighth"); assert.deepEqual(waiting().map((w: string[]) => w[0]), ["Sixth", "Seventh", "Eighth"]); assert.equal(jobs().length, 3);
+  assert.match((await hand("From a program")).error, /more jobs waiting|still running/);
+  assert.deepEqual(window("unqueue", window("queue")[2].id), { what: "Eighth", on: "Linux", place: "m" }); jobs()[2].state.status = "stopped"; jobs()[2].leave(); jobs()[2].emit("state");
+  await until(() => jobs().length === 4); assert.equal(begun()[3], "Seventh"); await until(() => waiting().length === 1); assert.deepEqual(waiting(), [["Sixth", "problem"]]); assert.match(window("queue")[0].problem, /models changed/); assert.equal(window("unqueue", window("queue")[0].id).what, "Sixth");
+  jobs()[3].leave();
 });
 test("a running job in Default gets no login that was added or released after its start, and loses a removed one at once", async (t) => {
   const login = { id: "1", name: "Old", sites: ["https://old.example"], source: "1password", ref: "abc" }; plant({ logins: [login] }); touch(true);

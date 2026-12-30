@@ -9,6 +9,8 @@
 <body class="idle">
 <nav aria-label="Jobs">
   <button id="fresh" class="item"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>New job</button>
+  <h2 id="next-title" hidden>Next</h2>
+  <div id="next" role="list" aria-labelledby="next-title"></div>
   <h2 id="jobs-title" hidden>Jobs</h2>
   <div id="jobs"></div>
   <div id="update" role="status" hidden><p></p><button class="go">Restart</button></div>
@@ -65,6 +67,7 @@
       </div>
       <div id="foot">
         <div id="setup" hidden><p id="setup-text" role="status"></p><progress id="setup-busy" aria-label="Progress of this step" hidden></progress><p id="setup-far" hidden></p><div id="setup-do"><button id="build" class="go">Set Up</button><button id="report" hidden>Report…</button></div></div>
+        <div id="calls" role="status" hidden><p></p><button class="go">Show</button></div>
         <form id="new">
           <textarea id="what" rows="1" maxlength="4000" placeholder="Describe a job for the browser" required autofocus></textarea>
           <div>

@@ -16,13 +16,15 @@ You can also choose other models there: they count from the next step on, and th
 
 The last 30 jobs stay in the list on the left until you quit the app. You can close the window: the job goes on, and **Stop Job** is in the menu bar.
 
-One job runs at a time. It has no time limit: while it is paused or waits for you, the machine stays as it is, with the page and what is filled in.
+One job runs at a time. You can write the next ones meanwhile: press **New job**. They wait under **Next** and start by themselves in that order, as soon as the job before has given its answer or has ended, also if you stopped it. A job that waits takes the settings that count when it starts. If one cannot start, for example because you chose other models meanwhile, it stays there with the reason and lets the others pass. Click it to change it, or press × to remove it. The list is gone when you quit the app. While jobs wait, a page with an answer does not stay open for more questions, and other programs cannot start a job.
+
+A job has no time limit: while it is paused or waits for you, the machine stays as it is, with the page and what is filled in.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="../images/answer-dark.png"><img src="../images/answer.png" alt="A finished job with its answer"></picture>
 
 ## Asking more
 
-After the answer the page stays open for 15 minutes, with the machine and everything you are signed in to. Write into the same field to ask more about it, for example “show me the whole list”. The agent goes on from there. **Finish** ends the job at once and deletes the machine, and so does starting another job.
+After the answer the page stays open for 15 minutes, unless another job waits, with the machine and everything you are signed in to. Write into the same field to ask more about it, for example “show me the whole list”. The agent goes on from there. **Finish** ends the job at once and deletes the machine, and so does starting another job.
 
 ## Taking over
 

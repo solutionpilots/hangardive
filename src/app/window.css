@@ -18,6 +18,9 @@ nav { flex: 0 0 232px; padding: 52px 8px 10px; background: var(--side); border-r
 nav h2 { padding: 18px 10px 4px; font-size: 12px; font-weight: 500; color: var(--soft); }
 nav .item, #jobs button { flex: none; display: flex; align-items: center; gap: 9px; width: 100%; height: 34px; padding: 0 10px; border: 0; border-radius: 9px; background: none; text-align: left; font-weight: 400; }
 nav button:hover:not(:disabled) { background: var(--hover); filter: none; }
+#next { flex: none; max-height: 40%; overflow-y: auto; -webkit-app-region: no-drag; } #next > div { display: flex; border-radius: 9px; }
+#next button { flex: 1; min-width: 0; height: auto; min-height: 34px; padding: 5px 10px; border: 0; border-radius: 9px; background: none; text-align: left; font-weight: 400; } #next span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#next small { display: block; overflow: hidden; text-overflow: ellipsis; color: var(--soft); font-size: 12px; } #next small.bad { white-space: normal; color: var(--warn); } #next .remove { flex: none; width: 30px; padding: 5px 0; text-align: center; color: var(--soft); }
 #jobs { flex: 1; min-height: 0; overflow-y: auto; -webkit-app-region: no-drag; }
 #jobs button[aria-current=true] { background: var(--chosen); }
 #jobs span { flex: 1; overflow: hidden; text-overflow: ellipsis; line-height: 1.4; }
@@ -124,6 +127,7 @@ summary { font-size: 12px; color: var(--soft); cursor: default; }
 #update[hidden] { display: none; }
 #update p { margin: 0; }
 
+#calls { display: flex; align-items: center; gap: 8px; max-width: 620px; margin: 0 auto 10px; padding: 8px 10px 8px 16px; border: 1px solid var(--warn); border-radius: 12px; background: var(--card); font-size: 13px; } #calls[hidden] { display: none; } #calls p { flex: 1; min-width: 0; margin: 0; }
 #offer { display: flex; align-items: center; gap: 8px; max-width: 620px; margin: 14px auto 0; padding: 10px 12px 10px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); font-size: 13px; }
 #offer[hidden] { display: none; }
 #offer p { flex: 1; margin: 0; }

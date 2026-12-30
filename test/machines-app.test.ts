@@ -417,13 +417,13 @@ const copies = () => app.evaluate(() => (globalThis as any).copies as number);
 const closes = async () => { const t = Date.now(); await app.close(); assert.ok(Date.now() - t < 10000, "quitting did not take long"); };
 const left = () => { const all = readdirSync(machines).filter((f) => !f.startsWith(".")); return [readdirSync(machines).filter((f) => f.startsWith(".new")), readdirSync(join(machines, ".jobs")), all.filter((f) => existsSync(join(machines, f, "lock"))), all.flatMap((f) => existsSync(join(machines, f, "restore")) ? readdirSync(join(machines, f, "restore")).filter((p) => p.startsWith(".")) : [])]; };
 
-test("the one job is taken before its machine is prepared", async () => {
+test("the one job is taken before its machine is prepared, the second one waits", async () => {
   await slowCopies();
   const answers = await win.evaluate(async () => {
     const h = (window as any).hangardive, { agreed } = await h.models(), m = (await h.machines()).machines.find((m: any) => m.ready);
     return (await Promise.allSettled([h.job("first", agreed, m.id), h.job("second", agreed, m.id)])).map((r) => r.status === "fulfilled" ? "started" : String(r.reason).replace(/^.*Error: /, ""));
   });
-  assert.deepEqual(answers.sort(), ["Another job is still running.", "started"]);
+  assert.deepEqual(answers, ["started", "started"]); assert.deepEqual((await win.evaluate(() => (window as any).hangardive.queue())).map((q: any) => [q.title, q.problem]), [["second", ""]]);
   assert.equal(await copies(), 1); assert.equal(readdirSync(join(machines, ".jobs")).length, 1);
   await closes();                                            // while the copy for the job is still being made
   assert.deepEqual(left(), [[], [], [], []]);
