@@ -389,10 +389,12 @@ test("takeover: type in the live view, then hand back", async () => {
   const same = await win.locator("#screen").boundingBox();
   await win.mouse.click(same!.x + 60, same!.y + 30);       // the heading; from there Tab leads to the button and the field
   await win.keyboard.press("Tab"); await win.keyboard.press("Tab"); await win.keyboard.type("Hello @ 56"); await win.keyboard.press("Backspace");
+  await app.evaluate(({ clipboard }) => { const g = globalThis as any; g.kept = clipboard.readText; clipboard.readText = async () => " Grüße €"; });       // the clipboard of this Mac stays as it is
+  await win.click("#paste"); await app.evaluate(({ clipboard }) => { clipboard.readText = (globalThis as any).kept; });
   await win.waitForTimeout(500); await shot("takeover");
   assert.deepEqual(await win.locator("#screen").boundingBox(), same);
   await win.locator("#stage").focus(); await win.keyboard.press("Meta+Escape"); await status(/Waiting for approval/);
-  assert.match((await win.textContent("#all"))!, /Paid 0.*Note: Hello @ 5(?!6)/s);
+  assert.match((await win.textContent("#all"))!, /Paid 0.*Note: Hello @ 5 Grüße €/s);
   await win.click("#stop"); await status(/^Stopped/);
 });
 test("the person pays during the takeover: the agent sees it and does not ask to pay again", async () => {

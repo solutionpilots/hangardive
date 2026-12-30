@@ -30,6 +30,7 @@ contextBridge.exposeInMainWorld("hangardive", {
   resume: () => ipcRenderer.invoke("resume"),
   take: () => ipcRenderer.invoke("take"),
   give: () => ipcRenderer.invoke("give"),
+  paste: () => ipcRenderer.invoke("paste"),
   input: (events) => ipcRenderer.invoke("input", events),
   reply: (ask, yes, forJob) => ipcRenderer.invoke("reply", ask, yes, forJob),
   onState: (f) => ipcRenderer.on("state", (_, s) => f(s)),
