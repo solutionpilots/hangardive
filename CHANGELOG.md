@@ -1,5 +1,9 @@
 # Changes
 
+## Unreleased
+
+- Help, Report a Problem shows what we need to know about a problem, with the lines of the log that say most, and opens the form on GitHub filled in. Or it saves a file. The app itself sends nothing
+
 ## 0.3.1 (2026-12-30)
 
 - Setting up the browser’s machine or the Linux desktop shows the step, how far it is and, for the download, about how long it still takes

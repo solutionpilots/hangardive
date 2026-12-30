@@ -1,6 +1,6 @@
 const { contextBridge, ipcRenderer } = require("electron");
 const call = (name) => async (...a) => { const r = await ipcRenderer.invoke(`settings:${name}`, ...a); return r; };
-contextBridge.exposeInMainWorld("settings", { get: call("get"), look: call("look"), save: call("save"), remove: call("remove"), role: call("role"), test: call("try"), vault: call("vault"), open: call("open"), login: call("login"), logout: call("logout"), token: call("token"), words: call("words"), panel: call("panel"), client: call("client"), clientAll: call("client-all"), mode: call("mode"), release: call("release"),
+contextBridge.exposeInMainWorld("settings", { get: call("get"), look: call("look"), save: call("save"), remove: call("remove"), role: call("role"), test: call("try"), vault: call("vault"), open: call("open"), report: call("report"), login: call("login"), logout: call("logout"), token: call("token"), words: call("words"), panel: call("panel"), client: call("client"), clientAll: call("client-all"), mode: call("mode"), release: call("release"),
   updates: call("updates"), updateLook: call("update-look"), updateRestart: call("update-restart"), updateAuto: call("update-auto"), onUpdates: (f) => ipcRenderer.on("updates", () => f()),
   spaceAdd: call("space-add"), spaceUpdate: call("space-update"), spaceRemove: call("space-remove"), spaceForget: call("space-forget"),
   programs: call("programs"), connect: call("connect"),
