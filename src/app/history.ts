@@ -21,8 +21,8 @@ export async function loadJobs(): Promise<Listed[]> {
 }
 /** The new file takes the place of the old one in one step, so that a failure leaves the old list whole. `deleted`: nothing of an older, unreadable list stays either. */
 export async function saveJobs(all: State[], deleted = false) {
+  if (deleted) for (const f of [".new", ".unreadable"]) rmSync(file() + f, { force: true });
   if (!all.length) rmSync(file(), { force: true });
   else if (await safeStorage.isAsyncEncryptionAvailable()) { writeFileSync(`${file()}.new`, await safeStorage.encryptStringAsync(JSON.stringify(all)), { mode: 0o600 }); renameSync(`${file()}.new`, file()); }
   else if (existsSync(file())) throw new Error("the Keychain is not available.");
-  if (deleted) for (const f of [".new", ".unreadable"]) rmSync(file() + f, { force: true });
 }
