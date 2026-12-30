@@ -52,7 +52,8 @@ function headline(a) {
   const { do: what } = a.act, name = a.facts.label, kind = clicks(a.facts, a.act) || "click", click = kind[0].toUpperCase() + kind.slice(1);
   if (what === "type" && a.facts.screen !== undefined) return `Type ${name ? `into “${name}”` : "this text"}${a.act.text.includes("\n") ? " and press Enter" : ""}?`;
   if (a.facts.screen !== undefined && (what === "press" || what === "drag" || !name)) return what === "press" ? `Press ${a.act.text}?` : what === "drag" ? `Drag ${name ? `“${name}”` : "from the marked place"}?` : what === "enter" ? "Press Enter?" : `${click} the marked place?`;
-  return what === "login" ? `Sign in to ${host(a.facts.page)}?` : what === "enter" ? `Press Enter in “${name}”?` : what === "confirm" ? "Answer the page’s question with OK?" : what === "click" ? `${click} “${name}”?` : what === "open" ? `Open “${brief(name, 120)}”?` : what === "type" ? `Type into “${name}”?` : `Choose in “${name}”?`;
+  const named = name.trim() ? `“${name}”` : "";
+  return what === "login" ? `Sign in to ${host(a.facts.page)}?` : what === "enter" ? `Press Enter in ${named || "a field without a name"}?` : what === "confirm" ? "Answer the page’s question with OK?" : what === "click" ? `${click} ${named || (a.facts.href ? "a link without a name" : "a button without a name")}?` : what === "open" ? `Open “${brief(name, 120)}”?` : what === "type" ? `Type into ${named || "a field without a name"}?` : `Choose in ${named || "a list without a name"}?`;
 }
 /** The button that says yes. As usual on a Mac, three dots mean that one more dialog follows. */
 const consent = (a) => ({ login: "Sign In", enter: "Press Enter", confirm: "OK", open: "Open", type: "Type", choose: "Choose", press: "Press", drag: "Drag" }[a.act.do] ?? (a.facts.label || "Click")) + (a.heavy ? "…" : "");

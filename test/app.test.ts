@@ -248,6 +248,17 @@ test("after the answer the page stays open: ask more in the same thread, start a
   await win.evaluate((id) => (window as any).hangardive.instruct("Need help", id), at); await win.waitForFunction(() => document.getElementById("asked")!.textContent === "Need help"); await acts("fake");
   await send("Go on"); await status(/still open/);
   await win.click("#finish"); await status(/^Done$/); assert.match((await win.textContent("#result"))!, /All of them/); assert.deepEqual(copies(), []);
+  // While a job runs or waits, the next ones can be written. They start by themselves and do not come to the front.
+  const row = (t: string) => win.locator("#next > div", { hasText: t }), state = () => win.evaluate(() => (window as any).hangardive.state()), waits = (n: number) => win.waitForFunction((n) => document.querySelectorAll("#next > div").length === n, n);
+  await win.click("#fresh"); await send("Main job"); await status(/still open/); await send("Need help"); await status(/^Needs you/); await win.fill("#what", "half an instr"); await win.click("#fresh"); assert.equal(await win.inputValue("#what"), ""); assert.match((await win.textContent("#calls"))!, /“Main job” needs you/);
+  await send("Next one"); await waits(1); assert.equal(await win.inputValue("#what"), ""); await send("Next two"); await send("Next three"); await waits(3); await shot("queue"); await row("Next two").locator(".remove").click(); await waits(2); assert.equal((await state()).title, "Main job");
+  await row("Next three").locator("button").first().click(); await waits(1); assert.equal(await win.inputValue("#what"), "Next three"); await win.click("#go"); await waits(2);
+  await win.click("#calls button"); await win.waitForSelector("#help", { state: "visible" }); assert.equal(await win.inputValue("#what"), "half an instr"); await send("Go on");
+  await waits(0); await win.waitForFunction(async () => { const s = await (window as any).hangardive.state(); return s.title === "Next three" && s.status === "open"; }); assert.equal(await win.textContent("#title"), "Main job");
+  assert.deepEqual((await win.evaluate(() => (window as any).hangardive.past())).slice(0, 2).map((p: any) => [p.title, p.status, p.answer]), [["Next one", "done", "- Nine tasks"], ["Main job", "done", "- All of them, after 1 answer"]]);
+  await win.locator("#jobs button", { hasText: "Next three" }).click(); await win.fill("#what", "too late"); await win.click("#finish"); await status(/^Done$/); await win.locator("#what").pressSequentially("!");
+  // Words for a job that has ended do not become a new one by themselves.
+  await win.click("#go"); await win.waitForFunction(() => /That job has ended/.test(document.getElementById("models")!.textContent!)); assert.equal((await state()).title, "Next three"); assert.equal(await win.inputValue("#what"), "too late!"); await win.fill("#what", ""); assert.deepEqual(copies(), []);
   await app.evaluate(() => { delete process.env.HANGARDIVE_LINGER; }); server.close();
 });
 test("another program hands over a job: allowed by the person, approved by the person, result marked", async () => {
@@ -402,10 +413,12 @@ test("takeover: type in the live view, then hand back", async () => {
   const same = await win.locator("#screen").boundingBox();
   await win.mouse.click(same!.x + 60, same!.y + 30);       // the heading; from there Tab leads to the button and the field
   await win.keyboard.press("Tab"); await win.keyboard.press("Tab"); await win.keyboard.type("Hello @ 56"); await win.keyboard.press("Backspace");
+  await app.evaluate(({ clipboard }) => { const g = globalThis as any; g.kept = clipboard.readText; clipboard.readText = async () => " Grüße €"; });       // the clipboard of this Mac stays as it is
+  await win.click("#paste"); await app.evaluate(({ clipboard }) => { clipboard.readText = (globalThis as any).kept; });
   await win.waitForTimeout(500); await shot("takeover");
   assert.deepEqual(await win.locator("#screen").boundingBox(), same);
   await win.locator("#stage").focus(); await win.keyboard.press("Meta+Escape"); await status(/Waiting for approval/);
-  assert.match((await win.textContent("#all"))!, /Paid 0.*Note: Hello @ 5(?!6)/s);
+  assert.match((await win.textContent("#all"))!, /Paid 0.*Note: Hello @ 5 Grüße €/s);
   await win.click("#stop"); await status(/^Stopped/);
 });
 test("the person pays during the takeover: the agent sees it and does not ask to pay again", async () => {

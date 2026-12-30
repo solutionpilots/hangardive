@@ -1,6 +1,6 @@
 // What stands in settings.json, read so that damage never makes a job freer than the person chose.
 import { readLogin, type Login } from "../core/logins.ts";
-import { DEFAULTS, readSettings, type Settings } from "../core/models.ts";
+import { DEFAULTS, readProvider, readSettings, type Settings } from "../core/models.ts";
 import { forBrowser, readReach, savedReach, type Reach } from "../core/reach.ts";
 import { readMode, type Mode } from "../core/rules.ts";
 import { fitModels, readInstructions, readWorkspace, type Workspace } from "../core/workspaces.ts";
@@ -42,7 +42,12 @@ export function readSaved(text: string): { settings: Settings; keys: Record<stri
   const later = <T>(list: unknown, what: string, read: (e: any) => T) => (list === undefined ? [] : each(list, what, read));
   const base = (b: any): Base => { let instructions = ""; try { instructions = readInstructions(b?.instructions); } catch { lost.add("the instructions for every job"); } if (newer && typeof b?.stay !== "boolean") lost.add("whether sign-ins are kept"); return { instructions, stay: b?.stay === true, remember: b?.remember === true }; };
   const text1 = (...v: unknown[]) => { if (!v.every((t) => typeof t === "string")) throw new Error("not valid"); };
-  let settings = DEFAULTS; try { settings = readSettings(x?.settings); } catch { lost.add("the providers and the chosen models"); }
+  let settings = DEFAULTS; try { settings = readSettings(x?.settings); } catch {
+    lost.add("the providers and the chosen models"); const seen = new Set<string>();
+    // One bad provider takes neither the others with it nor what was chosen from them.
+    const good = (Array.isArray(x?.settings?.providers) ? x.settings.providers : []).flatMap((p: unknown) => { try { const r = readProvider(p); return seen.has(r.id) || seen.size > 29 ? [] : (seen.add(r.id), [r]); } catch { return []; } });
+    if (good.length) settings = readSettings({ ...x.settings, providers: good });
+  }
   const keys = Object.fromEntries(each(x?.keys === undefined ? undefined : Object.entries(x.keys ?? {}), "saved API keys", ([id, k]) => { text1(k?.url, k?.data); return [id, k as Stored]; }));
   const more: More = {
     // Unreadable is narrow. Every version has saved this choice, so a missing one is damage, too.
