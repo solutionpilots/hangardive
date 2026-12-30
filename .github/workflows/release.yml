@@ -1,0 +1,89 @@
+# Builds the version of main, signed and notarised, and puts it into a draft release. See docs/development/releasing.md
+name: Release
+on:
+  workflow_dispatch:
+    inputs:
+      draft:
+        description: Put the files into a draft release
+        type: boolean
+        default: true
+permissions: {}
+concurrency:
+  group: release
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    # The secrets are only here, only for main, and only after a person agreed to the run.
+    environment: release
+    runs-on: macos-26
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - run: node node_modules/electron/install.js
+      - name: Certificate
+        env:
+          P12: ${{ secrets.SIGNING_P12 }}
+          P12_PASSWORD: ${{ secrets.SIGNING_P12_PASSWORD }}
+        run: scripts/release-keychain.sh "$RUNNER_TEMP/release.keychain-db"
+      - name: Build, sign, notarise
+        env:
+          TEAM: 7WF9ZKKA9P
+          SIGN: "Developer ID Application: SOLUTION PILOTS OU (7WF9ZKKA9P)"
+          KEY: ${{ secrets.NOTARY_KEY }}
+          KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          ISSUER: ${{ secrets.NOTARY_ISSUER }}
+        run: |
+          umask 077; printf '%s\n' "$KEY" > "$RUNNER_TEMP/notary.p8"
+          NOTARY="--key $RUNNER_TEMP/notary.p8 --key-id $KEY_ID --issuer $ISSUER" scripts/make-release.sh
+      - name: Remove the keys
+        if: always()
+        run: rm -f "$RUNNER_TEMP/notary.p8"; security delete-keychain "$RUNNER_TEMP/release.keychain-db" || true
+      - name: What other Macs will say
+        run: |
+          spctl -a -vv dist/release/HangarDive.app
+          xcrun stapler validate dist/release/HangarDive.app
+          xcrun stapler validate dist/HangarDive.dmg
+          node test/packed.mjs dist/release/HangarDive.app
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: |
+            dist/HangarDive.dmg
+            dist/HangarDive.zip
+            dist/update.json
+            dist/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+  draft:
+    if: inputs.draft
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(jq -r .version package.json)
+          (cd dist && sha256sum -c SHA256SUMS)
+          [ "$(jq -r .currentRelease dist/update.json)" = "$V" ]
+          if gh release view "v$V" >/dev/null 2>&1; then echo "v$V is there already" >&2; exit 1; fi
+          awk -v h="## $V " 'index($0, h) == 1 {on=1; next} /^## /{on=0} on' CHANGELOG.md > notes.md
+          grep -q . notes.md || { echo "the changelog has nothing about $V" >&2; exit 1; }
+          gh release create "v$V" --draft --target "$GITHUB_SHA" --title "HangarDive $V" --notes-file notes.md dist/HangarDive.dmg dist/HangarDive.zip dist/update.json dist/SHA256SUMS
