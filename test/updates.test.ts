@@ -93,3 +93,7 @@ test("the app for other people runs no code from NODE_OPTIONS and opens no inspe
   close(app); sign(); assert.deepEqual(open(app), []); assert.equal(open(from).length, 2); assert.deepEqual(run(asApp), { said: "here", hooked: false, inspector: false });
   assert.deepEqual(run([main], { ELECTRON_RUN_AS_NODE: "1" }), { said: "here", hooked: false, inspector: false });
 });
+test("a restart that throws at once leaves the version ready, and says so", async () => {
+  const { u } = make(() => feed("0.2.0"), { updater: Object.assign(new EventEmitter(), { setFeedURL() {}, checkForUpdates() {}, quitAndInstall() { throw new Error("no app"); } }) as any }); let shown = 0; u.stuck = () => { shown++; };
+  await u.look(); u.load("0.2.0"); await settle(); (u as any).p.updater.emit("update-downloaded"); u.install(); assert.deepEqual([u.state.phase, u.trouble, shown], ["ready", true, 1]); assert.match(u.state.text, /no app/);
+});

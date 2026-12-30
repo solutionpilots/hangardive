@@ -163,7 +163,7 @@ test("updates: told in the window, never in the middle of a job, and by choice",
   await win.evaluate(() => (window as any).hangardive.stop()); await status(/^Stopped/); await win.click("#update-go"); assert.equal((await up()).at(-1), "install");
   // On the way out nothing new begins. If the restart fails, everything goes on.
   await assert.rejects(start("pay"), /is closing/); await app.evaluate(({ autoUpdater }) => { autoUpdater.emit("error", new Error("disk full")); });
-  await s.waitForFunction(() => /disk full/.test(document.getElementById("update-text")!.textContent!)); await start("pay"); await win.evaluate(() => (window as any).hangardive.stop()); await status(/^Stopped/);
+  await s.waitForFunction(() => /disk full/.test(document.getElementById("update-text")!.textContent!)); assert.match((await win.textContent("#update p"))!, /disk full/); await start("pay"); await win.evaluate(() => (window as any).hangardive.stop()); await status(/^Stopped/);
   await s.selectOption("#update-auto", "no"); await s.waitForFunction(async () => (await (window as any).settings.updates()).ok.auto === false); assert.equal(JSON.parse(readFileSync(join(data, "settings.json"), "utf8")).more.updates, false);
   await s.close();
 });

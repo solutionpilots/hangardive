@@ -310,13 +310,12 @@ $("yes").onclick = async () => {
 };
 window.hangardive.onPast(jobs);
 window.hangardive.past().then(jobs); window.hangardive.state().then(state);
-/** A new version is loaded. It comes by itself at the next start; the button is for those who do not want to wait. */
 /** A new version: offered, loading, loaded. A failure is shown only if the person wanted to load it. */
 let newest = null;
 const update = (u) => {
   newest = u; const { phase, version, waits } = u, found = phase === "found", ready = phase === "ready", failed = phase === "failed" && !!version;
   $("update").hidden = !version || !(found || ready || failed || phase === "loading");
-  $("update").querySelector("p").textContent = found ? `Version ${version} is available` : ready ? `Version ${version} is ready${waits ? " and is installed when you quit" : ""}` : phase === "loading" ? `Loading version ${version}` : u.text;
+  $("update").querySelector("p").textContent = found ? `Version ${version} is available` : ready ? u.trouble ? u.text : `Version ${version} is ready${waits ? " and is installed when you quit" : ""}` : phase === "loading" ? `Loading version ${version}` : u.text;
   $("update-go").textContent = found ? "Download & Install" : ready ? "Restart Now" : "Try Again"; $("update-go").hidden = phase === "loading" || ready && waits; $("update-skip").hidden = !found;
 };
 $("update-go").onclick = () => (newest.phase === "found" ? window.hangardive.updateLoad(newest.version) : newest.phase === "ready" ? window.hangardive.restart() : window.hangardive.updateLook());

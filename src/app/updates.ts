@@ -19,6 +19,8 @@ export class Updates {
   state: State = { phase: "idle", version: "", text: "" };
   /** Called if the app was closing for an update and that failed. */
   stuck = () => {};
+  /** The last restart for an update did not work. */
+  trouble = false;
   private due = 0;
   private found: Found | null = null;
   private asked = false;                                   // the person pressed Check Now, maybe while the app was looking by itself
@@ -34,7 +36,7 @@ export class Updates {
   }
   private set(phase: State["phase"], text: string, version = this.state.version) { this.state = { phase, version, text }; this.p.tell(); }
   private failed(e: Error) {
-    if (this.state.phase === "installing") { this.set("ready", `The restart did not work: ${e.message.slice(0, 200)} Quit HangarDive and open it again.`); this.stuck(); return; }
+    if (this.state.phase === "installing") { this.trouble = true; this.set("ready", `The restart did not work: ${e.message.slice(0, 200)} Quit HangarDive and open it again.`); this.stuck(); return; }
     if (this.state.phase === "ready") return;              // what is loaded stays loaded
     this.due = this.now() + HOUR;
     this.set("failed", this.p.movable() && /read-only/i.test(e.message) ? "HangarDive cannot update itself where it is now. Move it to the Applications folder and open it again." : `${this.state.phase === "loading" ? `Version ${this.state.version} was not installed` : "Looking for updates did not work"}: ${e.message.slice(0, 200)}`);
@@ -83,5 +85,5 @@ export class Updates {
     return { version, next: next as { url: string; sha256: string; minimumSystemVersion: string } };
   }
   /** Closes the app, installs and opens it again. */
-  install() { if (this.state.phase !== "ready") return; this.set("installing", "Restarting."); this.p.updater.quitAndInstall(); }
+  install() { if (this.state.phase !== "ready") return; this.trouble = false; this.set("installing", "Restarting."); try { this.p.updater.quitAndInstall(); } catch (e) { this.failed(e as Error); } }
 }

@@ -95,7 +95,7 @@ const busy = () => !!job && !["done", "stopped", "failed"].includes(job.state.st
 const feed = () => { const f = join(root, "update-feed"); return process.env.HANGARDIVE_TEST_FEED ?? (app.isPackaged && existsSync(f) ? readFileSync(f, "utf8").trim() : ""); };
 /** While a job runs, a machine is open or something is being built, nothing restarts the app. */
 const occupied = () => busy() || preparing || setup.state === "building" || renewing || !!desk?.pending();
-const update = () => ({ phase: updates?.state.phase ?? "off", version: updates?.state.version ?? "", text: updates?.state.text ?? "", waits: occupied() });
+const update = () => ({ phase: updates?.state.phase ?? "off", version: updates?.state.version ?? "", text: updates?.state.text ?? "", trouble: updates?.trouble ?? false, waits: occupied() });
 function restart() { if (closing || updates.state.phase !== "ready") return; if (occupied()) throw new Error("Something is still running. The new version is installed when you quit HangarDive."); closing = true; updates.install(); }
 /** From the moment the app is on its way out no new job begins, also none from another program. */
 let closing = false;
@@ -139,7 +139,7 @@ function changed() {
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: "Open HangarDive", click: show },
     { label: "Settings…", click: openSettings },
-    ...(update().version && !update().waits ? [{ label: `Restart for Version ${update().version}`, click: () => { try { restart(); } catch { /* a job began meanwhile */ } } }] : []),
+    ...(update().phase === "ready" && !update().waits ? [{ label: `Restart for Version ${update().version}`, click: () => { try { restart(); } catch { /* a job began meanwhile */ } } }] : []),
     { label: "Take Over", enabled: ["running", "waiting", "paused", "open"].includes(job?.state.status ?? ""), click: () => { job?.take(); show(); } },
     { label: "Continue", enabled: job?.state.status === "paused", click: () => job?.resume() },
     { label: job?.state.status === "open" ? "Finish Job" : "Stop Job", enabled: busy(), click: () => job?.stop() },
