@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Help, Report a Problem shows what we need to know about a problem, with the lines of the log that say most, and opens the form on GitHub filled in. Or it saves a file. The app itself sends nothing
 - A link that is only a picture no longer asks just because it has no name, if it leads to another page of the same website and the second model finds it harmless. Questions about steps without a name say so
 
 ## 0.3.1 (2026-12-30)
