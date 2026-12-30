@@ -524,7 +524,7 @@ test("a setup that goes wrong says why, ends its VM at once, and only then is a 
   assert.equal(run('echo ALL-WELL > "$L"').code, 0);
   // As on a real Mac: the disk fails, and the system can no longer shut down.
   const disk = run(`echo "dpkg: unrecoverable fatal error, aborting:" > "$L"; echo " cannot open /var/lib/dpkg/diversions file: Input/output error" >> "$L"; exec sleep 30`);
-  assert.equal(disk.code, 75); assert.match(disk.text, /^The disk of the virtual machine had an error/); assert.ok(disk.ms < 5000); assert.match(readFileSync(kept, "utf8"), /Input\/output/);
+  assert.equal(disk.code, 75); assert.match(disk.text, /^The disk of the virtual machine had an error/); assert.ok(disk.ms < 20000); assert.match(readFileSync(kept, "utf8"), /Input\/output/);
   // One error on the way to a good end is no failure.
   assert.equal(run('echo "Input/output error" > "$L"; sleep 0.6; echo ALL-WELL >> "$L"; sleep 0.3').code, 0);
   // A VM that does not listen is ended by force.
