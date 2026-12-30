@@ -70,7 +70,7 @@ export const decidesOnly = (providers: Provider[], r: NonNullable<Role>) => !!pr
 const HAIKU = /(^|[/.])claude-haiku-5[-.]5(-\d{8})?$/i, JEV = /(^|\/)jev-(\d+)\.(\d+)$/i;
 /** Fills in a role that nobody has chosen, only with a model that can be used right now. A choice stays, unless its provider cannot be used any more. Without a match the person chooses. */
 export function suggest(s: Settings, usable: (p: Provider) => boolean, fill = true): Settings {
-  const can = s.providers.filter(usable), keep = (r: Role) => (can.some((p) => p.id === r?.provider) ? r : null), of = (list: (p: Provider) => string[]) => can.flatMap((p) => list(p).map((model) => ({ provider: p.id, model })));
+  const can = s.providers.filter((p) => usable(p)), keep = (r: Role) => (can.some((p) => p.id === r?.provider) ? r : null), of = (list: (p: Provider) => string[]) => can.flatMap((p) => list(p).map((model) => ({ provider: p.id, model })));
   const version = (m: string) => { const [, , a, b] = JEV.exec(m)!; return Number(a) * 1000 + Number(b); };
   const haiku = () => of((p) => p.models.filter((m) => HAIKU.test(m) && !p.decides?.includes(m)))[0] ?? null, jev = () => of((p) => (p.decides ?? []).filter((m) => JEV.test(m))).sort((a, b) => version(b.model) - version(a.model))[0] ?? of((p) => (p.decides ?? []).filter((m) => /(^|\/)jev-latest$/i.test(m)))[0] ?? null;
   return { ...s, acts: keep(s.acts) ?? (fill ? haiku() : null), checks: keep(s.checks) ?? (fill ? jev() : null) };
@@ -99,7 +99,7 @@ export async function listModels(p: Provider, key: string, timeout = 10000): Pro
   if (p.style === "systemone") { const decides = names(data.map((m) => (typeof m === "string" ? { id: m } : m))); return { models: decides, decides }; }
   if (data.some((m) => Array.isArray(m?.architecture?.output_modalities))) {
     const gives = (m: any, what: string) => m?.architecture?.output_modalities?.includes(what);
-    const decides = names(data.filter((m) => gives(m, "decisions"))).sort();
+    const decides = names(data.filter((m) => gives(m, "decisions") && !gives(m, "text"))).sort();
     return { models: [...names(data.filter((m) => gives(m, "text") && m.supported_parameters?.includes("structured_outputs") && !/:batch$/.test(m.id))).sort().slice(0, MOST - decides.length), ...decides], decides };
   }
   // Others only send names. These words stand for models that do not write text.
