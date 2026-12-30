@@ -234,13 +234,14 @@ async function next() {
   finally { moving = false; going = null; tellQueue(); send("state", shown()); setImmediate(() => void next()); }
 }
 
+let bridge: Bridge | null = null;
 /** Takes a job that has ended out of the list, with its steps and its answer. */
 async function remove(id: unknown) {
   if (job?.state.id === id && busy()) throw new Error("This job still runs. Stop it first.");
   // First on disk, then in the list: what is no longer shown is really gone, also if the app is closed at once.
   await inLine(async () => {
     try { await saveJobs(toKeep(id), true); } catch (e) { throw new Error(`The job was not deleted, as the list could not be saved: ${(e as Error).message}`); }
-    if (job?.state.id === id) { job = null; last = null; } past = past.filter((p) => p.id !== id);
+    if (job?.state.id === id) { job = null; last = null; } past = past.filter((p) => p.id !== id); bridge?.forget(String(id));
   });
   send("past", past); changed();
 }
@@ -416,7 +417,6 @@ else {
   // The person can call off a logout. If the app is then still here, Quit stops and waits for things again.
   const stayed = () => { leaving = false; if (loggingOut) { loggingOut = false; void next(); } };
   app.on("browser-window-focus", stayed);
-  let bridge: Bridge | null = null;
   app.on("will-quit", () => { void stopBuilding(); bridge?.close(); });
   app.on("before-quit", (e) => {
     if (!leaving) closing = true;
