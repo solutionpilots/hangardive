@@ -59,7 +59,7 @@
   </div>
   <div data-page="signin" hidden>
     <h2>Logins</h2>
-    <p class="soft">The agent sees the name and which parts a login has, never the values. Each sign-in needs Touch ID or your password, except the first one right after you entered the login in a job, and only pages of the websites listed with a login can get it. If you choose “Signs in without asking” for a login, the agent uses it without you, on its websites. It still asks where jobs ask about everything, and with Auto if one of your own words is part of the step or the job comes from another program.</p>
+    <p class="soft">The agent sees the name and which parts a login has, never the values. Each sign-in needs Touch ID or your password, except the first one right after you entered the login in a job, if it is still the same page, and only pages of the websites listed with a login can get it. If you choose “Signs in without asking” for a login, the agent uses it without you, on its websites. It still asks where jobs ask about everything, and with Auto if one of your own words is part of the step or the job comes from another program.</p>
   <section id="logins"></section>
   <div class="add"><button id="from-op">Add from 1Password…</button><button id="from-key">New in Keychain…</button></div>
   <p id="login-notice" class="result" role="status"></p>
@@ -83,7 +83,7 @@
   </div>
   <div data-page="asks" hidden>
     <h2>Approvals</h2>
-    <p class="soft">Reading and searching run by themselves. Sending, uploading or saving asks you first. Many steps you can allow for the rest of a job. Payments, deletions and account changes need Touch ID or your password every time, unless you chose “Everything allowed”. Saved logins need it too. Those set to sign in without asking need it only in some cases, for example in jobs from other programs. Each machine has its own choice, on its page.</p>
+    <p class="soft">Reading and searching run by themselves. Sending, uploading or saving asks you first. Many steps you can allow for the rest of a job. Payments, deletions and account changes need Touch ID or your password every time, unless you chose “Everything allowed”. Saved logins need it too. Those set to sign in without asking need it only in some cases, for example in jobs from other programs, and one you have just entered in a job goes in once without it. Each machine has its own choice, on its page.</p>
   <section><label class="row"><span>In the browser<small id="browser-mode-about"></small></span><select id="browser-mode"><option value="ask">Ask about everything</option><option value="usual">Auto</option><option value="all">Everything allowed</option></select></label></section>
   <section><label class="row"><span>When the agent needs you<small id="panel-about"></small></span><select id="panel"><option value="panel">Show it above other apps</option><option value="note">Notification only</option></select></label></section>
   <section><label class="row"><span>Your words<small>A step with one of these asks you. Separate with commas</small></span><input id="words"></label></section>

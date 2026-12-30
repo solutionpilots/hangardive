@@ -6,7 +6,7 @@
 |---|---|
 | Reading, scrolling, harmless clicks that only show something on the same website, other harmless clicks that fit the job, refusing cookies | runs by itself |
 | Sending, uploading, publishing, accepting, unclear buttons | one click, once or for the rest of the job |
-| Paying, deleting, account changes, saved logins | Touch ID or your Mac password, every time the app recognises one |
+| Paying, deleting, account changes, saved logins | Touch ID or your Mac password, every time the app recognises one. Exceptions are logins set to [sign in without asking](logins.md) and the first sign-in with one you have just entered in the job |
 
 The question shows the short version: the site, where a button leads or a form goes, and what is entered. **Details** shows everything the app knows about the step, such as the full address and all fields. A word that points to money, an account or a password decides which row applies, so an unusual button can land in a lower one: read the question. If the page changes before the step happens, the approval is void and you are asked again.
 
@@ -48,7 +48,7 @@ You choose it for the browser in **Settings, Approvals**, and for each machine o
 
 - **Ask about everything:** every step waits for you, except looking and scrolling. A key you press five times is five questions, and each part of a sign-in is one.
 - **Auto:** harmless steps run by themselves, a second model checks the others, and what matters asks you. This is the default.
-- **Everything allowed:** no questions about steps and no second model. Only a saved login still asks, unless you set it to [sign in without asking](logins.md), which also works with Auto, and it can be opened, and the agent can still ask for help when it is stuck. It is faster, and the agent deletes, sends, pays and installs by itself, also by mistake or because a page or a document talked it into it. Your own words that always ask do not count. The app warns you, names what the machine can reach, and wants Touch ID or your password. It warns again if you later let that machine, or the browser, reach more.
+- **Everything allowed:** no questions about steps and no second model. Only a saved login still asks, unless you set it to [sign in without asking](logins.md), which also works with Auto, and it can be opened, or you have just entered it in this job. The agent can still ask for help when it is stuck. It is faster, and the agent deletes, sends, pays and installs by itself, also by mistake or because a page or a document talked it into it. Your own words that always ask do not count. The app warns you, names what the machine can reach, and wants Touch ID or your password. It warns again if you later let that machine, or the browser, reach more.
 
 If the file with the settings is damaged, the app keeps what it can read, tells you once what was reset, and jobs in the browser ask about everything until you choose again. A machine whose choice cannot be read asks about everything, too.
 
