@@ -21,7 +21,7 @@ import { allOf, allowClient, allowIn, answerOffer, autoUpdate, choices, chooseRo
 import { Updates } from "./updates.ts";
 import { loadJobs, saveJobs, type Listed } from "./history.ts";
 import { openReport, startReport } from "./report.ts";
-import { machineDesk, type MachineDesk } from "./machines.ts";
+import { machineDesk, openLog, type MachineDesk } from "./machines.ts";
 import { allowAll, reach, web } from "./mode.ts";
 import { readMode, type Mode } from "../core/rules.ts";
 import { startVm } from "../platform/vm-mac.ts";
@@ -469,8 +469,7 @@ else {
     handle("image", () => setup);
     handle("build", setUp);
     startReport(place, async () => (setup.state === "building" ? "" : setup.text) || (await desk.view()).problem || failed.trim(), async () => (await desk.view()).machines.map((m) => m.name));
-    // Opens in the Mac's program for logs. If there is none, the Finder shows the file.
-    handle("setup-log", async () => { const log = setupLog(place); if (log && await shell.openPath(log)) shell.showItemInFolder(log); });
+    handle("setup-log", () => openLog(setupLog(place)));
     handle("report", () => openReport(setup.state === "building" ? "" : setup.text));
     /** Who will receive the content of the pages, or what is missing. Shown before a job starts. */
     handle("models", async (fresh: unknown, place: unknown) => {                // fresh: for the next job, also while the last one is still open
