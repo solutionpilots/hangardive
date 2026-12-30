@@ -51,9 +51,9 @@ Fixed:
 - An open question in the settings no longer holds up other changes, and the page Workspaces shows newly connected programs at once
 - The daily look for updates counts over restarts
 
-## 0.1.0 (2026-12-30)
+## 0.1.0 (2026-12-29)
 
-First version.
+First version. There was no public 0.2.0.
 
 - Jobs in plain words in a disposable virtual machine, with live view and takeover
 - A window like a chat: steps, questions and answer below each other, the live view beside them, earlier jobs on the left

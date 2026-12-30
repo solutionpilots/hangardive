@@ -5,6 +5,9 @@
   "private": true,
   "type": "module",
   "main": "src/app/main.ts",
+  "engines": {
+    "node": ">=22.18"
+  },
   "scripts": {
     "start": "electron .",
     "check": "tsc",
