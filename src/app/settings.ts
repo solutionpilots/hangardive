@@ -134,23 +134,25 @@ const token = async () => (more.token ? (await safeStorage.decryptStringAsync(Bu
 const releasedIn = (space: string) => (space ? more.opened : more.released);
 /** What a job in this workspace gets: its logins, as far as they are still on at that moment, the person's own words, and sign-ins that were kept. */
 export const extra = (space = "", at = spaceOf(space)!, given = releasedIn(space)): Extra => {
-  /** Logins the person saved while this job waited for them, and the one that may go in once without another question, as they have just entered it for this website. */
-  const added = new Set<string>(); let once = "";
+  /** Logins the person saved while this job waited for them. */
+  const added = new Set<string>();
   return { logins: () => { const now = spaceOf(space); return more.logins.filter((l) => added.has(l.id) && !!now && Object.hasOwn(now.logins, l.id)).concat(loginsIn(more.logins, at, now)); }, add: {
   // One that is saved but switched off here stays off: that was the person's choice.
   may: (site) => !!spaceOf(space) && !more.logins.some((l) => l.sites.includes(site)),
-  save: (site, x) => inTurn(async () => {
+  save: (site, x, still) => inTurn(async () => {
+    if (!still()) throw new Error("The page has changed meanwhile. Nothing was saved.");
+    if (space && !spaceOf(space)) throw new Error("This workspace was deleted. Nothing was saved.");
+    if (more.logins.some((l) => l.sites.includes(site))) throw new Error("There is already a login for this website.");
     const host = new URL(site).host.replace(/^www\./, ""); let name = host; for (let n = 2; more.logins.some((l) => l.name === name); n++) name = `${host} ${n}`;
     const { login, secret } = await newKeychain({ ...x, name, sites: [site] }), w = space ? spaceOf(space) : undefined;
     save(settings, keys, { ...more, logins: [...more.logins, login], ...(w ? { spaces: more.spaces.map((o) => (o.id === w.id ? { ...o, logins: { ...o.logins, [login.id]: "ask" as const } } : o)) } : {}) });
-    added.add(login.id); once = login.id; keep(login.id, secret);
-  })() as Promise<void> }, remember: at.remember, ...(at.stay ? { kept: signIns(space, () => spaceOf(space)?.stay === true) } : {}), read: async (l, part, signal) => {
+    added.add(login.id); keep(login.id, secret); return login.id;
+  })() as Promise<string> }, remember: at.remember, ...(at.stay ? { kept: signIns(space, () => spaceOf(space)?.stay === true) } : {}), read: async (l, part, signal) => {
   const mine = opened?.id === l.id && Date.now() <= opened.until;
   if (l.source === "1password" && (!mine || part === "code" && !opened!.secret.code)) return readOnePassword(l, part, await token(), signal);
   if (!opened || opened.id !== l.id || Date.now() > opened.until) throw new Error("the login has to be confirmed again");
   return partOf(opened.secret, part);
 }, words: [...more.words, ...at.words], release: async (l, signal) => {
-  if (once === l.id) { once = ""; if (opened?.id === l.id && Date.now() <= opened.until) return true; }
   // The one from the start of the job. Taken away and given again, it counts from the next job on.
   const r = given.find((o) => o.id === l.id), may = () => !!r && releasedIn(space).includes(r) && at.logins[l.id] === "alone" && spaceOf(space)?.logins[l.id] === "alone"; if (!r || !may()) return false;
   const secret: Secret = l.source === "1password" ? (await openOnePassword(l, await token(), signal)).secret : JSON.parse((await safeStorage.decryptStringAsync(Buffer.from(r.data, "base64"))).result);

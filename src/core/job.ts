@@ -37,7 +37,7 @@ const VERIFY = /authenticat|one.?time|(?<!\p{L})(code|otp|totp|verify|verificati
 const APP = /authenticator|(one.?time|verification|security|6.?digit) (code|password)|(?<!\p{L})t?otp(?!\p{L})|einmal(code|passwort|kennwort)|(bestätigungs|prüf|sicherheits)code/iu;
 const LOGIN_MS = 180000;                                    // one approved sign-in has to be finished by then
 /** What a job may use besides the page: saved logins with a way to read them, the person's own words that always ask, who sent it, and how much it asks. `release` opens a login the person has released for use without them, else false. `remember`: accept when a website offers to stay signed in. `kept`: sign-ins from the last job go in, and those of this one are kept. `linger`: how long the machine stays after an answer, so that the person can ask more. */
-export type Extra = { logins?: () => Login[]; read?: ReadPart; words?: string[]; client?: string; mode?: Mode; release?: (l: Login, signal: AbortSignal) => Promise<boolean>; linger?: number; remember?: boolean; kept?: Kept; add?: { may: (site: string) => boolean; save: (site: string, x: NewLogin) => Promise<void> } };
+export type Extra = { logins?: () => Login[]; read?: ReadPart; words?: string[]; client?: string; mode?: Mode; release?: (l: Login, signal: AbortSignal) => Promise<boolean>; linger?: number; remember?: boolean; kept?: Kept; add?: { may: (site: string) => boolean; save: (site: string, x: NewLogin, still: () => boolean) => Promise<string> } };
 /** A login the person enters while a job waits for it. */
 export type NewLogin = { user: string; password: string; code: string };
 const SIGNS_IN = /log ?-?(in|on)\b|sign ?-?(in|on)\b|anmeld|einlogg|passw|kennwort|\baccount\b|\bkonto\b/i;
@@ -253,10 +253,15 @@ export class Job extends Work {
       }
     };
     void look();
+    this.offeredAt = login ? was.doc : "";
     try { await this.askForHelp(help, login); } finally { open = false; }
     return moved;
   }
   private added = false;
+  /** The page of the call for help that offers to save a login. */
+  private offeredAt = "";
+  /** A login the person has just entered for the page they saw. It goes in once without another question: in this document, before anything else came from the person, and within the time of one sign-in. */
+  private fresh: { id: string; doc: string; takes: number; until: number } | null = null;
   /** The website of this page, if somebody can sign in there and no login is saved for it, else "". A form inside a page of another website does not count: no login goes in there. */
   private lacks(v: View): string {
     const site = siteOf(v.page), own = v.elements.filter((e) => !e.disabled && (!e.frame || siteOf(e.frame) === site));
@@ -269,10 +274,11 @@ export class Job extends Work {
   /** Saves what the person entered for exactly the website they were shown, and goes on. */
   async addLogin(site: string, x: NewLogin) {
     const { help } = this.state, open = () => !this.over && !!help && this.state.help === help && this.state.login === site;
-    if (!this.extra.add || !open()) throw new Error("The page has changed meanwhile. Nothing was saved.");
-    await this.extra.add.save(site, x);
+    const gone = "The page has changed meanwhile. Nothing was saved.", doc = this.offeredAt, takes = this.takes; if (!this.extra.add || !open()) throw new Error(gone);
+    const v = await this.guest.view().catch(() => null); if (!open() || v?.doc !== doc || siteOf(v.page) !== site) throw new Error(gone);
+    const until = Date.now() + LOGIN_MS, id = await this.extra.add.save(site, x, () => open() && takes === this.takes);
     if (!open()) return;                                   // saved, and there for the next step
-    this.added = true; this.set({ status: "running", help: "", login: "" }); this.taken();
+    this.fresh = { id, doc, takes, until }; this.added = true; this.set({ status: "running", help: "", login: "" }); this.taken();
   }
 
   /** How long the guest may still act. */
@@ -320,10 +326,12 @@ export class Job extends Work {
     // A released login goes in without the person, on its own website like every other one. If its store does not open it, they are asked.
     // With "Auto" their own words still count, and a job from another program asks: it got that far only with "Everything allowed".
     const free = () => this.state.mode === "all" || this.state.mode === "usual" && !this.extra.client && verdict.reasons.length === 1;
-    const alone = !!login && free() && !!this.extra.release && await this.thisTurn((signal) => this.extra.release!(login, signal)).catch(() => false);
+    const entered = login ? this.fresh : null; if (login) this.fresh = null;
+    const now = !!entered && entered.id === login!.id && entered.doc === top && entered.takes === takes && Date.now() < entered.until && !!facts.signin && !this.extra.client && free();
+    const alone = now || !!login && free() && !!this.extra.release && await this.thisTurn((signal) => this.extra.release!(login, signal)).catch(() => false);
     if (this.over || takes !== this.takes) return false;
     const yes = alone ? (this.acting = free() && !this.recalled) : await this.approve(facts, act, takes, verdict, { here, ...(login ? { has: login.has ?? null } : {}) });
-    if (yes && login) { this.endSignIn(); this.leaning = this.signIn = { login, site: siteOf(facts.page), until: Date.now() + LOGIN_MS, used: new Set(), form: facts.signin ?? "", to: facts.submits_to, top, sent: false, filled: false, end: new AbortController() }; }
+    if (yes && login) { this.endSignIn(); this.leaning = this.signIn = { login, site: siteOf(facts.page), until: now ? entered!.until : Date.now() + LOGIN_MS, used: new Set(), form: facts.signin ?? "", to: facts.submits_to, top, sent: false, filled: false, end: new AbortController() }; }
     return yes;
   }
 
