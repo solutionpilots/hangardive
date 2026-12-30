@@ -355,7 +355,10 @@ void models();
 $("mode").onchange = async () => { try { await window.hangardive.mode($("mode").value, cur.id); } finally { draw(); } };   // back to what counts, if the person did not confirm
 $("forget").onclick = () => window.hangardive.forget();
 $("for-job").onchange = () => { $("counts").textContent = $("for-job").checked ? `The same step${cur?.machine ? "" : " on the same page"} then works without asking, also with other files, texts or recipients.` : "Counts for this one time only."; };
-$("finish").onclick = $("stop").onclick = () => { if (running()) void window.hangardive.stop(cur.id); };
+// The job that was shown when the button went down: another one may have come forward since.
+let pressedFor = "";
+$("finish").onpointerdown = $("stop").onpointerdown = () => { pressedFor = cur?.id ?? ""; };
+$("finish").onclick = $("stop").onclick = (e) => { if (running() && (!e.detail || pressedFor === cur.id)) void window.hangardive.stop(cur.id); };
 $("no").onclick = () => window.hangardive.reply(ask, false);
 $("yes").onclick = async () => {
   const id = ask;
