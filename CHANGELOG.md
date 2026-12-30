@@ -23,6 +23,7 @@ Safety:
 - An approved sign-in also ends when the agent goes on to something else before the form was sent
 - A password or code that was filled in is hidden from the models in your own instructions and in the history, too
 - Settings that lost how much jobs ask, or your words that always ask, count as damaged, and jobs ask
+- Two workspaces with the same name in the settings file count as damage, too, and the sign-ins that were kept stay
 
 ## 0.3.1 (2026-12-30)
 

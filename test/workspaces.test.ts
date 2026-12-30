@@ -199,6 +199,10 @@ test("damage deletes no kept sign-ins, as long as the damaged file is there", as
   assert.equal((await launch()).loadSettings(), ""); assert.ok(existsSync(session("a")), "also at the start after that");
   rmSync(`${file()}.broken`); assert.equal((await launch()).loadSettings(), ""); assert.ok(!existsSync(session("a"))); assert.ok(existsSync(session("default")));
 });
+test("two workspaces with one name are damage: the sign-ins of the one that is left out stay", async () => {
+  plant(); const x = JSON.parse(readFileSync(file(), "utf8")); x.more.spaces.push({ ...x.more.spaces[0], id: "b", name: "ACCOUNTING" }); writeFileSync(file(), JSON.stringify(x)); writeFileSync(session("b"), "[]");
+  assert.match((await launch()).loadSettings(), /workspaces/); assert.ok(existsSync(session("b"))); assert.equal((await launch()).loadSettings(), ""); assert.ok(existsSync(session("b")), "also at the start after that");
+});
 test("without a settings file kept sign-ins go, so that switching it on later brings none back", async () => {
   plant(); rmSync(file()); assert.equal((await launch()).loadSettings(), ""); assert.ok(!existsSync(session("default")) && !existsSync(session("a")));
 });
