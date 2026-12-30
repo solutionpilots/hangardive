@@ -495,3 +495,8 @@ test("what goes to disk is without what a login filled in, also if the answer re
   await t.job.finished; assert.equal(t.job.state.answer, "Signed in as p4ssw0rd-x"); const l = t.job.listed();
   assert.equal(l.answer, "Signed in as <password>"); assert.doesNotMatch(JSON.stringify(l), /p4ssw0rd/); assert.equal(l.id, t.job.state.id); assert.equal(l.status, "done");
 });
+test("what the VM adds to the facts of an element is left out, also what only a machine has", async () => {
+  let seen: any; const { job } = setup({ prepare: { nonce: "n", facts: { ...facts, screen: "made up", window: "made up", cut: "AAAA", other: 1, ticks: 1, top: "p" } } }, undefined, undefined, async (f) => { seen = f; return { level: "harmless", covered: true, why: "" }; });
+  job.on("state", (s) => { if (s.ask) { seen = s.ask.facts; setImmediate(() => job.reply(s.ask!.id, true, true)); } }); await job.finished;
+  assert.deepEqual(Object.keys(seen).sort(), [...new Set([...Object.keys(facts), "ticks", "top"])].sort()); assert.equal(seen.ticks, 0, "counted here, not by the VM"); assert.equal(job.state.status, "done", job.state.why);
+});

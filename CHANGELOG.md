@@ -25,6 +25,7 @@ Safety:
 - Settings that lost how much jobs ask, or your words that always ask, count as damaged, and jobs ask
 - Two workspaces with the same name in the settings file count as damage, too, and the sign-ins that were kept stay
 - A broken escape in an address, or letters of another alphabet that look like ours, no longer hide a word from the rules
+- What the virtual machine adds to the description of an element is left out
 - On a machine the second model gets up to 12,000 characters of the screen instead of 3,000. With more on it, the step asks
 
 ## 0.3.1 (2026-12-30)

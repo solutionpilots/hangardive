@@ -36,11 +36,12 @@ export type Input =
 export type Decide = (facts: Facts) => Promise<boolean | string>;
 export type Outcome = { result: "done" | "refused" | "changed" | "unknown"; why?: string; takeover?: boolean; unsure?: boolean };
 
-/** The VM is not trusted: what it says about an element is only used in exactly the expected shape. */
-function isFacts(f: any): f is Facts {
-  const text = ["label", "role", "type", "page", "query", "href", "submits_to", "dialog", "near", "same", "choice"];
-  return !!f && [f.signin, f.top].every((s) => ["string", "undefined"].includes(typeof s)) && [f.entry, f.alone, f.long].every((b) => ["boolean", "undefined"].includes(typeof b)) && text.every((k) => typeof f[k] === "string") && typeof f.secret === "boolean" && typeof f.disabled === "boolean" &&
-    Array.isArray(f.form) && f.form.every((x: unknown) => Array.isArray(x) && x.length === 2 && x.every((y) => typeof y === "string"));
+const TEXTS = ["label", "role", "type", "page", "query", "href", "submits_to", "dialog", "near", "same", "choice"] as const, FLAGS = ["secret", "disabled"] as const, MAYBE = { signin: "string", top: "string", entry: "boolean", alone: "boolean", long: "boolean" } as const;
+/** The VM is not trusted: what it says about an element is only used in exactly the expected shape. Anything else it adds is left out, such as the parts that only a machine known as a picture has. */
+function readFacts(f: any): Facts | null {
+  if (!f || !TEXTS.every((k) => typeof f[k] === "string") || !FLAGS.every((k) => typeof f[k] === "boolean") || !Object.entries(MAYBE).every(([k, t]) => f[k] === undefined || typeof f[k] === t)) return null;
+  if (!Array.isArray(f.form) || !f.form.every((x: unknown) => Array.isArray(x) && x.length === 2 && x.every((y) => typeof y === "string"))) return null;
+  return Object.fromEntries([...TEXTS, ...FLAGS, "form", ...Object.keys(MAYBE)].filter((k) => f[k] !== undefined).map((k) => [k, f[k]])) as Facts;
 }
 
 /** Everything of one job goes in one line of at most a megabyte, see `serve` in the executor. */
@@ -161,10 +162,10 @@ export class Guest {
     const sent = act.do === "login" ? { do: "login" } : act;             // the VM need not know which login
     const first = await this.ask({ do: "prepare", doc, id, act: sent });
     if (!first.ok) return { result: "changed", why: first.why };
-    if (!isFacts(first.facts)) return { result: "changed", why: "the element could not be read" };
-    if ((act.do === "type" || act.do === "choose") && first.facts.secret) return { result: "changed", why: "the agent does not fill in passwords, codes or cards" };
+    const read = readFacts(first.facts); if (!read) return { result: "changed", why: "the element could not be read" };
+    if ((act.do === "type" || act.do === "choose") && read.secret) return { result: "changed", why: "the agent does not fill in passwords, codes or cards" };
     // Behind `same` are raw values of hidden fields. Nobody but the comparison below needs them.
-    const facts: Facts = { ...first.facts, ticks: ticks(first.facts.same), same: createHash("sha256").update(first.facts.same).digest("hex") }, yes = await decide(facts);
+    const facts: Facts = { ...read, ticks: ticks(read.same), same: createHash("sha256").update(read.same).digest("hex") }, yes = await decide(facts);
     if (typeof yes === "string") return { result: "changed", why: yes };
     if (yes !== true) return { result: "refused" };
     let text: string | undefined;
