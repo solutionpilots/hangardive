@@ -12,6 +12,18 @@ Every other program that speaks MCP needs the command shown there. By hand it is
 claude mcp add --scope user hangardive -- "/Applications/HangarDive.app/Contents/Resources/app/scripts/hangardive-mcp"
 ```
 
+Programs with a configuration file usually take this form:
+
+```json
+{
+  "mcpServers": {
+    "hangardive": {
+      "command": "/Applications/HangarDive.app/Contents/Resources/app/scripts/hangardive-mcp"
+    }
+  }
+}
+```
+
 HangarDive has to be open. The first time a program hands over a job, the app asks whether you allow it. It asks again as soon as a program uses HangarDive after you chose other models in the settings, because then someone else receives the pages. If you change the models while such a job runs, the app asks before a new provider receives anything.
 
 | Tool | Does |

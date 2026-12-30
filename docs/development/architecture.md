@@ -7,11 +7,11 @@ The app has two paths. A job in the **browser** runs in a machine that holds not
 | Folder | What |
 |---|---|
 | `src/core` | jobs, rules, models, logins, the relay. Knows neither Electron nor macOS |
-| `src/app` | the Electron app and its two windows |
+| `src/app` | the Electron app and its windows: jobs, settings, the small window for questions, About |
 | `src/platform` | what only macOS can do: start the VM, Touch ID, Keychain, 1Password, building the image |
 | `src/mcp` | the MCP server and its tools |
 | `guest` | runs inside the VM: the executor that controls Chromium, and the way to the relay |
-| `Sources` | three small Swift programs: the VM starter, Touch ID with the Keychain, and the text recognition for steps on a machine |
+| `Sources` | three small Swift programs: the VM starter, Touch ID with the Keychain, and the text recognition for steps on a machine. And `panel`, a small library in Objective-C for the small window |
 | `test` | tests, a stand-in for the 1Password tool, and cases to compare checking models |
 
 The TypeScript runs as it is, without a build step. `npm run check` only checks types.
@@ -24,9 +24,11 @@ A step on an element takes two kinds of messages. `prepare` returns the facts ab
 
 A job sets no time limit for its VM. The VM ends when the line to the app closes, which macOS does if the app crashes. The helper looks for that also while the guest takes nothing, and leaves after ten seconds if the VM cannot be stopped.
 
-## Jobs on a machine
+## Workspaces
 
 `src/core/workspaces.ts` reads the workspaces and says which logins and which programs a job there may have. A job gets a copy of its workspace when it starts. `src/app/sessions.ts` keeps the cookies between jobs; they travel over the same signed channel as everything else (`cookies` and `bring` in `guest/executor.py`).
+
+## Jobs on a machine
 
 `src/core/desktop.ts` runs a job on a machine that is only known as a picture (see [Machines](machines.md)). It shares `work.ts` with the job in the browser: questions, approvals, takeover, pause, later instructions, stop. For each line of the engine:
 

@@ -24,7 +24,7 @@ If a form has filled hidden fields with secrets, such as a code, the question sa
 
 If the agent needs you and HangarDive is not in front, a small window appears at the top right, on the display with the pointer. It stays above other apps, also in full screen, until you answer. Your typing goes on where it was.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="../images/panel-dark.png"><img src="../images/panel.png" alt="The small window with a question: the step, the site, a picture of the place, and the buttons Review, Refuse and Allow with Touch ID"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="../images/panel-dark.png"><img src="../images/panel.png" alt="The small window with a question: the step, the site, a picture of the place, and the buttons Review, Refuse and Allow Once"></picture>
 
 - **Allow Once** and **Refuse** count for this one step. Paying, deleting and logins still need Touch ID or your password.
 - The small window names the workspace if you chose one. It tells you if it shortened the job. You can still allow the step or use **Review** to read the full job.
