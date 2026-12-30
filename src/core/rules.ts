@@ -30,11 +30,14 @@ const PERSONAL = /mail|passw|kennw|iban|phone|telefon|\(tel\)|mobil|konto|accoun
 const SMALL = /(?<!\p{L})(my|your|our|the|this|mein|dein|ihr|unser|dies)(e|en|er|es|em)?(?!\p{L})|(?<!\p{L})(der|die|das|den)(?!\p{L})/gu;
 /** Without signs nobody sees, such as soft hyphens: they would hide a word. The guest does the same in `clean`. */
 export const visible = (s: string) => s.replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]|[^\P{Cc}\s]/gu, "");
+const CYRILLIC = "АВЕКМНОРСТУХаеорсухіІЈѕЅ", GREEK = "ΑΒΕΖΗΙΚΜΝΟΡΤΥΧο", ALIKE = new Map([...CYRILLIC + GREEK].map((c, i) => [c, "ABEKMHOPCTYXaeopcyxiIJsSABEZHIKMNOPTYXo"[i]]));
+/** Letters of other alphabets that look like ours, for words that have no others: nobody sees the difference in “Dеlete”, and Apple's text recognition returns OK with a Cyrillic O now and then. A real word in these alphabets has letters without a double. */
+export const latin = (t: string) => { const all = [...t.replace(/[^\p{L}]/gu, "")]; return all.some((c) => ALIKE.has(c)) && all.every((c) => ALIKE.has(c) || /\p{Script=Latin}/u.test(c)) ? [...t].map((c) => ALIKE.get(c) ?? c).join("") : t; };
+/** What an address escapes, piece by piece: one that is broken hides no other. */
+const unescaped = (s: string) => s.replace(/(?:%[\da-f]{2})+/gi, (p) => new TextDecoder().decode(Uint8Array.from(p.slice(1).split("%"), (h) => parseInt(h, 16))));
 /** One spelling for all: no little words such as "my", no camelCase, no address escapes. */
 function plain(s: string) {
-  let t = s;
-  try { t = decodeURIComponent(s.replaceAll("+", " ")); } catch { /* not an address */ }
-  return visible(t).normalize("NFKC").replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").toLowerCase().replace(SMALL, " ").replace(/\s+/g, " ").trim();
+  return visible(unescaped(s.replaceAll("+", " "))).normalize("NFKC").replace(/\p{L}+/gu, latin).replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").toLowerCase().replace(SMALL, " ").replace(/\s+/g, " ").trim();
 }
 const path = (address: string) => address.replace(/^[a-z]+:\/\/[^/]*/i, "");
 /** The address where every sign-in through OAuth begins says "authorize", and nobody agrees to anything by that. Only for the rule about accepting. */

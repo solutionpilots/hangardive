@@ -1,7 +1,8 @@
 // Steps on a machine that is only known as a picture: what one line of the engine means, the facts about it that can be read on the screen, and the rules for them.
 import type { Action, Facts } from "./guest.ts";
 import type { HostInput } from "./machine.ts";
-import { HEAVY, judge, promises, visible, type Verdict } from "./rules.ts";
+import { HEAVY, judge, latin, promises, visible, type Verdict } from "./rules.ts";
+export { latin };
 
 /** What the text recognition found: [text, line, x, y, width, height], in pixels. */
 export type Seen = { width: number; height: number; words: [string, number, number, number, number, number][] };
@@ -100,9 +101,6 @@ export function phrases(s: Seen): Phrase[] {
   return out;
 }
 /** For comparing what was read with what the model wrote. */
-const CYRILLIC = "АВЕКМНОРСТУХаеорсухіІЈѕЅ", GREEK = "ΑΒΕΖΗΙΚΜΝΟΡΤΥΧο", ALIKE = new Map([...CYRILLIC + GREEK].map((c, i) => [c, "ABEKMHOPCTYXaeopcyxiIJsSABEZHIKMNOPTYXo"[i]]));
-/** Apple's text recognition returns OK with a Cyrillic O now and then. Then nobody finds the button, and a dialog is not seen as one. A real word in these alphabets has letters without a double. */
-export const latin = (t: string) => { const all = [...t.replace(/[^\p{L}]/gu, "")]; return all.some((c) => ALIKE.has(c)) && all.every((c) => ALIKE.has(c) || /\p{Script=Latin}/u.test(c)) ? [...t].map((c) => ALIKE.get(c) ?? c).join("") : t; };
 export const plain = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 type Line = { text: string; x: number; y: number };
 /** The lines with this text. */
