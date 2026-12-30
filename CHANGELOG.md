@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The arrow in the lists to choose from no longer sticks to the edge
+- A new version is offered, in the window and under Settings, Updates: Download & Install or Skip, and a restart once it is loaded. Nothing is loaded by itself anymore
 - Help, Report a Problem shows what we need to know about a problem, with the lines of the log that say most, and opens the form on GitHub filled in. Or it saves a file. The app itself sends nothing
 - Paste, beside Give Back, types the text from the clipboard of your Mac into the page or the machine while you are in control
 

@@ -149,14 +149,18 @@ test("updates: told in the window, never in the middle of a job, and by choice",
   await app.evaluate(({ autoUpdater }) => { const g = globalThis as any; g.up = []; autoUpdater.setFeedURL = ((o: any) => g.up.push(o.url)) as any; autoUpdater.checkForUpdates = () => g.up.push("check"); autoUpdater.quitAndInstall = () => g.up.push("install"); });
   const up = () => app.evaluate(() => (globalThis as any).up);
   const opened = app.waitForEvent("window"); await app.evaluate(({ Menu }) => { Menu.getApplicationMenu()!.items[0].submenu!.items.find((i) => i.label === "Check for Updates…")!.click(); });
-  const s = await opened; await s.waitForFunction(() => /^Loading version 9\.8\.7/.test(document.getElementById("update-text")!.textContent!));
-  assert.equal(await s.isVisible("[data-page=updates]"), true); assert.deepEqual(await up(), [feedAt().replace("update.json", "v9/update.json"), "check"]); assert.equal(await win.isVisible("#update"), false);
-  await app.evaluate(({ autoUpdater }) => { autoUpdater.emit("update-downloaded"); });
+  const s = await opened, says = (t: string) => s.waitForFunction((t) => document.getElementById("update-text")!.textContent!.includes(t), t);
+  await says("Version 9.8.7 is available"); assert.deepEqual(await up(), []); if (pictures) await s.screenshot({ path: `${pictures}/update-found.png` });
+  await s.click("#update-skip"); await says("9.8.7 is skipped"); assert.equal(await s.isVisible("#update-skip"), false);
+  await s.click("#update-go"); await says("is available"); assert.equal(await s.textContent("#update-go"), "Download & Install"); await s.click("#update-go"); await says("Loading version 9.8.7");
+  assert.equal(await s.isVisible("[data-page=updates]"), true); assert.deepEqual(await up(), [feedAt().replace("update.json", "v9/update.json"), "check"]); await win.waitForFunction(() => /Loading version 9\.8\.7/.test(document.querySelector("#update p")!.textContent!)); assert.equal(await win.isVisible("#update-go"), false);
+  await start("pay"); await app.evaluate(({ autoUpdater }) => { autoUpdater.emit("update-downloaded"); }); assert.equal((await up()).includes("install"), false);      // a job runs, so it waits
+  await win.evaluate(() => (window as any).hangardive.stop()); await status(/^Stopped/);
   await win.waitForSelector("#update", { state: "visible" }); assert.match((await win.textContent("#update p"))!, /9\.8\.7 is ready$/); await shot("update"); if (pictures) await s.screenshot({ path: `${pictures}/updates.png` });
-  await start("pay"); await win.waitForSelector("#update button", { state: "hidden" });
+  await start("pay"); await win.waitForSelector("#update-go", { state: "hidden" });
   await s.click("#update-go"); await s.waitForFunction(() => /still running/.test(document.getElementById("update-text")!.textContent!)); await win.evaluate(() => (window as any).hangardive.restart());
   assert.equal((await up()).includes("install"), false);
-  await win.evaluate(() => (window as any).hangardive.stop()); await status(/^Stopped/); await win.click("#update button"); assert.equal((await up()).at(-1), "install");
+  await win.evaluate(() => (window as any).hangardive.stop()); await status(/^Stopped/); await win.click("#update-go"); assert.equal((await up()).at(-1), "install");
   // On the way out nothing new begins. If the restart fails, everything goes on.
   await assert.rejects(start("pay"), /is closing/); await app.evaluate(({ autoUpdater }) => { autoUpdater.emit("error", new Error("disk full")); });
   await s.waitForFunction(() => /disk full/.test(document.getElementById("update-text")!.textContent!)); await start("pay"); await win.evaluate(() => (window as any).hangardive.stop()); await status(/^Stopped/);

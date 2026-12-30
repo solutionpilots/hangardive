@@ -318,7 +318,9 @@ export function machineChannels(desk: MachineDesk) {
 export function updateChannels(u: Updates, restart: () => void, browser: () => string) {
   const view = () => ({ ...u.state, current: app.getVersion(), auto: more.updates, browser: browser() });
   handle("updates", view);
-  handle("update-look", () => { void u.look(); return view(); });
+  handle("update-look", () => { void u.look(true); return view(); });
+  handle("update-load", (version) => { void u.load(version); return view(); });
+  handle("update-skip", (version) => { u.skip(version); return view(); });
   handle("update-restart", () => { restart(); return view(); });
   handle("update-auto", inTurn((on) => { save(settings, keys, { ...more, updates: on === true }); u.tick(); return view(); }));
 }

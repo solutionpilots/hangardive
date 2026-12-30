@@ -150,8 +150,9 @@ function updates(r, problem = "") {
   const u = r.ok; if (!u) return void ($("update-text").textContent = r.error);
   $("update-auto").value = u.auto ? "yes" : "no"; $("update-auto").disabled = u.phase === "off";
   $("update-version").textContent = `HangarDive ${u.current}`; $("update-text").textContent = problem || u.text; $("update-browser").textContent = u.browser;
-  const ready = u.phase === "ready", b = $("update-go"); b.textContent = ready ? "Restart Now" : "Check Now"; b.classList.toggle("go", ready); b.disabled = ["off", "looking", "loading"].includes(u.phase);
-  b.onclick = async () => { const x = await (ready ? window.settings.updateRestart() : window.settings.updateLook()); if (x.error) updates(r, x.error); else updates(x); };
+  const ready = u.phase === "ready", found = u.phase === "found", b = $("update-go"), no = $("update-skip"); b.textContent = ready ? "Restart Now" : found ? "Download & Install" : "Check Now"; b.classList.toggle("go", ready || found); no.hidden = !found; b.disabled = ["off", "looking", "loading"].includes(u.phase);
+  b.onclick = async () => { const x = await (ready ? window.settings.updateRestart() : found ? window.settings.updateLoad(u.version) : window.settings.updateLook()); if (x.error) updates(r, x.error); else updates(x); };
+  no.onclick = async () => { const x = await window.settings.updateSkip(u.version); if (x.error) updates(r, x.error); else updates(x); };
 }
 $("update-auto").onchange = async () => updates(await window.settings.updateAuto($("update-auto").value === "yes"));
 const seeUpdates = () => window.settings.updates().then((r) => updates(r));

@@ -95,7 +95,7 @@ const busy = () => !!job && !["done", "stopped", "failed"].includes(job.state.st
 const feed = () => { const f = join(root, "update-feed"); return process.env.HANGARDIVE_TEST_FEED ?? (app.isPackaged && existsSync(f) ? readFileSync(f, "utf8").trim() : ""); };
 /** While a job runs, a machine is open or something is being built, nothing restarts the app. */
 const occupied = () => busy() || preparing || setup.state === "building" || renewing || !!desk?.pending();
-const update = () => ({ version: updates?.state.phase === "ready" ? updates.state.version : "", waits: occupied() });
+const update = () => ({ phase: updates?.state.phase ?? "off", version: updates?.state.version ?? "", text: updates?.state.text ?? "", waits: occupied() });
 function restart() { if (closing || updates.state.phase !== "ready") return; if (occupied()) throw new Error("Something is still running. The new version is installed when you quit HangarDive."); closing = true; updates.install(); }
 /** From the moment the app is on its way out no new job begins, also none from another program. */
 let closing = false;
@@ -391,18 +391,18 @@ else {
     handle("get-desktop", async () => { const r = await desk.desktop(); warm(); return r; });
     setTimeout(async () => { if ((await desk.view()).machines.length) warm(); }, 5000);
     void lookForModels();
-    updates = new Updates({ version: app.getVersion(), system: process.getSystemVersion(), feed: feed(), updater: autoUpdater, wanted: autoUpdate, file: join(app.getPath("userData"), "last-look"), movable: () => app.isPackaged && !app.isInApplicationsFolder(),
+    updates = new Updates({ version: app.getVersion(), system: process.getSystemVersion(), feed: feed(), updater: autoUpdater, wanted: autoUpdate, file: join(app.getPath("userData"), "last-look"), skip: join(app.getPath("userData"), "skipped-version"), movable: () => app.isPackaged && !app.isInApplicationsFolder(),
       get: async (url) => { const r = await net.fetch(url, { cache: "no-store", credentials: "omit", signal: AbortSignal.timeout(30000) }); if (!r.ok) throw new Error(`the server answered ${r.status}`); return r.json(); },
       tell: () => { changed(); tellSettings("updates"); } });
     updateChannels(updates, restart, browserAge);
-    handle("update", update); handle("restart", () => { try { restart(); } catch { send("update", update()); } });
+    handle("update", update); handle("update-load", (v) => { void updates.load(v); }); handle("update-skip", (v) => updates.skip(v)); handle("update-look", () => { void updates.look(true); }); handle("restart", () => { try { restart(); } catch { send("update", update()); } });
     updates.stuck = () => { closing = false; show(); };      // the windows are closed by then
     if (!process.env.HANGARDIVE_TEST_FEED) { setTimeout(() => updates.tick(), 15000); setInterval(() => updates.tick(), 600000); }
     if (app.isPackaged) { setTimeout(renew, 60000); setInterval(renew, 600000); }      // while developing, the image is the developer's
     const settings = { label: "Settings…", accelerator: "CmdOrCtrl+,", click: openSettings };
     Menu.setApplicationMenu(Menu.buildFromTemplate([
       process.platform === "darwin"
-        ? { role: "appMenu", label: "HangarDive", submenu: [{ label: "About HangarDive", click: about }, { label: "Check for Updates…", click: () => { openSettings("updates"); void updates.look(); } }, { type: "separator" }, settings, { type: "separator" }, { role: "hide", label: "Hide HangarDive" }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" }, { role: "quit", label: "Quit HangarDive" }] }
+        ? { role: "appMenu", label: "HangarDive", submenu: [{ label: "About HangarDive", click: about }, { label: "Check for Updates…", click: () => { openSettings("updates"); void updates.look(true); } }, { type: "separator" }, settings, { type: "separator" }, { role: "hide", label: "Hide HangarDive" }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" }, { role: "quit", label: "Quit HangarDive" }] }
         : { label: "File", submenu: [settings, { label: "About HangarDive", click: about }, { role: "quit" }] },
       { role: "editMenu" }, { role: "windowMenu" },
       { role: "help", submenu: [{ label: "Report a Problem…", click: () => openReport() }, { type: "separator" }, { label: "Solution Pilots Website", click: () => void shell.openExternal(HOME) }] },
