@@ -19,7 +19,7 @@ export function readCsv(text: string): string[][] {
   if (field || row.length) { row.push(field); rows.push(row); }
   return rows.filter((r) => r.some(Boolean));
 }
-const plain = (t: string) => t.normalize("NFKC").replace(/[\p{Cc}\p{Cf}]/gu, "");
+const plain = (t: string) => t.normalize("NFKC").replace(/[\p{Cc}\p{Cf}\s]/gu, "");
 /** The entries that can work here: with a website on https and something to fill in. `left`: how many could not. `codes`: how many have a setup key that cannot be read. */
 export function readExport(text: string): { entries: Exported[]; left: number; codes: number } {
   const [head = [], ...rows] = readCsv(text), at = (...names: string[]) => head.findIndex((h) => names.includes(h.trim().toLowerCase()));

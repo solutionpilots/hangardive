@@ -10,6 +10,6 @@ test("the file of the Passwords app: quotes, line breaks and commas stay in thei
 });
 test("a file of Chrome works, another file is refused, a cut one too", () => {
   assert.equal(readExport("name,url,username,password,note\na,https://a.example,u,p,").entries[0].name, "a");
-  assert.throws(() => readExport("date,amount\n1,2"), /not a file with exported passwords/); assert.throws(() => readExport(""), /not a file/); assert.throws(() => readExport(`${HEAD}a,"https://a`), /not complete/); assert.throws(() => readExport(`${HEAD}a,"https://a.example"x,u,p,,`), /damaged/); assert.equal(readExport(`${HEAD}my p4ss,https://a.example,u,p4ss,,`).entries[0].name, "a.example"); assert.equal(readExport(`${HEAD}My ｐ４\u200Bｓｓ,https://a.example,u,p4ss,,`).entries[0].name, "a.example");
+  assert.throws(() => readExport("date,amount\n1,2"), /not a file with exported passwords/); assert.throws(() => readExport(""), /not a file/); assert.throws(() => readExport(`${HEAD}a,"https://a`), /not complete/); assert.throws(() => readExport(`${HEAD}a,"https://a.example"x,u,p,,`), /damaged/); assert.equal(readExport(`${HEAD}my p4ss,https://a.example,u,p4ss,,`).entries[0].name, "a.example"); assert.equal(readExport(`${HEAD}My ｐ４\u200Bｓｓ,https://a.example,u,p4ss,,`).entries[0].name, "a.example"); assert.equal(readExport(`${HEAD}My p4\u200Bss,https://a.example,u,p4 ss,,`).entries[0].name, "a.example");
 });
 test("a name that exists gets a number", () => { assert.equal(freeName("a", ["b"]), "a"); assert.equal(freeName("a", ["a", "a 2"]), "a 3"); });
