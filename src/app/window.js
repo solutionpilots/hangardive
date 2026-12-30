@@ -45,7 +45,7 @@ function queue(list) {
   $("next").replaceChildren(...list.map((q) => {
     const d = document.createElement("div"), b = document.createElement("button"), t = document.createElement("span"), x = document.createElement("button"); d.role = "listitem";
     t.textContent = q.title; b.append(t); b.title = `${q.title.slice(0, 300)}\n\nClick to change it`; if (q.on || q.problem) { const s = document.createElement("small"); s.textContent = q.problem || `On ${q.on}`; s.className = q.problem ? "bad" : ""; t.append(s); }
-    b.onclick = async () => { view(""); draw(); if ($("what").value.trim()) return said(new Error("Send or delete the text here first. Then this job can be changed.")); const was = await window.hangardive.unqueue(q.id); if (!was) return; view(""); $("what").value = [was.what, $("what").value].filter(Boolean).join("\n"); chosenName = was.on; choosePlace(was.place); };
+    b.onclick = async () => { view(""); draw(); if ($("what").value.trim()) return said(new Error("Send or delete the text here first. Then this job can be changed.")); $("what").readOnly = true; const was = await window.hangardive.unqueue(q.id).finally(() => { $("what").readOnly = false; }); if (!was) return; view(""); $("what").value = was.what; chosenName = was.on; choosePlace(was.place); };
     x.className = "remove"; x.textContent = "×"; x.title = "Remove"; x.setAttribute("aria-label", `Remove ${q.title.slice(0, 80)}`); x.onclick = () => window.hangardive.unqueue(q.id);
     d.append(b, x); return d;
   }));
@@ -110,7 +110,7 @@ function show(s) {
   $("busy").hidden = !live || !["starting", "running", "stopping"].includes(s.status); $("busy-text").textContent = s?.status === "starting" ? "Starting the virtual machine" : s?.status === "stopping" ? "Ending" : `Working${working()}`;
   $("page").textContent = s?.page || (s?.machine?.name ?? "");
   if (!live || s.status === "starting") { $("screen").hidden = true; $("screen").removeAttribute("src"); }
-  $("ended").textContent = open ? `The ${s.machine ? "machine" : "page"} stays open for 15 minutes, so you can ask more.` : s && !live ? `${text}. ${after(s.machine)}` : ""; $("finish").hidden = !open; body.toggle("open", open); $("back").hidden = live || s?.machine?.trouble !== "unclean"; if (other || shownAnswer !== end) { shownAnswer = end; $("result").replaceChildren(...rich(end)); $("copy").textContent = "Copy"; } $("copy").hidden = !end;
+  $("ended").textContent = open ? `The ${s.machine ? "machine" : "page"} stays open for 15 minutes, or until a waiting job starts, so you can ask more.` : s && !live ? `${text}. ${after(s.machine)}` : ""; $("finish").hidden = !open; body.toggle("open", open); $("back").hidden = live || s?.machine?.trouble !== "unclean"; if (other || shownAnswer !== end) { shownAnswer = end; $("result").replaceChildren(...rich(end)); $("copy").textContent = "Copy"; } $("copy").hidden = !end;
   if (s?.ask?.id !== (ask ?? undefined)) question(s?.ask ?? null);
   $("ask").hidden = !s?.ask;
   $("paused").querySelector(".end p").textContent = `The agent then looks at the ${s?.machine ? "screen" : "page"} again.`;
@@ -301,7 +301,7 @@ $("build").onclick = () => window.hangardive.build(); $("report").onclick = () =
 $("back").onclick = () => window.hangardive.settings("machines");
 $("calls").querySelector("button").onclick = () => { view(cur.id); draw(); void models(); };
 $("fresh").onclick = () => { view(""); draw(); void models(); $("what").focus(); };
-$("what").oninput = () => { meant = running() && $("what").value ? cur.id : ""; go(); };
+$("what").oninput = () => { if (!$("what").value) meant = ""; else if (running()) meant = cur.id; go(); };       // stays when that job ends, until the field is empty or the person sends it again
 $("what").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!$("go").disabled) $("new").requestSubmit(); } };
 const said = (x) => { $("models").textContent = x.message.replace(/^.*?Error: /, ""); };
 $("new").onsubmit = async (e) => {

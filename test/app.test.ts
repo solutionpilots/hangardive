@@ -243,9 +243,9 @@ test("after the answer the page stays open: ask more in the same thread, start a
   await win.click("#calls button"); await win.waitForSelector("#help", { state: "visible" }); assert.equal(await win.inputValue("#what"), "half an instr"); await send("Go on");
   await waits(0); await win.waitForFunction(async () => { const s = await (window as any).hangardive.state(); return s.title === "Next three" && s.status === "open"; }); assert.equal(await win.textContent("#title"), "Main job");
   assert.deepEqual((await win.evaluate(() => (window as any).hangardive.past())).slice(0, 2).map((p: any) => [p.title, p.status, p.answer]), [["Next one", "done", "- Nine tasks"], ["Main job", "done", "- All of them, after 1 answer"]]);
-  await win.locator("#jobs button", { hasText: "Next three" }).click(); await win.fill("#what", "too late"); await win.click("#finish"); await status(/^Done$/);
+  await win.locator("#jobs button", { hasText: "Next three" }).click(); await win.fill("#what", "too late"); await win.click("#finish"); await status(/^Done$/); await win.locator("#what").pressSequentially("!");
   // Words for a job that has ended do not become a new one by themselves.
-  await win.click("#go"); await win.waitForFunction(() => /That job has ended/.test(document.getElementById("models")!.textContent!)); assert.equal((await state()).title, "Next three"); assert.equal(await win.inputValue("#what"), "too late"); await win.fill("#what", ""); assert.deepEqual(copies(), []);
+  await win.click("#go"); await win.waitForFunction(() => /That job has ended/.test(document.getElementById("models")!.textContent!)); assert.equal((await state()).title, "Next three"); assert.equal(await win.inputValue("#what"), "too late!"); await win.fill("#what", ""); assert.deepEqual(copies(), []);
   await app.evaluate(() => { delete process.env.HANGARDIVE_LINGER; }); server.close();
 });
 test("another program hands over a job: allowed by the person, approved by the person, result marked", async () => {
