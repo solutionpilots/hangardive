@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- You can write the next jobs while one runs. They wait under Next and start one after the other. What is typed for one job stays with it when you look at another
 - Help, Report a Problem shows what we need to know about a problem, with the lines of the log that say most, and opens the form on GitHub filled in. Or it saves a file. The app itself sends nothing
 
 ## 0.3.1 (2026-12-30)
