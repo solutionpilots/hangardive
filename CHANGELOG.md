@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- If setting up the browser’s machine fails, Show Log opens what the machine wrote
+- If setting up the browser’s machine or the Linux desktop fails, Show Log opens what the machine wrote, for the desktop under Settings, Machines
+- Installation disks use the same cache mode as the other disks
 - Help, Report a Problem shows what we need to know about a problem, with the lines of the log that say most, and opens the form on GitHub filled in. Or it saves a file. The app itself sends nothing
 
 ## 0.3.1 (2026-12-30)

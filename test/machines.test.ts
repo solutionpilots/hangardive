@@ -7,7 +7,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { after, test } from "node:test";
-import { buildDesktop, buildImage, desktopState, finishImage, imageBuilt, imageDue, imageState, installed, left, loaded, renewImage, setupLog, sweepBuilds, type Progress } from "../src/platform/image-mac.ts";
+import { buildDesktop, buildImage, desktopLog, desktopState, finishImage, imageBuilt, imageDue, imageState, installed, left, loaded, renewImage, setupLog, sweepBuilds, type Progress } from "../src/platform/image-mac.ts";
 import { startMachine as startReal, sweepHelpers } from "../src/platform/machine-mac.ts";
 import { Machines } from "../src/platform/machines.ts";
 import { alive, inUse } from "../src/platform/owner.ts";
@@ -593,6 +593,11 @@ test("a setup that fails leaves its own log, never the one of an earlier try", a
   writeFileSync(join(place.root, "scripts/make-image.sh"), "echo no network >&2; exit 6\n"); await assert.rejects(buildImage(place, () => {}), /no network/); assert.equal(setupLog(place), "");
   // One that cannot be deleted stops nothing and is not offered.
   mkdirSync(join(file("setup-failed.log"), "x"), { recursive: true }); utimesSync(file("setup-failed.log"), 1, 1); await assert.rejects(buildImage(place, () => {}), /no network/); assert.equal(setupLog(place), "");
+});
+test("the Linux desktop has a log of its own, also only of the last try", async () => {
+  const { place, file } = browserImage(""), script = (s: string) => writeFileSync(join(place.root, "scripts/make-desktop.sh"), s);
+  script('echo broken > "$HD_WORK/desktop-failed.log"; exit 1\n'); await assert.rejects(buildDesktop(place, () => {}), /failed/); assert.equal(desktopLog(place), file("desktop-failed.log")); assert.equal(setupLog(place), "");
+  script("echo no network >&2; exit 6\n"); await assert.rejects(buildDesktop(place, () => {}), /no network/); assert.equal(desktopLog(place), "");
 });
 test("the log of a job and the log of the image that is being made are two files", () => {
   const made = readFileSync("scripts/make-image.sh", "utf8"), used = readFileSync("scripts/run-vm.sh", "utf8");
