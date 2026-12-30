@@ -22,7 +22,7 @@ function head(s) {
 }
 const line = (title, small, label, click, choice) => {
   const d = document.createElement("div"), t = document.createElement("span"), m = document.createElement("small"), b = document.createElement("button");
-  d.className = "row"; t.textContent = title; m.textContent = small; t.append(m); b.textContent = label; b.onclick = click; d.append(t, ...(choice ? [choice] : []), b); return d;
+  d.className = "row"; t.textContent = title; m.textContent = small; t.append(m); b.textContent = label; b.onclick = click; d.append(t, ...[choice ?? []].flat(), b); return d;
 };
 /** Two answers, saved at once. What the person does not confirm goes back. */
 const either = (no, yes, now, what, change) => { const s = document.createElement("select"); s.setAttribute("aria-label", what); s.append(option("no", no), option("yes", yes)); s.value = now ? "yes" : "no"; s.onchange = async () => { const r = await change(s.value === "yes"); if (r.error) { tell(r.error, true); s.value = now ? "yes" : "no"; } else head(r.ok); }; return s; };
@@ -31,7 +31,7 @@ const tell = (t, bad = false) => { $("login-notice").textContent = t; $("login-n
 const done = (r, t) => { if (r.error) { tell(r.error, true); return false; } head(r.ok); tell(t); return true; };
 /** Logins, own words and other programs. */
 function rest(s) {
-  $("logins").replaceChildren(...(s.logins.length ? s.logins.map((l) => line(l.name, `${l.source === "keychain" ? "Keychain" : "1Password"}, ${l.sites.map((x) => x.replace("https://", "")).join(", ")}${l.has ? ` · ${l.has.map((p) => ({ user: "user name", password: "password", code: "one-time code" })[p]).join(", ")}` : ""}${l.released ? ". Without you, unless the job asks about everything or, with Auto, comes from another program" : ""}`, "Remove", async () => done(await window.settings.logout(l.id), ""), either("Asks each time", "Signs in without asking", l.released, `Use of ${l.name}`, (on) => window.settings.release(l.id, on)))) : [none("No logins yet")]));
+  $("logins").replaceChildren(...(s.logins.length ? s.logins.map((l) => line(l.name, `${l.source === "keychain" ? "Keychain" : "1Password"}, ${l.sites.map((x) => x.replace("https://", "")).join(", ")}${l.has ? ` · ${l.has.map((p) => ({ user: "user name", password: "password", code: "one-time code" })[p]).join(", ")}` : ""}${l.released ? ". Without you, unless the job asks about everything or, with Auto, comes from another program" : ""}`, "Remove", async () => { if (editing?.id === l.id) clear(); done(await window.settings.logout(l.id), ""); }, [either("Asks each time", "Signs in without asking", l.released, `Use of ${l.name}`, (on) => window.settings.release(l.id, on)), editButton(l)])) : [none("No logins yet")]));
   $("clients").replaceChildren(...(s.clients.length ? s.clients.map((c) => line(c.name, "“Everything allowed” counts where you chose it, in the browser or for a machine", "Remove", async () => { const r = await window.settings.client(c.name, c.id); if (r.ok) head(r.ok); }, either("Auto", "Everything allowed", c.all, `Questions in jobs from ${c.name}`, (on) => window.settings.clientAll(c.name, on, c.id)))) : [none("No program may hand over jobs yet")]));
   $("browser-mode").value = s.mode; $("browser-mode-about").textContent = ABOUT[s.mode];
   $("panel").value = s.panel ? "panel" : "note"; $("panel-about").textContent = s.panel ? "You answer in a small window, without leaving your work" : "Nothing covers your screen, for example while you share it";
@@ -45,7 +45,7 @@ const found = () => {
 };
 $("find").oninput = found;
 $("from-op").onclick = async () => {
-  $("fresh").hidden = true; $("from-op").disabled = true; tell("Waiting for 1Password. It may ask for your permission.");
+  clear(); $("from-op").disabled = true; tell("Waiting for 1Password. It may ask for your permission.");
   const r = await window.settings.vault(); $("from-op").disabled = false;
   $("op-help").hidden = true;
   if (r.error) { const s = (await window.settings.get()).ok; if (s) head(s); return opHelp(r.error); }
@@ -61,10 +61,24 @@ function opHelp(problem) {
 for (const b of document.querySelectorAll("[data-open]")) b.onclick = async () => { const r = await window.settings.open(b.dataset.open); if (r.error) tell(r.error, true); };
 $("op-again").onclick = () => $("from-op").click();
 $("op-copy").onclick = async () => { await navigator.clipboard.writeText("brew install 1password-cli"); $("op-copy").textContent = "Copied"; };
-const fields = ["name", "site", "user", "password", "code"], clear = () => { for (const f of fields) $(`k-${f}`).value = ""; $("fresh").hidden = true; };
-$("from-key").onclick = () => { $("vault").hidden = true; $("op-help").hidden = true; $("fresh").hidden = false; tell(""); $("k-name").focus(); };
+/** One form for a new login in the Keychain and for changing any login. What 1Password holds is changed there. */
+let editing = null;
+const fields = ["name", "site", "user", "password", "code"], clear = () => { for (const f of fields) $(`k-${f}`).value = ""; $("k-drop").checked = false; editing = null; $("fresh").hidden = true; };
+const form = (l) => {
+  clear(); editing = l; $("vault").hidden = true; $("op-help").hidden = true; $("fresh").hidden = false; tell("");
+  for (const f of ["user", "password", "code"]) { $(`k-${f}`).closest("label").hidden = l?.source === "1password"; $(`k-${f}`).placeholder = l?.has?.includes(f) ? "Saved. Leave empty to keep it" : ""; }
+  $("k-drop").closest("label").hidden = !l || l.source === "1password" || !l.has?.includes("code"); $("k-there").hidden = l?.source !== "1password";
+  if (l) { $("k-name").value = l.name; $("k-site").value = l.sites.join(", "); }
+  $("k-name").focus(); $("fresh").scrollIntoView({ block: "nearest" });
+};
+const editButton = (l) => { const b = document.createElement("button"); b.textContent = "Edit…"; b.setAttribute("aria-label", `Edit ${l.name}`); b.onclick = () => form(l); return b; };
+$("from-key").onclick = () => form(null);
 $("k-cancel").onclick = clear;
-$("k-save").onclick = async () => { const [name, site, user, password, code] = fields.map((f) => $(`k-${f}`).value); if (done(await window.settings.login({ source: "keychain", name, sites: [site], user, password, code }), "Saved in the Keychain.")) clear(); };
+$("k-save").onclick = async () => {
+  const [name, site, user, password, code] = fields.map((f) => $(`k-${f}`).value), sites = site.split(/[\s,]+/).filter(Boolean), was = editing; $("k-save").disabled = true;
+  const r = was ? await window.settings.loginEdit(was.id, { name, sites, user, password, code, dropCode: $("k-drop").checked }) : await window.settings.login({ source: "keychain", name, sites, user, password, code });
+  $("k-save").disabled = false; if (done(r, was ? "Changed." : "Saved in the Keychain.") && editing === was) clear();
+};
 $("op-save").onclick = async () => { if (done(await window.settings.token($("op-token").value), "Saved.")) $("op-token").value = ""; };
 $("browser-mode").onchange = async () => { const r = await window.settings.mode($("browser-mode").value); if (r.ok) head(r.ok); else rest(now); };
 $("panel").onchange = async () => { const r = await window.settings.panel($("panel").value === "panel"); if (r.ok) head(r.ok); else rest(now); };

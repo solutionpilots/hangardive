@@ -40,6 +40,12 @@ export function matchLogin(all: Login[], name: string, f: Facts): Login | string
   return l;
 }
 
+/** A Keychain login after the person changed it. What they left empty stays as it was. */
+export function edited(old: Record<Part, string>, typed: Record<Part, string>, dropCode: boolean): Record<Part, string> {
+  const next = { user: typed.user || old.user || "", password: typed.password || old.password || "", code: typed.code || (dropCode ? "" : old.code || "") };
+  if (!next.user && !next.password) throw new Error("Enter a user name or a password.");
+  return next;
+}
 /** The six digits of an authenticator app, from its setup key or otpauth:// address. */
 export function oneTimeCode(setup: string, now = Date.now()): string {
   let key = setup, digits = 6, period = 30, hash = "sha1";
