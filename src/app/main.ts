@@ -225,10 +225,12 @@ async function next() {
   finally { moving = false; going = null; tellQueue(); send("state", shown()); setImmediate(() => void next()); }
 }
 
+let bridge: Bridge | null = null;
 /** Takes a job that has ended out of the list, with its steps and its answer. */
 function remove(id: unknown) {
   if (job?.state.id === id) { if (busy()) throw new Error("This job still runs. Stop it first."); job = null; last = null; changed(); }
   else { const rest = past.filter((p) => p.id !== id); if (rest.length === past.length) return; past = rest; send("past", past); }
+  bridge?.forget(String(id));
 }
 let preparing = false;      // the one job slot is taken while the machine of a job is still being prepared
 const free = () => { if (closing) throw new Error("HangarDive is closing."); if (busy() || preparing) throw new Error("Another job is still running."); };
@@ -403,7 +405,6 @@ else {
   // The person can call off a logout. If the app is then still here, Quit stops and waits for things again.
   const stayed = () => { leaving = false; if (loggingOut) { loggingOut = false; void next(); } };
   app.on("browser-window-focus", stayed);
-  let bridge: Bridge | null = null;
   app.on("will-quit", () => { void stopBuilding(); bridge?.close(); });
   app.on("before-quit", (e) => {
     if (!leaving) closing = true;
