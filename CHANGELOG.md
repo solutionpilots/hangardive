@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.3.1 (2026-12-30)
 
 - Setting up the browser’s machine or the Linux desktop shows the step, how far it is and, for the download, about how long it still takes
 - If a setup goes wrong, the app notices it soon, tries once more by itself with a fresh disk where that can help, and then says what the reason was. Try Again, or Get for the desktop, starts it once more
