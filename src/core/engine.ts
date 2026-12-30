@@ -26,7 +26,9 @@ function says(o: Previous) {
 }
 const strict = (properties: Record<string, unknown>) => ({ type: "object", properties, required: Object.keys(properties), additionalProperties: false });
 
-const STEPS = ["click", "type", "choose", "open", "enter", "confirm", "sign_in", "scroll_down", "scroll_up", "look", "done", "help"];
+/** A list of a hundred entries takes a model most of a minute to write. */
+const ANSWER_MS = 120000;
+const STEPS = ["click", "type", "choose", "open", "enter", "confirm", "sign_in", "scroll_down", "scroll_up", "look", "wait", "done", "help"];
 /** What may follow in one answer: steps on elements that are on the page already. */
 const MORE = ["click", "type", "choose", "enter", "sign_in"];
 const ONE = { step: { type: "string", enum: STEPS }, id: { type: "integer" }, text: { type: "string" } };
@@ -63,9 +65,10 @@ Answer with one step:
 - sign_in: fills the user name, password or one-time code of a saved login into the field "id". "text" is a name from "logins"; "has" tells what that login holds, without the values. Fill each field once, then click the button that signs in. If the site offers several ways to verify, choose one that "has" can answer: a one-time code is what an authenticator app shows. Ask for help with a second step only if the login holds nothing for any of the ways. Only this step fills in elements marked "secret".
 - scroll_down, scroll_up: moves the view, when "below" or "above" is true and what you need is not there yet. An element with "more" stands in a list or part of the page that goes on below: give its "id" to move exactly that part, also when "below" is false. Give id 0 to move the middle of the page.
 - look: you get a picture of what is on the screen with the next question. Only if the text and the list are not enough, for example for a picture, a chart or a captcha. If you were given a picture, use it now.
+- wait: gives the page a few seconds. For a page that is still on its way, such as "Connecting", "Loading", "Redirecting" or an empty one, also right after signing in. Nobody has to do anything there, so never answer "help" for it.
 - done: the page shows that the job is finished. If a list is asked for, first open the full list when the page shows only a part of it, for example a preview, "view all", more pages, or a number that is higher than what you see. Then go through it: scroll or turn the pages and keep the entries of each part in "note", until you have all of them or, in a very long list, about 100. Only a job that names a number or says "the last one" needs fewer; "the latest" without a number means at least 30. Never answer that there is more without having looked. If the job asks for something to be found out, "note" is the complete answer, in the language of the job, and only with what the pages said. Begin with what matters most to the person. Several things go below each other, each on a line of its own beginning with "- ", and what still needs the person comes before what is finished.
 - help: you cannot go on, or something only the person can do is needed, such as filling in an element marked "secret" without a saved login. Say in "note" in one short sentence what they should do.
-Use id 0 when no element is meant, and an empty "text" unless you type, choose, open, confirm or sign in. You see only the current page. So for every other step, "note" keeps what this page says that the final answer needs, such as a message, a price or a name, in a few words, or all entries of a list with their dates, one per line. You get it back in "found". Leave it empty if there is nothing new.
+Use id 0 when no element is meant, and an empty "text" unless you type, choose, open, confirm or sign in. You see only the current page. So for every other step, "note" keeps what this page says that the final answer needs, such as a message, a price or a name, in a few words, or all entries of a list with their dates, one short line each. You get it back in "found", so write only what is not there yet: writing takes most of the time. Leave it empty if there is nothing new.
 If "text_goes_on" is true, "text" stops early and does not change when you scroll: read on in "on_screen", which is what the window shows right now, and scroll on from there.
 "answered" is what you already told the person in this job. If it is there, they want more: do only what the last "Added later" in the job asks, beginning with the page that is still open, and do not repeat the answer.
 "more": further steps that follow right away on this same page, in order, without seeing the page again. Use it whenever you already know them, for example for all fields of a form and then its button: that is much faster. Only click, type, choose, enter and sign_in on elements of this list. Stop after the first step that opens or shows something new. Otherwise leave it empty.`,
@@ -73,10 +76,10 @@ If "text_goes_on" is true, "text" stops early and does not change when you scrol
       text: quoted({ job: words(job), history: recent(log), ...(answered.length ? { answered } : {}), ...(found.length ? { found } : {}), page: { address: view.page, title: view.title, ...(isLocal(m.provider.url) ? { text: view.text.slice(0, 6000), text_goes_on: view.cut || view.text.length > 6000 } : { text: view.text, text_goes_on: !!view.cut }), ...(view.sight && (view.cut || isLocal(m.provider.url)) ? { on_screen: view.sight } : {}), above: view.above, below: view.below, ...(view.frames?.length ? { embedded: view.frames } : {}), ...(view.asked?.length ? { asked: view.asked } : {}), ...(view.logins?.length ? { logins: view.logins } : {}), elements: view.elements.map((e) => short(e, view.page)) } }),
       schema: strict({ ...ONE, note: { type: "string" }, more: { type: "array", items: strict(ONE) } }),
     };
-    let v = await send(m, q, 60000, signal) as any;
+    let v = await send(m, q, ANSWER_MS, signal) as any;
     // The person would get no result at all.
     const blank = () => v?.step === "done" && typeof v.note === "string" && !v.note.trim();
-    if (blank()) v = await send(m, { ...q, text: `${q.text}\nYou answered "done" with an empty "note". Answer again; with "done", "note" says what the person wanted to know or what was done.` }, 60000, signal) as any;
+    if (blank()) v = await send(m, { ...q, text: `${q.text}\nYou answered "done" with an empty "note". Answer again; with "done", "note" says what the person wanted to know or what was done.` }, ANSWER_MS, signal) as any;
     signal.throwIfAborted();                               // a late answer must not leave a note either
     const { more = [], ...first } = v && typeof v === "object" ? v : {};
     if (!hasForm(first, "step", "id", "text", "note") || !Array.isArray(more) || !STEPS.includes(v.step) || typeof v.text !== "string" || !Number.isInteger(v.id) || typeof v.note !== "string") return { help: "The model did not answer in the requested form." };
@@ -85,7 +88,8 @@ If "text_goes_on" is true, "text" stops early and does not change when you scrol
     const note = v.note.trim().slice(0, 3000);
     if (note && !found.includes(note)) { found.push(note); while (found.length > 40 || found.length > 1 && found.join("").length > 30000) found.shift(); }
     if (v.step === "look") return { look: true };
-    if (v.step === "scroll_down" || v.step === "scroll_up") { did = v.step === "scroll_down" ? "Scroll down" : "Scroll up"; return { scroll: v.step === "scroll_down" ? "down" : "up", ...(v.id && view.elements.some((e) => e.id === v.id) ? { id: v.id } : {}) }; }
+    if (v.step === "wait") { did = "Wait"; return { wait: true }; }
+    if (v.step === "scroll_down" || v.step === "scroll_up") { did = v.step === "scroll_down" ? "Scroll down" : "Scroll up"; return { scroll: v.step === "scroll_down" ? "down" : "up", ...(v.id && view.elements.some((e) => e.id === v.id) ? { id: v.id } : {}), ...(view.cut || isLocal(m.provider.url) && view.text.length > 6000 ? { part: true } : {}) }; }
     if (v.step === "open") { did = `Open ${quoted(v.text.slice(0, 300))}`; return { id: 0, act: { do: "open", text: v.text } }; }
     if (more.length && more.length < 40 && more.every((x: any) => hasForm(x, "step", "id", "text") && MORE.includes(x.step) && Number.isInteger(x.id) && typeof x.text === "string")) { queue = [...more]; doc = view.doc; form = shape(view); }
     return step(view, v);

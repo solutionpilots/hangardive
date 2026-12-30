@@ -1,7 +1,7 @@
 // What the two windows can do with the machines. The store keeps the files; the person is asked here. Nothing in here is reachable for other programs.
 import { app, dialog, shell, type BrowserWindow, type MessageBoxOptions, type OpenDialogOptions } from "electron";
 import { basename, extname, join } from "node:path";
-import { buildDesktop, desktopImage, desktopState, stopBuilding, sweepBuilds } from "../platform/image-mac.ts";
+import { buildDesktop, desktopImage, desktopState, stopBuilding, sweepBuilds, type Progress } from "../platform/image-mac.ts";
 import { sweepHelpers } from "../platform/machine-mac.ts";
 import { LIMITS, Machines, type Lost, type Source, type Start } from "../platform/machines.ts";
 import { allowAll, reach, wider } from "./mode.ts";
@@ -23,19 +23,19 @@ function loses({ setups, jobs, last, unsure, blank }: Lost) {
 }
 
 /** `driver` starts the real machine. `window` is where questions appear. `changed`: something the windows show is different now. */
-export function machineDesk(place: Place, userData: string, o: { driver: () => Promise<Start>; window: () => BrowserWindow | null; changed: () => void }) {
+export function machineDesk(place: Place, userData: string, o: { driver: () => Promise<Start>; window: () => BrowserWindow | null; changed: () => void; progress?: (now: Progress) => void }) {
   // The app's own code, programs and work files are never a shared folder, like its data.
   const own = [place.root, place.bin, place.work, app.isPackaged ? join(process.resourcesPath, "..", "..") : ""].filter(Boolean);
   const sweep = () => { const builds = sweepBuilds(place), helpers = sweepHelpers(); return builds || helpers; };
   const store = new Machines(join(userData, "machines"), { own, sweep, trash: (path) => shell.trashItem(path), changed: () => o.changed() });
   store.recover();
   const open = new Map<string, { machine: Machine; done: Promise<unknown> }>();     // machines in a "Set up" window
-  let working = "", problem = "", closing = false;          // a sentence while something takes long, or why it failed
+  let working = "", far: Progress | null = null, problem = "", closing = false;          // a sentence while something takes long, or why it failed
 
   const view = () => ({
     machines: store.list().map((m) => ({ ...m, share: m.share && { ...m.share, name: basename(m.share.path) }, dates: m.points.map((at) => ({ at, text: day(at) })) })),
     damaged: store.damaged().map((path) => basename(path)), spare: store.spare().map(({ id, name }) => ({ id, name })), desktop: desktopState(place),
-    working, problem, limits: LIMITS,
+    working, far, problem, limits: LIMITS,
   });
   const ask = (q: MessageBoxOptions) => { const w = o.window(); return w ? dialog.showMessageBox(w, q) : dialog.showMessageBox(q); };
   const choose = async (q: OpenDialogOptions) => { const w = o.window(), r = await (w ? dialog.showOpenDialog(w, q) : dialog.showOpenDialog(q)); return r.canceled ? "" : r.filePaths[0] ?? ""; };
@@ -44,12 +44,13 @@ export function machineDesk(place: Place, userData: string, o: { driver: () => P
   async function long(what: string, f: () => Promise<unknown>) {
     if (working) throw new Error("Wait until the other step is done.");
     working = what; problem = ""; o.changed();
-    try { await store.track(async (signal) => { signal.addEventListener("abort", stopBuilding); await f(); }); } catch (e) { problem = (e as Error).message; throw e; } finally { working = ""; o.changed(); }
+    try { await store.track(async (signal) => { signal.addEventListener("abort", stopBuilding); await f(); }); } catch (e) { problem = (e as Error).message; throw e; } finally { working = ""; far = null; o.changed(); }
   }
   const add = (name: string, source: Source) => store.create(store.freeName(name.slice(0, 50).trim() || "Machine"), source);
   /** A new machine from the ready desktop, which is built first if there is none or a newer one. */
   const desktop = () => long("Preparing the Linux desktop", async () => {
-    if (desktopState(place) !== "ready") await buildDesktop(place, (step) => { working = `${step}. This takes some minutes, you can keep using your Mac`; o.changed(); });
+    if (desktopState(place) !== "ready") await buildDesktop(place, (now) => { const next = `${now.step}. This takes some minutes, you can keep using your Mac`, other = next !== working; far = now; working = next; if (other) o.changed(); else o.progress?.(now); });
+    far = null; working = "Preparing the Linux desktop"; o.changed();
     await add(NAME, { ready: desktopImage(place) });
   });
 

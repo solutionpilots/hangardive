@@ -16,6 +16,7 @@ test("the planner: click, done, help, and nothing that is not on the page", asyn
   const sent = JSON.parse(q.text); assert.equal(sent.job, "Do it"); assert.equal(sent.page.elements[0].label, view.elements[0].label);
   answer = { step: "done", id: 0, text: "", note: "" }; assert.match((await plan(view, { result: "done" }, none) as any).done, /gave no answer/); assert.match(log[0], /Click on .*Done\./);
   answer = { step: "help", id: 0, text: "", note: "Solve the captcha" }; assert.deepEqual(await plan(view, null, none), { help: "Solve the captcha" });
+  answer = { step: "wait", id: 0, text: "", note: "" }; assert.deepEqual(await plan(view, null, none), { wait: true });
   for (answer of [{ step: "click", id: 9, text: "", note: "" }]) assert.match((await plan(view, null, none) as any).help, /not possible/);
   for (answer of [{ step: "done", id: 0, text: "", note: "", error: "x" }, { step: "click", id: 4 }, { step: "click", id: "4", text: "", note: "" }, { step: "done", id: "0", text: "", note: "" }, { step: "done", id: 0, text: "", note: null }, { step: "stop", id: 0, text: "", note: "" }, null, "x"]) assert.match((await plan(view, null, none) as any).help, /requested form/);
 });

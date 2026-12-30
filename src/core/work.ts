@@ -13,6 +13,18 @@ export const INSTRUCTION_LIMIT = 4000;
 export const ENDED: Status[] = ["done", "stopped", "failed"];
 const MOST = 50;                                           // then an approval for the job is asked for again
 
+/** Of several moves in a row only the last one matters. Turns of the wheel add up if they go the same way at the same place. */
+export function together(events: Input[]): Input[] {
+  const out: Input[] = [];
+  for (const e of events) {
+    const last = out.at(-1);
+    if (e.t === "move" && last?.t === "move") out[out.length - 1] = e;
+    else if (e.t === "wheel" && last?.t === "wheel" && e.mods === last.mods && Math.hypot(e.x - last.x, e.y - last.y) < 0.01 && e.dx * last.dx >= 0 && e.dy * last.dy >= 0 && Math.abs(last.dx + e.dx) + Math.abs(last.dy + e.dy) < 5000) out[out.length - 1] = { ...e, dx: last.dx + e.dx, dy: last.dy + e.dy };
+    else out.push(e);
+  }
+  return out;
+}
+
 /** Events: "state" after every change, "screen" for every picture. */
 export abstract class Work extends EventEmitter {
   readonly state: State;
@@ -197,9 +209,9 @@ export abstract class Work extends EventEmitter {
   protected sendInput(): Promise<void> {
     return this.sending ??= (async () => {
       while (!this.over && this.typed.length) {
-        // Of several moves in a row only the last one matters.
-        const all = this.typed.splice(0, 200);
-        try { await this.pass(all.filter((e, i) => !(e.t === "move" && all[i + 1]?.t === "move"))); }
+        // The browser takes a whole frame for each event, and a trackpad sends more than that. So what came in meanwhile goes out as one.
+        const all = together(this.typed.splice(0, 200));
+        try { await this.pass(all); }
         catch {                                              // a lost channel ends the job elsewhere
           this.inputLost();
         }

@@ -261,7 +261,7 @@ export async function rolesForJob(space = ""): Promise<{ acts: Model; checks: Mo
 }
 
 export const settingsWindow = () => win;
-export const tellSettings = (channel: string) => { if (win && !win.webContents.isDestroyed()) win.webContents.send(channel); };
+export const tellSettings = (channel: string, data?: unknown) => { if (win && !win.webContents.isDestroyed()) win.webContents.send(channel, data); };
 /** `tab`: the page to open at, else where it was. */
 export function openSettings(tab?: unknown) {
   const at = typeof tab === "string" ? tab : "";           // a menu hands over its own item

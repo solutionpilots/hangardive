@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { judge, sameAction } from "../src/core/rules.ts";
-import type { Facts } from "../src/core/guest.ts";
+import { ticks, type Facts } from "../src/core/guest.ts";
 
 const f = (x: Partial<Facts>): Facts => ({ label: "", role: "button", type: "", secret: false, disabled: false, page: "https://a.example/", query: "", href: "", submits_to: "", form: [], dialog: "", near: "", same: "", choice: "", ...x });
 const HEAVY: Partial<Facts>[] = [
@@ -99,4 +99,14 @@ test("declining to be remembered is never a question; other ways of saying no, a
   assert.ok(v({ label: "Skip", near: "", dialog: "Save login? Sign in faster next time." }).quiet); assert.ok(v({ label: "Skip", near: "Welcome", form: [["Trust this device", "false"]] }).quiet);
   for (const x of [{ label: "Yes" }, { label: "Remember" }, { label: "Skip", near: "Skip the payment check?" }, { label: "Skip", href: "https://evil.example/" }, { label: "Skip", submits_to: "https://evil.example/" }, { label: "Skip", submits_to: "https://a.example/next" }, { label: "Skip", dialog: "Remember this device and send the message?" }, { label: "Skip", form: [["comment", "x"]] as [string, string][] }, { label: "Skip", top: "https://evil.example/" }, { label: "Skip", dialog: "Delete the trusted device?" }, { label: "Skip", href: "https://a.example/delete?id=1" }, { label: "Skip", form: [["password", "<secret>"]] as [string, string][] }]) assert.ok(!v(x).quiet, JSON.stringify(x));
   assert.ok(!v({ label: "Skip" }, ["device"]).quiet); assert.match(v({ label: "Skip" }, ["device"]).reasons.join(), /your word/);
+});
+test("the button of a trust offer goes to the second model only with a real tick, and only where the whole text can be seen", () => {
+  const box = (v: unknown) => ticks(JSON.stringify(["DIV1>BUTTON1", "", "", ["trust", v]])); assert.deepEqual([box(["on", true]), box(["on", false]), box("true"), box(["a", "b"]), ticks("")], [1, 0, 0, 0, 0]);
+  const offer = { label: "Submit", page: "https://a.example/login", near: "Trust this browser Skip Submit", form: [["Trust this browser", "true"]] as [string, string][], ticks: 1 }, go = (x: Partial<Facts>) => judge(f({ ...offer, ...x }), { do: "click" }, [], true);
+  assert.deepEqual([go({}).reasons, go({}).quiet], [[], undefined]);
+  for (const label of ["Continue!", "Next.", "Done?", "OK."]) assert.notEqual(go({ label, near: `Trust this browser — Your profile will be public — ${label}` }).quiet, true, label);
+  assert.equal(go({ label: "Trust this browser" }).quiet, true);
+  // A hidden field that says "true", a button that confirms, a text that goes on, and another field beside it ask as ever.
+  for (const x of [{ ticks: 0 }, { ticks: 2 }, { label: "Confirm" }, { near: offer.near + " x".repeat(200) }, { near: "Trust this browser …" }, { form: [...offer.form, ["plan", "true"]] as [string, string][] }, { near: "Trust this browser and delete all files Submit" }]) assert.ok(go(x).reasons.length, JSON.stringify(x));
+  assert.ok(judge(f(offer)).reasons.length);               // without the wish to stay signed in
 });

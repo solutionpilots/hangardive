@@ -54,8 +54,10 @@ export function judge(f: Facts, act: Action = { do: "click" }, own: string[] = [
   if (stay && accepts(f, act)) {
     // The offer itself, "stay signed in", sounds like signing something. What else stands there counts as ever. Ticking a box does not send the password beside it.
     const rest = (t: string) => t.replace(/(stay|keep( me)?|remain) (signed|logged) in|angemeldet bleiben/giu, " "), form = f.type === "checkbox" ? f.form.filter(([, v]) => v !== "<secret>") : f.form;
-    const without = check({ ...f, label: rest(f.label), near: rest(f.near), dialog: rest(f.dialog), form }, act);
-    if (without.reasons.every((r) => r === "Signing in" || r.startsWith("A button "))) Object.assign(v, { reasons: [], heavy: false }, YES.test(plain(f.label)) ? {} : { quiet: true });      // of a bare "Yes" the second model still sees what it belongs to
+    // The text around the button that sends it has the word of the button in it, too.
+    const sends = f.type !== "checkbox" && SENDS_IT.test(bare(f.label)), around = (t: string) => rest(sends ? t.replaceAll(f.label, " ") : t);
+    const without = check({ ...f, label: sends ? "" : rest(f.label), near: around(f.near), dialog: around(f.dialog), form }, act);
+    if (without.reasons.every((r) => r === "Signing in" || r.startsWith("A button "))) Object.assign(v, { reasons: [], heavy: false }, f.type === "checkbox" || BOX.test(bare(f.label)) ? { quiet: true } : {});      // of a bare "Yes" or "Submit" the second model still sees what it belongs to
   }
   // Nobody has seen the end of it, so neither the rules nor the person know what it says.
   if (f.long && act.do !== "type" && act.do !== "login") { v.reasons.push(`A ${act.do === "choose" ? "choice" : "button"} with more text than can be shown`); v.repeat = v.quiet = false; }
@@ -108,12 +110,21 @@ function declines(f: Facts, act: Action) {
   return act.do === "click" && NO.test(plain(f.label)) && REMEMBERS.test([f.dialog, f.near, ...f.form.map(([k]) => k)].map(plain).join(" \n ")) && (!f.href || home(f.href, f.page)) && !f.submits_to && (f.top === undefined || home(f.top, f.page));
 }
 
+/** The same, but only for staying signed in, not for saving a password. */
+const KEEPS = /(trust|remember|recogni[sz]e)[^\n.?!]{0,30}(device|browser|computer|log ?in|sign ?in)|trusted (device|browser)|(stay|keep me) (signed|logged) in|(gerät|browser|computer|anmeldung)[^\n.?!]{0,30}(vertrau|merken)|vertrauenswürdig|angemeldet bleiben/u;
+export const declinesStay = (f: Facts, act: Action) => declines(f, act) && KEEPS.test([f.dialog, f.near, ...f.form.map(([k]) => k)].map(plain).join(" \n "));
+
 /** "Yes", when a website asks whether to stay signed in, or the box that says so. */
 const STAYS = /(stay|keep( me)?|remain) (signed|logged) in|angemeldet bleiben/u;
 const BOX = /^((yes|ja),? )?((stay|keep( me)?|remain) (signed|logged) in|remember( (me|device|browser|computer))?|trust (device|browser|computer)|angemeldet bleiben|(gerät|browser) (merken|speichern)|(diesem )?(gerät|browser) vertrauen)( (for|on|für|auf) [\p{L}\d ]{1,30})?$/u;
 /** "Remember" alone says little. It counts only where somebody signs in. */
 const ENTRY = /\b(sign|log) ?-?(in|on)\b|\b(signin|login|oauth2?|passw\p{L}*|passcode|verif\p{L}*|2fa|mfa|otp|(one time |security )?code)\b|anmeld|einlogg/u;
 const YES = /^(yes|ja)[^\p{L}\d]*$/u;
+/** A label without the punctuation at its end. */
+const bare = (label: string) => plain(label).replace(/[?.!]+$/u, "");
+/** The button that sends such an offer, once its box is ticked and there is nothing else in the form. The second model still reads what else stands there. */
+const SENDS_IT = /^(submit|continue|next|ok|done|absenden|weiter|fertig)$/u;
+const onlyBox = (f: Facts) => !f.href && f.ticks === 1 && [f.near, f.dialog].every((t) => t.length < 390 && !t.endsWith("…")) && f.form.length === 1 && f.form[0][1] === "true" && BOX.test(plain(f.form[0][0])) && KEEPS.test([f.dialog, f.near].map(plain).join(" \n "));
 /** Whether "Yes" answers exactly this one question. Text that was cut may hide another one. */
 function onlyThat(f: Facts) {
   const texts = [f.dialog, f.near].filter(Boolean), asks = texts.flatMap((t) => plain(t).match(/[^.!?\n]*\?/gu) ?? []).map((q) => q.replace("?", "").trim());
@@ -121,10 +132,10 @@ function onlyThat(f: Facts) {
 }
 function accepts(f: Facts, act: Action) {
   if (act.do !== "click" || f.href && !home(f.href, f.page) || f.top !== undefined && !home(f.top, f.page)) return false;
-  const label = plain(f.label).replace(/[?.!]+$/u, "");
+  const label = bare(f.label);
   if (!STAYS.test(label) && !ENTRY.test([path(f.page), f.dialog, f.near, ...f.form.flat()].map(plain).join(" \n "))) return false;
   if (f.type === "checkbox") return BOX.test(label);
-  return (!f.submits_to || home(f.submits_to, f.page)) && (BOX.test(label) || YES.test(label) && onlyThat(f));
+  return (!f.submits_to || home(f.submits_to, f.page)) && (BOX.test(label) || YES.test(label) && onlyThat(f) || SENDS_IT.test(label) && onlyBox(f));
 }
 
 /** Two steps with the same key are the same action: same page, same button in the same place, same destination, and the same choices around it

@@ -99,11 +99,19 @@ test("everything allowed: a released login goes in without the person, another o
   hits.length = 0; const a = await run("/", steps(), undefined, true, none, { mode: "all", release: async (l) => { opened.push(l.name); return true; } });
   assert.equal(a.job.state.status, "done", a.job.state.why); assert.deepEqual(a.asked, []); assert.deepEqual(opened, ["Shop"]); assert.ok(hits.includes(`POST /code user=bob@a.example&password=${PASS}`)); assert.ok(!JSON.stringify(a.job.state).includes(PASS));
   for (const release of [undefined, async () => false, async () => { throw new Error("locked"); }]) { const b = await run("/", steps(), undefined, true, none, { mode: "all", release }); assert.equal(b.job.state.status, "done", b.job.state.why); assert.deepEqual(b.asked, ["login User"]); }
-  // Released, but not everything is allowed: the person is asked as always.
-  for (const mode of ["usual", "ask"] as const) { const c = await run("/", steps(), undefined, true, null, { mode, release: async () => true }); assert.equal(c.asked[0], "login User"); }
+  // Released, but the person wants to be asked about everything, a word of their own is in it, or another program sent the job: they are asked as always.
+  for (const x of [{ mode: "ask" }, { mode: "usual", words: ["shop"] }, { mode: "usual", client: "Codex" }] as Extra[]) { const c = await run("/", steps(), undefined, true, null, { ...x, release: async () => true }); assert.equal(c.asked[0], "login User", JSON.stringify(x)); }
+  // The word can also stand only at a later field of a sign-in that is already approved.
+  let m = 0; const later = await run("/", async (v) => { m++; return v.page.endsWith("/") ? m < 3 ? { id: id(v, m === 1 ? "User" : "Password"), act: { do: "login", text: "Shop" } } : { id: id(v, "Log in") } : m === 4 ? { id: id(v, "Code"), act: { do: "login", text: "Shop" } } : null; }, undefined, true, null, { mode: "usual", words: ["code"], release: async () => true });
+  assert.equal(later.job.state.status, "done", later.job.state.why); assert.ok(later.asked.includes("login Password") && later.asked.includes("login Code"), later.asked.join());
   // A released login is still bound to its website.
   let n = 0; const why: string[] = [], d = await run("/evil", async (v, last) => { why.push(last?.why ?? ""); return n++ ? null : { id: v.elements[0].id, act: { do: "login", text: "Shop" } }; }, undefined, true, none, { mode: "all", release: async () => true });
   assert.match(why.at(-1)!, /evil\.example/); assert.deepEqual(d.reads, []);
+});
+test("Auto: a released login goes in without the person, and so does its form", async () => {
+  let n = 0; hits.length = 0; const opened: string[] = [];
+  const r = await run("/", async (v) => { n++; if (n < 3) return { id: id(v, n === 1 ? "User" : "Password"), act: { do: "login", text: "Shop" } }; return n === 3 ? { id: id(v, "Log in") } : null; }, undefined, true, null, { mode: "usual", release: async (l) => { opened.push(l.name); return true; } });
+  assert.equal(r.job.state.status, "done", r.job.state.why); assert.deepEqual(r.asked, []); assert.deepEqual(opened, ["Shop"]); assert.ok(hits.includes(`POST /code user=bob@a.example&password=${PASS}`)); assert.ok(!JSON.stringify(r.job.state).includes(PASS));
 });
 test("ask about everything: a harmless step in the browser asks, too", async () => {
   let n = 0; const fine = async () => ({ level: "harmless", covered: true, why: "" }), plan = (): Planner => { n = 0; return async (v) => (n++ ? null : { id: id(v, "Quick"), act: { do: "type", text: "x" } }); };
@@ -212,6 +220,15 @@ test("a long question of the page is told and approved whole; one that is too lo
     default: return null; } });
   assert.deepEqual(hits.filter((h) => /long|endless/.test(h)), ["GET /long"]); assert.deepEqual(r.asked, ["click Long", "confirm Long", "click Endless"]); assert.equal(last[2].why, undefined);
   assert.equal(asked.cut, true); assert.deepEqual([last[4].result, /too long/.test(last[4].why)], ["changed", true]); assert.equal(whole.length, 3011);
+});
+test("who wants to stay signed in: Skip is refused once, the box and its button ask nobody, and a job without that wish may skip", async () => {
+  const read: string[] = [], strict = async (f: any) => { read.push(f.label); return { level: "harmless", covered: true, why: "" } as any; }, did: string[] = []; let n = 0;
+  const r = await run("/trust", async (v, last) => { if (last) did.push(last.result === "done" ? "done" : last.why ?? ""); return [{ id: id(v, "Skip") }, { id: id(v, "Trust this browser") }, { id: id(v, "Submit") }, null][n++]; }, undefined, true, strict, { remember: true });
+  assert.equal(r.job.state.status, "done", r.job.state.why); assert.deepEqual(r.asked, []); assert.match(did[0], /wants to stay signed in/); assert.deepEqual(did.slice(1), ["done", "done"]);
+  assert.deepEqual(read, ["Submit"]);                      // the second model still reads what "Submit" belongs to
+  n = 0; const twice = await run("/trust", async (v) => (n++ < 2 ? { id: id(v, "Skip") } : null), undefined, true, strict, { remember: true }); assert.deepEqual(twice.asked, []); assert.deepEqual(twice.job.state.steps.map((s) => s.text), ["Clicked “Skip”"]);
+  // Without the tick, Submit is a button like any other.
+  n = 0; const bare = await run("/trust", async (v) => (n++ ? null : { id: id(v, "Submit") }), undefined, true, null, { remember: true }); assert.deepEqual(bare.asked, ["click Submit"]);
 });
 test("the same step again and again on an unchanged page: after three times the person is asked for help", async () => {
   const r = await run("/search", async (v) => ({ id: id(v, "Quick"), act: { do: "enter" } }));

@@ -46,8 +46,7 @@ notarise() {
   [ "$(plutil -extract status raw -o - "$T/notary")" = Accepted ] || { cat "$T/notary" >&2; exit 1; }
 }
 ditto -c -k --keepParent "$APP" "$T/app.zip"; notarise "$T/app.zip"; [ "$NOTARY" = none ] || xcrun stapler staple -q "$APP"
-mkdir "$T/dmg"; ditto "$APP" "$T/dmg/HangarDive.app"; ln -s /Applications "$T/dmg/Applications"; mkdir -p "$R"
-hdiutil create -quiet -volname HangarDive -srcfolder "$T/dmg" -format ULFO "$T/HangarDive.dmg"
+mkdir -p "$R"; scripts/dmg.sh "$APP" "$T/HangarDive.dmg"
 notarise "$T/HangarDive.dmg"; [ "$NOTARY" = none ] || xcrun stapler staple -q "$T/HangarDive.dmg"
 # The app reads update.json, see src/app/updates.ts and "JSON" in the README of Squirrel.Mac.
 ditto -c -k --sequesterRsrc --keepParent "$APP" "$T/HangarDive.zip"

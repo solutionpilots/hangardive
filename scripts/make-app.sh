@@ -32,7 +32,7 @@ for k in NSCameraUsageDescription NSMicrophoneUsageDescription NSBluetoothAlways
 /usr/libexec/PlistBuddy -c "Add :ElectronSquirrelPreventDowngrades bool true" "$C/Info.plist"
 mkdir -p "$A/bin" "$A/scripts"
 [ -z "$FEED" ] || printf '%s\n' "$FEED" > "$A/update-feed"
-cp -R src guest assets package.json package-lock.json "$A/"; cp scripts/make-image.sh scripts/swap-image.sh scripts/run-vm.sh scripts/hangardive-mcp "$A/scripts/"
+cp -R src guest assets package.json package-lock.json "$A/"; cp scripts/make-image.sh scripts/provision.sh scripts/swap-image.sh scripts/run-vm.sh scripts/hangardive-mcp "$A/scripts/"
 [ ! -f scripts/make-desktop.sh ] || cp scripts/make-desktop.sh "$A/scripts/"
 for b in hangardive-vm hangardive-read hangardive-panel.node HangarDive; do cp ".build/release/$b" "$A/bin/"; done
 # Debug symbols name the folder it was built in.

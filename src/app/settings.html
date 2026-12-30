@@ -33,7 +33,7 @@
   <div data-page="machines" hidden>
     <h2>Machines</h2>
     <p class="soft">A machine is a whole computer on this Mac, operated from outside: any program in it, not only websites. The browser is built in and needs nothing here.</p>
-    <div id="machine-status" hidden><p class="result" role="status"></p><progress></progress></div>
+    <div id="machine-status" hidden><p class="result" role="status"></p><progress aria-label="Progress of this step"></progress><p class="soft" id="machine-far"></p></div>
     <section id="ready"><div class="row"><span>Linux desktop<small>Ready to use, with a file manager, a text editor and spreadsheets. Nothing to set up.</small></span><button id="get" class="go">Get</button></div></section>
     <section id="renew" hidden><div class="row"><span>A newer Linux desktop<small>The ready desktop has changed since yours was built. You get it as a new machine, yours stay as they are.</small></span><button id="newer">Get</button></div></section>
     <div id="machines"></div>
@@ -59,7 +59,7 @@
   </div>
   <div data-page="signin" hidden>
     <h2>Logins</h2>
-    <p class="soft">The agent sees the name and which parts a login has, never the values. Each sign-in needs Touch ID or your password, and only pages of the websites listed with a login can get it. If you choose “Signs in without asking” for a login, the agent uses it without you, on its websites, where everything is allowed.</p>
+    <p class="soft">The agent sees the name and which parts a login has, never the values. Each sign-in needs Touch ID or your password, and only pages of the websites listed with a login can get it. If you choose “Signs in without asking” for a login, the agent uses it without you, on its websites. It still asks where jobs ask about everything, and with Auto if one of your own words is part of the step or the job comes from another program.</p>
   <section id="logins"></section>
   <div class="add"><button id="from-op">Add from 1Password…</button><button id="from-key">New in Keychain…</button></div>
   <p id="login-notice" class="result" role="status"></p>

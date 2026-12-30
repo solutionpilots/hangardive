@@ -23,7 +23,7 @@ import { machineDesk, type MachineDesk } from "./machines.ts";
 import { allowAll, reach, web } from "./mode.ts";
 import { readMode, type Mode } from "../core/rules.ts";
 import { startVm } from "../platform/vm-mac.ts";
-import { buildImage, finishImage, imageBuilt, imageDue, imageState, isBuilding, renewImage, stopBuilding } from "../platform/image-mac.ts";
+import { buildImage, finishImage, imageBuilt, imageDue, imageState, isBuilding, renewImage, stopBuilding, type Progress } from "../platform/image-mac.ts";
 import { placeFor } from "../platform/place.ts";
 import type { Action, Facts, Screen } from "../core/guest.ts";
 import { later, type Lease, type MachineSpec, type Start } from "../platform/machines.ts";
@@ -313,13 +313,13 @@ async function permitted(who: Caller, id: string, gone: AbortSignal): Promise<st
 }
 
 /** What the window shows about the VM image, and the one time it is made. */
-type Setup = { state: ReturnType<typeof imageState> | "building"; text: string };
+type Setup = { state: ReturnType<typeof imageState> | "building"; text: string; far?: Progress };
 let setup: Setup = { state: "ready", text: "" };
 function setUp() {
   if (closing || setup.state === "building") return;
-  const tell = (state: Setup["state"], text: string) => { setup = { state, text }; send("image", setup); send("update", update()); tellSettings("updates"); };
+  const tell = (state: Setup["state"], text: string, far?: Progress) => { const same = setup.state === state && setup.text === text; setup = { state, text, ...(far ? { far } : {}) }; if (same) return send("far", far); send("image", setup); send("update", update()); tellSettings("updates"); };
   tell("building", "Preparing");
-  buildImage(place, (t) => tell("building", t)).then(() => { const now = imageState(place); tell(now, now === "ready" ? "" : "The app changed meanwhile. Set it up again."); }, (e) => tell(imageState(place), (e as Error).message));
+  buildImage(place, (now) => tell("building", now.step, now)).then(() => { const now = imageState(place); tell(now, now === "ready" ? "" : "The app changed meanwhile. Set it up again."); }, (e) => tell(imageState(place), (e as Error).message));
 }
 
 /** A browser that is too old is made again by itself while nothing else runs. The one from before works until then, so a job may begin meanwhile. */
@@ -333,7 +333,7 @@ function renew() {
 /** For the settings. */
 function browserAge(): string {
   if (renewing) return "It is being made again. Jobs use the one from before until then.";
-  if (setup.state === "building") return "It is being set up.";
+  if (setup.state === "building") return `It is being set up. ${setup.text}.`;
   if (imageState(place) !== "ready") return "It is not set up yet.";
   return `From ${new Intl.DateTimeFormat("en-GB", { dateStyle: "medium" }).format(imageBuilt(place))}. After 30 days it is made again by itself, while no job runs.${failed}`;
 }
@@ -384,7 +384,7 @@ else {
     const damaged = startSettings(); if (damaged === null) return app.quit();
     panel = new Panel(place.bin, { drawn: (id) => attention.drawn(id), click: clicked, lost: (id) => { attention.close(id); look(); } }); locked = powerMonitor.getSystemIdleState(3600) === "locked";
     settingsChannels(place, () => { send("models", null); send("machines", null); look(); });
-    desk = machineDesk(place, app.getPath("userData"), { driver, window: () => settingsWindow() ?? win, changed: () => { send("machines", null); send("update", update()); tellSettings("machines"); } });
+    desk = machineDesk(place, app.getPath("userData"), { driver, window: () => settingsWindow() ?? win, changed: () => { send("machines", null); send("update", update()); tellSettings("machines"); }, progress: (now) => { send("far", now); tellSettings("far", now); } });
     machineChannels(desk);
     handle("machines", async () => ({ ...(await desk.view()), spaces: spacesShown() }));
     handle("get-desktop", async () => { const r = await desk.desktop(); warm(); return r; });

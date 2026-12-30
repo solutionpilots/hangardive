@@ -1,7 +1,7 @@
 // One job: a VM, the channel to it, a planner that proposes clicks, and the person who answers.
 // Nothing in here knows Electron or the operating system.
 import type { Duplex } from "node:stream";
-import { judge, type Mode, type Verdict } from "./rules.ts";
+import { declinesStay, judge, type Mode, type Verdict } from "./rules.ts";
 import { loginsAt, matchLogin, PARTS, siteOf, type Login, type Part, type ReadPart } from "./logins.ts";
 import { Guest, type Action, type Facts, type Input, type Outcome, type Screen, type View } from "./guest.ts";
 import { TAKEN, Work } from "./work.ts";
@@ -9,8 +9,9 @@ import { TAKEN, Work } from "./work.ts";
 /** A running VM. `gone` resolves when it has ended and its disk copy is deleted. */
 export type Vm = { line: Duplex; gone: Promise<void>; end: () => void };
 export type StartVm = () => Vm;
-/** The next step: something with one element (without `act` a click), or moving the view, or looking at a picture of it, or asking the person to take over. */
-export type Step = { id: number; act?: Action } | { scroll: "up" | "down"; id?: number } | { look: true } | { help: string };
+/** `part`: the planner got only a part of the text of the page, so what it scrolls to is new to it in any case. */
+/** The next step: something with one element (without `act` a click), or moving the view, or looking at a picture of it, or giving the page time, or asking the person to take over. */
+export type Step = { id: number; act?: Action } | { scroll: "up" | "down"; id?: number; part?: boolean } | { look: true } | { wait: true } | { help: string };
 export type Previous = Outcome & { before?: Outcome | null };
 /** Proposes the next step, or says that the job is finished: null, or with an answer for the person. */
 export type Planner = (view: View, last: Previous | null, signal: AbortSignal, picture?: string) => Promise<Step | { done: string } | null>;
@@ -23,6 +24,10 @@ export type Status = "starting" | "running" | "open" | "waiting" | "takeover" | 
 export type State = { id: string; title: string; status: Status; page: string; ask: Ask | null; help: string; notice: string; why: string; allowed: string[]; hosts: string[]; unlisted?: { reached?: true; refused?: true }; answer: string; client: string; added: string[]; mode: Mode; steps: { text: string; kind: "step" | "person" | "answer" }[] };   // allowed: buttons approved for the rest of the job. hosts: sites the browser reached for, blocked ones marked. client: the program that handed over the job. added: later instructions. status "open": the answer is there, and the machine stays a while for more
 
 const SCROLLS = 30;
+/** The guest gives this much text of an embedded page and does not say when there was more. */
+const FRAME_TEXT = 1500;
+const WAITS = 8;                                           // in a row, for a page that is not ready. After that the person is asked for help
+const MOVED = 5;                                           // how often a call for help goes away by itself, until the person was there
 const SAME = 3;                                            // the same step on the same, unchanged page. After that the person is asked for help
 /** Choosing how to verify, or another way to do it. */
 /** Ways to verify that send something to the person, or that the saved login cannot do. */
@@ -67,6 +72,7 @@ export class Job extends Work {
   private everyMs: number;
   private signIn: SignIn | null = null;
   private within = false;                                  // the current step chooses something on the sign-in pages, such as how to verify
+  private offered = "";                                    // the page where skipping "stay signed in" was refused once
   private leaning: SignIn | null = null;                   // the current step has no other permission than this sign-in
 
   constructor(title: string, start: StartVm, planner: Planner, everyMs = 250, parkMs = 30 * 60000, second: Judge | null = null, blank = false, extra: Extra = {}) {
@@ -114,13 +120,13 @@ export class Job extends Work {
   }
 
   protected async work(): Promise<Outcome | null> {
-    let last = null as Previous | null, known = this.takes, misses = 0, scrolls = 0, looks = 0, picture: string | undefined; let seen = ""; const tried = new Map<string, number>();
+    let last = null as Previous | null, known = this.takes, misses = 0, scrolls = 0, looks = 0, waits = 0, moved = 0, picture: string | undefined; let seen = ""; const tried = new Map<string, number>();
     while (!this.over) {
       if (this.wanted) this.hold(this.wanted, this.wantedWhy);
       if (known !== this.takes) {
         while (this.back) await this.untilBack();          // they may take over again at once
         known = this.takes;
-        misses = 0; tried.clear();
+        misses = waits = moved = 0; tried.clear();
         // A click that was done stays done, or the planner would do it again.
         const before = last?.before === undefined ? last : last.before;
         last = { result: last?.result === "done" ? "done" : "changed", why: this.why, takeover: this.why === TAKEN, before };
@@ -144,7 +150,15 @@ export class Job extends Work {
       if (takes !== this.takes) continue;                  // the page may be another one by now
       if (!next) { await this.keep(); return last; }
       if ("done" in next) { this.set({ answer: next.done }); await this.keep(); if (takes !== this.takes || this.over) { if (!this.over) this.set(this.turned()); continue; } if (await this.stay()) continue; return last; }
-      if ("help" in next) { await this.askForHelp(next.help); continue; }
+      if ("wait" in next || "help" in next) {
+        // Between two pages of a sign-in there is often one that only says "Connecting". Nobody is needed for that, and a call for help that came too early goes away once the page has moved on.
+        const help = "help" in next ? next.help : waits++ < WAITS ? "" : "The page does not get ready.";
+        if (help) waits = 0;
+        if (await (help ? this.helpUnless(help, view, moved < MOVED) : this.pageMoves(view, takes))) { if (help) moved++; last = { result: "changed", why: "the page has changed by itself", before: null }; }
+        else if (!help && takes === this.takes) last = { result: "changed", why: "the page is still the same after waiting", before: null };
+        continue;
+      }
+      waits = 0;
       if ("look" in next) {
         // A picture could show what the text no longer does.
         if (this.veil.on) last = { result: "changed", why: "there are no pictures after a saved login was used" };
@@ -154,8 +168,8 @@ export class Job extends Work {
       }
       looks = 0;
       if ("scroll" in next) {
-        last = await this.guest.scroll(view.doc, next.scroll === "down", () => !this.over && takes === this.takes, next.id);
-        await wait(Math.min(300, this.everyMs));          // many lists load more only now
+        if (!scrolls) this.note("Scrolled through the page");
+        last = await this.scrollOn(view, next, takes);
         if (++scrolls >= SCROLLS && takes === this.takes && !this.over) { scrolls = 0; await this.askForHelp(`The agent scrolled ${SCROLLS} times without doing anything else.`); }
         continue;
       }
@@ -188,6 +202,57 @@ export class Job extends Work {
     return last;
   }
 
+  /** Scrolls on until something shows up that the planner does not know yet, or the end. It has the whole text of the page, also below the window, and each call of a model takes seconds. */
+  private async scrollOn(was: View, { scroll, id, part }: { scroll: "up" | "down"; id?: number; part?: boolean }, takes: number): Promise<Outcome> {
+    const still = () => !this.over && takes === this.takes, parts = (v: View) => [v.text, ...(v.frames ?? []).map((f) => JSON.stringify(f)), ...v.elements.map((e) => JSON.stringify({ ...e, more: 0 }))], cut = (v: View) => v.cut || v.frames?.some((f) => f.text.length >= FRAME_TEXT);
+    const known = new Set(parts(was)), pause = Math.min(300, this.everyMs);
+    let last: Outcome = { result: "done" };
+    for (let n = 0; n < SCROLLS && still(); n++) {
+      const now = await this.guest.scroll(was.doc, scroll === "down", still, id);
+      if (now.result !== "done" && !n) return now;
+      last = now;
+      // Many lists load more only now. At the end, too.
+      for (let t = 0; t < 4 && still(); t++) {
+        await wait(pause);
+        if (part || !still()) return last;
+        const v = await this.guest.view();
+        if (v.doc !== was.doc || cut(v) || parts(v).some((x) => !known.has(x))) return { result: "done" };
+        // The end of the list that was meant. Further on the guest would move the page around it. Upwards nobody says where that is, so it goes one step at a time.
+        if (id !== undefined && last.result === "done" && t === 3 && (scroll === "up" || !v.elements.find((e) => e.id === id)?.more)) return last;
+      }
+      if (last.result !== "done") break;
+    }
+    return last;
+  }
+  /** Gives the page time, at least a second and at most ten. True once it shows something else. */
+  private async pageMoves(was: View, takes: number): Promise<boolean> {
+    const start = Date.now(), all = (v: View) => JSON.stringify([v.doc, v.page, v.query, v.text, v.frames, v.elements]);
+    for (let moved = false; !this.over && takes === this.takes; ) {
+      await wait(this.everyMs * 2);
+      const ms = Date.now() - start;
+      if (moved && ms >= this.everyMs * 4) return true;
+      if (ms >= this.everyMs * 40) return moved;
+      if (!moved && !this.over && takes === this.takes) moved = all(await this.guest.view()) !== all(was);
+    }
+    return false;
+  }
+  /** Asks the person for help, and stops asking if another page opens meanwhile without them. True: that happened. Only another page counts, as a clock or an advertisement changes the text all the time. */
+  private async helpUnless(help: string, was: View, may: boolean): Promise<boolean> {
+    let open = true, moved = false;
+    const look = async () => {
+      while (open && may) {
+        await wait(this.everyMs * 4);
+        // Another choice of questions leaves the call for help open, so this goes on, too.
+        if (!open || this.over || this.state.help !== help) return;
+        try { const v = await this.guest.view(); if (open && !this.over && this.state.help === help && !v.loading && (v.doc !== was.doc || v.page !== was.page)) { moved = true; this.set({ status: "running", help: "" }); return this.taken(); } }
+        catch { /* the page is on its way, or a lost channel ends the job elsewhere */ }
+      }
+    };
+    void look();
+    try { await this.askForHelp(help); } finally { open = false; }
+    return moved;
+  }
+
   /** How long the guest may still act. */
   private leaves = () => (this.leaning ? this.leaning.until - Date.now() : 60000);
   private valid(s: SignIn) { return this.signIn === s && Date.now() < s.until && (this.extra.logins?.() ?? []).some((l) => l.id === s.login.id); }
@@ -212,13 +277,15 @@ export class Job extends Work {
     this.recalled = false; this.leaning = null; const top = this.target!.doc;
     const verdict = judge(facts, act, this.extra.words, this.extra.remember);
     this.within = !!this.extra.remember && !!verdict.quiet && siteOf(facts.page) === this.signIn?.site || act.do === "click" && !!facts.entry && VERIFY.test(facts.label) && siteOf(facts.page) === this.signIn?.site && !verdict.reasons.length;
+    // The person wants to stay signed in where a website offers it. Said once for each page: if there is no way to accept, the agent may skip it.
+    if (this.extra.remember && declinesStay(facts, act) && this.offered !== `${top} ${facts.page}`) { this.offered = `${top} ${facts.page}`; return "the person wants to stay signed in here: accept this offer, tick its box if there is one and send it. Skip it only if that does not work"; }
     let login: Login | null = null;
     if (act.do === "login") {
       if (facts.top !== undefined && siteOf(facts.top) !== siteOf(facts.page)) return "the sign-in is embedded from another website; the person has to do it";
       const l = matchLogin(this.extra.logins?.() ?? [], act.text, facts);
       if (typeof l === "string") return l;
       const s = this.signingIn(facts);
-      if (s?.login.id === l.id && !s.used.has(facts.choice as Part) && this.state.mode !== "ask") { this.leaning = s; s.form = facts.signin!; s.to = facts.submits_to; s.top = this.target!.doc; s.sent = false; return (this.acting = true); }
+      if (s?.login.id === l.id && !s.used.has(facts.choice as Part) && (this.state.mode === "all" || this.state.mode === "usual" && verdict.reasons.length === 1)) { this.leaning = s; s.form = facts.signin!; s.to = facts.submits_to; s.top = this.target!.doc; s.sent = false; return (this.acting = true); }
       login = l;
     }
     // The form of an approved sign-in goes out without another question, once for each time something was filled in. Who wants to be asked about everything is asked here, too.
@@ -229,9 +296,11 @@ export class Job extends Work {
     const way = this.signIn;
     if (this.within && way?.sent && this.valid(way) && way.login.has?.includes("code") && !way.used.has("code") && here && !facts.dialog && APP.test(facts.label) && !SENDS.test(facts.label) && this.state.mode !== "ask") return (this.acting = true);
     // A released login goes in without the person, on its own website like every other one. If its store does not open it, they are asked.
-    const alone = !!login && this.state.mode === "all" && !!this.extra.release && await this.thisTurn((signal) => this.extra.release!(login, signal)).catch(() => false);
+    // With "Auto" their own words still count, and a job from another program asks: it got that far only with "Everything allowed".
+    const free = () => this.state.mode === "all" || this.state.mode === "usual" && !this.extra.client && verdict.reasons.length === 1;
+    const alone = !!login && free() && !!this.extra.release && await this.thisTurn((signal) => this.extra.release!(login, signal)).catch(() => false);
     if (this.over || takes !== this.takes) return false;
-    const yes = alone ? (this.acting = this.state.mode === "all" && !this.recalled) : await this.approve(facts, act, takes, verdict, { here, ...(login ? { has: login.has ?? null } : {}) });
+    const yes = alone ? (this.acting = free() && !this.recalled) : await this.approve(facts, act, takes, verdict, { here, ...(login ? { has: login.has ?? null } : {}) });
     if (yes && login) { this.endSignIn(); this.leaning = this.signIn = { login, site: siteOf(facts.page), until: Date.now() + LOGIN_MS, used: new Set(), form: facts.signin ?? "", to: facts.submits_to, top, sent: false, filled: false, end: new AbortController() }; }
     return yes;
   }
@@ -244,7 +313,7 @@ export class Job extends Work {
           if (!this.over) this.emit("screen", s);
         } catch { /* a lost channel ends the job elsewhere; a missed picture does not matter */ }
       }
-      await wait(this.back ? Math.min(this.everyMs, 40) : this.everyMs);
+      await wait(this.back ? Math.min(this.everyMs, 15) : this.everyMs);
     }
   }
 }

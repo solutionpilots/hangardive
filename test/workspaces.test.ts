@@ -61,7 +61,7 @@ test("a workspace gives logins only while they are on, and programs only what th
   assert.equal(granted(w, "c", "x"), true);
   for (const [other, id, agreed] of [[w, "d", "x"], [w, "c", "y"], [{ ...w, browser: { mode: "internet", only: [] } }, "c", "x"], [{ ...w, others: [] }, "c", "x"]] as const) assert.equal(granted(other as any, id, agreed), false);
   assert.equal(jobText("Look", null, []), "Look");
-  assert.equal(jobText("Look", { instructions: "Begin at a.", remember: true }, ["More"]), "Look\nFrom the person, for every job here: Begin at a.\nFrom the person, for every job here: if a website offers to stay signed in when you sign in, accept that.\nAdded later: More");
+  assert.equal(jobText("Look", { instructions: "Begin at a.", remember: true }, ["More"]), "Look\nFrom the person, for every job here: Begin at a.\nFrom the person, for every job here: if a website offers to stay signed in, or to trust or remember this browser or device, accept that and do not skip it. Tick such a box before you sign in, too.\nAdded later: More");
 });
 test("staying signed in is accepted without a question only where the person wants it, and nothing else is", () => {
   const f = { label: "Yes", role: "button", type: "submit", secret: false, disabled: false, page: "https://a.example/login", query: "", href: "", submits_to: "https://a.example/kmsi", form: [], dialog: "", near: "Stay signed in? Do this to reduce the number of times you are asked to sign in.", same: "", choice: "" } as Facts, quiet = (x: object, own: string[] = [], stay = true) => judge({ ...f, ...x }, { do: "click" }, own, stay).quiet === true;

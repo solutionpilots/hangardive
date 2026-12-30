@@ -1,5 +1,17 @@
 # Changes
 
+## Unreleased
+
+- Setting up the browser’s machine or the Linux desktop shows the step, how far it is and, for the download, about how long it still takes
+- If a setup goes wrong, the app notices it soon, tries once more by itself with a fresh disk where that can help, and then says what the reason was. Try Again, or Get for the desktop, starts it once more
+- The disks of the machines use another cache mode, which avoids read and write errors that Linux can meet on Apple silicon
+- A login set to sign in without asking now does so with Auto, too, not only with Everything allowed. This also counts for logins you released before. It still asks with Ask about everything, and with Auto if one of your own words is part of the step or the job comes from another program. The next fields of a sign-in you approved now also ask if one of your own words is part of them
+- The agent waits by itself while a page is still loading or signing in, and takes back a call for help if the page moves on without you
+- With Stay signed in, the agent also accepts “Trust this browser” and the like, and presses Skip only if that does not work
+- Long lists are faster: the agent scrolls on without asking the model until something new shows up. While a step takes long the window says for how many seconds
+- When you take over, the page gets most of the window, and mouse and scrolling no longer lag behind
+- The DMG shows where to drag the app
+
 ## 0.3.0 (2026-12-30)
 
 - Workspaces: for each kind of job in the browser its own sites, logins, questions, words that ask, models, and instructions the agent gets first. Without one everything stays as it was

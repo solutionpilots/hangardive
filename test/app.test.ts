@@ -389,9 +389,11 @@ test("takeover: type in the live view, then hand back", async () => {
 });
 test("the person pays during the takeover: the agent sees it and does not ask to pay again", async () => {
   await start("pay"); await status(/Waiting for approval/); await win.waitForSelector("#pointer", { state: "visible" });
-  const at = (await win.locator("#pointer").boundingBox())!;
+  const at = (await win.locator("#pointer").boundingBox())!, small = (await win.locator("#screen").boundingBox())!;
   await win.click("#take"); await status(/You are in control/);
-  await win.mouse.click(at.x + 1, at.y + 1); await win.click("#give"); await status(/^Done/);
+  // The page gets more room now, so the same place is somewhere else in the window.
+  const big = (await win.locator("#screen").boundingBox())!, k = big.width / small.width; assert.ok(k > 1.3, `only ${k} times as large`);
+  await win.mouse.click(big.x + (at.x + 1 - small.x) * k, big.y + (at.y + 1 - small.y) * k); await win.click("#give"); await status(/^Done/);
 });
 test("a key pressed right before handing back still counts", async () => {
   await start("pay"); await status(/Waiting for approval/);

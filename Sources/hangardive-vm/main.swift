@@ -223,8 +223,9 @@ final class Runner: NSObject, NSApplicationDelegate, VZVirtualMachineDelegate {
         c.bootLoader = boot
 
         func drive(_ path: String, readOnly: Bool) throws -> VZStorageDeviceConfiguration {
+            // Not the automatic mode: with it Linux on Apple silicon can meet read and write errors on a good disk (github.com/utmapp/UTM/issues/4840).
             VZVirtioBlockDeviceConfiguration(
-                attachment: try VZDiskImageStorageDeviceAttachment(url: URL(fileURLWithPath: path), readOnly: readOnly))
+                attachment: try VZDiskImageStorageDeviceAttachment(url: URL(fileURLWithPath: path), readOnly: readOnly, cachingMode: .cached, synchronizationMode: .full))
         }
         c.storageDevices = [try drive(disk, readOnly: false)]
         if !machine, let seed = option("seed") { c.storageDevices.append(try drive(seed, readOnly: true)) }
