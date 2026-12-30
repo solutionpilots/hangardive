@@ -41,8 +41,8 @@ export function startReport(place: Place, last: () => Promise<string> | string, 
   handle("open", async () => { if (now) await shell.openExternal(now.url); });
   handle("save", async () => {
     if (!win || !now) return false;
-    const { whole } = now, r = await dialog.showSaveDialog(win, { defaultPath: join(app.getPath("downloads"), "HangarDive report.txt"), filters: [{ name: "Text", extensions: ["txt"] }] });
-    if (r.canceled || !r.filePath) return false;
+    const { whole } = now, from = win, r = await dialog.showSaveDialog(win, { defaultPath: join(app.getPath("downloads"), "HangarDive report.txt"), filters: [{ name: "Text", extensions: ["txt"] }] });
+    if (r.canceled || !r.filePath || win !== from) return false;
     writeFileSync(r.filePath, whole); shell.showItemInFolder(r.filePath); return true;
   });
 }

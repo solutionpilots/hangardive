@@ -8,7 +8,7 @@ const URL_MAX = 5000;
 /** The first `n` characters, never half of one that takes two. */
 const cut = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1).replace(/[\uD800-\uDBFF]$/, "")}…` : t);
 /** Lines that only describe the network, as the VM gets it from this Mac. */
-const NET = /ci-info:|\b(search|nameserver|dns-search|domain[-_ ]?name|search domains?)\b.*[:=\s]|\bDHCP|resolv\.conf|\bhostname\b/i;
+const NET = /ci-info:|\b(search|nameserver|dns-search|domain[-_ ]?name|search domains?)[:=\s]|\bDHCP|resolv\.conf|\bhostname\b/i;
 
 /** Takes out who and where: the name of the account and of the Mac, addresses of people and of networks outside the VM, and everything that looks like a key. `names`: what this Mac knows about itself. */
 export function clean(text: string, names: string[] = []): string {
@@ -30,9 +30,9 @@ export function telling(log: string, lines = 25): string {
   const all = log.split("\n").filter((l) => l.trim()).map((l) => cut(l, 200)), first = all.findIndex((l) => BAD.test(l) && !/^(Get|Hit|Selecting|Preparing|Unpacking|Setting up)\b/.test(l));
   return (first < 0 ? all.slice(-lines) : all.slice(Math.max(0, first - 4), first - 4 + lines)).join("\n");
 }
-/** `machines`: the names the person gave to machines. Only messages have them, and as they can be any word, only messages lose them. */
+/** `machines`: the names the person gave to machines. Only messages have them, and as they can be any word, only messages lose them. What a message puts in quotes is a name, too, also of a machine that does not exist yet. */
 export function makeReport(a: About, names: string[] = [], machines: string[] = []): Report {
-  const problem = cut(clean(a.problem.slice(0, 5000), [...names, ...machines]).trim(), 300), log = clean(a.log, names).trim(), versions = `HangarDive ${a.app}, macOS ${a.system}, ${a.model}`;
+  const problem = cut(clean(a.problem.slice(0, 5000), [...names, ...machines]).replace(/“[^”]*”/g, "“…”").trim(), 300), log = clean(a.log, names).trim(), versions = `HangarDive ${a.app}, macOS ${a.system}, ${a.model}`;
   const facts = [versions, `Free space: ${a.space}`, `The browser's machine: ${a.vm}`, `Linux desktop: ${a.desktop}`, ...(problem ? [`Message: ${problem}`] : [])].join("\n");
   const title = problem ? cut(problem, 100) : "";
   const to = (short: string) => `${ISSUES}?${new URLSearchParams({ template: "bug.yml", ...(title ? { title } : {}), versions, report: short })}`;
