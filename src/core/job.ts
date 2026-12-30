@@ -283,7 +283,7 @@ export class Job extends Work {
 
   /** How long the guest may still act. */
   private leaves = () => (this.leaning ? this.leaning.until - Date.now() : 60000);
-  private valid(s: SignIn) { return this.signIn === s && Date.now() < s.until && (this.extra.logins?.() ?? []).some((l) => l.id === s.login.id); }
+  private valid(s: SignIn) { return this.signIn === s && Date.now() < s.until && (this.extra.logins?.() ?? []).some((l) => l.id === s.login.id && l.ref === s.login.ref && l.sites.includes(s.site)); }
   private endSignIn() { this.signIn?.end.abort(); this.signIn = null; }
   /** The approved sign-in, if this is its website and a form that only signs in, and it sends to a website of that login. */
   /** The next form may only take what comes later in a sign-in: after the password a code, never the name or password again. */

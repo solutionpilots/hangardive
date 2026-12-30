@@ -228,15 +228,22 @@ async function editLogin(id: string, x: any) {
     const next = readLogin({ ...l, name: x?.name, sites: x?.sites }); if (more.logins.some((o) => o.id !== id && o.name === next.name)) throw new Error("There is already a login with this name.");
     const typed = { user: text(x?.user).trim(), password: text(x?.password), code: text(x?.code).trim() }, secrets = l.source === "keychain" && (drop || PARTS.some((p) => typed[p])); if (secrets && typed.code) oneTimeCode(typed.code);
     const fresh = next.sites.filter((s) => !l.sites.includes(s)), alone = [...more.released, ...more.opened].some((r) => r.id === id);
-    const why = `change “${l.name}”${fresh.length ? ` and use it ${alone ? "without you " : ""}on ${fresh.map((s) => new URL(s).host).join(", ")}` : ""}`, about = `${why} ${JSON.stringify([l, next])}`, signal = () => AbortSignal.timeout(120000);
+    // The dialog of the Mac shows 200 characters. Every new website has to be among them.
+    const parts = [typed.user && "user name", typed.password && "password", (typed.code || drop) && "setup key"].filter(Boolean);
+    const why = `change ${secrets ? `the ${parts.join(", ")} of ` : ""}“${l.name}”${fresh.length ? ` and use it ${alone ? "without you " : ""}on ${fresh.map((s) => s.replace("https://", "")).join(", ")}` : ""}`; if (why.length > 200) throw new Error("These are too many new websites at once. Add them one after the other.");
+    const about = `${why} ${JSON.stringify([l, next])}`, signal = () => AbortSignal.timeout(120000);
     return { asks: secrets ? [[about, () => openKeychain(place, l.ref, why, signal())]] : fresh.length ? [[about, () => present(place, why, signal())]] : [], save: async (got) => {
       const secret = secrets ? edited(got.get(about) as Secret, typed, drop) : null;
-      if (secret) await saveKeychain(place, l.ref, secret);
+      // New secrets get an entry of their own. Until the settings name it, everything is as it was.
+      const ref = secret ? randomUUID() : l.ref; if (secret) await saveKeychain(place, ref, secret);
+      try {
       // The copy for use without the person has the old secrets.
       const again = async (list: More["released"]) => { const out: More["released"] = []; for (const r of list) out.push(secret && r.id === id ? { id, data: (await safeStorage.encryptStringAsync(JSON.stringify(secret))).toString("base64") } : r); return out; };
       const released = await again(more.released), open = await again(more.opened);
       if (opened?.id === id) lock();
-      save(settings, keys, { ...more, released, opened: open, logins: more.logins.map((o) => (o.id === id ? { ...next, ...(secret ? { has: held(secret) } : {}) } : o)) }); did = true;
+      save(settings, keys, { ...more, released, opened: open, logins: more.logins.map((o) => (o.id === id ? { ...next, ref, ...(secret ? { has: held(secret) } : {}) } : o)) });
+      } catch (e) { if (secret) await deleteKeychain(place, ref).catch(() => {}); throw e; }
+      did = true; if (secret) await deleteKeychain(place, l.ref).catch(() => {});
     } };
   });
   if (!did) throw new Error("This was not confirmed. Nothing was changed.");
@@ -365,6 +372,8 @@ export function updateChannels(u: Updates, restart: () => void, browser: () => s
 export const autoUpdate = () => more.updates;
 /** Whether questions come up above other programs. Without it there is only a notification. */
 export const panelWanted = () => more.panel;
+/** What a confirmation is about: the login exactly as it is now. After a change it counts no more. */
+const asLogin = ({ id, name, sites, ref }: Login) => `login ${JSON.stringify([id, name, sites, ref])}`;
 /** Reading it once is the confirmation. What is kept then, encrypted: the parts of a Keychain login, with 1Password only the permission. Null: not confirmed. */
 async function freed(l: Login): Promise<string | null> {
   const why = `use “${l.name}” without you on ${l.sites.map((s) => new URL(s).host).join(", ")}`, signal = AbortSignal.timeout(120000);
@@ -414,13 +423,13 @@ function spaceChannels() {
     }
     if (x?.login !== undefined) {
       const l = more.logins.find((o) => o.id === x.login), { [String(x.login)]: _, ...rest } = w.logins; if (!l || !["off", "ask", "alone"].includes(x.use)) throw new Error("There is no such login.");
-      if (x.use === "alone") asks.push([`login ${l.id}`, () => freed(l)]);
+      if (x.use === "alone") asks.push([asLogin(l), () => freed(l)]);
       forget ||= x.use === "off";
       next.logins = x.use === "off" ? rest : { ...rest, [l.id]: x.use };
     }
     return { asks, save: (got) => {
       if (forget) forgetSignIns(w.id);
-      const data = got.get(`login ${x.login}`); store(next, typeof data === "string" ? [...more.opened.filter((o) => o.id !== x.login), { id: x.login, data }] : more.opened);
+      const l = more.logins.find((o) => o.id === x.login), data = l && got.get(asLogin(l)); store(next, typeof data === "string" ? [...more.opened.filter((o) => o.id !== x.login), { id: x.login, data }] : more.opened);
     } };
   }); return shown(); });
 }
@@ -440,7 +449,7 @@ export function settingsChannels(where: Place, onChange: () => void) {
   }));
   // Reading it once is the confirmation. Then it is kept like an API key, or, with 1Password, only the permission is.
   handle("release", async (id, on) => { await settle([`release ${id}`], () => {
-    const l = more.logins.find((o) => o.id === id), about = `login ${id}`; if (!l) throw new Error("There is no such login.");
+    const l = more.logins.find((o) => o.id === id), about = l ? asLogin(l) : ""; if (!l) throw new Error("There is no such login.");
     return { asks: on === true ? [[about, () => freed(l)]] : [], save: (got) => save(settings, keys, { ...more, released: [...more.released.filter((r) => r.id !== id), ...(on === true ? [{ id: l.id, data: String(got.get(about)) }] : [])] }) };
   }); return shown(); });
   handle("mode", async (m) => {

@@ -45,7 +45,7 @@ const found = () => {
 };
 $("find").oninput = found;
 $("from-op").onclick = async () => {
-  $("fresh").hidden = true; $("from-op").disabled = true; tell("Waiting for 1Password. It may ask for your permission.");
+  clear(); $("from-op").disabled = true; tell("Waiting for 1Password. It may ask for your permission.");
   const r = await window.settings.vault(); $("from-op").disabled = false;
   $("op-help").hidden = true;
   if (r.error) { const s = (await window.settings.get()).ok; if (s) head(s); return opHelp(r.error); }
