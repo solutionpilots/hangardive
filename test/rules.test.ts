@@ -70,6 +70,12 @@ test("turning pages with a plain link needs no question; the same word on a butt
   for (const label of ["Next page", "Previous", "Zurück", "Nächste Seite"]) { assert.deepEqual(judge({ ...next, label }).reasons, []); assert.ok(judge({ ...next, label, role: "button" }).reasons.length, label); }
   for (const x of [{ role: "button" }, { href: "https://b.example/" }, { href: "https://a.example/list#" }, { submits_to: "https://a.example/x" }, { dialog: "Buy" }, { href: "https://a.example/checkout/pay" }]) assert.ok(judge({ ...next, ...x }).reasons.length, JSON.stringify(x));
 });
+test("a plain link without a name to the same website needs no question; everything else without a name does", () => {
+  const icon = { label: "", role: "a", type: "", secret: false, disabled: false, page: "https://shop.example/", query: "", href: "https://shop.example/account.php", submits_to: "", form: [], dialog: "", near: "", same: "", choice: "" } as any;
+  assert.deepEqual(judge(icon).reasons, []); assert.deepEqual(judge({ ...icon, label: " " }).reasons, []);
+  for (const x of [{ role: "button" }, { role: "button", href: "" }, { href: "https://b.example/" }, { href: "http://shop.example/account.php" }, { href: "https://shop.example.evil.example/" }, { href: "javascript:pay()" }, { href: "https://shop.example/#" }, { submits_to: "https://shop.example/x" }, { dialog: "Really?" }, { href: "https://shop.example/item/delete?id=1" }, { near: "Delete account" }, { label: "OK" }]) assert.ok(judge({ ...icon, ...x }).reasons.length, JSON.stringify(x));
+  assert.ok(judge(icon, { do: "enter" }).reasons.length); assert.deepEqual(judge(icon, { do: "click" }, ["account"]).reasons, ["your word “account”"]);
+});
 test("the address of a sign-in through OAuth says nothing, other words in it still do", () => {
   const f = { label: "Select Google Authenticator.", role: "a", type: "", secret: false, disabled: false, page: "https://a.example/oauth2/v1/authorize", query: "?x=1", href: "https://a.example/oauth2/v1/authorize?x=1#", submits_to: "", form: [], dialog: "", near: "", same: "", choice: "" } as Facts;
   assert.deepEqual(judge(f).reasons, []); assert.deepEqual(judge({ ...f, label: "Go", href: "", role: "button", submits_to: "https://a.example/oauth2/v1/authorize" }).reasons, ["A button that only says “Go”"]);
