@@ -74,10 +74,8 @@ async function keyFor(p: Provider): Promise<string> {
 const usable = (p: Provider, by = keys) => hasKey(p, by) || isLocal(p.url);
 /** Nothing can be chosen yet. */
 const NONE = "Add a provider with its API key in the settings first.", nothing = () => !settings.providers.some((p) => usable(p) && p.models.length);
-/** After a provider or its models changed. */
-const fitting = (s: Settings, by = keys) => suggest(s, (p) => usable(p, by));
-/** After a provider only sent a new list. No choice of the person goes away by itself. */
-const filled = (s: Settings) => { const f = fitting(s); return { ...s, acts: s.acts ?? f.acts, checks: s.checks ?? f.checks }; };
+/** After a provider or its models changed: an empty role may be filled. What the person chose never goes away by itself; without its key a job says so. */
+const filled = (s: Settings, by = keys) => { const f = suggest(s, (p) => usable(p, by)); return { ...s, acts: s.acts ?? f.acts, checks: s.checks ?? f.checks }; };
 /** The workspace with this id as it is now. "" is "Default": what stands in the general settings. */
 export const spaceOf = (id: string): Workspace | undefined => (id ? more.spaces.find((w) => w.id === id) : { id: "", name: "Default", browser: more.browser, mode: more.mode, words: [], ...more.base, logins: Object.fromEntries(more.logins.map((l) => [l.id, more.released.some((r) => r.id === l.id) ? "alone" as const : "ask" as const])), models: null, others: [] });
 /** For other programs, by the name the person gave it. */
@@ -99,7 +97,9 @@ async function refresh(p: Provider): Promise<string> {
   await inTurn(() => {
     const now = settings.providers.find((o) => o.id === p.id);
     if (!now || now.url !== p.url || now.style !== p.style || keys[p.id]?.data !== by) return;      // another account may have other models
-    const kept = chosenOf(p.id), acting = [settings, ...more.spaces.map((w) => w.models)].flatMap((r) => (r?.acts?.provider === p.id ? [r.acts.model] : [])), decides = [...new Set([...(got.decides ?? []).filter((m) => !acting.includes(m)), ...(now.decides ?? []).filter((m) => kept.includes(m) || !got.decides?.length && got.models.includes(m))])];
+    const kept = chosenOf(p.id), all = [settings, ...more.spaces.map((w) => w.models)], has = (r: Role | undefined, m: string) => r?.provider === p.id && r.model === m;
+    // One that acts stays able to, unless it checks somewhere, too: there it has to be asked in the right way.
+    const acting = kept.filter((m) => all.some((r) => has(r?.acts, m)) && !all.some((r) => has(r?.checks, m))), decides = [...new Set([...(got.decides ?? []).filter((m) => !acting.includes(m)), ...(now.decides ?? []).filter((m) => kept.includes(m) || !got.decides?.length && got.models.includes(m))])];
     const next = readProvider({ ...now, style: got.style ?? now.style, models: withNames(got.models, kept), decides, listed: true });
     if (JSON.stringify(next) !== JSON.stringify(now)) save(filled(readSettings({ ...settings, providers: settings.providers.map((o) => (o === now ? next : o)) })), keys);
   })();
@@ -242,7 +242,7 @@ async function saveProvider(x: unknown, key: unknown) {
     if (!p.models.length || p.listed) p.models = withNames(p.models, chosenOf(p.id));
     p = readProvider({ ...p, decides: [...(p.decides ?? []), ...(old.decides ?? [])] });
   }
-  save(fitting(readSettings({ ...settings, providers: all.some((o) => o.id === p.id) ? all.map((o) => (o.id === p.id ? p : o)) : [...all, p] }), next), next);
+  save(filled(readSettings({ ...settings, providers: all.some((o) => o.id === p.id) ? all.map((o) => (o.id === p.id ? p : o)) : [...all, p] }), next), next);
   return shown();
 }
 
