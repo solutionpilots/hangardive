@@ -1,11 +1,12 @@
 #!/bin/sh
 # Builds dist/HangarDive.dmg for other Macs: signed with Developer ID, notarised, ticket attached. Also what the app updates itself from, HangarDive.zip and update.json, and SHA256SUMS.
 # SIGN="Developer ID Application: …" signs with that certificate from the keychain, as .github/workflows/release.yml does. Without it Apple's cloud signs, and Xcode has to be signed in with an account that may use cloud-managed Developer ID certificates.
+# BUILT=FOLDER/HangarDive.app, with SIGN: signs this app from make-app.sh instead of building one, so that no code from npm runs beside the key.
 # Usage: TEAM=ABCDE12345 NOTARY="--keychain-profile PROFILE" scripts/make-release.sh      NOTARY: how notarytool signs in, without spaces inside a path
 # FEED, DOWNLOAD: where update.json and the ZIP will be. NOTARY=none only signs and BUNDLE_ID gives another ID, to try updates out.
 # TEST_BUILD=1: two builds for test/update.mjs, see make-app.sh. Only with NOTARY=none and a BUNDLE_ID of its own, and all of it goes to dist/test.
 # The signed app stays in dist/release for test/packed.mjs.
-set -e
+set -e; [ -z "$SIGN" ] || export SIGN
 : "${TEAM:?}" "${NOTARY:?}"
 cd "$(dirname "$0")/.."
 D=dist${TEST_BUILD:+/test}
@@ -16,7 +17,11 @@ rm -rf "$R/HangarDive.app" $D/HangarDive.dmg $D/HangarDive.zip $D/update.json $D
 V=$(plutil -extract version raw -o - package.json); ID="${BUNDLE_ID:-com.solutionpilots.hangardive${TEST_BUILD:+.test}}"; GH=https://github.com/solutionpilots/hangardive/releases
 export FEED="${FEED:-$GH/latest/download/update.json}"; DOWNLOAD="${DOWNLOAD:-$GH/download/v$V}"
 echo "$V" | grep -qxE '[0-9]+\.[0-9]+\.[0-9]+' || { echo "the version has to be like 1.2.3" >&2; exit 1; }
-if [ -n "$SIGN" ]; then SIGN="$SIGN" scripts/make-app.sh "$T/out" >/dev/null; else
+if [ -n "$BUILT" ]; then
+  : "${SIGN:?}"; mkdir "$T/out"; ditto "$BUILT" "$T/out/HangarDive.app"
+  [ "$(plutil -extract CFBundleShortVersionString raw -o - "$T/out/HangarDive.app/Contents/Info.plist") $(plutil -extract CFBundleIdentifier raw -o - "$T/out/HangarDive.app/Contents/Info.plist")" = "$V $ID" ] || { echo "$BUILT is something else" >&2; exit 1; }
+  scripts/sign-app.sh "$T/out/HangarDive.app"
+elif [ -n "$SIGN" ]; then scripts/make-app.sh "$T/out" >/dev/null; else
 # An ad hoc signature with the hardened runtime: the export keeps runtime and entitlements and replaces only who signed.
 SIGN=- scripts/make-app.sh "$X/Products/Applications" >/dev/null
 cat > "$X/Info.plist" <<P
