@@ -31,6 +31,8 @@ const ENDED = ["open", "done", "stopped", "failed"], KEPT = 20;
 /** A path of this Mac would tell a program the person's name and folders. */
 const plain = (text: string) => (/file:|(^|[\s“"'(=:])(~|\/[^\s/]+)\/[^\s/]/.test(text) ? "HangarDive could not do this. The person can try it in the app to see why." : text);
 export class Bridge {
+  /** The person deleted this job: the program that handed it over cannot get it any more, either. */
+  forget(id: string) { this.jobs = this.jobs.filter((j) => j.state.id !== id); }
   private server: Server; private jobs: Work[] = []; private from = new WeakMap<Work, string>(); private onMachine = new WeakSet<Work>(); private desk: Desk; private sockets = new Set<Socket>();
   readonly path: string;
   constructor(folder: string, desk: Desk) {

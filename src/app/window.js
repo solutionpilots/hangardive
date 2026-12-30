@@ -28,20 +28,61 @@ const over = (s) => !s || ENDED.includes(s.status);
 /** `cur`: the job of the moment. `past`: the ones before it, as long as the app is open. `chosen`: the one on show, or "" for the page that starts a new one. */
 let cur = null, past = [], chosen = "", drawn = "", shownModels = "";      // shownModels: the job whose models are on show, or "" for the next one
 function state(s) {
-  if (s && s.id !== cur?.id || s?.ask && s.ask.id !== cur?.ask?.id || s?.help && !cur?.help) chosen = s.id;      // a new job, or one that needs the person, comes to the front
+  // A new job, or one that needs the person, comes to the front. Not while they write the next one, else its words would go to this job, and not if it only moved up from the queue.
+  if ((sending === "job" || running() || !$("what").value.trim()) && (s && s.id !== cur?.id && !s.queued || s?.ask && s.ask.id !== cur?.ask?.id || s?.help && !cur?.help)) view(s.id);
   const ended = cur && !over(cur) && over(s), before = shownModels, mode = cur?.mode;
   cur = s && { ...s }; draw(); if (ended || before !== (running() ? cur.id : "")) void models();      // a running job may have other models than the next one
   if (running() && mode !== cur.mode) tellAbout();
 }
+/** What is written for one page stays there when another one is shown. */
+const drafts = new Map(); let sending = "", meant = "";       // meant: the running job that the words in the field were written for
+function view(id) { if (id === chosen) return; drafts.set(chosen, [$("what").value, meant]); chosen = id; [$("what").value, meant] = drafts.get(id) ?? ["", ""]; }
+/** The job before has not given its answer yet: a new one waits for it. */
+const waits = () => !over(cur) && cur.status !== "open" || next.some((q) => !q.problem);
+let next = [];
+function queue(list) {
+  next = list; $("next-title").hidden = !list.length;
+  $("next").replaceChildren(...list.map((q) => {
+    const d = document.createElement("div"), b = document.createElement("button"), t = document.createElement("span"), x = document.createElement("button"); d.role = "listitem";
+    t.textContent = q.title; b.append(t); b.title = `${q.title.slice(0, 300)}\n\nClick to change it`; if (q.on || q.problem) { const s = document.createElement("small"); s.textContent = q.problem || `On ${q.on}`; s.className = q.problem ? "bad" : ""; t.append(s); }
+    b.onclick = async () => { if ($("what").readOnly) return; view(""); draw(); if ($("what").value.trim()) return said(new Error("Send or delete the text here first. Then this job can be changed.")); $("what").readOnly = true; const was = await window.hangardive.unqueue(q.id).finally(() => { $("what").readOnly = false; }); if (!was) return; view(""); $("what").value = was.what; chosenName = was.on; choosePlace(was.place); };
+    x.className = "remove"; x.textContent = "×"; x.title = "Remove"; x.setAttribute("aria-label", `Remove ${q.title.slice(0, 80)}`); x.onclick = () => window.hangardive.unqueue(q.id);
+    d.append(b, x); return d;
+  }));
+  go();
+}
 function jobs(list) { past = list; draw(); }
+/** One row for each job. It stays the same element while the job changes: a button that is replaced while it is pressed would not hear the click. */
+const lines = new Map();
+function line(j) {
+  let l = lines.get(j.id);
+  if (!l) {
+    const d = document.createElement("div"), b = document.createElement("button"), t = document.createElement("span"), i = document.createElement("i"), x = document.createElement("button");
+    b.append(t, i); d.append(b, x); lines.set(j.id, l = { d, b, t, i, x, does: "", pressed: "" });
+    b.onclick = () => { view(j.id); draw(); void models(); };
+    // Stop, Finish and × follow each other in one place. A press counts only for what stood there, and a double click never for ×.
+    x.onpointerdown = () => { l.pressed = l.does; };
+    x.onclick = async (e) => {
+      if (e.detail && (l.pressed !== l.does || l.does === "remove" && e.detail > 1)) return;
+      if (l.does !== "remove") return void window.hangardive.stop(j.id);
+      try { await window.hangardive.remove(j.id); } catch (e) { return said(e); }
+      drafts.delete(j.id); if (chosen === j.id) { view(""); drafts.delete(j.id); draw(); void models(); }
+    };
+  }
+  const { b, t, i, x } = l, live = !over(j), name = j.title.slice(0, 80); l.does = !live ? "remove" : j.status === "open" ? "finish" : "stop";
+  t.textContent = j.title; b.title = j.title.slice(0, 300); b.setAttribute("aria-current", String(j.id === chosen));
+  i.hidden = !live || j.status === "open"; i.className = j.ask || j.help ? "waiting" : ""; i.title = i.hidden ? "" : word(j);
+  x.className = live ? "end" : "remove"; x.textContent = { remove: "×", finish: "Finish", stop: "Stop" }[l.does]; x.disabled = j.status === "stopping"; x.title = live ? "" : "Delete from the list, with its answer"; x.setAttribute("aria-label", `${live ? x.textContent : "Delete"} ${name}`);
+  return l.d;
+}
 function draw() {
   const all = [...(cur ? [cur] : []), ...past.filter((p) => p.id !== cur?.id)];
-  const room = over(cur) || cur.status === "open"; $("jobs-title").hidden = !all.length; $("fresh").disabled = !room; $("fresh").title = room ? "" : "One job runs at a time";
-  $("jobs").replaceChildren(...all.map((j) => {
-    const b = document.createElement("button"), t = document.createElement("span"); t.textContent = j.title; b.title = j.title.slice(0, 300); b.append(t); b.setAttribute("aria-current", String(j.id === chosen));
-    if (!over(j) && j.status !== "open") { const i = document.createElement("i"); i.className = j.ask || j.help ? "waiting" : ""; i.title = word(j); b.append(i); }
-    b.onclick = () => { chosen = j.id; draw(); void models(); }; return b;
-  }));
+  $("jobs-title").hidden = !all.length;
+  const needs = !over(cur) && chosen !== cur.id && (cur.ask || cur.help); $("calls").hidden = !needs; if (needs) $("calls").querySelector("p").textContent = `“${cur.title.slice(0, 80)}” needs you`;
+  const now = all.map(line), box = $("jobs"); for (const id of lines.keys()) if (!all.some((j) => j.id === id)) lines.delete(id);
+  // Rows that stay are not touched: one that is moved while its button is pressed would not hear the click.
+  for (const d of [...box.children]) if (!now.includes(d)) d.remove();
+  now.forEach((d, i) => { if (box.children[i] !== d) box.insertBefore(d, box.children[i] ?? null); });
   show(all.find((j) => j.id === chosen) ?? null);
 }
 /** The thread in parts: a question after an answer begins a new one. */
@@ -63,13 +104,16 @@ function earlier(t) {
 const word = (s) => (s.help ? "Needs you" : WORDS[s.status]);
 /** What is left of a job that has ended: the browser's machine, a copy, or the machine itself. */
 const after = (m) => (!m ? "The VM and its data are deleted." : m.trouble === "unclean" ? `“${m.name}” was not shut down cleanly. Review its restore points.` : m.keep ? `Everything stays on “${m.name}”.` : m.trouble ? `The copy of “${m.name}” could not be deleted yet. HangarDive tries again.` : `The copy of “${m.name}” and its data are deleted.`);
+/** For which job and website a login can be entered right now. What was typed goes away with that. */
+let loginFor = "";
+const LOGIN = ["user", "password", "code"], clearLogin = () => { for (const f of LOGIN) $(`login-${f}`).value = ""; $("login-problem").textContent = ""; };
 function show(s) {
   const live = !!s && !over(s), open = s?.status === "open", body = document.body.classList, thread = $("thread"), low = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 60, other = drawn !== (s?.id ?? "");
   drawn = s?.id ?? "";
   body.toggle("live", live); body.toggle("idle", !live); body.toggle("ended", !!s && !live); $("hello").hidden = !!s; offer(); $("live").hidden = !live;
   $("stop").hidden = !live || open; $("stop").disabled = s?.status === "stopping"; $("machine").hidden = live; go();     // a running job cannot move
   if (live) $("what").removeAttribute("maxlength"); else $("what").maxLength = 4000;
-  $("what").placeholder = open ? "Ask more about this" : live ? "Add an instruction" : s ? "Describe another job" : chosenMachine === null ? "Describe a job" : `Describe a job for ${machine()?.name ?? space()?.name ?? "the browser"}`; $("go").title = live ? "Send" : "Start"; $("go").setAttribute("aria-label", $("go").title);
+  $("what").placeholder = open ? "Ask more about this" : live ? "Add an instruction" : s ? "Describe another job" : chosenMachine === null ? "Describe a job" : `Describe a job for ${machine()?.name ?? space()?.name ?? "the browser"}`;
   $("take").hidden = !["running", "waiting", "paused", "open"].includes(s?.status); $("give").hidden = $("paste").hidden = s?.status !== "takeover";
   $("allowed").hidden = !live || !s.allowed.length; $("sites").hidden = !live || !s.hosts.length;
   const no = s?.hosts.filter((h) => h.endsWith(" (blocked)")).length ?? 0, cut = s?.unlisted ?? {}, plus = (on) => (on ? "+" : "");
@@ -91,13 +135,14 @@ function show(s) {
   $("busy").hidden = !live || !["starting", "running", "stopping"].includes(s.status); $("busy-text").textContent = s?.status === "starting" ? "Starting the virtual machine" : s?.status === "stopping" ? "Ending" : `Working${working()}`;
   $("page").textContent = s?.page || (s?.machine?.name ?? "");
   if (!live || s.status === "starting") { $("screen").hidden = true; $("screen").removeAttribute("src"); }
-  $("ended").textContent = open ? `The ${s.machine ? "machine" : "page"} stays open for 15 minutes, so you can ask more.` : s && !live ? `${text}. ${after(s.machine)}` : ""; $("finish").hidden = !open; body.toggle("open", open); $("back").hidden = live || s?.machine?.trouble !== "unclean"; if (other || shownAnswer !== end) { shownAnswer = end; $("result").replaceChildren(...rich(end)); $("copy").textContent = "Copy"; } $("copy").hidden = !end;
+  $("ended").textContent = open ? `The ${s.machine ? "machine" : "page"} stays open for 15 minutes, or until a waiting job starts, so you can ask more. Finish ${s.machine?.keep ? "shuts it down" : `deletes the ${s.machine ? "copy" : "VM"}`} now.` : s && !live ? `${text}. ${after(s.machine)}` : ""; $("finish").hidden = !open; $("finish").title = s?.machine?.keep ? "End the job and shut down the machine" : "End the job and delete its virtual machine"; body.toggle("open", open); $("back").hidden = live || s?.machine?.trouble !== "unclean"; if (other || shownAnswer !== end) { shownAnswer = end; $("result").replaceChildren(...rich(end)); $("copy").textContent = "Copy"; } $("copy").hidden = !end;
   if (s?.ask?.id !== (ask ?? undefined)) question(s?.ask ?? null);
   $("ask").hidden = !s?.ask;
   $("paused").querySelector(".end p").textContent = `The agent then looks at the ${s?.machine ? "screen" : "page"} again.`;
   $("paused").hidden = s?.status !== "paused"; $("notice").textContent = $("paused-why").textContent = s?.notice ?? "";
   $("mine").hidden = s?.status !== "takeover";
-  $("help").hidden = !s?.help; $("help-text").textContent = s?.help ?? "";
+  $("help").hidden = !s?.help; $("help-text").textContent = s?.help ?? ""; const wants = s?.help && s.login ? `${s.id} ${s.login}` : "";
+  if (wants !== loginFor) { loginFor = wants; clearLogin(); $("login").hidden = !wants; $("login-site").textContent = wants ? s.login : ""; }
   if (mine !== (s?.status === "takeover")) {
     mine = !mine; events = [];
     body.toggle("mine", mine);
@@ -192,6 +237,13 @@ $("take").onclick = $("help-take").onclick = () => window.hangardive.take();
 $("resume").onclick = () => window.hangardive.resume();
 $("give").onclick = give;
 $("paste").onclick = async () => { flush(); $("stage").focus(); $("paste").disabled = true; await window.hangardive.paste().catch(() => {}); $("paste").disabled = false; };      // keys typed meanwhile still count
+$("login").onsubmit = async (e) => {
+  e.preventDefault(); const { id, login } = cur, [user, password, code] = LOGIN.map((f) => $(`login-${f}`).value), was = loginFor;
+  $("login-save").disabled = true; $("login-problem").textContent = "";
+  const bad = await window.hangardive.addLogin(id, login, { user, password, code }).catch(() => "This did not work. The job may have ended.");
+  $("login-save").disabled = false; if (was !== loginFor) return;
+  if (bad) $("login-problem").textContent = bad; else clearLogin();
+};
 $("copy").onclick = async () => { await navigator.clipboard.writeText(shownAnswer); $("copy").textContent = "Copied"; };
 window.hangardive.onState(state);
 window.hangardive.onScreen((s) => { if (over(cur) || cur.status === "starting" || chosen !== cur.id) return; point = s.point; $("screen").src = `data:image/jpeg;base64,${s.jpeg}`; $("screen").hidden = false; });
@@ -201,8 +253,8 @@ addEventListener("resize", place);
 
 const running = () => !over(cur) && chosen === cur.id;
 /** Can the chosen place take a job now? */
-const free = () => { const m = machine(); return m ? !m.installing && !m.blank && m.used !== "setup" && !(m.used === "job" && m.after === "keep" && cur?.status !== "open") : inBrowser() && vm === "ready"; };
-const go = () => { $("go").disabled = !$("what").value.trim() || (running() ? cur.status === "stopping" : !over(cur) && cur.status !== "open" || !ready || !free()); };
+const free = () => { const m = machine(); return m ? !m.installing && !m.blank && m.used !== "setup" && !(m.used === "job" && m.after === "keep" && cur?.status !== "open" && !waits()) : inBrowser() && vm === "ready"; };
+const go = () => { $("go").disabled = !$("what").value.trim() || (running() ? cur.status === "stopping" : !ready || !free()); $("go").title = running() ? "Send" : waits() ? "Start after the others" : "Start"; $("go").setAttribute("aria-label", $("go").title); };
 const pick = (which) => (r) => window.hangardive.role(which, r, !running(), chosenMachine ?? "").then(() => models(), async (e) => { await models(); said(e); });
 const acts = picker($("acts"), pick("acts")), checks = picker($("checks"), pick("checks"));
 let about = "", browserMode = "usual";
@@ -223,7 +275,7 @@ function setup() {
   // The browser's own setup comes first: it can run while a desktop is being built.
   const s = browser, gone = chosenMachine === null, missing = inBrowser() && vm !== "ready", working = missing ? "" : places.working;
   $("setup").hidden = !missing && !working && !gone; $("new").classList.toggle("off", missing); $("build").hidden = !!working || gone || vm === "building"; $("setup-busy").hidden = !working && (gone || vm !== "building");
-  const bad = missing && !!s.text && vm !== "building" && !gone; $("build").textContent = bad ? "Try Again" : "Set Up"; $("report").hidden = !bad;
+  const bad = missing && !!s.text && vm !== "building" && !gone; $("build").textContent = bad ? "Try Again" : "Set Up"; $("report").hidden = !bad; $("setup-log").hidden = !bad || !s.log;
   $("setup-text").textContent = working ? `${working}.` : gone ? `“${chosenName}” ${places.damaged?.includes(goneId) ? "cannot be read right now. Its files are still there" : "was deleted"}. Choose where this job runs.` : vm === "building" ? `${s.text}. This takes a few minutes, you can keep using your Mac.` : s.text || (vm === "old" ? "This version needs a fresh virtual machine. Your settings and logins stay." : "Every job runs in its own virtual machine. Setting it up loads about 350 MB and takes a few minutes. HangarDive renews it by itself about once a month.");
   far(working ? places.far : vm === "building" && !gone ? s.far : null);
   go();
@@ -279,18 +331,22 @@ menu.onkeydown = (e) => {
 };
 window.hangardive.onMachines(loadPlaces);
 window.hangardive.onImage(image); void window.hangardive.image().then(image); void loadPlaces();
-$("build").onclick = () => window.hangardive.build(); $("report").onclick = () => window.hangardive.report();
+$("build").onclick = () => window.hangardive.build(); $("setup-log").onclick = () => window.hangardive.setupLog(); $("report").onclick = () => window.hangardive.report();
 $("back").onclick = () => window.hangardive.settings("machines");
-$("fresh").onclick = () => { chosen = ""; draw(); void models(); $("what").focus(); };
-$("what").oninput = go;
+$("calls").querySelector("button").onclick = () => { view(cur.id); draw(); void models(); };
+$("fresh").onclick = () => { view(""); draw(); void models(); $("what").focus(); };
+$("what").oninput = () => { if (!$("what").value) meant = ""; else if (running()) meant = cur.id; go(); };       // stays when that job ends, until the field is empty or the person sends it again
 $("what").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!$("go").disabled) $("new").requestSubmit(); } };
 const said = (x) => { $("models").textContent = x.message.replace(/^.*?Error: /, ""); };
 $("new").onsubmit = async (e) => {
-  e.preventDefault(); const t = $("what").value, id = running() ? cur.id : "";
-  if (!id && chosenMachine === null) return;
+  e.preventDefault(); const t = $("what").value, id = running() ? cur.id : "", from = chosen;
+  if (sending || !id && chosenMachine === null) return;
+  if (!id && meant) { meant = ""; return said(new Error("That job has ended. Send it again to start a new job with these words.")); }
   if (id && t.length > 4000) return said(new Error("An instruction can be at most 4,000 characters long."));
-  try { if (id ? await window.hangardive.instruct(t, id) : (await window.hangardive.job(t, agreed, chosenMachine), true)) { $("what").value = ""; tellAbout(); go(); } else said(new Error("The job takes no more instructions.")); }
+  sending = id ? "words" : "job";
+  try { if (id ? await window.hangardive.instruct(t, id) : (await window.hangardive.job(t, agreed, chosenMachine), true)) { if (chosen === from) { if ($("what").value === t) { $("what").value = ""; meant = ""; } } else if (drafts.get(from)?.[0] === t) drafts.delete(from); tellAbout(); go(); } else said(new Error("The job takes no more instructions.")); }
   catch (x) { await models(); if (!/models changed/.test(x.message)) said(x); }
+  finally { sending = ""; }
 };
 window.hangardive.onModels(models);
 $("open-settings").onclick = () => window.hangardive.settings();
@@ -299,8 +355,7 @@ void models();
 $("mode").onchange = async () => { try { await window.hangardive.mode($("mode").value, cur.id); } finally { draw(); } };   // back to what counts, if the person did not confirm
 $("forget").onclick = () => window.hangardive.forget();
 $("for-job").onchange = () => { $("counts").textContent = $("for-job").checked ? `The same step${cur?.machine ? "" : " on the same page"} then works without asking, also with other files, texts or recipients.` : "Counts for this one time only."; };
-$("finish").onclick = () => window.hangardive.stop();
-$("stop").onclick = () => window.hangardive.stop();
+$("finish").onclick = $("stop").onclick = () => { if (running()) void window.hangardive.stop(cur.id); };
 $("no").onclick = () => window.hangardive.reply(ask, false);
 $("yes").onclick = async () => {
   const id = ask;
@@ -308,6 +363,7 @@ $("yes").onclick = async () => {
   try { await window.hangardive.reply(id, true, $("for-job").checked); } catch (e) { $("counts").textContent = e.message.replace(/^.*?Error: /, ""); }
   if (ask === id) $("yes").disabled = false;               // not confirmed: the question stays open
 };
+window.hangardive.onQueue(queue); void window.hangardive.queue().then(queue);
 window.hangardive.onPast(jobs);
 window.hangardive.past().then(jobs); window.hangardive.state().then(state);
 /** A new version: offered, loading, loaded. A failure is shown only if the person wanted to load it. */

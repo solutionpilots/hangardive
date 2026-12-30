@@ -18,8 +18,13 @@ nav { flex: 0 0 232px; padding: 52px 8px 10px; background: var(--side); border-r
 nav h2 { padding: 18px 10px 4px; font-size: 12px; font-weight: 500; color: var(--soft); }
 nav .item, #jobs button { flex: none; display: flex; align-items: center; gap: 9px; width: 100%; height: 34px; padding: 0 10px; border: 0; border-radius: 9px; background: none; text-align: left; font-weight: 400; }
 nav button:hover:not(:disabled) { background: var(--hover); filter: none; }
+#next { flex: none; max-height: 40%; overflow-y: auto; -webkit-app-region: no-drag; } #next > div { display: flex; border-radius: 9px; }
+#next button { flex: 1; min-width: 0; height: auto; min-height: 34px; padding: 5px 10px; border: 0; border-radius: 9px; background: none; text-align: left; font-weight: 400; } #next span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#next small { display: block; overflow: hidden; text-overflow: ellipsis; color: var(--soft); font-size: 12px; } #next small.bad { white-space: normal; color: var(--warn); } #next .remove { flex: none; width: 30px; padding: 5px 0; text-align: center; color: var(--soft); }
 #jobs { flex: 1; min-height: 0; overflow-y: auto; -webkit-app-region: no-drag; }
 #jobs button[aria-current=true] { background: var(--chosen); }
+#jobs > div { display: flex; border-radius: 9px; } #jobs > div > button:first-child { flex: 1; min-width: 0; } #jobs .end { flex: none; width: auto; padding: 0 9px; font-size: 12px; color: var(--soft); }
+#jobs .remove { flex: none; width: 30px; padding: 0; justify-content: center; color: var(--soft); opacity: 0; } #jobs > div:hover .remove, #jobs .remove:focus-visible { opacity: 1; }
 #jobs span { flex: 1; overflow: hidden; text-overflow: ellipsis; line-height: 1.4; }
 #jobs i { flex: none; width: 8px; height: 8px; border-radius: 4px; background: var(--go); }
 #jobs i.waiting { background: var(--warn); }
@@ -64,6 +69,9 @@ main { flex: 1; min-height: 0; display: flex; }
 .card { padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); box-shadow: 0 2px 14px light-dark(#0000000d, #0000002e); display: grid; gap: 10px; }
 .card h2 { font-size: 16px; line-height: 1.35; font-weight: 600; overflow-wrap: anywhere; }
 .card p { color: var(--soft); font-size: 13px; overflow-wrap: anywhere; }
+#login { display: grid; gap: 10px; padding: 12px 0; border-block: 1px solid var(--line); } #login b { color: var(--ink); }
+#login label { display: grid; grid-template-columns: 110px 1fr; align-items: center; gap: 10px; font-size: 13px; } #login details label { margin-top: 10px; } #login summary { font-size: 13px; color: var(--soft); }
+#login input { height: 30px; min-width: 0; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--ink); font: inherit; } #login #login-problem { color: var(--red); } #login-problem:empty { display: none; }
 .card #notice { color: var(--red); }
 .end { display: flex; align-items: center; gap: 8px; } .end p { flex: 1; font-size: 12px !important; } .end button { flex: 0 1 auto; max-width: 45%; }
 dl { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); max-height: 34vh; overflow-y: auto; user-select: text; font-size: 13px; }
@@ -88,8 +96,8 @@ summary { font-size: 12px; color: var(--soft); cursor: default; }
 #new textarea::placeholder { color: var(--soft); }
 #new > div { display: flex; align-items: center; gap: 2px; margin: 6px 0 0 -10px; }
 .round { flex: 0 0 32px; padding: 0; border-radius: 16px; display: grid; place-items: center; margin-left: 6px; }
-#new .pick { flex: 0 1 auto; } #new .pick + .round, #new .pick + [hidden] + .round { margin-left: auto; }
-#stop { background: var(--ink); border-color: var(--ink); color: var(--page); }
+#new .pick { flex: 0 1 auto; min-width: 0; } #new .round { margin-left: auto; }
+.end-job { flex: none; display: flex; align-items: center; gap: 7px; height: 32px; padding: 0 13px; border-radius: 16px; margin-left: auto; background: var(--ink); border-color: var(--ink); color: var(--page); } #new .end-job:not([hidden]) ~ .round { margin-left: 6px; }
 #models { min-height: 18px; font-size: 12px; color: var(--soft); text-align: center; max-width: 720px; }
 #new.off > textarea, #new.off #go { opacity: .5; }
 #setup { display: grid; justify-items: center; gap: 12px; max-width: 460px; margin-bottom: 8px; text-align: center; color: var(--soft); }
@@ -121,6 +129,7 @@ summary { font-size: 12px; color: var(--soft); cursor: default; }
 #update[hidden] { display: none; }
 #update p { margin: 0; } #update > div { display: flex; justify-content: flex-end; gap: 6px; flex-wrap: wrap; } #update > div:not(:has(button:not([hidden]))) { display: none; }
 
+#calls { display: flex; align-items: center; gap: 8px; max-width: 620px; margin: 0 auto 10px; padding: 8px 10px 8px 16px; border: 1px solid var(--warn); border-radius: 12px; background: var(--card); font-size: 13px; } #calls[hidden] { display: none; } #calls p { flex: 1; min-width: 0; margin: 0; }
 #offer { display: flex; align-items: center; gap: 8px; max-width: 620px; margin: 14px auto 0; padding: 10px 12px 10px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); font-size: 13px; }
 #offer[hidden] { display: none; }
 #offer p { flex: 1; margin: 0; }

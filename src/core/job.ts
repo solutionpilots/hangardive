@@ -2,7 +2,7 @@
 // Nothing in here knows Electron or the operating system.
 import type { Duplex } from "node:stream";
 import { declinesStay, judge, type Mode, type Verdict } from "./rules.ts";
-import { loginsAt, matchLogin, PARTS, siteOf, type Login, type Part, type ReadPart } from "./logins.ts";
+import { loginsAt, matchLogin, PARTS, readSite, siteOf, type Login, type Part, type ReadPart } from "./logins.ts";
 import { Guest, type Action, type Facts, type Input, type Outcome, type Screen, type View } from "./guest.ts";
 import { TAKEN, Work } from "./work.ts";
 
@@ -21,7 +21,7 @@ export type Judge = (facts: Facts, signal: AbortSignal, act: Action) => Promise<
 /** `has`: for a sign-in, which parts the login holds, null if not known yet. */
 export type Ask = { second: string; act: Action; has?: Login["has"] | null } & { id: string; facts: Facts } & Verdict;
 export type Status = "starting" | "running" | "open" | "waiting" | "takeover" | "paused" | "stopping" | "done" | "stopped" | "failed";
-export type State = { id: string; title: string; status: Status; page: string; ask: Ask | null; help: string; notice: string; why: string; allowed: string[]; hosts: string[]; unlisted?: { reached?: true; refused?: true }; answer: string; client: string; added: string[]; mode: Mode; steps: { text: string; kind: "step" | "person" | "answer" }[] };   // allowed: buttons approved for the rest of the job. hosts: sites the browser reached for, blocked ones marked. client: the program that handed over the job. added: later instructions. status "open": the answer is there, and the machine stays a while for more
+export type State = { id: string; title: string; status: Status; page: string; ask: Ask | null; help: string; login?: string; notice: string; why: string; allowed: string[]; hosts: string[]; unlisted?: { reached?: true; refused?: true }; answer: string; client: string; added: string[]; mode: Mode; steps: { text: string; kind: "step" | "person" | "answer" }[] };   // login: the website for which the person can save a login now, only together with help. allowed: buttons approved for the rest of the job. hosts: sites the browser reached for, blocked ones marked. client: the program that handed over the job. added: later instructions. status "open": the answer is there, and the machine stays a while for more
 
 const SCROLLS = 30;
 /** The guest gives this much text of an embedded page and does not say when there was more. */
@@ -37,7 +37,10 @@ const VERIFY = /authenticat|one.?time|(?<!\p{L})(code|otp|totp|verify|verificati
 const APP = /authenticator|(one.?time|verification|security|6.?digit) (code|password)|(?<!\p{L})t?otp(?!\p{L})|einmal(code|passwort|kennwort)|(bestätigungs|prüf|sicherheits)code/iu;
 const LOGIN_MS = 180000;                                    // one approved sign-in has to be finished by then
 /** What a job may use besides the page: saved logins with a way to read them, the person's own words that always ask, who sent it, and how much it asks. `release` opens a login the person has released for use without them, else false. `remember`: accept when a website offers to stay signed in. `kept`: sign-ins from the last job go in, and those of this one are kept. `linger`: how long the machine stays after an answer, so that the person can ask more. */
-export type Extra = { logins?: () => Login[]; read?: ReadPart; words?: string[]; client?: string; mode?: Mode; release?: (l: Login, signal: AbortSignal) => Promise<boolean>; linger?: number; remember?: boolean; kept?: Kept };
+export type Extra = { logins?: () => Login[]; read?: ReadPart; words?: string[]; client?: string; mode?: Mode; release?: (l: Login, signal: AbortSignal) => Promise<boolean>; linger?: number; remember?: boolean; kept?: Kept; add?: { may: (site: string) => boolean; save: (site: string, x: NewLogin, still: () => boolean) => Promise<string> } };
+/** A login the person enters while a job waits for it. */
+export type NewLogin = { user: string; password: string; code: string };
+const SIGNS_IN = /log ?-?(in|on)\b|sign ?-?(in|on)\b|anmeld|einlogg|passw|kennwort|\baccount\b|\bkonto\b/i;
 /** Where the sign-ins of a workspace are kept between jobs. */
 export type Kept = { load: () => Promise<string>; save: (cookies: string) => Promise<void> };
 /** One approved sign-in on one website: each part of the login goes in once, and the form that was just filled in goes out once without another question.
@@ -63,6 +66,8 @@ function told(act: Action, label: string): string {
 }
 
 const KEEP_MS = 10000;
+/** The whole address, also what stands after ? and #. */
+const address = (at: { page: string; query?: string }) => at.page + (at.query ?? "");
 export class Job extends Work {
   private vm: Vm;
   private guest: Guest;
@@ -154,7 +159,8 @@ export class Job extends Work {
         // Between two pages of a sign-in there is often one that only says "Connecting". Nobody is needed for that, and a call for help that came too early goes away once the page has moved on.
         const help = "help" in next ? next.help : waits++ < WAITS ? "" : "The page does not get ready.";
         if (help) waits = 0;
-        if (await (help ? this.helpUnless(help, view, moved < MOVED) : this.pageMoves(view, takes))) { if (help) moved++; last = { result: "changed", why: "the page has changed by itself", before: null }; }
+        if (await (help ? this.helpUnless(help, view, moved < MOVED, this.lacks(view)) : this.pageMoves(view, takes))) { if (help) moved++; last = { result: "changed", why: "the page has changed by itself", before: null }; }
+        else if (this.added) { this.added = false; last = { result: "changed", why: "the person has just saved a login for this website: fill it in with sign_in", before: null }; }
         else if (!help && takes === this.takes) last = { result: "changed", why: "the page is still the same after waiting", before: null };
         continue;
       }
@@ -237,7 +243,7 @@ export class Job extends Work {
     return false;
   }
   /** Asks the person for help, and stops asking if another page opens meanwhile without them. True: that happened. Only another page counts, as a clock or an advertisement changes the text all the time. */
-  private async helpUnless(help: string, was: View, may: boolean): Promise<boolean> {
+  private async helpUnless(help: string, was: View, may: boolean, login = ""): Promise<boolean> {
     let open = true, moved = false;
     const look = async () => {
       while (open && may) {
@@ -249,13 +255,37 @@ export class Job extends Work {
       }
     };
     void look();
-    try { await this.askForHelp(help); } finally { open = false; }
+    this.offeredAt = login ? { doc: was.doc, page: address(was) } : { doc: "", page: "" };
+    try { await this.askForHelp(help, login); } finally { open = false; }
     return moved;
+  }
+  private added = false;
+  /** The page of the call for help that offers to save a login. */
+  private offeredAt = { doc: "", page: "" };
+  /** A login the person has just entered for the page they saw. It goes in once without another question: on this page and only if it has a single sign-in form, before anything else came from the person, and within the time of one sign-in. */
+  private fresh: { id: string; doc: string; page: string; takes: number; until: number } | null = null;
+  /** The website of this page, if somebody can sign in there and no login is saved for it, else "". A form inside a page of another website does not count: no login goes in there. */
+  private lacks(v: View): string {
+    const site = siteOf(v.page), own = v.elements.filter((e) => !e.disabled && (!e.frame || siteOf(e.frame) === site));
+    if (!/^https?:/.test(site)) return "";
+    try { readSite(site); } catch { return ""; }
+    if (!this.extra.add?.may(site)) return "";
+    const field = own.some((e) => /^(text|email|tel|)$/.test(e.type) && /^(input|textbox)$/.test(e.role)), words = [v.page.slice(site.length), v.title, ...own.map((e) => e.label)].join(" \n ");
+    return own.some((e) => e.type === "password") || field && SIGNS_IN.test(words) ? site : "";
+  }
+  /** Saves what the person entered for exactly the website they were shown, and goes on. */
+  async addLogin(site: string, x: NewLogin) {
+    const { help } = this.state, open = () => !this.over && !!help && this.state.help === help && this.state.login === site;
+    const gone = "The page has changed meanwhile. Nothing was saved.", { doc, page } = this.offeredAt, takes = this.takes; if (!this.extra.add || !open()) throw new Error(gone);
+    const v = await this.guest.view().catch(() => null); if (!open() || v?.doc !== doc || address(v) !== page || siteOf(v.page) !== site) throw new Error(gone);
+    const until = Date.now() + LOGIN_MS, id = await this.extra.add.save(site, x, () => open() && takes === this.takes);
+    if (!open()) return;                                   // saved, and there for the next step
+    this.fresh = { id, doc, page, takes, until }; this.added = true; this.set({ status: "running", help: "", login: "" }); this.taken();
   }
 
   /** How long the guest may still act. */
   private leaves = () => (this.leaning ? this.leaning.until - Date.now() : 60000);
-  private valid(s: SignIn) { return this.signIn === s && Date.now() < s.until && (this.extra.logins?.() ?? []).some((l) => l.id === s.login.id); }
+  private valid(s: SignIn) { return this.signIn === s && Date.now() < s.until && (this.extra.logins?.() ?? []).some((l) => l.id === s.login.id && l.ref === s.login.ref && JSON.stringify(l.sites) === JSON.stringify(s.login.sites)); }
   private endSignIn() { this.signIn?.end.abort(); this.signIn = null; }
   /** The approved sign-in, if this is its website and a form that only signs in, and it sends to a website of that login. */
   /** The next form may only take what comes later in a sign-in: after the password a code, never the name or password again. */
@@ -298,10 +328,12 @@ export class Job extends Work {
     // A released login goes in without the person, on its own website like every other one. If its store does not open it, they are asked.
     // With "Auto" their own words still count, and a job from another program asks: it got that far only with "Everything allowed".
     const free = () => this.state.mode === "all" || this.state.mode === "usual" && !this.extra.client && verdict.reasons.length === 1;
-    const alone = !!login && free() && !!this.extra.release && await this.thisTurn((signal) => this.extra.release!(login, signal)).catch(() => false);
+    const entered = login ? this.fresh : null; if (login) this.fresh = null;
+    const now = !!entered && entered.id === login!.id && entered.doc === top && entered.page === address(facts) && facts.top === undefined && !!facts.alone && entered.takes === takes && Date.now() < entered.until && !!facts.signin && !this.extra.client && free();
+    const alone = now || !!login && free() && !!this.extra.release && await this.thisTurn((signal) => this.extra.release!(login, signal)).catch(() => false);
     if (this.over || takes !== this.takes) return false;
     const yes = alone ? (this.acting = free() && !this.recalled) : await this.approve(facts, act, takes, verdict, { here, ...(login ? { has: login.has ?? null } : {}) });
-    if (yes && login) { this.endSignIn(); this.leaning = this.signIn = { login, site: siteOf(facts.page), until: Date.now() + LOGIN_MS, used: new Set(), form: facts.signin ?? "", to: facts.submits_to, top, sent: false, filled: false, end: new AbortController() }; }
+    if (yes && login) { this.endSignIn(); this.leaning = this.signIn = { login, site: siteOf(facts.page), until: now ? entered!.until : Date.now() + LOGIN_MS, used: new Set(), form: facts.signin ?? "", to: facts.submits_to, top, sent: false, filled: false, end: new AbortController() }; }
     return yes;
   }
 

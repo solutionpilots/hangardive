@@ -9,6 +9,8 @@
 <body class="idle">
 <nav aria-label="Jobs">
   <button id="fresh" class="item"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>New job</button>
+  <h2 id="next-title" hidden>Next</h2>
+  <div id="next" role="list" aria-labelledby="next-title"></div>
   <h2 id="jobs-title" hidden>Jobs</h2>
   <div id="jobs"></div>
   <div id="update" role="status" hidden><p></p><div><button id="update-skip" hidden>Skip</button><button id="update-go" class="go">Restart</button></div></div>
@@ -28,7 +30,7 @@
           <details id="trail" open><summary></summary><ol id="steps" aria-label="Steps"></ol></details>
           <p id="busy" hidden><span></span><b id="busy-text"></b></p>
           <div id="result" role="region" aria-label="Answer"></div>
-          <div id="after"><p id="ended"></p><button id="back" hidden>Review Restore Points</button><button id="copy" hidden>Copy</button><button id="finish" hidden>Finish</button></div>
+          <div id="after"><p id="ended"></p><button id="back" hidden>Review Restore Points</button><button id="copy" hidden>Copy</button></div>
           <section class="card" id="ask" aria-label="Approval" hidden>
             <h2 id="question"></h2>
             <p id="reasons"></p>
@@ -41,6 +43,14 @@
           <section class="card" id="help" aria-label="The agent needs you" hidden>
             <h2>The agent needs you</h2>
             <p id="help-text"></p>
+            <form id="login" autocomplete="off" hidden>
+              <p>Or save a login for <b id="login-site"></b>. It goes into your Keychain and is used right away, only on this website. HangarDive does not give it to the models.</p>
+              <label>User name<input id="login-user" autocomplete="off" spellcheck="false" maxlength="2000"></label>
+              <label>Password<input id="login-password" type="password" autocomplete="off" maxlength="2000"></label>
+              <details><summary>One-time codes</summary><label>Setup key<input id="login-code" type="password" autocomplete="off" maxlength="2000"></label></details>
+              <p id="login-problem" role="alert"></p>
+              <div class="end"><p></p><button id="login-save">Save and Sign In</button></div>
+            </form>
             <div class="end"><p>Take over, do this step in the live view, then give back.</p><button id="help-take" class="go">Take Over</button></div>
           </section>
           <section class="card" id="paused" aria-label="Paused" hidden>
@@ -56,14 +66,16 @@
         </div>
       </div>
       <div id="foot">
-        <div id="setup" hidden><p id="setup-text" role="status"></p><progress id="setup-busy" aria-label="Progress of this step" hidden></progress><p id="setup-far" hidden></p><div id="setup-do"><button id="build" class="go">Set Up</button><button id="report" hidden>Report…</button></div></div>
+        <div id="setup" hidden><p id="setup-text" role="status"></p><progress id="setup-busy" aria-label="Progress of this step" hidden></progress><p id="setup-far" hidden></p><div id="setup-do"><button id="build" class="go">Set Up</button><button id="setup-log" hidden>Show Log</button><button id="report" hidden>Report…</button></div></div>
+        <div id="calls" role="status" hidden><p></p><button class="go">Show</button></div>
         <form id="new">
           <textarea id="what" rows="1" maxlength="4000" placeholder="Describe a job for the browser" required autofocus></textarea>
           <div>
             <button type="button" class="pick" id="machine" aria-haspopup="menu"><span>On</span> <b>Browser</b></button>
             <button type="button" class="pick" id="acts"><span>Agent</span> <b></b></button>
             <button type="button" class="pick" id="checks"><span>Checked by</span> <b></b></button>
-            <button type="button" id="stop" class="round" aria-label="Stop the job" title="Stop the job" hidden><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect x="1" y="1" width="10" height="10" rx="2" fill="currentColor"/></svg></button>
+            <button type="button" id="finish" class="end-job" hidden>Finish</button>
+            <button type="button" id="stop" class="end-job" title="Stop the job" hidden><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect x="1" y="1" width="10" height="10" rx="2" fill="currentColor"/></svg>Stop</button>
             <button class="go round" id="go" aria-label="Start" title="Start"><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 13V1.5M2 6.5l5-5 5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
           </div>
         </form>

@@ -10,6 +10,8 @@ export const startReader = () => ({});
 export class DesktopJob extends EventEmitter {
   readonly state: State;
   readonly finished: Promise<void>;
+  /** What the list of jobs keeps on disk. */
+  listed() { return structuredClone(this.state); }
   private machine: Machine;
   private end!: (status: State["status"]) => void;
 

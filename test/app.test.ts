@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
@@ -25,6 +25,9 @@ let feed: ReturnType<typeof createServer>; const feedAt = () => `http://127.0.0.
 before(async () => {
   feed = createServer((_, r) => { r.end(JSON.stringify({ currentRelease: "9.8.7", releases: [{ version: "9.8.7", updateTo: { version: "9.8.7", url: feedAt().replace("update.json", "v9/HangarDive.zip"), minimumSystemVersion: "15.0", sha256: "a".repeat(64) } }] })); });
   await new Promise<void>((ok) => feed.listen(0, "127.0.0.1", ok)); feed.unref();
+  await launch();
+});
+async function launch() {
   app = await _electron.launch({ args: [".", "--background", "--use-mock-keychain", `--user-data-dir=${data}`], colorScheme: null, env: { ...process.env, HANGARDIVE_TEST_PAGE: "1", HANGARDIVE_TEST_FEED: feedAt(), HANGARDIVE_OP: resolve("test/bin/op"), OP_LOG: join(data, "op.log"), HANGARDIVE_PROGRAMS: resolve("test/bin/programs"), PROGRAMS_LOG: join(data, "claude.log") } as Record<string, string> });      // follows the system like the real app
   app.context().setDefaultTimeout(20000); win = await app.firstWindow();
   // Whether the window is in front must not depend on what else happens on this Mac.
@@ -36,7 +39,7 @@ before(async () => {
     cp.execFile = (file: string, args: string[], _: unknown, done: (e: Error | null) => void) => { g.asked.push([file.split("/").pop(), ...args]); setTimeout(() => done(g.confirm ? null : new Error("no")), 50); };
     (process as any).getBuiltinModule("node:module").syncBuiltinESMExports();
   });
-});
+}
 after(() => app.close());
 
 test("dark and light: the page follows the window", async () => {
@@ -212,7 +215,20 @@ test("logins: from 1Password and into the Keychain, no secret in the settings fi
   const seen = JSON.stringify(await s.evaluate(() => (window as any).settings.get())), raw = readFileSync(join(data, "settings.json"), "utf8");
   assert.ok(!raw.includes("otpauth")); for (const x of [seen, raw]) { assert.match(x, /shop\.example/); assert.match(x, /https:\/\/bank\.example/); assert.ok(!/very-secret|carla|GEZD|p w/.test(x)); }
   await s.click("[data-tab=signin]");
-  for (let n = 2; n; n--) { await s.locator("#logins button").first().click(); await s.waitForFunction((k) => document.querySelectorAll("#logins button").length === k, n - 1); }
+  // Edit: a new name needs no confirmation, another website does, and what is not confirmed changes nothing.
+  const says = (t: RegExp) => s.waitForFunction((r) => new RegExp(r).test(document.getElementById("login-notice")!.textContent!), t.source), asked = () => app.evaluate(() => (globalThis as any).asked.splice(0));
+  await asked(); await s.click("[aria-label='Edit Shop']"); assert.equal(await s.isVisible("#k-password"), false); assert.equal(await s.inputValue("#k-site"), "https://shop.example"); await s.fill("#k-name", "Shop 2"); await s.click("#k-save"); await says(/^Changed/); assert.deepEqual(await asked(), []);
+  await s.click("[aria-label='Edit Shop 2']"); await s.fill("#k-site", "shop.example, login.shop.example"); await app.evaluate(() => { (globalThis as any).confirm = false; }); await s.click("#k-save"); await says(/not confirmed/); assert.doesNotMatch((await s.textContent("#logins"))!, /login\.shop/);
+  await app.evaluate(() => { (globalThis as any).confirm = true; }); await asked(); await s.click("#k-save"); await says(/^Changed/); assert.match((await s.textContent("#logins"))!, /shop\.example, login\.shop\.example/); assert.match(JSON.stringify(await asked()), /use it on login\.shop\.example/);
+  await s.click(`[aria-label='Edit ${name}']`); assert.equal(await s.inputValue("#k-password"), ""); assert.equal(await s.isVisible("#k-drop"), true); await s.fill("#k-name", "Shop 2"); await s.click("#k-save"); await says(/already a login/); if (pictures) await s.screenshot({ path: `${pictures}/edit.png` }); await s.click("#k-cancel");
+  // From a file of the Passwords app: only what is chosen, no password in the window, and the file goes to the Trash if wanted.
+  const csv = join(data, "exported.csv"); writeFileSync(csv, `Title,URL,Username,Password,Notes,OTPAuth\nMail ${name},https://mail.example/in,dora,file-very-secret,,\nOther,https://other.example,emil,not-chosen,,\nWifi,,x,y,,\n`);
+  await app.evaluate(({ dialog, shell }, csv) => { dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [csv] })) as any; shell.trashItem = async (f: string) => { (globalThis as any).trashed = f; }; }, csv);
+  await s.click("#from-file"); await s.waitForSelector("#import-end", { state: "visible" }); await says(/^1 entry cannot be used/); assert.equal(await s.locator("#found .row").count(), 2); assert.ok(!(await s.content()).includes("very-secret")); if (pictures) await s.screenshot({ path: `${pictures}/import.png` });
+  await s.fill("#find", "dora"); await s.click("#found button"); await says(/is in the Keychain now/); await s.fill("#find", ""); assert.equal(await s.locator("#found .row").count(), 1); assert.match((await s.textContent("#logins"))!, /mail\.example/); assert.ok(!/very-secret|dora|not-chosen|emil/.test(readFileSync(join(data, "settings.json"), "utf8")));
+  await s.click("#import-trash"); await says(/in the Trash/); assert.equal(await app.evaluate(() => (globalThis as any).trashed), csv); assert.equal(await s.isVisible("#vault"), false); assert.match((await s.evaluate(() => (window as any).settings.importAdd("x", 1))).error, /Open the exported file again/);
+  await s.locator("#logins .row", { hasText: "Mail" }).getByRole("button", { name: "Remove" }).click(); await s.waitForFunction(() => document.querySelectorAll("#logins select").length === 2);
+  for (let n = 2; n; n--) { await s.locator("#logins").getByRole("button", { name: "Remove" }).first().click(); await s.waitForFunction((k) => document.querySelectorAll("#logins select").length === k, n - 1); }
   await s.close();
 });
 test("after the answer the page stays open: ask more in the same thread, start another job, or finish", async () => {
@@ -224,7 +240,7 @@ test("after the answer the page stays open: ask more in the same thread, start a
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok)); const url = `http://127.0.0.1:${(server.address() as any).port}/v1`, s = await openSettings();
   await s.evaluate(async (url) => { const w = (window as any).settings, r = { provider: "local", model: "fake" }; await w.save({ id: "local", name: "Local", style: "chat", url, models: ["fake"] }, ""); await w.role("acts", r); await w.role("checks", r); }, url); await s.close();
   await app.evaluate(() => { process.env.HANGARDIVE_LINGER = "600000"; }); const send = async (t: string) => { await win.fill("#what", t); await win.waitForFunction(() => !(document.getElementById("go") as HTMLButtonElement).disabled); await win.click("#go"); };
-  await win.click("#fresh"); await send("List my tasks"); await status(/still open/); assert.equal((await win.textContent("#result"))!.trim(), "Nine tasks"); assert.ok(await win.isVisible("#live")); assert.ok(await win.isVisible("#finish")); assert.ok(await win.isHidden("#stop")); await shot("open"); const id = (await win.evaluate(() => (window as any).hangardive.state())).id;
+  await win.click("#fresh"); await send("List my tasks"); await status(/still open/); assert.equal((await win.textContent("#result"))!.trim(), "Nine tasks"); assert.ok(await win.isVisible("#live")); assert.ok(await win.isVisible("#finish")); assert.ok(await win.isHidden("#stop")); assert.equal(await win.textContent("#jobs .end"), "Finish"); assert.match((await win.textContent("#ended"))!, /Finish deletes the VM now/); await shot("open"); const id = (await win.evaluate(() => (window as any).hangardive.state())).id;
   await send("And the rest?"); await win.waitForFunction(() => /All of them, after 1 answer/.test(document.getElementById("result")!.textContent!)); assert.equal(await win.textContent("#asked"), "And the rest?"); assert.match((await win.textContent("#earlier"))!, /List my tasks.*Nine tasks/s); await shot("open-more");
   // Two answers in a row, as after a takeover without a step, both stay in the thread.
   await win.click("#take"); await status(/You are in control/); await win.evaluate(() => (window as any).hangardive.give()); await status(/still open/); await send("Third"); await win.waitForFunction(() => /Third/.test(document.getElementById("asked")!.textContent!) && !!document.getElementById("result")!.textContent); assert.equal(((await win.textContent("#earlier"))!.match(/All of them/g) ?? []).length, 2);
@@ -239,6 +255,17 @@ test("after the answer the page stays open: ask more in the same thread, start a
   await win.evaluate((id) => (window as any).hangardive.instruct("Need help", id), at); await win.waitForFunction(() => document.getElementById("asked")!.textContent === "Need help"); await acts("fake");
   await send("Go on"); await status(/still open/);
   await win.click("#finish"); await status(/^Done$/); assert.match((await win.textContent("#result"))!, /All of them/); assert.deepEqual(copies(), []);
+  // While a job runs or waits, the next ones can be written. They start by themselves and do not come to the front.
+  const row = (t: string) => win.locator("#next > div", { hasText: t }), state = () => win.evaluate(() => (window as any).hangardive.state()), waits = (n: number) => win.waitForFunction((n) => document.querySelectorAll("#next > div").length === n, n);
+  await win.click("#fresh"); await send("Main job"); await status(/still open/); await send("Need help"); await status(/^Needs you/); await win.fill("#what", "half an instr"); await win.click("#fresh"); assert.equal(await win.inputValue("#what"), ""); assert.match((await win.textContent("#calls"))!, /“Main job” needs you/);
+  await send("Next one"); await waits(1); assert.equal(await win.inputValue("#what"), ""); await send("Next two"); await send("Next three"); await waits(3); await shot("queue"); await row("Next two").locator(".remove").click(); await waits(2); assert.equal((await state()).title, "Main job");
+  await row("Next three").locator("button").first().click(); await waits(1); assert.equal(await win.inputValue("#what"), "Next three"); await win.click("#go"); await waits(2);
+  await win.click("#calls button"); await win.waitForSelector("#help", { state: "visible" }); assert.equal(await win.inputValue("#what"), "half an instr"); await send("Go on");
+  await waits(0); await win.waitForFunction(async () => { const s = await (window as any).hangardive.state(); return s.title === "Next three" && s.status === "open"; }); assert.equal(await win.textContent("#title"), "Main job");
+  assert.deepEqual((await win.evaluate(() => (window as any).hangardive.past())).slice(0, 2).map((p: any) => [p.title, p.status, p.answer]), [["Next one", "done", "- Nine tasks"], ["Main job", "done", "- All of them, after 1 answer"]]);
+  await win.locator("#jobs button", { hasText: "Next three" }).click(); await win.fill("#what", "too late"); await win.click("#finish"); await status(/^Done$/); await win.locator("#what").pressSequentially("!");
+  // Words for a job that has ended do not become a new one by themselves.
+  await win.click("#go"); await win.waitForFunction(() => /That job has ended/.test(document.getElementById("models")!.textContent!)); assert.equal((await state()).title, "Next three"); assert.equal(await win.inputValue("#what"), "too late!"); await win.fill("#what", ""); assert.deepEqual(copies(), []);
   await app.evaluate(() => { delete process.env.HANGARDIVE_LINGER; }); server.close();
 });
 test("another program hands over a job: allowed by the person, approved by the person, result marked", async () => {
@@ -297,7 +324,7 @@ test("everything allowed in the browser: the warning, Touch ID, then a payment w
   await app.evaluate(() => { const g = globalThis as any; g.asked = []; g.confirm = false; }); await s.selectOption("#logins select", "yes"); await s.waitForFunction(() => (document.querySelector("#logins select") as HTMLSelectElement).value === "no"); assert.equal((await sensor()).length, 1);
   await app.evaluate(() => { (globalThis as any).confirm = true; }); await s.selectOption("#logins select", "yes"); await s.waitForFunction(async () => (await (window as any).settings.get()).ok.logins[0].released); if (pictures) await s.screenshot({ path: `${pictures}/released.png` });
   assert.match((await sensor()).at(-1)[1], /use “Shop” without you on shop\.example/); const raw = readFileSync(join(data, "settings.json"), "utf8"); assert.match(raw, /"released"/); assert.ok(!/bob@a|p w|GEZD/.test(raw));
-  await s.locator("#logins button").first().click(); await s.waitForFunction(() => !document.querySelector("#logins button")); assert.deepEqual(JSON.parse(readFileSync(join(data, "settings.json"), "utf8")).more.released, []);
+  await s.locator("#logins").getByRole("button", { name: "Remove" }).first().click(); await s.waitForFunction(() => !document.querySelector("#logins button")); assert.deepEqual(JSON.parse(readFileSync(join(data, "settings.json"), "utf8")).more.released, []);
   await win.click("#fresh"); await win.fill("#what", "Pay the invoice"); await win.click("#go"); await status(/^Running/); assert.equal(await win.inputValue("#mode"), "all"); await shot("everything");
   await status(/^Done/); assert.ok(!calls.includes("judgement")); assert.deepEqual(await win.locator("#steps li:not(.person)").allTextContents(), ["Clicked “Pay invoice”"]);
   await s.click("[data-tab=asks]"); await s.selectOption("#browser-mode", "usual"); await s.waitForFunction(() => /Harmless/.test(document.getElementById("browser-mode-about")!.textContent!)); await s.close(); await app.evaluate(() => { (globalThis as any).asked = []; }); server.closeAllConnections(); server.close();
@@ -386,6 +413,19 @@ test("Stop ends the job, removes the VM and the last picture", async () => {
   assert.equal(await win.isVisible("#ask"), false); assert.equal(await win.textContent("#facts"), ""); assert.equal(await win.textContent("#all"), ""); assert.equal(await win.getAttribute("#screen", "src"), null);
   assert.deepEqual(copies(), []);
 });
+test("a job can be stopped from the list, also while another one is shown, and Stop says what it does", async () => {
+  await start("pay"); await status(/Waiting for approval/); assert.equal((await win.textContent("#stop"))!.trim(), "Stop");
+  await win.click("#fresh"); await win.waitForSelector("#hello", { state: "visible" }); assert.equal(await win.isVisible("#stop"), false);
+  const end = win.locator("#jobs .end"); assert.equal(await end.count(), 1); assert.equal(await end.textContent(), "Stop"); await shot("stop"); await end.click();
+  await win.waitForFunction(async () => (await (window as any).hangardive.state()).status === "stopped"); await end.waitFor({ state: "detached" }); assert.deepEqual(copies(), []);
+  // What has ended can be deleted: the last job, also while it is shown, and an earlier one.
+  await win.evaluate(() => (window as any).hangardive.stop("another"));
+  const list = win.locator("#jobs > div"), n = await list.count(), id = (await win.evaluate(() => (window as any).hangardive.state())).id; assert.ok(n > 1);
+  await assert.rejects(async () => { await start("pay"); await status(/Waiting for approval/); await win.evaluate(async () => { const h = (window as any).hangardive; await h.remove((await h.state()).id); }); }, /still runs/);
+  await win.click("#stop"); await status(/^Stopped/); assert.equal(await list.count(), n + 1); await list.first().hover(); await shot("delete"); await list.first().locator(".remove").click(); await win.waitForSelector("#hello", { state: "visible" }); assert.equal(await list.count(), n); assert.equal(await win.evaluate(() => (window as any).hangardive.state()), null);
+  await list.first().hover(); await list.first().locator(".remove").click(); await win.waitForFunction((n) => document.querySelectorAll("#jobs > div").length === n, n - 1);
+  assert.ok(!(await win.evaluate(async () => (await (window as any).hangardive.past()).map((p: any) => p.id))).includes(id));
+});
 test("takeover: type in the live view, then hand back", async () => {
   await start("pay"); await status(/Waiting for approval/); await win.waitForSelector("#pointer", { state: "visible" });
   await win.click("#take"); await status(/You are in control/);
@@ -436,4 +476,16 @@ test("quitting the app during a job leaves nothing behind", async () => {
   await start("pay"); await status(/Waiting for approval/);
   await app.close();
   assert.deepEqual(copies(), []);
+});
+test("the list of jobs is there again after a restart, encrypted, and what is deleted stays away", async () => {
+  const kept = join(data, "jobs"); assert.doesNotMatch(readFileSync(kept, "latin1"), /invoice|Upload/);
+  const saved = () => JSON.parse(readFileSync(join(data, "settings.json"), "utf8")).settings, { acts, checks } = saved(); assert.ok(acts && checks); await launch();
+  // The chosen models are there again, too.
+  const m = await win.evaluate(() => (window as any).hangardive.models()); assert.deepEqual([m.acts, m.checks], [acts, checks], JSON.stringify(Object.keys(m))); assert.deepEqual([saved().acts, saved().checks], [acts, checks]);
+  const list = win.locator("#jobs > div"); await win.waitForFunction(() => document.querySelectorAll("#jobs > div").length > 1); const n = await list.count();
+  assert.equal(await win.isVisible("#hello"), true); await list.first().locator("button").first().click(); await status(/^Stopped$/); assert.match((await win.textContent("#title"))!, /Pay the invoice/);
+  const past = () => win.evaluate(async () => (await (window as any).hangardive.past()).map((p: any) => p.id)), [gone, ...rest] = await past();
+  await win.waitForTimeout(800); await list.first().hover(); await list.first().locator(".remove").click(); await win.waitForFunction((n) => document.querySelectorAll("#jobs > div").length === n, n - 1);
+  await app.close(); await launch(); await win.waitForFunction(() => document.querySelectorAll("#jobs > div").length); assert.deepEqual(await past(), rest); assert.ok(!rest.includes(gone));
+  await win.evaluate(async (all) => { for (const id of all) await (window as any).hangardive.remove(id); }, rest); await app.close(); assert.equal(existsSync(kept), false); await launch();
 });

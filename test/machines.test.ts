@@ -7,7 +7,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { after, test } from "node:test";
-import { buildDesktop, buildImage, desktopState, finishImage, imageBuilt, imageDue, imageState, installed, left, loaded, renewImage, sweepBuilds, type Progress } from "../src/platform/image-mac.ts";
+import { buildDesktop, buildImage, desktopState, finishImage, imageBuilt, imageDue, imageState, installed, left, loaded, renewImage, setupLog, sweepBuilds, type Progress } from "../src/platform/image-mac.ts";
 import { startMachine as startReal, sweepHelpers } from "../src/platform/machine-mac.ts";
 import { Machines } from "../src/platform/machines.ts";
 import { alive, inUse } from "../src/platform/owner.ts";
@@ -587,6 +587,13 @@ test("a new image that is not moved into place yet comes there when the build en
   writeFileSync(join(place.root, "scripts/swap-image.sh"), readFileSync("scripts/swap-image.sh"));
   await assert.rejects(buildImage(place, () => {}), /failed/); assert.equal(imageState(place), "ready"); assert.equal(readFileSync(file("base.raw"), "utf8"), "new\n");
 });
+test("a setup that fails leaves its own log, never the one of an earlier try", async () => {
+  const { place, file } = browserImage('echo broken > "$HD_WORK/setup-failed.log"; exit 1\n');
+  assert.equal(setupLog(place), ""); await assert.rejects(buildImage(place, () => {}), /failed/); assert.equal(setupLog(place), file("setup-failed.log"));
+  writeFileSync(join(place.root, "scripts/make-image.sh"), "echo no network >&2; exit 6\n"); await assert.rejects(buildImage(place, () => {}), /no network/); assert.equal(setupLog(place), "");
+  // One that cannot be deleted stops nothing and is not offered.
+  mkdirSync(join(file("setup-failed.log"), "x"), { recursive: true }); utimesSync(file("setup-failed.log"), 1, 1); await assert.rejects(buildImage(place, () => {}), /no network/); assert.equal(setupLog(place), "");
+});
 test("the log of a job and the log of the image that is being made are two files", () => {
   const made = readFileSync("scripts/make-image.sh", "utf8"), used = readFileSync("scripts/run-vm.sh", "utf8");
   const work = (s: string) => /^(?:"\$B\/hangardive-vm" .*--work|install\(\) \{ .*scripts\/provision\.sh) "([^"]+)"/m.exec(s)![1]; assert.notEqual(work(made), work(used)); assert.equal(work(made), "$W/setup");
@@ -608,6 +615,11 @@ test("a job has no time limit, and its VM ends with the app, also if that crashe
   writeFileSync(join(place.bin, "log"), ""); const app = spawn(process.execPath, ["--input-type=module", "-e", `const { startVm } = await import(${JSON.stringify(join(place.root, "src/platform/vm-mac.ts"))}); startVm(${JSON.stringify(place)}); setInterval(() => {}, 1000);`], { stdio: "ignore" });
   await until("the app's VM", () => /--channel/.test(read())); assert.equal(copies().length, 1); app.kill("SIGKILL"); await until("the end after a crash", () => /ended/.test(read()) && !copies().length);
   assert.equal(spawnSync("scripts/run-vm.sh", ["0"], { env: { ...process.env, HD_BIN: place.bin, HD_WORK: place.work } }).status, 2);       // without a line nothing would ever end it
+});
+test("a VM that hears neither its line nor a friendly end is ended by force", async () => {
+  const { place, work, until, copies, start } = jobs(), pid = join(work, "pid"); writeFileSync(join(place.bin, "hangardive-vm"), `#!/bin/sh\ntrap "" TERM INT HUP PIPE\necho $$ > "${pid}.new"; mv "${pid}.new" "${pid}"\nwhile :; do sleep 0.2; done\n`, { mode: 0o755 });
+  const vm = start(); await until("started", () => existsSync(pid)); vm.end(); await vm.gone;
+  assert.throws(() => process.kill(Number(readFileSync(pid, "utf8")), 0)); assert.deepEqual(copies(), []);
 });
 test("a job that starts while the image is replaced gets both files from the same one", async () => {
   const { work, read, until, copies, start } = jobs(); rmSync(join(work, "version")); writeFileSync(join(work, "base.raw"), "two");      // in the middle of the change

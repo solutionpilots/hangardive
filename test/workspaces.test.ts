@@ -236,7 +236,7 @@ test("models that changed while the last job makes room: the next one does not s
   // A machine whose jobs answer at once and make room only when the test says so.
   mkdirSync(at("machines", "m", "state-1"), { recursive: true }); writeFileSync(at("machines", "m", "state-1", "disk.raw"), "disk"); writeFileSync(at("machines", "m", "machine.json"), JSON.stringify({ name: "Linux", state: "state-1", ready: true, others: true }));
   writeFileSync(at("jobs.mjs"), `import { EventEmitter } from "node:events"; const made = globalThis.madeJobs = [];
-    export const loopWith = () => () => {}, startReader = () => ({}); export class DesktopJob extends EventEmitter { constructor(title, ...rest) { super(); made.push(this); this.state = { id: String(made.length), title, status: "open", client: rest[6].client, mode: "usual", steps: [], added: [], hosts: [] }; this.finished = new Promise((ok) => (this.leave = () => { this.state.status = "stopped"; ok(); })); } setMode(mode) { this.state.mode = mode; } stop() { this.stopping = true; } }`);
+    export const loopWith = () => () => {}, startReader = () => ({}); export class DesktopJob extends EventEmitter { constructor(title, ...rest) { super(); made.push(this); this.state = { id: String(made.length), title, status: "open", client: rest[6].client, mode: "usual", steps: [], added: [], hosts: [] }; this.finished = new Promise((ok) => (this.leave = () => { this.state.status = "stopped"; ok(); })); } setMode(mode) { this.state.mode = mode; } listed() { return { ...this.state }; } stop() { this.stopping = true; } }`);
   Object.assign(process.env, { HANGARDIVE_TEST_DESKTOP: at("jobs.mjs"), HANGARDIVE_TEST_FEED: "http://127.0.0.1:9/", HANGARDIVE_WORK: files }); playElectron();
   t.after(() => g.electron.events.get("will-quit")()); // the stand-ins stay: the app looks for its text recognition a few seconds later
   (process as any).getSystemVersion = () => "26.0";
@@ -266,7 +266,13 @@ test("models that changed while the last job makes room: the next one does not s
     await late(() => mode("all"), () => { const s = jobs()[2].state; s.added = [...s.added, "Something else"]; }); assert.equal(now(), "usual", "what was added meanwhile is not covered");
     await late(() => mode("all"), () => {}); assert.equal(now(), "all");
   });
-  jobs()[2].leave();
+  // The next ones wait, also behind one that could not start, and a program cannot step in.
+  const waiting = () => window("queue").map((q: any) => [q.title, q.problem ? "problem" : ""]), begun = () => jobs().map((j) => j.state.title);
+  jobs()[2].state.status = "running"; await job("Sixth"); await window("role", "acts", two, true, ""); await job("Seventh"); await job("Eighth"); assert.deepEqual(waiting().map((w: string[]) => w[0]), ["Sixth", "Seventh", "Eighth"]); assert.equal(jobs().length, 3);
+  assert.match((await hand("From a program")).error, /more jobs waiting|still running/);
+  assert.deepEqual(window("unqueue", window("queue")[2].id), { what: "Eighth", on: "Linux", place: "m" }); jobs()[2].state.status = "stopped"; jobs()[2].leave(); jobs()[2].emit("state");
+  await until(() => jobs().length === 4); assert.equal(begun()[3], "Seventh"); await until(() => waiting().length === 1); assert.deepEqual(waiting(), [["Sixth", "problem"]]); assert.match(window("queue")[0].problem, /models changed/); assert.equal(window("unqueue", window("queue")[0].id).what, "Sixth");
+  jobs()[3].leave();
 });
 test("a running job in Default gets no login that was added or released after its start, and loses a removed one at once", async (t) => {
   const login = { id: "1", name: "Old", sites: ["https://old.example"], source: "1password", ref: "abc" }; plant({ logins: [login] }); touch(true);
@@ -329,3 +335,23 @@ test("the settings window shows what changed elsewhere: a connected program, kep
   } finally { await browser.close(); }
 });
 process.on("exit", () => rmSync(files, { recursive: true, force: true }));
+
+test("a provider of one's own and the models chosen from it are there after every start, whatever its list says", async (t) => {
+  plant({}, {}); rmSync(file()); let list: any = { data: [{ id: "big" }, { id: "small" }] }, status = 200; const real = globalThis.fetch; t.after(() => { globalThis.fetch = real; });
+  globalThis.fetch = (async (u: any) => { if (!String(u).startsWith("https://gate.example/")) throw new Error("offline"); return new Response(JSON.stringify(list), { status }); }) as typeof fetch;
+  const big = { provider: "mine", model: "big" }, small = { provider: "mine", model: "small" }, saved = () => { const x = JSON.parse(readFileSync(file(), "utf8")).settings; return [x.acts, x.checks]; };
+  let s = await launch(); s.loadSettings(); s.open(); await s.call("save", { id: "mine", name: "Mine", style: "chat", url: "https://gate.example/v1", models: ["big", "small"] }, "k-12345678");
+  await s.chooseRole("acts", big); await s.chooseRole("checks", small); assert.deepEqual(saved(), [big, small]);
+  const typed = (m: string, of: string[]) => ({ id: m, architecture: { output_modalities: of }, supported_parameters: ["structured_outputs"] });
+  for (const [what, l, st] of [["same", list, 200], ["others only", { data: [{ id: "new" }] }, 200], ["empty", { data: [] }, 200], ["an error", {}, 500], ["no list", { hi: 1 }, 200], ["both text and decisions", { data: [typed("big", ["text", "decisions"]), typed("small", ["text"])] }, 200], ["decides only", { data: [typed("big", ["decisions"])] }, 200], ["same again", { data: [{ id: "big" }, { id: "small" }] }, 200]] as const) {
+    list = l; status = st; s = await launch(); const said = s.loadSettings(); s.open(); await s.call("look"); assert.equal(said, "", what); assert.deepEqual(saved(), [big, small], what);
+    s = await launch(); s.loadSettings(); const r = await s.rolesForJob().catch((e: Error) => assert.fail(`${what}: ${e.message} ${readFileSync(file(), "utf8").slice(0, 900)}`)); assert.deepEqual([r.acts.model, r.checks.model], ["big", "small"], what);
+  }
+  // Its key is gone, and something else is saved: the choice waits for the key.
+  const x = JSON.parse(readFileSync(file(), "utf8")); delete x.keys.mine; writeFileSync(file(), JSON.stringify(x)); s = await launch(); s.loadSettings(); s.open(); await assert.rejects(s.rolesForJob(), /Mine has no API key yet/);
+  await s.call("save", { id: "other", name: "Other", style: "chat", url: "https://other.example/v1", models: ["claude-haiku-5-5"] }, "k-87654321"); assert.deepEqual(saved(), [big, small]);
+});
+test("one provider that cannot be read takes neither the others with it nor the models chosen from them", () => {
+  const good = { id: "p", name: "P", style: "chat", url: "https://p.example", models: ["m"] }, m = { provider: "p", model: "m" };
+  for (const bad of [{ ...good, id: "q", style: "later" }, 7, { ...good, name: "Twice" }]) { const r = readSaved(JSON.stringify({ settings: { providers: [good, bad], acts: m, checks: m }, keys: {}, more: {} })); assert.deepEqual([r.settings.providers.map((p) => p.name), r.settings.acts, r.settings.checks], [["P"], m, m]); assert.ok(r.lost.includes("the providers and the chosen models")); }
+});

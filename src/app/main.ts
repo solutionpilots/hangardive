@@ -19,12 +19,13 @@ import { Bridge, mayAdd, type Caller } from "./bridge.ts";
 import { granted, jobText, type Workspace } from "../core/workspaces.ts";
 import { allOf, allowClient, allowIn, answerOffer, autoUpdate, choices, chooseRole, extra, isAllowed, known, lock, lookForModels, machineChannels, mayAll, offer, openSettings, panelWanted, poses, spaceNamed, spaceOf, spacesShown, settingsWindow, tellSettings, unlock, modelFor, rolesForJob, settingsChannels, startSettings, updateChannels } from "./settings.ts";
 import { Updates } from "./updates.ts";
+import { loadJobs, saveJobs, type Listed } from "./history.ts";
 import { openReport, startReport } from "./report.ts";
 import { machineDesk, type MachineDesk } from "./machines.ts";
 import { allowAll, reach, web } from "./mode.ts";
 import { readMode, type Mode } from "../core/rules.ts";
 import { startVm } from "../platform/vm-mac.ts";
-import { buildImage, finishImage, imageBuilt, imageDue, imageState, isBuilding, renewImage, stopBuilding, type Progress } from "../platform/image-mac.ts";
+import { buildImage, finishImage, imageBuilt, imageDue, imageState, isBuilding, renewImage, setupLog, stopBuilding, type Progress } from "../platform/image-mac.ts";
 import { placeFor } from "../platform/place.ts";
 import type { Action, Facts, Screen } from "../core/guest.ts";
 import { later, type Lease, type MachineSpec, type Start } from "../platform/machines.ts";
@@ -44,7 +45,7 @@ const on = new WeakMap<Work, { spec: Lease["spec"]; name: string; keep: boolean;
 /** The workspace of a job in the browser, as it was when the job started. */
 const within = new WeakMap<Work, Workspace>();
 const where = (j: Work) => { const m = on.get(j); return m && { name: m.name, keep: m.keep, trouble: m.trouble() }; };
-const shown = () => (job ? { ...job.state, machine: where(job), space: spaceName(job) } : null);
+const shown = () => (job ? { ...job.state, machine: where(job), space: spaceName(job), queued: fromQueue.has(job) } : null);
 const spaceName = (j: Work) => { const w = within.get(j); return w?.id ? w.name : ""; };
 /** The app's own tests put stand-ins in the place of the machine and of the job on it. */
 async function part<T>(real: T, standIn: string | undefined): Promise<T> { return process.env.HANGARDIVE_TEST_PAGE && standIn ? import(pathToFileURL(standIn).href) : real; }
@@ -94,7 +95,7 @@ const busy = () => !!job && !["done", "stopped", "failed"].includes(job.state.st
 /** Where new versions are. Only a build made for release has this file; one from the source could not check them. */
 const feed = () => { const f = join(root, "update-feed"); return process.env.HANGARDIVE_TEST_FEED ?? (app.isPackaged && existsSync(f) ? readFileSync(f, "utf8").trim() : ""); };
 /** While a job runs, a machine is open or something is being built, nothing restarts the app. */
-const occupied = () => busy() || preparing || setup.state === "building" || renewing || !!desk?.pending();
+const occupied = () => busy() || preparing || queue.length > 0 || setup.state === "building" || renewing || !!desk?.pending();
 const update = () => ({ phase: updates?.state.phase ?? "off", version: updates?.state.version ?? "", text: updates?.state.text ?? "", trouble: updates?.trouble ?? false, waits: occupied() });
 function restart() { if (closing || updates.state.phase !== "ready") return; if (occupied()) throw new Error("Something is still running. The new version is installed when you quit HangarDive."); closing = true; updates.install(); }
 /** From the moment the app is on its way out no new job begins, also none from another program. */
@@ -130,12 +131,21 @@ async function reply(ask: string, yes: boolean, forJob: boolean, from: "window" 
   finally { checking = null; look(); }
 }
 
+/** What the list needs of a job. The words of the person are in the title and the steps already. */
+const listed = (j: Work): Listed => ({ ...j.listed(), ask: null, added: [], hosts: [], page: "", machine: where(j), space: spaceName(j) });
+/** The list outlives the app: written when a job gives an answer or ends, and when one is deleted. One write after the other, each with the list as it is by then. */
+let disk: Promise<unknown> = Promise.resolve(), saving: Promise<unknown> | null = null, written = "";
+function inLine<T>(f: () => Promise<T>): Promise<T> { const p = disk.then(f), now: Promise<unknown> = p.catch(() => {}).then(() => { if (saving === now) saving = null; }); disk = saving = now; return p; }
+const toKeep = (without: unknown = "") => { const s = job?.state; return [...(job && s && (!busy() || s.status === "open") ? [{ ...listed(job), status: s.status === "open" ? "done" as const : s.status }] : []), ...past].filter((j) => j.id !== without).slice(0, 30); };
+const keepList = () => { void inLine(() => saveJobs(toKeep())).catch(() => { /* the list stays in memory */ }); };
 function changed() {
+  const s = job?.state, at = s && (!busy() || s.status === "open") ? `${s.id} ${s.status} ${s.steps.length}` : ""; if (at && at !== written) { written = at; keepList(); }
   if (checking && job?.state.ask?.id !== checking.ask) checking.end.abort();              // the question is gone
   if (!busy() || job?.state.status === "open") lock();
   keepAwake();
   send("state", shown()); send("update", update());
   tray.setTitle(program || job?.state.ask || job?.state.help ? " 1" : "");
+  void next();
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: "Open HangarDive", click: show },
     { label: "Settings…", click: openSettings },
@@ -195,15 +205,54 @@ async function clicked(id: string, what: Click): Promise<boolean> {
   return true;
 }
 
+/** Jobs of the person that wait for the one before them. They start one after the other, as they were written. `problem`: this one could not start and lets the others pass. */
+type Waiting = { id: string; what: string; agreed: string; machine?: string; space: string; on: string; problem: string };
+let queue: Waiting[] = [], loggingOut = false, moving = false, direct = 0, numbered = 0;
+const fromQueue = new WeakSet<Work>();
+const queueShown = () => queue.map(({ id, what, on, problem }) => ({ id, title: what, on, problem }));
+const tellQueue = () => { send("queue", queueShown()); send("update", update()); };
+const queued = () => queue.some((q) => !q.problem);
+/** Is there a job that has not given its answer yet, or one about to start? */
+const taken = () => preparing || moving || direct > 0 || busy() && job!.state.status !== "open";
+function enqueue(w: Omit<Waiting, "id" | "problem">) {
+  if (queue.length >= 30) throw new Error("There are 30 jobs waiting already.");
+  queue.push({ ...w, id: `next ${++numbered}`, problem: "" }); tellQueue(); void next();
+}
+/** Takes a job out of the queue and gives back its words and where it was meant to run. */
+function unqueue(id: unknown) { const q = queue.find((o) => o.id === id); if (!q || q === going) return null; queue = queue.filter((o) => o !== q); tellQueue(); return { what: q.what, on: q.on, place: q.machine ?? (q.space ? `space:${q.space}` : "") }; }
+let going: Waiting | null = null, begins = false;            // `begins`: the job that is being made right now comes from the queue
+async function next() {
+  if (closing || loggingOut || taken() || !queued()) return;
+  moving = true;
+  const n = going = queue.find((q) => !q.problem)!;
+  try {
+    // The machine of the job before is given back first.
+    if (job && !busy()) { await job.finished.catch(() => {}); await dropped; }
+    const roles = await rolesForJob(n.space); if (n.agreed !== terms(roles)) throw new Error("The models changed since you wrote this job. Send it again.");
+    await startOn(n.what, roles, null, n.machine, n.space, undefined, true); queue = queue.filter((q) => q !== n);
+  } catch (e) { if (!closing && !loggingOut && !(busy() && job!.state.status !== "open") && !preparing) n.problem = (e as Error).message; }        // another program was faster: it waits on
+  finally { moving = false; going = null; tellQueue(); send("state", shown()); setImmediate(() => void next()); }
+}
+
+let bridge: Bridge | null = null;
+/** Takes a job that has ended out of the list, with its steps and its answer. */
+async function remove(id: unknown) {
+  if (job?.state.id === id && busy()) throw new Error("This job still runs. Stop it first.");
+  // First on disk, then in the list: what is no longer shown is really gone, also if the app is closed at once.
+  await inLine(async () => {
+    try { await saveJobs(toKeep(id), true); } catch (e) { throw new Error(`The job was not deleted, as the list could not be saved: ${(e as Error).message}`); }
+    if (job?.state.id === id) { job = null; last = null; } past = past.filter((p) => p.id !== id); bridge?.forget(String(id));
+  });
+  send("past", past); changed();
+}
 let preparing = false;      // the one job slot is taken while the machine of a job is still being prepared
 const free = () => { if (closing) throw new Error("HangarDive is closing."); if (busy() || preparing) throw new Error("Another job is still running."); };
 /** The one job of the moment takes its place; `make` creates it. */
 function begin(make: () => Work): Work {
   free();
   const now = make();                                       // if this fails, the list stays as it is
-  // Only what the list shows. The words of the person are in the title and the steps already.
-  if (job) { past = [structuredClone({ ...job.state, ask: null, added: [], hosts: [], page: "", machine: where(job), space: spaceName(job) }), ...past].slice(0, 30); send("past", past); }
-  job = now;
+  if (job) { past = [listed(job), ...past].slice(0, 30); send("past", past); }
+  job = now; if (begins) fromQueue.add(now);
   now.on("state", changed);
   last = null; now.on("screen", (s) => { if (job === now) { last = s; panel.picture(s); } send("screen", s); });
   changed();
@@ -244,7 +293,8 @@ const linger = () => (process.env.HANGARDIVE_TEST_PAGE ? Number(process.env.HANG
 let dropped: Promise<unknown> = Promise.resolve();
 const CHANGED = "The models or the permission changed meanwhile. Try again.";
 /** The one way a job in words starts. The slot is taken before anything is prepared. */
-async function startOn(what: string, roles: Roles, client: Caller | null, machine?: string, space = "", still: (at: Workspace) => boolean = () => true): Promise<Work> {
+async function startOn(what: string, roles: Roles, client: Caller | null, machine?: string, space = "", still: (at: Workspace) => boolean = () => true, waited = false): Promise<Work> {
+  if (client && queued()) throw new Error("The person has more jobs waiting. Try again later.");
   // A job that has given its answer makes room. The page of the person's own job is not taken away by another program.
   if (job?.state.status === "open") {
     if (client && !job.state.client) throw new Error("The person still has the page of their last job open. Try again in a few minutes.");
@@ -252,12 +302,13 @@ async function startOn(what: string, roles: Roles, client: Caller | null, machin
   }
   const at = spaceOf(space); if (!at) throw new Error("This workspace was deleted.");       // never another one instead
   free(); let desktop: Desktop | undefined;
-  if (machine) { preparing = true; try { desktop = await prepare(machine); } finally { preparing = false; } }
+  if (machine) { preparing = true; try { desktop = await prepare(machine); } finally { preparing = false; setImmediate(() => void next()); } }
   // Making room and preparing take a moment. What another program was allowed must still be so, and the models must still be the chosen ones, at the same addresses.
   try {
     const chosen = await rolesForJob(space), now = spaceOf(space); if (!now || !still(now) || terms(chosen) !== terms(roles)) throw new Error(CHANGED);
-    return startWords(what, chosen, client, now, desktop);
-  } catch (e) { desktop?.stop.abort(); void desktop?.lease.then((l) => l.drop(), () => {}); throw e; }
+    if (loggingOut) throw new Error("The Mac is shutting down."); if (client && queued()) throw new Error("The person has more jobs waiting. Try again later.");
+    begins = waited; try { return startWords(what, chosen, client, now, desktop); } finally { begins = false; }
+  } catch (e) { desktop?.stop.abort(); void desktop?.lease.then((l) => l.drop(), () => {}); setImmediate(() => void next()); throw e; }
 }
 /** The models of the running job. The person can choose others in the window meanwhile; they count from the next step on. */
 let current: { job: Work; using: { roles: Roles } } | null = null;
@@ -314,13 +365,13 @@ async function permitted(who: Caller, id: string, gone: AbortSignal): Promise<st
 }
 
 /** What the window shows about the VM image, and the one time it is made. */
-type Setup = { state: ReturnType<typeof imageState> | "building"; text: string; far?: Progress };
+type Setup = { state: ReturnType<typeof imageState> | "building"; text: string; far?: Progress; log?: boolean };        // log: the setup failed and there is a log to look at
 let setup: Setup = { state: "ready", text: "" };
 function setUp() {
   if (closing || setup.state === "building") return;
-  const tell = (state: Setup["state"], text: string, far?: Progress) => { const same = setup.state === state && setup.text === text; setup = { state, text, ...(far ? { far } : {}) }; if (same) return send("far", far); send("image", setup); send("update", update()); tellSettings("updates"); };
+  const tell = (state: Setup["state"], text: string, far?: Progress, log = false) => { const same = setup.state === state && setup.text === text; setup = { state, text, ...(far ? { far } : {}), ...(log ? { log } : {}) }; if (same) return send("far", far); send("image", setup); send("update", update()); tellSettings("updates"); };
   tell("building", "Preparing");
-  buildImage(place, (now) => tell("building", now.step, now)).then(() => { const now = imageState(place); tell(now, now === "ready" ? "" : "The app changed meanwhile. Set it up again."); }, (e) => tell(imageState(place), (e as Error).message));
+  buildImage(place, (now) => tell("building", now.step, now)).then(() => { const now = imageState(place); tell(now, now === "ready" ? "" : "The app changed meanwhile. Set it up again."); }, (e) => tell(imageState(place), (e as Error).message, undefined, !!setupLog(place)));
 }
 
 /** A browser that is too old is made again by itself while nothing else runs. The one from before works until then, so a job may begin meanwhile. */
@@ -364,25 +415,25 @@ else {
   app.on("window-all-closed", () => {});
   let quitting = false, done = false, leaving = false;
   // The person can call off a logout. If the app is then still here, Quit stops and waits for things again.
-  const stayed = () => { leaving = false; };
+  const stayed = () => { leaving = false; if (loggingOut) { loggingOut = false; void next(); } };
   app.on("browser-window-focus", stayed);
-  let bridge: Bridge | null = null;
   app.on("will-quit", () => { void stopBuilding(); bridge?.close(); });
   app.on("before-quit", (e) => {
     if (!leaving) closing = true;
-    if (leaving || done || (!quitting && !busy() && !desk?.pending() && !isBuilding())) return;
+    if (leaving || done || (!quitting && !busy() && !desk?.pending() && !isBuilding() && !saving)) return;
     e.preventDefault();
     if (quitting) return;                                    // asked again: it still waits
     quitting = true;
     const running = busy() ? job : null;
     running?.stop();
-    void Promise.all([running?.finished, desk.close(), stopBuilding()]).finally(() => { done = true; app.quit(); });
+    void Promise.all([running?.finished, desk.close(), stopBuilding()]).then(() => Promise.race([saving, new Promise((r) => setTimeout(r, 3000))])).finally(() => { done = true; app.quit(); });
   });
   void app.whenReady().then(() => {
     const drawn = nativeImage.createFromPath(join(root, "assets/menuTemplate.png")); drawn.setTemplateImage(true);     // black on clear, macOS colours it
     tray = new Tray(drawn); tray.setToolTip("HangarDive");
     app.dock?.setIcon(join(root, "assets/icon.png"));
     const damaged = startSettings(); if (damaged === null) return app.quit();
+    void inLine(loadJobs).then((l) => { past = [...past, ...l.filter((j) => !past.some((p) => p.id === j.id))].slice(0, 30); send("past", past); });
     panel = new Panel(place.bin, { drawn: (id) => attention.drawn(id), click: clicked, lost: (id) => { attention.close(id); look(); } }); locked = powerMonitor.getSystemIdleState(3600) === "locked";
     settingsChannels(place, () => { send("models", null); send("machines", null); look(); });
     desk = machineDesk(place, app.getPath("userData"), { driver, window: () => settingsWindow() ?? win, changed: () => { send("machines", null); send("update", update()); tellSettings("machines"); }, progress: (now) => { send("far", now); tellSettings("far", now); } });
@@ -407,8 +458,8 @@ else {
       { role: "editMenu" }, { role: "windowMenu" },
       { role: "help", submenu: [{ label: "Report a Problem…", click: () => openReport() }, { type: "separator" }, { label: "Solution Pilots Website", click: () => void shell.openExternal(HOME) }] },
     ]));
-    handle("state", shown);
-    handle("past", () => past);
+    handle("state", shown); handle("queue", queueShown); handle("unqueue", unqueue);
+    handle("past", () => past); handle("remove", remove);
     // Jobs without a model, for the app's own tests.
     if (process.env.HANGARDIVE_TEST_PAGE) handle("start", (kind: unknown) => { kind === "upload" ? start("Upload three invoices on the test page", uploads) : start("Pay the invoice on the test page", planner); });
     finishImage(place); setup.state = imageState(place);
@@ -417,6 +468,8 @@ else {
     handle("image", () => setup);
     handle("build", setUp);
     startReport(place, async () => (setup.state === "building" ? "" : setup.text) || (await desk.view()).problem || failed.trim(), async () => (await desk.view()).machines.map((m) => m.name));
+    // Opens in the Mac's program for logs. If there is none, the Finder shows the file.
+    handle("setup-log", async () => { const log = setupLog(place); if (log && await shell.openPath(log)) shell.showItemInFolder(log); });
     handle("report", () => openReport(setup.state === "building" ? "" : setup.text));
     /** Who will receive the content of the pages, or what is missing. Shown before a job starts. */
     handle("models", async (fresh: unknown, place: unknown) => {                // fresh: for the next job, also while the last one is still open
@@ -433,7 +486,9 @@ else {
       if (space && !spaceOf(space)) throw new Error("This workspace was deleted.");
       const roles = await rolesForJob(space);
       if (agreed !== terms(roles)) throw new Error("the models changed");          // the person agreed to others
-      await startOn(what, roles, null, machine && !space ? String(machine) : undefined, space);
+      const on = machine && !space ? String(machine) : undefined;
+      if (!taken() && !queued()) { direct++; try { await startOn(what, roles, null, on, space); return false; } finally { direct--; setImmediate(() => void next()); } }
+      enqueue({ what, agreed, machine: on, space, on: on ? desk.store.get(on).name : space ? spaceOf(space)!.name : "" }); return true;
     });
     handle("role", async (which: unknown, role: unknown, fresh: unknown, place: unknown) => {
       const running = fresh === true ? null : active(), at = current;
@@ -454,14 +509,18 @@ else {
     handle("settings", openSettings);
     handle("offer", offer);
     handle("answer-offer", async (id: unknown) => { try { await answerOffer(id); return ""; } catch (e) { return (e as Error).message; } });
-    handle("stop", () => job?.stop());
+    handle("stop", (id: unknown) => { if (id === undefined || job?.state.id === id) job?.stop(); });      // a late press never ends the job after it
     powerMonitor.on("suspend", leave); powerMonitor.on("resume", comeBack);
-    powerMonitor.on("shutdown", () => { leaving = true; job?.stop(); setTimeout(stayed, 60000); });      // logging out: a machine that keeps its disk is shut down by its own program, macOS waits for that
+    powerMonitor.on("shutdown", () => { leaving = loggingOut = true; job?.stop(); setTimeout(stayed, 60000); });      // logging out: a machine that keeps its disk is shut down by its own program, macOS waits for that
     powerMonitor.on("lock-screen", () => { locked = true; checking?.end.abort(); if (program?.box) { program.box.abort(); program.box = null; } look(); });
     powerMonitor.on("unlock-screen", () => { locked = false; attention.again(); unlocked(); look(); });
     handle("resume", () => job?.resume());
     handle("take", () => job?.take());
     handle("give", () => job?.give());
+    handle("add-login", async (id: unknown, site: unknown, x: any) => {
+      const j = job; if (!(j instanceof Job) || j.state.id !== id) throw new Error("The job has ended meanwhile. Nothing was saved.");
+      try { await j.addLogin(String(site), { user: x?.user, password: x?.password, code: x?.code }); return ""; } catch (e) { return (e as Error).message; }
+    });
     handle("input", (events: unknown) => {
       let list;
       try { list = readInput(events); } catch { return job?.inputLost(); }

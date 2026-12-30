@@ -14,15 +14,17 @@ While the job runs, its steps appear one below the other, with the live view of 
 
 You can also choose other models there: they count from the next step on, and the app asks first if someone new would receive what the agent sees.
 
-The last 30 jobs stay in the list on the left until you quit the app. You can close the window: the job goes on, and **Stop Job** is in the menu bar.
+The last 30 jobs stay in the list on the left, also after you quit the app. They are kept encrypted on your Mac. Point at one that has ended and press × to delete it from the list, with its steps and its answer. **Stop** ends a job at any time, in the list or below the conversation, also while the agent works, asks or waits, and deletes its virtual machine or copy. You can close the window: the job goes on, and **Stop Job** is in the menu bar.
 
-One job runs at a time. It has no time limit: while it is paused or waits for you, the machine stays as it is, with the page and what is filled in.
+One job runs at a time. You can write the next ones meanwhile: press **New job**. They wait under **Next** and start by themselves in that order, as soon as the job before has given its answer or has ended, also if you stopped it. A job that waits takes the settings that count when it starts. If one cannot start, for example because you chose other models meanwhile, it stays there with the reason and lets the others pass. Click it to change it, or press × to remove it. The list is gone when you quit the app. While jobs wait, a page with an answer does not stay open for more questions, and other programs cannot start a job.
+
+A job has no time limit: while it is paused or waits for you, the machine stays as it is, with the page and what is filled in.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="../images/answer-dark.png"><img src="../images/answer.png" alt="A finished job with its answer"></picture>
 
 ## Asking more
 
-After the answer the page stays open for 15 minutes, with the machine and everything you are signed in to. Write into the same field to ask more about it, for example “show me the whole list”. The agent goes on from there. **Finish** ends the job at once and deletes the machine, and so does starting another job.
+After the answer the page stays open for 15 minutes, unless another job waits, with the machine and everything you are signed in to. Write into the same field to ask more about it, for example “show me the whole list”. The agent goes on from there. **Finish**, in the list or beside the arrow for sending, ends the job at once and deletes the machine, and so does starting another job.
 
 ## Taking over
 
