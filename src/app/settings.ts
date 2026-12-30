@@ -3,7 +3,7 @@ import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell, type IpcMainIn
 import { copyFileSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { readLogin, readSite, siteOf, type Login, type Part } from "../core/logins.ts";
+import { edited, oneTimeCode, PARTS, readLogin, readSite, siteOf, type Login, type Part } from "../core/logins.ts";
 import type { Extra } from "../core/job.ts";
 import { readMode } from "../core/rules.ts";
 import { fitModels, granted, loginsIn, MOST_SPACES, readInstructions, readName, type Workspace } from "../core/workspaces.ts";
@@ -218,6 +218,28 @@ async function addLogin(x: any) {
   save(settings, keys, { ...more, logins: [...more.logins, l] });
   return shown();
 }
+/** Changes a login that is saved. Reading the old secrets is the confirmation for new ones; another website needs one, too, as the login then goes there. */
+async function editLogin(id: string, x: any) {
+  const drop = x?.dropCode === true; let did = false;
+  await settle([`edit ${id}`], () => {
+    const l = more.logins.find((o) => o.id === id); if (!l) throw new Error("There is no such login.");
+    const next = readLogin({ ...l, name: x?.name, sites: x?.sites }); if (more.logins.some((o) => o.id !== id && o.name === next.name)) throw new Error("There is already a login with this name.");
+    const typed = { user: text(x?.user).trim(), password: text(x?.password), code: text(x?.code).trim() }, secrets = l.source === "keychain" && (drop || PARTS.some((p) => typed[p])); if (secrets && typed.code) oneTimeCode(typed.code);
+    const fresh = next.sites.filter((s) => !l.sites.includes(s)), alone = [...more.released, ...more.opened].some((r) => r.id === id);
+    const why = `change “${l.name}”${fresh.length ? ` and use it ${alone ? "without you " : ""}on ${fresh.map((s) => new URL(s).host).join(", ")}` : ""}`, about = `${why} ${JSON.stringify([l, next])}`, signal = () => AbortSignal.timeout(120000);
+    return { asks: secrets ? [[about, () => openKeychain(place, l.ref, why, signal())]] : fresh.length ? [[about, () => present(place, why, signal())]] : [], save: async (got) => {
+      const secret = secrets ? edited(got.get(about) as Secret, typed, drop) : null;
+      if (secret) await saveKeychain(place, l.ref, secret);
+      // The copy for use without the person has the old secrets.
+      const again = async (list: More["released"]) => { const out: More["released"] = []; for (const r of list) out.push(secret && r.id === id ? { id, data: (await safeStorage.encryptStringAsync(JSON.stringify(secret))).toString("base64") } : r); return out; };
+      const released = await again(more.released), open = await again(more.opened);
+      if (opened?.id === id) lock();
+      save(settings, keys, { ...more, released, opened: open, logins: more.logins.map((o) => (o.id === id ? { ...next, ...(secret ? { has: held(secret) } : {}) } : o)) }); did = true;
+    } };
+  });
+  if (!did) throw new Error("This was not confirmed. Nothing was changed.");
+  return shown();
+}
 const mcp = () => join(place.root, "scripts/hangardive-mcp");
 const ours = (program: string, key: string) => more.links.some((l) => l.program === program && l.hash === hashed(key));
 const allPrograms = () => programs(mcp(), ours);
@@ -301,10 +323,10 @@ type Ask = [about: string, ask: () => Promise<unknown>];
 /** The newest change of each setting. An older one that still waits for an answer no longer counts. */
 const newest = new Map<string, object>();
 /** Changes something the person may have to confirm. They are asked outside the queue, so that an open dialog holds up nothing else. `plan` then looks again at what is there now, and what it would ask differently is asked again. `about`: exactly what the person confirms. */
-export async function settle(what: string[], plan: () => { asks: Ask[]; save: (got: Map<string, unknown>) => void }) {
+export async function settle(what: string[], plan: () => { asks: Ask[]; save: (got: Map<string, unknown>) => unknown }) {
   const mine = {}, got = new Map<string, unknown>(); for (const k of what) newest.set(k, mine);
   for (;;) {
-    const open = await inTurn(() => { if (what.some((k) => newest.get(k) !== mine)) return; const p = plan(), next = p.asks.find(([about]) => !got.has(about)); if (!next) p.save(got); return next; })() as Ask | undefined;
+    const open = await inTurn(async () => { if (what.some((k) => newest.get(k) !== mine)) return; const p = plan(), next = p.asks.find(([about]) => !got.has(about)); if (!next) await p.save(got); return next; })() as Ask | undefined;
     if (!open) return;
     const r = await open[1](); if (r === false || r === null) return;
     got.set(open[0], r);
@@ -406,6 +428,7 @@ export function settingsChannels(where: Place, onChange: () => void) {
   handle("vault", async () => listOnePassword(await token(), AbortSignal.timeout(90000)));
   handle("open", async (name) => { const to = Object.hasOwn(LINKS, String(name)) ? LINKS[String(name)] : ""; if (!to) throw new Error("There is no such link."); await shell.openExternal(to).catch(() => { throw new Error(name === "op-settings" ? "The 1Password app did not open. Is it installed?" : "This did not open."); }); });
   handle("login", inTurn(addLogin));
+  handle("login-edit", (id, x) => editLogin(String(id), x));
   handle("logout", inTurn(async (id) => {
     const l = more.logins.find((o) => o.id === id);
     if (l?.source === "keychain") await deleteKeychain(place, l.ref);
