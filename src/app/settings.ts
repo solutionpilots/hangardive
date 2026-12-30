@@ -145,7 +145,10 @@ export const extra = (space = "", at = spaceOf(space)!, given = releasedIn(space
     if (more.logins.some((l) => l.sites.includes(site))) throw new Error("There is already a login for this website.");
     const host = new URL(site).host.replace(/^www\./, ""); let name = host; for (let n = 2; more.logins.some((l) => l.name === name); n++) name = `${host} ${n}`;
     const { login, secret } = await newKeychain({ ...x, name, sites: [site] }), w = space ? spaceOf(space) : undefined;
-    save(settings, keys, { ...more, logins: [...more.logins, login], ...(w ? { spaces: more.spaces.map((o) => (o.id === w.id ? { ...o, logins: { ...o.logins, [login.id]: "ask" as const } } : o)) } : {}) });
+    try {
+      if (!still()) throw new Error("The page has changed meanwhile. Nothing was saved.");
+      save(settings, keys, { ...more, logins: [...more.logins, login], ...(w ? { spaces: more.spaces.map((o) => (o.id === w.id ? { ...o, logins: { ...o.logins, [login.id]: "ask" as const } } : o)) } : {}) });
+    } catch (e) { await deleteKeychain(place, login.ref).catch(() => {}); throw e; }
     added.add(login.id); keep(login.id, secret); return login.id;
   })() as Promise<string> }, remember: at.remember, ...(at.stay ? { kept: signIns(space, () => spaceOf(space)?.stay === true) } : {}), read: async (l, part, signal) => {
   const mine = opened?.id === l.id && Date.now() <= opened.until;

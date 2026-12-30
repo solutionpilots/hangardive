@@ -253,15 +253,15 @@ export class Job extends Work {
       }
     };
     void look();
-    this.offeredAt = login ? was.doc : "";
+    this.offeredAt = login ? { doc: was.doc, page: was.page } : { doc: "", page: "" };
     try { await this.askForHelp(help, login); } finally { open = false; }
     return moved;
   }
   private added = false;
   /** The page of the call for help that offers to save a login. */
-  private offeredAt = "";
-  /** A login the person has just entered for the page they saw. It goes in once without another question: in this document, before anything else came from the person, and within the time of one sign-in. */
-  private fresh: { id: string; doc: string; takes: number; until: number } | null = null;
+  private offeredAt = { doc: "", page: "" };
+  /** A login the person has just entered for the page they saw. It goes in once without another question: on this page and only if it has a single sign-in form, before anything else came from the person, and within the time of one sign-in. */
+  private fresh: { id: string; doc: string; page: string; takes: number; until: number } | null = null;
   /** The website of this page, if somebody can sign in there and no login is saved for it, else "". A form inside a page of another website does not count: no login goes in there. */
   private lacks(v: View): string {
     const site = siteOf(v.page), own = v.elements.filter((e) => !e.disabled && (!e.frame || siteOf(e.frame) === site));
@@ -274,11 +274,11 @@ export class Job extends Work {
   /** Saves what the person entered for exactly the website they were shown, and goes on. */
   async addLogin(site: string, x: NewLogin) {
     const { help } = this.state, open = () => !this.over && !!help && this.state.help === help && this.state.login === site;
-    const gone = "The page has changed meanwhile. Nothing was saved.", doc = this.offeredAt, takes = this.takes; if (!this.extra.add || !open()) throw new Error(gone);
-    const v = await this.guest.view().catch(() => null); if (!open() || v?.doc !== doc || siteOf(v.page) !== site) throw new Error(gone);
+    const gone = "The page has changed meanwhile. Nothing was saved.", { doc, page } = this.offeredAt, takes = this.takes; if (!this.extra.add || !open()) throw new Error(gone);
+    const v = await this.guest.view().catch(() => null); if (!open() || v?.doc !== doc || v.page !== page || siteOf(page) !== site) throw new Error(gone);
     const until = Date.now() + LOGIN_MS, id = await this.extra.add.save(site, x, () => open() && takes === this.takes);
     if (!open()) return;                                   // saved, and there for the next step
-    this.fresh = { id, doc, takes, until }; this.added = true; this.set({ status: "running", help: "", login: "" }); this.taken();
+    this.fresh = { id, doc, page, takes, until }; this.added = true; this.set({ status: "running", help: "", login: "" }); this.taken();
   }
 
   /** How long the guest may still act. */
@@ -327,7 +327,7 @@ export class Job extends Work {
     // With "Auto" their own words still count, and a job from another program asks: it got that far only with "Everything allowed".
     const free = () => this.state.mode === "all" || this.state.mode === "usual" && !this.extra.client && verdict.reasons.length === 1;
     const entered = login ? this.fresh : null; if (login) this.fresh = null;
-    const now = !!entered && entered.id === login!.id && entered.doc === top && entered.takes === takes && Date.now() < entered.until && !!facts.signin && !this.extra.client && free();
+    const now = !!entered && entered.id === login!.id && entered.doc === top && entered.page === facts.page && facts.top === undefined && !!facts.alone && entered.takes === takes && Date.now() < entered.until && !!facts.signin && !this.extra.client && free();
     const alone = now || !!login && free() && !!this.extra.release && await this.thisTurn((signal) => this.extra.release!(login, signal)).catch(() => false);
     if (this.over || takes !== this.takes) return false;
     const yes = alone ? (this.acting = free() && !this.recalled) : await this.approve(facts, act, takes, verdict, { here, ...(login ? { has: login.has ?? null } : {}) });
