@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readSaved } from "../src/app/saved.ts";
 import { DEFAULTS } from "../src/core/models.ts";
-import { loginsAt, matchLogin, oneTimeCode, readLogin, readSite, Veil, type Login } from "../src/core/logins.ts";
+import { edited, loginsAt, matchLogin, oneTimeCode, readLogin, readSite, Veil, type Login } from "../src/core/logins.ts";
 import { judge, readMode } from "../src/core/rules.ts";
 import type { Facts } from "../src/core/guest.ts";
 
@@ -50,4 +50,9 @@ test("damaged settings never make a job freer, and keep what can be read", () =>
   assert.deepEqual([read({ mode: "alll" }).more.mode, readMode("alll"), readMode(undefined)], ["ask", "ask", "usual"]); assert.equal(readSaved("not a file").more.mode, "ask");
   // A file from before there were modes, words or clients is whole. The reach of the browser was in every version.
   const old = readSaved(JSON.stringify({ settings: DEFAULTS, keys: {}, more: { browser: { mode: "internet", only: [] }, logins: [login] } })); assert.deepEqual([old.lost, old.more.mode, old.more.logins.length], [[], "usual", 1]);
+});
+test("changing a login keeps what was left empty, and never empties it", () => {
+  const old = { user: "u", password: "p", code: "GEZDGNBVGY3TQOJQ" }, no = { user: "", password: "", code: "" };
+  assert.deepEqual(edited(old, { ...no, password: "new" }, false), { ...old, password: "new" }); assert.deepEqual(edited(old, no, true), { ...old, code: "" });
+  assert.deepEqual(edited(old, { ...no, code: "x" }, true), { ...old, code: "x" }); assert.throws(() => edited({ ...no, code: "x" }, no, false), /Enter a user name/);
 });
