@@ -52,22 +52,35 @@ function queue(list) {
   go();
 }
 function jobs(list) { past = list; draw(); }
-let drawnRows = "";
+/** One row for each job. It stays the same element while the job changes: a button that is replaced while it is pressed would not hear the click. */
+const lines = new Map();
+function line(j) {
+  let l = lines.get(j.id);
+  if (!l) {
+    const d = document.createElement("div"), b = document.createElement("button"), t = document.createElement("span"), i = document.createElement("i"), x = document.createElement("button");
+    b.append(t, i); d.append(b, x); lines.set(j.id, l = { d, b, t, i, x, does: "", pressed: "" });
+    b.onclick = () => { view(j.id); draw(); void models(); };
+    // Stop, Finish and × follow each other in one place. A press counts only for what stood there, and a double click never for ×.
+    x.onpointerdown = () => { l.pressed = l.does; };
+    x.onclick = async (e) => {
+      if (e.detail && (l.pressed !== l.does || l.does === "remove" && e.detail > 1)) return;
+      if (l.does !== "remove") return void window.hangardive.stop(j.id);
+      try { await window.hangardive.remove(j.id); } catch (e) { return said(e); }
+      drafts.delete(j.id); if (chosen === j.id) { view(""); drafts.delete(j.id); draw(); void models(); }
+    };
+  }
+  const { b, t, i, x } = l, live = !over(j), name = j.title.slice(0, 80); l.does = !live ? "remove" : j.status === "open" ? "finish" : "stop";
+  t.textContent = j.title; b.title = j.title.slice(0, 300); b.setAttribute("aria-current", String(j.id === chosen));
+  i.hidden = !live || j.status === "open"; i.className = j.ask || j.help ? "waiting" : ""; i.title = i.hidden ? "" : word(j);
+  x.className = live ? "end" : "remove"; x.textContent = { remove: "×", finish: "Finish", stop: "Stop" }[l.does]; x.disabled = j.status === "stopping"; x.title = live ? "" : "Delete from the list, with its answer"; x.setAttribute("aria-label", `${live ? x.textContent : "Delete"} ${name}`);
+  return l.d;
+}
 function draw() {
   const all = [...(cur ? [cur] : []), ...past.filter((p) => p.id !== cur?.id)];
   $("jobs-title").hidden = !all.length;
   const needs = !over(cur) && chosen !== cur.id && (cur.ask || cur.help); $("calls").hidden = !needs; if (needs) $("calls").querySelector("p").textContent = `“${cur.title.slice(0, 80)}” needs you`;
-  // Only if something in it changed: a button that is replaced while it is pressed would not hear the click.
-  const now = JSON.stringify(all.map((j) => [j.id, j.title, j.status, !!(j.ask || j.help), j.id === chosen]));
-  if (now !== drawnRows) $("jobs").replaceChildren(...all.map((j) => {
-    const b = document.createElement("button"), t = document.createElement("span"); t.textContent = j.title; b.title = j.title.slice(0, 300); b.append(t); b.setAttribute("aria-current", String(j.id === chosen));
-    if (!over(j) && j.status !== "open") { const i = document.createElement("i"); i.className = j.ask || j.help ? "waiting" : ""; i.title = word(j); b.append(i); }
-    b.onclick = () => { view(j.id); draw(); void models(); }; const d = document.createElement("div"), x = document.createElement("button"), at = Date.now(); d.append(b, x);
-    // It takes the place of Stop: a second click on that is not meant for it.
-    if (over(j)) { x.className = "remove"; x.textContent = "×"; x.title = "Delete from the list, with its answer"; x.setAttribute("aria-label", `Delete ${j.title.slice(0, 80)}`); x.onclick = async (e) => { if (e.detail > 1 || Date.now() - at < 700) return; await window.hangardive.remove(j.id); drafts.delete(j.id); if (chosen === j.id) { view(""); drafts.delete(j.id); draw(); void models(); } }; return d; }
-    x.className = "end"; x.textContent = j.status === "open" ? "Finish" : "Stop"; x.disabled = j.status === "stopping"; x.setAttribute("aria-label", `${x.textContent} ${j.title.slice(0, 80)}`); x.onclick = () => window.hangardive.stop(); return d;
-  }));
-  drawnRows = now;
+  const now = all.map(line), box = $("jobs"); for (const id of lines.keys()) if (!all.some((j) => j.id === id)) lines.delete(id);
+  if (now.length !== box.children.length || now.some((d, i) => d !== box.children[i])) box.replaceChildren(...now);
   show(all.find((j) => j.id === chosen) ?? null);
 }
 /** The thread in parts: a question after an answer begins a new one. */
@@ -328,8 +341,7 @@ void models();
 $("mode").onchange = async () => { try { await window.hangardive.mode($("mode").value, cur.id); } finally { draw(); } };   // back to what counts, if the person did not confirm
 $("forget").onclick = () => window.hangardive.forget();
 $("for-job").onchange = () => { $("counts").textContent = $("for-job").checked ? `The same step${cur?.machine ? "" : " on the same page"} then works without asking, also with other files, texts or recipients.` : "Counts for this one time only."; };
-$("finish").onclick = () => window.hangardive.stop();
-$("stop").onclick = () => window.hangardive.stop();
+$("finish").onclick = $("stop").onclick = () => { if (running()) void window.hangardive.stop(cur.id); };
 $("no").onclick = () => window.hangardive.reply(ask, false);
 $("yes").onclick = async () => {
   const id = ask;
