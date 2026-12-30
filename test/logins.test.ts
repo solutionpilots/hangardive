@@ -61,3 +61,8 @@ test("in what the person wrote, passwords and codes are hidden and a user name s
   v.add("bob@a.example", "user name"); v.add("s3cret p@ss", "password"); v.add("123456", "one-time code");
   const t = v.own([said])[0]; assert.match(t, /^Write to bob@a\.example, not <password> or <one-time code>, /); assert.match(t, /u=bob%40a\.example/); assert.ok(!/s3cret/.test(t), t); assert.ok(!v.over(said).includes("bob"));
 });
+test("a newer file without how much jobs ask or without the words that ask is damaged", () => {
+  const more = { browser: { mode: "internet", only: [] }, logins: [], words: ["falcon"], clients: [], token: "", mode: "ask", released: [], base: { instructions: "", stay: false, remember: false }, spaces: [], links: [], opened: [] };
+  const read = (change: object) => { const r = readSaved(JSON.stringify({ settings: DEFAULTS, keys: {}, more: { ...more, ...change } })); return [r.more.mode, r.lost]; };
+  assert.deepEqual(read({}), ["ask", []]); assert.deepEqual(read({ mode: undefined }), ["ask", ["how much jobs ask"]]); assert.deepEqual(read({ mode: "usual", words: undefined }), ["ask", ["your own words that always ask"]]);
+});

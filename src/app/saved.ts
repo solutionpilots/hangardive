@@ -64,6 +64,8 @@ export function readSaved(text: string): { settings: Settings; keys: Record<stri
   if (m.token === undefined ? cut : typeof m.token !== "string") lost.add("the access to 1Password");
   if (!forBrowser(m.browser?.mode)) lost.add("what the browser reaches");
   if (m.mode === undefined ? cut : m.mode !== more.mode) lost.add("how much jobs ask");
+  if (newer && m.mode === undefined) lost.add("how much jobs ask");
+  if (newer && m.words === undefined) lost.add("your own words that always ask");
   if (cut) lost.add("whatever stood at the end of the file");
   if (m.updates !== undefined && typeof m.updates !== "boolean") lost.add("whether the app updates itself");
   if (lost.size) { more.mode = "ask"; for (const w of more.spaces) w.mode = "ask"; }

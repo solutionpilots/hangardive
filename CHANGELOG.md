@@ -22,6 +22,7 @@ Safety:
 - If you take back **Signs in without asking** while a job signs in, the rest of that sign-in asks you
 - An approved sign-in also ends when the agent goes on to something else before the form was sent
 - A password or code that was filled in is hidden from the models in your own instructions and in the history, too
+- Settings that lost how much jobs ask, or your words that always ask, count as damaged, and jobs ask
 
 ## 0.3.1 (2026-12-30)
 
