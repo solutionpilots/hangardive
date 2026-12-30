@@ -104,3 +104,12 @@ test("an instruction never runs in a freer mode than its program may use", async
     } finally { bridge.close(); rmSync(folder, { recursive: true, force: true }); }
   }
 });
+test("a place that is not a text, too long or unknown starts nothing, instead of a job somewhere else", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "b-")), started: string[][] = [];
+  const bridge = new Bridge(folder, { allowed: async () => "yes", mayAll: () => false, start: async (task, _, __, machine, space) => { started.push([task, machine, space]); return Object.assign(new EventEmitter(), { state: { id: "j", title: "x", status: "running", mode: "usual", client: "Tester" } }) as any; } });
+  try {
+    await new Promise((ok) => setTimeout(ok, 100)); const s = connect(bridge.path), lines = createInterface({ input: s })[Symbol.asyncIterator](), ask = async (args: object) => { s.write(JSON.stringify({ id: 1, tool: "start_job", client: "Tester", args: { task: "x", ...args } }) + "\n"); return JSON.parse(String((await lines.next()).value)); };
+    for (const [args, why] of [[{ machine: 7 }, /has to be a text/], [{ workspace: ["Bank"] }, /has to be a text/], [{ machine: "m".repeat(61) }, /too long/], [{ workspace: "w".repeat(61) }, /too long/], [{ login: "l".repeat(81) }, /too long/], [{ space: "Bank" }, /has no "space"/], [{ constructor: "x" }, /has no/]] as const) assert.match((await ask(args)).error, why);
+    assert.deepEqual(started, []); assert.ok((await ask({ machine: null, workspace: "" })).ok); assert.ok((await ask({ workspace: "w".repeat(60) })).ok); assert.deepEqual(started, [["x", "", ""], ["x", "", "w".repeat(60)]]); s.destroy();
+  } finally { bridge.close(); rmSync(folder, { recursive: true, force: true }); }
+});

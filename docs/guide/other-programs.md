@@ -28,7 +28,7 @@ HangarDive has to be open. The first time a program hands over a job, the app as
 
 | Tool | Does |
 |---|---|
-| `start_job` | hands over a job in plain words, for the browser, for a workspace or for a machine by its name |
+| `start_job` | hands over a job in plain words, for the browser, for a workspace or for a machine by its name. A name that is too long or not a text, or anything else the tool does not know, is an error, never another place |
 | `job_status`, `wait_for_job` | says how it is going, or waits until it ends or needs you |
 | `send_instruction` | adds up to 4,000 characters to a running job or asks more while it is still open |
 | `get_result` | the answer, marked as content from web pages or from the machine |
