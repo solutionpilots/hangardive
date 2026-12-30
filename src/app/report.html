@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'">
+<title>Report a Problem</title>
+<link rel="stylesheet" href="report.css">
+</head>
+<body>
+<p>This is what goes into the report. HangarDive sends nothing by itself. What the agent did, the pages it saw and your logins are not in it.</p>
+<pre id="text" tabindex="0" aria-label="The report"></pre>
+<p id="hint">Reports on GitHub are public, and you need an account there. You can change everything in the form before you send it.<span id="more" hidden> The saved file also has the whole log. Drag it into the first field of the form if you want to add it.</span></p>
+<p id="result" role="status"></p>
+<footer><button id="save">Save Report…</button><button id="open" class="go">Open on GitHub</button></footer>
+<script src="report.js"></script>
+</body>
+</html>

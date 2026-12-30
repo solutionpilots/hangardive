@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { after, before, test } from "node:test";
 import { _electron, type ElectronApplication, type Page } from "playwright-core";
@@ -358,6 +358,14 @@ test("About names the maker and opens only its own link, outside", async () => {
   const a = await opened; await a.waitForSelector("a"); assert.match((await a.textContent("body"))!, /Version \d+\.\d+\.\d+.*Made by Solution Pilots/s); if (pictures) await a.screenshot({ path: `${pictures}/about.png` });
   await a.click("a"); await a.evaluate(() => { window.open("https://evil.example/"); }); assert.deepEqual(await app.evaluate(() => (globalThis as any).went), ["https://solutionpilots.com/"]);
   assert.doesNotMatch(await app.evaluate(() => (globalThis as any).labels), /electron/i); await a.close();
+});
+test("Report a Problem: from the Help menu, shows what goes out, and only the button opens the form", async () => {
+  const opened = app.waitForEvent("window");
+  await app.evaluate(({ Menu, shell }) => { const g = globalThis as any; g.went = []; shell.openExternal = async (u: string) => { g.went.push(u); }; Menu.getApplicationMenu()!.items.flatMap((i) => i.submenu?.items ?? []).find((i) => i.label === "Report a Problem…")!.click(); });
+  const r = await opened; await r.waitForSelector("#open:enabled"); const text = (await r.textContent("#text"))!; if (pictures) await r.screenshot({ path: `${pictures}/report.png` });
+  assert.match(text, /^HangarDive \d+\.\d+\.\d+, macOS [\d.]+, \S+\nFree space: \d+ GB\n/); assert.ok(!text.includes(userInfo().username)); assert.deepEqual(await app.evaluate(() => (globalThis as any).went), []);
+  await r.click("#open"); await r.waitForFunction(() => /Nothing is sent/.test(document.getElementById("result")!.textContent!));
+  const [url] = await app.evaluate(() => (globalThis as any).went); assert.equal(new URL(url).searchParams.get("report"), text); await r.close();
 });
 test("approved for the rest of the job: three uploads, one question", async () => {
   await win.evaluate(() => { (globalThis as any).asks = 0; new MutationObserver(() => { if (document.getElementById("question")!.textContent) (globalThis as any).asks++; }).observe(document.getElementById("question")!, { childList: true }); });
