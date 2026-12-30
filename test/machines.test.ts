@@ -7,7 +7,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { after, test } from "node:test";
-import { buildDesktop, buildImage, desktopState, finishImage, imageBuilt, imageDue, imageState, renewImage, sweepBuilds } from "../src/platform/image-mac.ts";
+import { buildDesktop, buildImage, desktopState, finishImage, imageBuilt, imageDue, imageState, renewImage, setupLog, sweepBuilds } from "../src/platform/image-mac.ts";
 import { startMachine as startReal, sweepHelpers } from "../src/platform/machine-mac.ts";
 import { Machines } from "../src/platform/machines.ts";
 import { alive, inUse } from "../src/platform/owner.ts";
@@ -558,6 +558,22 @@ test("a new image that is not moved into place yet comes there when the build en
   const { place, file } = browserImage('mkdir "$HD_WORK/next"; for f in base.raw base.raw.efi built; do echo new > "$HD_WORK/next/$f"; done; mv "$HD_WORK/version" "$HD_WORK/next/version"; exit 1\n');
   writeFileSync(join(place.root, "scripts/swap-image.sh"), readFileSync("scripts/swap-image.sh"));
   await assert.rejects(buildImage(place, () => {}), /failed/); assert.equal(imageState(place), "ready"); assert.equal(readFileSync(file("base.raw"), "utf8"), "new\n");
+});
+test("a setup that fails leaves its own log, never the one of an earlier try", async () => {
+  const { place, file } = browserImage('mkdir -p "$HD_WORK/setup"; echo broken > "$HD_WORK/setup/console.log"; exit 1\n');
+  assert.equal(setupLog(place), ""); await assert.rejects(buildImage(place, () => {}), /failed/);
+  assert.equal(setupLog(place), file("setup/console.log")); assert.equal(readFileSync(setupLog(place), "utf8"), "broken\n");
+  writeFileSync(join(place.root, "scripts/make-image.sh"), "echo no network >&2; exit 6\n");
+  await assert.rejects(buildImage(place, () => {}), /no network/); assert.equal(setupLog(place), "");
+});
+/** The very lines of the script that start the VM and look at the log, with a stand-in for the VM. */
+test("an installation that breaks off in the VM is said in words", () => {
+  const made = readFileSync("scripts/make-image.sh", "utf8"), lines = /^"\$B\/hangardive-vm"[^]*?^grep -q HANGARDIVE-PROVISIONED-OK.*$/m.exec(made)![0], work = temp("i-");
+  mkdirSync(join(work, "setup")); writeFileSync(join(work, "setup/console.log"), "Input/output error\n");
+  const run = (code = 0) => { writeFileSync(join(work, "hangardive-vm"), `#!/bin/sh\necho stopped >&2; exit ${code}\n`, { mode: 0o755 }); return spawnSync("/bin/sh", ["-ec", lines], { env: { PATH: "/usr/bin:/bin", W: work, B: work }, encoding: "utf8" }); };
+  assert.equal(run(2).status, 1); assert.match(run(2).stderr, /not installed after 45 minutes.*\n$/); assert.equal(run(1).status, 1); assert.equal(run(1).stderr, "stopped\n");
+  assert.equal(run().status, 1); assert.match(run().stderr, /did not finish installing/);
+  writeFileSync(join(work, "setup/console.log"), "HANGARDIVE-PROVISIONED-OK\n"); assert.equal(run().status, 0);
 });
 test("the log of a job and the log of the image that is being made are two files", () => {
   const made = readFileSync("scripts/make-image.sh", "utf8"), used = readFileSync("scripts/run-vm.sh", "utf8");

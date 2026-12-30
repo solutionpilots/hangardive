@@ -23,7 +23,7 @@ import { machineDesk, type MachineDesk } from "./machines.ts";
 import { allowAll, reach, web } from "./mode.ts";
 import { readMode, type Mode } from "../core/rules.ts";
 import { startVm } from "../platform/vm-mac.ts";
-import { buildImage, finishImage, imageBuilt, imageDue, imageState, isBuilding, renewImage, stopBuilding } from "../platform/image-mac.ts";
+import { buildImage, finishImage, imageBuilt, imageDue, imageState, isBuilding, renewImage, setupLog, stopBuilding } from "../platform/image-mac.ts";
 import { placeFor } from "../platform/place.ts";
 import type { Action, Facts, Screen } from "../core/guest.ts";
 import { later, type Lease, type MachineSpec, type Start } from "../platform/machines.ts";
@@ -312,14 +312,14 @@ async function permitted(who: Caller, id: string, gone: AbortSignal): Promise<st
   try { return (await asking) && yet() ? agreed : null; } finally { asking = null; }
 }
 
-/** What the window shows about the VM image, and the one time it is made. */
-type Setup = { state: ReturnType<typeof imageState> | "building"; text: string };
+/** What the window shows about the VM image, and the one time it is made. `log`: that failed and there is a log to look at. */
+type Setup = { state: ReturnType<typeof imageState> | "building"; text: string; log?: boolean };
 let setup: Setup = { state: "ready", text: "" };
 function setUp() {
   if (closing || setup.state === "building") return;
-  const tell = (state: Setup["state"], text: string) => { setup = { state, text }; send("image", setup); send("update", update()); tellSettings("updates"); };
+  const tell = (state: Setup["state"], text: string, log = false) => { setup = { state, text, log }; send("image", setup); send("update", update()); tellSettings("updates"); };
   tell("building", "Preparing");
-  buildImage(place, (t) => tell("building", t)).then(() => { const now = imageState(place); tell(now, now === "ready" ? "" : "The app changed meanwhile. Set it up again."); }, (e) => tell(imageState(place), (e as Error).message));
+  buildImage(place, (t) => tell("building", t)).then(() => { const now = imageState(place); tell(now, now === "ready" ? "" : "The app changed meanwhile. Set it up again."); }, (e) => tell(imageState(place), (e as Error).message, !!setupLog(place)));
 }
 
 /** A browser that is too old is made again by itself while nothing else runs. The one from before works until then, so a job may begin meanwhile. */
@@ -415,6 +415,8 @@ else {
     if (setup.state === "old" && feed() && app.isPackaged) setUp();
     handle("image", () => setup);
     handle("build", setUp);
+    // Opens in the Mac's program for logs. If there is none, the Finder shows the file.
+    handle("setup-log", async () => { const log = setupLog(place); if (log && await shell.openPath(log)) shell.showItemInFolder(log); });
     /** Who will receive the content of the pages, or what is missing. Shown before a job starts. */
     handle("models", async (fresh: unknown, place: unknown) => {                // fresh: for the next job, also while the last one is still open
       const space = spaceIn(place), at = spaceOf(space) ?? spaceOf("")!;

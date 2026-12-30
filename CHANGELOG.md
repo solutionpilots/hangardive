@@ -1,5 +1,14 @@
 # Changes
 
+## Unreleased
+
+- If setting up the browser's machine fails, **Show Log** opens what the machine wrote, and the message says what went wrong
+
+Fixed:
+
+- Setting up could break off with “Input/output error”, because Linux lost its disk. Machines use the safer way to reach the disk, too
+- With a slow connection, setting up the browser has 45 minutes instead of 15
+
 ## 0.3.0 (2026-12-30)
 
 - Workspaces: for each kind of job in the browser its own sites, logins, questions, words that ask, models, and instructions the agent gets first. Without one everything stays as it was

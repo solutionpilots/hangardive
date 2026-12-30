@@ -108,6 +108,18 @@ test("start page: Browser is chosen, the ready Linux desktop is one click away a
   await win.evaluate("places.working = ''; setup()");
 });
 
+test("a setup that failed offers its log, and a new try takes the offer away", async () => {
+  const log = join(work, "setup", "console.log"); mkdirSync(join(work, "setup")); writeFileSync(log, "broken");
+  await app.evaluate(({ shell }) => { shell.openPath = async (p: string) => { (globalThis as any).opened = p; return ""; }; });
+  const says = (s: object) => app.evaluate(({ BrowserWindow }, s) => { BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith("/window.html"))!.webContents.send("image", s); }, s);
+  assert.equal(await win.isVisible("#setup-log"), false);
+  await says({ state: "missing", text: "The setup failed: no reason given", log: true }); await win.waitForSelector("#setup-log", { state: "visible" }); await shot(win, "setup-failed");
+  await win.click("#setup-log"); await until(async () => (await app.evaluate(() => (globalThis as any).opened)) === log);
+  await says({ state: "building", text: "Preparing", log: false }); await win.waitForSelector("#setup-log", { state: "hidden" }); assert.equal(await win.isVisible("#build"), false);
+  await says({ state: "missing", text: "" }); await win.waitForSelector("#build", { state: "visible" }); assert.equal(await win.isVisible("#setup-log"), false);
+  rmSync(join(work, "setup"), { recursive: true });
+});
+
 test("the Machines page: the ready desktop first, one's own machines folded below", async () => {
   await win.click("#machine");
   const opened = app.waitForEvent("window");

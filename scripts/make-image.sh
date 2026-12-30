@@ -28,8 +28,12 @@ mkdir -p "$W/seed" "$W/setup" && cp $FILES "$W/seed"/
 echo "instance-id: hangardive-$(date +%s)" > "$W/seed/meta-data"
 hdiutil makehybrid -quiet -iso -joliet -default-volume-name cidata -o "$W/seed.iso" "$W/seed"
 # A job can run meanwhile with the image from before and writes its own log.
-"$B/hangardive-vm" --provision --work "$W/setup" --disk "$W/next.part/base.raw" --seed "$W/seed.iso" --seconds 900
-grep -q HANGARDIVE-PROVISIONED-OK "$W/setup/console.log"
+"$B/hangardive-vm" --provision --work "$W/setup" --disk "$W/next.part/base.raw" --seed "$W/seed.iso" --seconds 2700 || {
+  # 2: the time was up. For anything else the helper has said why.
+  [ $? -ne 2 ] || echo "The browser was not installed after 45 minutes. The internet connection may be too slow. Try again later." >&2
+  exit 1
+}
+grep -q HANGARDIVE-PROVISIONED-OK "$W/setup/console.log" || { echo "The browser did not finish installing in the VM. Check the internet connection and try again." >&2; exit 1; }
 [ -s "$W/next.part/base.raw.efi" ]; sync
 # From here on it is whole, and nothing but a crash stops the rest.
 trap '' INT TERM HUP

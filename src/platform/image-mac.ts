@@ -39,9 +39,12 @@ export async function renewImage(p: Place): Promise<void> {
 const building = new Map<string, ChildProcess>();
 /** Downloads Debian and sets it up, some minutes with a normal connection. `tell` gets a short sentence for the person. */
 export function buildImage(p: Place, tell: (step: string) => void): Promise<void> {
+  if (!building.has("scripts/make-image.sh")) rmSync(join(p.work, "setup"), { recursive: true, force: true });      // the log of an earlier try says nothing about this one
   // Measured: up to 2.7 GB at the first setup, 2.1 GB afterwards. A later one keeps the old image until the new one works.
   return build(p, "scripts/make-image.sh", 8e9, "The VM needs 8 GB of free space while it is set up, and about 3 GB afterwards.", tell, "Downloading Debian", (out) => { if (/: OK/.test(out)) tell("Installing the browser in the VM"); }).finally(() => finishImage(p));
 }
+/** What the VM wrote during the last setup of the browser, "" if it did not get that far. A setup that worked takes it away. */
+export const setupLog = (p: Place) => { const log = join(p.work, "setup", "console.log"); return existsSync(log) ? log : ""; };
 /** The ready Linux desktop, which new machines are copied from. */
 export const desktopImage = (p: Place) => join(p.work, "desktop.raw");
 export const desktopBuilt = (p: Place) => existsSync(desktopImage(p)) && existsSync(`${desktopImage(p)}.efi`);
