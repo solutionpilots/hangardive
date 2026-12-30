@@ -52,14 +52,14 @@ function queue(list) {
   go();
 }
 function jobs(list) { past = list; draw(); }
-let rows = "";
+let drawnRows = "";
 function draw() {
   const all = [...(cur ? [cur] : []), ...past.filter((p) => p.id !== cur?.id)];
   $("jobs-title").hidden = !all.length;
   const needs = !over(cur) && chosen !== cur.id && (cur.ask || cur.help); $("calls").hidden = !needs; if (needs) $("calls").querySelector("p").textContent = `“${cur.title.slice(0, 80)}” needs you`;
   // Only if something in it changed: a button that is replaced while it is pressed would not hear the click.
   const now = JSON.stringify(all.map((j) => [j.id, j.title, j.status, !!(j.ask || j.help), j.id === chosen]));
-  if (now !== rows) $("jobs").replaceChildren(...all.map((j) => {
+  if (now !== drawnRows) $("jobs").replaceChildren(...all.map((j) => {
     const b = document.createElement("button"), t = document.createElement("span"); t.textContent = j.title; b.title = j.title.slice(0, 300); b.append(t); b.setAttribute("aria-current", String(j.id === chosen));
     if (!over(j) && j.status !== "open") { const i = document.createElement("i"); i.className = j.ask || j.help ? "waiting" : ""; i.title = word(j); b.append(i); }
     b.onclick = () => { view(j.id); draw(); void models(); }; const d = document.createElement("div"), x = document.createElement("button"), at = Date.now(); d.append(b, x);
@@ -67,7 +67,7 @@ function draw() {
     if (over(j)) { x.className = "remove"; x.textContent = "×"; x.title = "Delete from the list, with its answer"; x.setAttribute("aria-label", `Delete ${j.title.slice(0, 80)}`); x.onclick = async (e) => { if (e.detail > 1 || Date.now() - at < 700) return; await window.hangardive.remove(j.id); drafts.delete(j.id); if (chosen === j.id) { view(""); drafts.delete(j.id); draw(); void models(); } }; return d; }
     x.className = "end"; x.textContent = j.status === "open" ? "Finish" : "Stop"; x.disabled = j.status === "stopping"; x.setAttribute("aria-label", `${x.textContent} ${j.title.slice(0, 80)}`); x.onclick = () => window.hangardive.stop(); return d;
   }));
-  rows = now;
+  drawnRows = now;
   show(all.find((j) => j.id === chosen) ?? null);
 }
 /** The thread in parts: a question after an answer begins a new one. */

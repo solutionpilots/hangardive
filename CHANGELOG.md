@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The list of the last 30 jobs stays when you quit the app, encrypted on your Mac
 - Jobs that have ended can be deleted from the list, with × beside their name
 - Finish, which ends a job after its answer and deletes its machine, is easy to find now: beside the arrow for sending, and in the list of jobs. Stop is in the same places. A virtual machine that no longer answers is ended by force
 - You can write the next jobs while one runs. They wait under Next and start one after the other. What is typed for one job stays with it when you look at another

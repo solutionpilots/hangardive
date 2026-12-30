@@ -19,6 +19,7 @@ import { Bridge, mayAdd, type Caller } from "./bridge.ts";
 import { granted, jobText, type Workspace } from "../core/workspaces.ts";
 import { allOf, allowClient, allowIn, answerOffer, autoUpdate, choices, chooseRole, extra, isAllowed, known, lock, lookForModels, machineChannels, mayAll, offer, openSettings, panelWanted, poses, spaceNamed, spaceOf, spacesShown, settingsWindow, tellSettings, unlock, modelFor, rolesForJob, settingsChannels, startSettings, updateChannels } from "./settings.ts";
 import { Updates } from "./updates.ts";
+import { loadJobs, saveJobs } from "./history.ts";
 import { openReport, startReport } from "./report.ts";
 import { machineDesk, type MachineDesk } from "./machines.ts";
 import { allowAll, reach, web } from "./mode.ts";
@@ -130,7 +131,18 @@ async function reply(ask: string, yes: boolean, forJob: boolean, from: "window" 
   finally { checking = null; look(); }
 }
 
+/** What the list needs of a job. The words of the person are in the title and the steps already. */
+const listed = (j: Work): State => structuredClone({ ...j.state, ask: null, added: [], hosts: [], page: "", machine: where(j), space: spaceName(j) });
+/** The list outlives the app: written when a job gives an answer or ends, and when one is deleted. */
+let loading: Promise<unknown> = Promise.resolve(), saving: Promise<unknown> | null = null, written = "";
+function keepList() {
+  const now = saving = loading.then(() => {
+    const s = job?.state, here = job && s && (!busy() || s.status === "open") ? [{ ...listed(job), status: s.status === "open" ? "done" as const : s.status }] : [];
+    return saveJobs([...here, ...past].slice(0, 30));
+  }).catch(() => { /* the list stays in memory */ }).finally(() => { if (saving === now) saving = null; });
+}
 function changed() {
+  const s = job?.state, at = s && (!busy() || s.status === "open") ? `${s.id} ${s.status} ${s.steps.length}` : ""; if (at && at !== written) { written = at; keepList(); }
   if (checking && job?.state.ask?.id !== checking.ask) checking.end.abort();              // the question is gone
   if (!busy() || job?.state.status === "open") lock();
   keepAwake();
@@ -229,6 +241,7 @@ async function next() {
 function remove(id: unknown) {
   if (job?.state.id === id) { if (busy()) throw new Error("This job still runs. Stop it first."); job = null; last = null; changed(); }
   else { const rest = past.filter((p) => p.id !== id); if (rest.length === past.length) return; past = rest; send("past", past); }
+  keepList();
 }
 let preparing = false;      // the one job slot is taken while the machine of a job is still being prepared
 const free = () => { if (closing) throw new Error("HangarDive is closing."); if (busy() || preparing) throw new Error("Another job is still running."); };
@@ -236,8 +249,7 @@ const free = () => { if (closing) throw new Error("HangarDive is closing."); if 
 function begin(make: () => Work): Work {
   free();
   const now = make();                                       // if this fails, the list stays as it is
-  // Only what the list shows. The words of the person are in the title and the steps already.
-  if (job) { past = [structuredClone({ ...job.state, ask: null, added: [], hosts: [], page: "", machine: where(job), space: spaceName(job) }), ...past].slice(0, 30); send("past", past); }
+  if (job) { past = [listed(job), ...past].slice(0, 30); send("past", past); }
   job = now; if (begins) fromQueue.add(now);
   now.on("state", changed);
   last = null; now.on("screen", (s) => { if (job === now) { last = s; panel.picture(s); } send("screen", s); });
@@ -407,19 +419,20 @@ else {
   app.on("will-quit", () => { void stopBuilding(); bridge?.close(); });
   app.on("before-quit", (e) => {
     if (!leaving) closing = true;
-    if (leaving || done || (!quitting && !busy() && !desk?.pending() && !isBuilding())) return;
+    if (leaving || done || (!quitting && !busy() && !desk?.pending() && !isBuilding() && !saving)) return;
     e.preventDefault();
     if (quitting) return;                                    // asked again: it still waits
     quitting = true;
     const running = busy() ? job : null;
     running?.stop();
-    void Promise.all([running?.finished, desk.close(), stopBuilding()]).finally(() => { done = true; app.quit(); });
+    void Promise.all([running?.finished, desk.close(), stopBuilding()]).then(() => Promise.race([saving, new Promise((r) => setTimeout(r, 3000))])).finally(() => { done = true; app.quit(); });
   });
   void app.whenReady().then(() => {
     const drawn = nativeImage.createFromPath(join(root, "assets/menuTemplate.png")); drawn.setTemplateImage(true);     // black on clear, macOS colours it
     tray = new Tray(drawn); tray.setToolTip("HangarDive");
     app.dock?.setIcon(join(root, "assets/icon.png"));
     const damaged = startSettings(); if (damaged === null) return app.quit();
+    loading = loadJobs().then((l) => { past = [...past, ...l.filter((j) => !past.some((p) => p.id === j.id))].slice(0, 30); send("past", past); });
     panel = new Panel(place.bin, { drawn: (id) => attention.drawn(id), click: clicked, lost: (id) => { attention.close(id); look(); } }); locked = powerMonitor.getSystemIdleState(3600) === "locked";
     settingsChannels(place, () => { send("models", null); send("machines", null); look(); });
     desk = machineDesk(place, app.getPath("userData"), { driver, window: () => settingsWindow() ?? win, changed: () => { send("machines", null); send("update", update()); tellSettings("machines"); }, progress: (now) => { send("far", now); tellSettings("far", now); } });

@@ -25,6 +25,9 @@ let feed: ReturnType<typeof createServer>; const feedAt = () => `http://127.0.0.
 before(async () => {
   feed = createServer((_, r) => { r.end(JSON.stringify({ currentRelease: "9.8.7", releases: [{ version: "9.8.7", updateTo: { version: "9.8.7", url: feedAt().replace("update.json", "v9/HangarDive.zip"), minimumSystemVersion: "15.0", sha256: "a".repeat(64) } }] })); });
   await new Promise<void>((ok) => feed.listen(0, "127.0.0.1", ok)); feed.unref();
+  await launch();
+});
+async function launch() {
   app = await _electron.launch({ args: [".", "--background", "--use-mock-keychain", `--user-data-dir=${data}`], colorScheme: null, env: { ...process.env, HANGARDIVE_TEST_PAGE: "1", HANGARDIVE_TEST_FEED: feedAt(), HANGARDIVE_OP: resolve("test/bin/op"), OP_LOG: join(data, "op.log"), HANGARDIVE_PROGRAMS: resolve("test/bin/programs"), PROGRAMS_LOG: join(data, "claude.log") } as Record<string, string> });      // follows the system like the real app
   app.context().setDefaultTimeout(20000); win = await app.firstWindow();
   // Whether the window is in front must not depend on what else happens on this Mac.
@@ -36,7 +39,7 @@ before(async () => {
     cp.execFile = (file: string, args: string[], _: unknown, done: (e: Error | null) => void) => { g.asked.push([file.split("/").pop(), ...args]); setTimeout(() => done(g.confirm ? null : new Error("no")), 50); };
     (process as any).getBuiltinModule("node:module").syncBuiltinESMExports();
   });
-});
+}
 after(() => app.close());
 
 test("dark and light: the page follows the window", async () => {
@@ -454,4 +457,13 @@ test("quitting the app during a job leaves nothing behind", async () => {
   await start("pay"); await status(/Waiting for approval/);
   await app.close();
   assert.deepEqual(copies(), []);
+});
+test("the list of jobs is there again after a restart, encrypted, and what is deleted stays away", async () => {
+  const kept = join(data, "jobs"); assert.doesNotMatch(readFileSync(kept, "latin1"), /invoice|Upload/); await launch();
+  const list = win.locator("#jobs > div"); await win.waitForFunction(() => document.querySelectorAll("#jobs > div").length > 1); const n = await list.count();
+  assert.equal(await win.isVisible("#hello"), true); await list.first().locator("button").first().click(); await status(/^Stopped$/); assert.match((await win.textContent("#title"))!, /Pay the invoice/);
+  const past = () => win.evaluate(async () => (await (window as any).hangardive.past()).map((p: any) => p.id)), [gone, ...rest] = await past();
+  await win.waitForTimeout(800); await list.first().hover(); await list.first().locator(".remove").click(); await win.waitForFunction((n) => document.querySelectorAll("#jobs > div").length === n, n - 1);
+  await app.close(); await launch(); await win.waitForFunction(() => document.querySelectorAll("#jobs > div").length); assert.deepEqual(await past(), rest); assert.ok(!rest.includes(gone));
+  await win.evaluate(async (all) => { for (const id of all) await (window as any).hangardive.remove(id); }, rest); await app.close(); assert.equal(existsSync(kept), false); await launch();
 });
