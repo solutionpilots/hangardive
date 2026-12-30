@@ -61,8 +61,8 @@
     <h2>Logins</h2>
     <p class="soft">The agent sees the name and which parts a login has, never the values. Each sign-in needs Touch ID or your password, except the first one right after you entered the login in a job, if it is still the same page, and only pages of the websites listed with a login can get it. If you choose “Signs in without asking” for a login, the agent uses it without you, on its websites. It still asks where jobs ask about everything, and with Auto if one of your own words is part of the step or the job comes from another program.</p>
   <section id="logins"></section>
-  <div class="add"><button id="from-op">Add from 1Password…</button><button id="from-key">New in Keychain…</button></div>
-  <p class="soft">macOS does not let other apps read the logins in Apple’s Passwords app. Those have to be entered here once.</p>
+  <div class="add"><button id="from-op">Add from 1Password…</button><button id="from-key">New in Keychain…</button><button id="from-file">From Passwords…</button></div>
+  <p class="soft">macOS does not let other apps read the logins in Apple’s Passwords app. <b>From Passwords…</b> takes them from a file you export there with File, Export All Passwords to File. You choose which ones HangarDive gets.</p>
   <p id="login-notice" class="result" role="status"></p>
   <section id="op-help" hidden aria-label="Connect 1Password">
     <div class="row"><span>1. Let 1Password talk to other programs<small>In the 1Password app: Settings, Developer, then turn on “Integrate with 1Password CLI”.</small></span><button data-open="op-settings">Open 1Password</button></div>
@@ -71,7 +71,7 @@
     <div class="row" id="op-privacy"><span>3. Allow it in macOS<small>If macOS asked and you refused: System Settings, Privacy &amp; Security, Files &amp; Folders, HangarDive, “Data shared by 1Password”.</small></span><button data-open="privacy">Open System Settings</button></div>
     <div class="row"><button class="link" data-open="op-more">More information</button><span></span><button id="op-again" class="go">Try Again</button></div>
   </section>
-  <section id="vault" hidden><div class="row"><input id="find" type="search" placeholder="Search your 1Password logins" aria-label="Search your 1Password logins"></div><div id="found"></div></section>
+  <section id="vault" hidden><div class="row"><input id="find" type="search" placeholder="Search your 1Password logins" aria-label="Search your 1Password logins"></div><div id="found"></div><div class="row" id="import-end" hidden><span>Done?<small>The exported file holds all your passwords in plain text.</small></span><button id="import-keep">Keep the File</button><button id="import-trash">Move It to the Trash</button></div></section>
   <section id="fresh" hidden>
     <label class="row"><span>Name</span><input id="k-name" maxlength="80"></label>
     <label class="row"><span>Websites<small>Several with commas between them</small></span><input id="k-site" placeholder="https://" spellcheck="false"></label>

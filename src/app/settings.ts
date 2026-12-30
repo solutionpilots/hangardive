@@ -1,7 +1,8 @@
 // The settings window and the file behind it. Keys are encrypted with a key from the Keychain and never go back to a window.
 import { openReport } from "./report.ts";
+import { freeName, readExport, type Exported } from "../core/passwords.ts";
 import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell, type IpcMainInvokeEvent } from "electron";
-import { copyFileSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { edited, oneTimeCode, PARTS, readLogin, readSite, siteOf, type Login, type Part } from "../core/logins.ts";
@@ -224,6 +225,24 @@ async function addLogin(x: any) {
   save(settings, keys, { ...more, logins: [...more.logins, l] });
   return shown();
 }
+/** The file with exported passwords that the person chose. Its secrets stay here, the window gets names only, and after ten minutes or when they are done they are gone. */
+let exported: { file: string; entries: (Exported | null)[]; end: NodeJS.Timeout } | null = null;
+function endImport() { if (exported) clearTimeout(exported.end); exported = null; }
+async function openExport() {
+  const o = { title: "Choose the exported passwords", buttonLabel: "Open", properties: ["openFile" as const], filters: [{ name: "Exported passwords", extensions: ["csv"] }] };
+  const r = await (win ? dialog.showOpenDialog(win, o) : dialog.showOpenDialog(o)), file = r.filePaths[0]; if (r.canceled || !file) return null;
+  if (statSync(file).size > 20e6) throw new Error("This file is too large for exported passwords.");
+  const { entries, left } = readExport(readFileSync(file, "utf8")); endImport();
+  const mine = exported = { file, entries, end: setTimeout(() => { if (exported === mine) exported = null; }, 600000) };
+  return { left, entries: entries.map((e, at) => ({ at, name: e.name, user: e.user, sites: [e.site] })) };
+}
+async function addExported(at: unknown) {
+  const from = exported, e = from?.entries[Number(at)]; if (!from || !e) throw new Error("Open the exported file again.");
+  const { login } = await newKeychain({ ...e, name: freeName(e.name, more.logins.map((l) => l.name)), sites: [e.site] });
+  save(settings, keys, { ...more, logins: [...more.logins, login] }); from.entries[Number(at)] = null; return shown();
+}
+/** The file holds every password in plain text, so the person is asked about it. */
+async function finishImport(trash: unknown) { const file = exported?.file; endImport(); if (trash === true) { if (!file) throw new Error("The file was not moved. Delete it yourself, it holds your passwords in plain text."); await shell.trashItem(file); } return shown(); }
 /** A website in a dialog of the Mac: complete, only the usual https:// is left out. */
 const named = (site: string) => site.replace("https://", "");
 /** Changes a login that is saved. Reading the old secrets is the confirmation for new ones; another website needs one, too, as the login then goes there. */
@@ -325,7 +344,7 @@ export function openSettings(tab?: unknown) {
     webPreferences: { preload: join(import.meta.dirname, "settings-preload.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false } });
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.on("will-navigate", (e) => e.preventDefault());
-  win.on("closed", () => { win = null; });
+  win.on("closed", () => { win = null; endImport(); });
   win.once("ready-to-show", () => win?.show());
   if (at) win.webContents.once("did-finish-load", () => win?.webContents.send("tab", at));
   void win.loadFile(page);
@@ -447,6 +466,7 @@ export function settingsChannels(where: Place, onChange: () => void) {
   handle("report", (text) => openReport(String(text ?? "").slice(0, 5000)));
   handle("open", async (name) => { const to = Object.hasOwn(LINKS, String(name)) ? LINKS[String(name)] : ""; if (!to) throw new Error("There is no such link."); await shell.openExternal(to).catch(() => { throw new Error(name === "op-settings" ? "The 1Password app did not open. Is it installed?" : "This did not open."); }); });
   handle("login", inTurn(addLogin));
+  handle("import", openExport); handle("import-add", inTurn(addExported)); handle("import-end", finishImport);
   handle("login-edit", (id, x) => editLogin(String(id), x));
   handle("logout", inTurn(async (id) => {
     const l = more.logins.find((o) => o.id === id);

@@ -38,10 +38,16 @@ function rest(s) {
   if (document.activeElement !== $("words")) $("words").value = s.words.join(", ");
   $("mcp").textContent = s.mcp; $("op-token").placeholder = s.token ? "Saved" : "None";
 }
-let vault = [];
+/** The list to choose from: logins in 1Password, or those of an exported file. */
+let vault = [], fromFile = false;
+const addFound = async (e) => {
+  if (!fromFile) { if (done(await window.settings.login({ source: "1password", name: e.name, sites: e.sites, ref: e.ref, vault: e.vault }), "Added.")) $("vault").hidden = true; return; }
+  if (done(await window.settings.importAdd(e.at), `“${e.name}” is in the Keychain now.`)) { vault = vault.filter((o) => o !== e); found(); }
+};
+const list = (entries, file) => { fromFile = file; vault = entries; $("import-end").hidden = !file; $("find").placeholder = file ? "Search the exported logins" : "Search your 1Password logins"; $("find").setAttribute("aria-label", $("find").placeholder); $("vault").hidden = false; $("find").value = ""; found(); $("find").focus(); };
 const found = () => {
   const q = $("find").value.toLowerCase().split(/\s+/), hits = vault.filter((e) => q.every((w) => `${e.name} ${e.user} ${e.sites.join(" ")}`.toLowerCase().includes(w)));
-  $("found").replaceChildren(...(hits.length ? hits.slice(0, 50).map((e) => line(e.name, [e.user, e.sites[0], e.vaultName].filter(Boolean).join(", "), "Add", async () => { if (done(await window.settings.login({ source: "1password", name: e.name, sites: e.sites, ref: e.ref, vault: e.vault }), "Added.")) $("vault").hidden = true; })) : [none("Nothing found")]));
+  $("found").replaceChildren(...(hits.length ? hits.slice(0, 50).map((e) => line(e.name, [e.user, e.sites[0], e.vaultName].filter(Boolean).join(", "), "Add", () => addFound(e))) : [none("Nothing found")]));
 };
 $("find").oninput = found;
 $("from-op").onclick = async () => {
@@ -49,7 +55,7 @@ $("from-op").onclick = async () => {
   const r = await window.settings.vault(); $("from-op").disabled = false;
   $("op-help").hidden = true;
   if (r.error) { const s = (await window.settings.get()).ok; if (s) head(s); return opHelp(r.error); }
-  tell(""); vault = r.ok; $("vault").hidden = false; $("find").value = ""; found(); $("find").focus();
+  tell(""); list(r.ok, false);
 };
 /** What is missing for 1Password, step by step. Other problems, such as a refused request, are told in its own words only. */
 function opHelp(problem) {
@@ -73,6 +79,11 @@ const form = (l) => {
 };
 const editButton = (l) => { const b = document.createElement("button"); b.textContent = "Edit…"; b.setAttribute("aria-label", `Edit ${l.name}`); b.onclick = () => form(l); return b; };
 $("from-key").onclick = () => form(null);
+$("from-file").onclick = async () => {
+  clear(); $("op-help").hidden = true; const r = await window.settings.import(); if (r.error) return tell(r.error, true); if (!r.ok) return;
+  tell(r.ok.left ? `${r.ok.left} ${r.ok.left === 1 ? "entry" : "entries"} cannot be used here, for example without a website.` : ""); list(r.ok.entries, true);
+};
+for (const [id, trash] of [["import-keep", false], ["import-trash", true]]) $(id).onclick = async () => { if (done(await window.settings.importEnd(trash), trash ? "The file is in the Trash. Empty it to delete the file for good." : "")) $("vault").hidden = true; };
 $("k-cancel").onclick = clear;
 $("k-save").onclick = async () => {
   const [name, site, user, password, code] = fields.map((f) => $(`k-${f}`).value), sites = site.split(/[\s,]+/).filter(Boolean), was = editing; $("k-save").disabled = true;
