@@ -34,7 +34,7 @@ let unclean = "";
 export function loadSettings(): string {
   let text: string; unclean = "";
   try { text = readFileSync(file(), "utf8"); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; unclean = clearSignIns([]); try { renameSync(`${file()}.broken`, `${file()}.broken.${Date.now()}`); } catch { /* there is none; otherwise it would keep the next start from deleting what is left */ } return ""; }
-  const got = readSaved(text); ({ settings, keys, more } = got); settings = suggest(settings, usable, false);
+  const got = readSaved(text); ({ settings, keys, more } = got);      // what was chosen stays chosen; a job says if a key is missing
   if (!got.lost.length) {
     // What belonged to something damaged stays as long as the damaged file.
     if (!copied()) unclean = clearSignIns([...(more.base.stay ? [""] : []), ...more.spaces.filter((w) => w.stay).map((w) => w.id)]);
@@ -76,6 +76,8 @@ const usable = (p: Provider, by = keys) => hasKey(p, by) || isLocal(p.url);
 const NONE = "Add a provider with its API key in the settings first.", nothing = () => !settings.providers.some((p) => usable(p) && p.models.length);
 /** After a provider or its models changed. */
 const fitting = (s: Settings, by = keys) => suggest(s, (p) => usable(p, by));
+/** After a provider only sent a new list. No choice of the person goes away by itself. */
+const filled = (s: Settings) => { const f = fitting(s); return { ...s, acts: s.acts ?? f.acts, checks: s.checks ?? f.checks }; };
 /** The workspace with this id as it is now. "" is "Default": what stands in the general settings. */
 export const spaceOf = (id: string): Workspace | undefined => (id ? more.spaces.find((w) => w.id === id) : { id: "", name: "Default", browser: more.browser, mode: more.mode, words: [], ...more.base, logins: Object.fromEntries(more.logins.map((l) => [l.id, more.released.some((r) => r.id === l.id) ? "alone" as const : "ask" as const])), models: null, others: [] });
 /** For other programs, by the name the person gave it. */
@@ -97,9 +99,9 @@ async function refresh(p: Provider): Promise<string> {
   await inTurn(() => {
     const now = settings.providers.find((o) => o.id === p.id);
     if (!now || now.url !== p.url || now.style !== p.style || keys[p.id]?.data !== by) return;      // another account may have other models
-    const kept = chosenOf(p.id), decides = [...new Set([...(got.decides ?? []), ...(now.decides ?? []).filter((m) => kept.includes(m) || !got.decides?.length && got.models.includes(m))])];
+    const kept = chosenOf(p.id), acting = [settings, ...more.spaces.map((w) => w.models)].flatMap((r) => (r?.acts?.provider === p.id ? [r.acts.model] : [])), decides = [...new Set([...(got.decides ?? []).filter((m) => !acting.includes(m)), ...(now.decides ?? []).filter((m) => kept.includes(m) || !got.decides?.length && got.models.includes(m))])];
     const next = readProvider({ ...now, style: got.style ?? now.style, models: withNames(got.models, kept), decides, listed: true });
-    if (JSON.stringify(next) !== JSON.stringify(now)) save(fitting(readSettings({ ...settings, providers: settings.providers.map((o) => (o === now ? next : o)) })), keys);
+    if (JSON.stringify(next) !== JSON.stringify(now)) save(filled(readSettings({ ...settings, providers: settings.providers.map((o) => (o === now ? next : o)) })), keys);
   })();
   return "";
 }
