@@ -80,7 +80,9 @@ function draw() {
   $("jobs-title").hidden = !all.length;
   const needs = !over(cur) && chosen !== cur.id && (cur.ask || cur.help); $("calls").hidden = !needs; if (needs) $("calls").querySelector("p").textContent = `“${cur.title.slice(0, 80)}” needs you`;
   const now = all.map(line), box = $("jobs"); for (const id of lines.keys()) if (!all.some((j) => j.id === id)) lines.delete(id);
-  if (now.length !== box.children.length || now.some((d, i) => d !== box.children[i])) box.replaceChildren(...now);
+  // Rows that stay are not touched: one that is moved while its button is pressed would not hear the click.
+  for (const d of [...box.children]) if (!now.includes(d)) d.remove();
+  now.forEach((d, i) => { if (box.children[i] !== d) box.insertBefore(d, box.children[i] ?? null); });
   show(all.find((j) => j.id === chosen) ?? null);
 }
 /** The thread in parts: a question after an answer begins a new one. */
