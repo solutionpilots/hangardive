@@ -223,7 +223,7 @@ function setup() {
   // The browser's own setup comes first: it can run while a desktop is being built.
   const s = browser, gone = chosenMachine === null, missing = inBrowser() && vm !== "ready", working = missing ? "" : places.working;
   $("setup").hidden = !missing && !working && !gone; $("new").classList.toggle("off", missing); $("build").hidden = !!working || gone || vm === "building"; $("setup-busy").hidden = !working && (gone || vm !== "building");
-  $("build").textContent = missing && s.text && vm !== "building" ? "Try Again" : "Set Up";
+  const bad = missing && !!s.text && vm !== "building" && !gone; $("build").textContent = bad ? "Try Again" : "Set Up"; $("report").hidden = !bad;
   $("setup-text").textContent = working ? `${working}.` : gone ? `“${chosenName}” ${places.damaged?.includes(goneId) ? "cannot be read right now. Its files are still there" : "was deleted"}. Choose where this job runs.` : vm === "building" ? `${s.text}. This takes a few minutes, you can keep using your Mac.` : s.text || (vm === "old" ? "This version needs a fresh virtual machine. Your settings and logins stay." : "Every job runs in its own virtual machine. Setting it up loads about 350 MB and takes a few minutes. HangarDive renews it by itself about once a month.");
   far(working ? places.far : vm === "building" && !gone ? s.far : null);
   go();
@@ -279,7 +279,7 @@ menu.onkeydown = (e) => {
 };
 window.hangardive.onMachines(loadPlaces);
 window.hangardive.onImage(image); void window.hangardive.image().then(image); void loadPlaces();
-$("build").onclick = () => window.hangardive.build();
+$("build").onclick = () => window.hangardive.build(); $("report").onclick = () => window.hangardive.report();
 $("back").onclick = () => window.hangardive.settings("machines");
 $("fresh").onclick = () => { chosen = ""; draw(); void models(); $("what").focus(); };
 $("what").oninput = go;
