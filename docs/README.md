@@ -6,6 +6,7 @@ New here? Begin with [Getting started](getting-started.md).
 
 - [Jobs](guide/jobs.md): describe a job, watch it, step in
 - [Approvals](guide/approvals.md): what asks you, what runs by itself, and how to change that
+- [Workspaces](guide/workspaces.md): sites, logins, questions and instructions for one kind of job
 - [Models](guide/models.md): which ones, from whom, and what they cost in time
 - [Logins](guide/logins.md): 1Password and the Apple Keychain
 - [Machines](guide/machines.md): the ready Linux desktop, machines of your own, restore points

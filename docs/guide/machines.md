@@ -12,11 +12,13 @@ The agent sees only the screen of a machine. What it knows about a button or a f
 
 The agent cannot sign in on a machine. A saved login belongs to a website, and a picture cannot prove which one it shows. When a password is needed, the agent says so: press **Take Over**, sign in, and give back.
 
+When you take over a job on a machine, you can only type characters on a US keyboard.
+
 An approval for the rest of the job counts for one button in one window. It ends when you take over, pause or add an instruction.
 
 In a terminal every command asks, unless it only shows something, such as `ls` or `cat`, or opens an ordinary program. You can allow one program in this terminal for the rest of the job, such as `mkdir` or `cp`: it then runs without a question as long as the second model finds that it fits the job, and after 50 times you are asked again. For programs with many commands, such as `gh`, this counts for the one command only. Commands the app knows to delete something, run others, need another account or reach the network are not covered and ask each time. It knows the usual ones by name, not all there are.
 
-With **As usual**, deleting text in an open document normally does not ask, because it can be undone. If another window is open, too, or the app cannot see where the window ends, it cannot be sure where the key goes and asks, and you can allow it for this document for the rest of the job. Deleting files then needs Touch ID when the app recognises it; [Security](../security.md) describes when it may not.
+With **Auto**, deleting text in an open document normally does not ask, because it can be undone. If another window is open, too, or the app cannot see where the window ends, it cannot be sure where the key goes and asks, and you can allow it for this document for the rest of the job. Deleting files then needs Touch ID when the app recognises it; [Security](../security.md) describes when it may not.
 
 In a dialog, the button that ends or loses something asks, whatever it is called: **Cancel** in "Cancel your subscription?", **No** in "Keep your reservation?". **Cancel**, **Close**, **No** and **Keep** elsewhere are left to the second model, like every step no rule knows. A button that throws unsaved changes away asks, unless your job plainly says not to save.
 

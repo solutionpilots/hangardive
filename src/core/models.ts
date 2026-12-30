@@ -5,9 +5,9 @@ import OpenAI from "openai";
 import { randomInt } from "node:crypto";
 import { crc32, deflateSync } from "node:zlib";
 
-export const STYLES = { anthropic: "Anthropic Messages", responses: "OpenAI Responses", chat: "OpenAI Chat Completions", ollama: "Ollama on this Mac" } as const;
+export const STYLES = { anthropic: "Anthropic Messages", responses: "OpenAI Responses", chat: "OpenAI Chat Completions", systemone: "System One (decision models)", ollama: "Ollama on this Mac" } as const;
 export type Style = keyof typeof STYLES;
-/** `decides`: those of the models that only answer typed questions with probabilities, such as Jev and Laya. They can check, but not act.
+/** `decides`: those of the models that only answer typed questions with probabilities, such as Jev and Laya. They can check, but not act. With the style "systemone" that is all of them.
  *  `listed`: the provider sent the list of its models itself. */
 export type Provider = { id: string; name: string; style: Style; url: string; models: string[]; decides?: string[]; listed?: boolean };
 export type Role = { provider: string; model: string } | null;
@@ -19,12 +19,17 @@ export const DEFAULTS: Settings = {
     { id: "openai", name: "OpenAI", style: "responses", url: "https://api.openai.com/v1", models: ["gpt-6-luna"] },
     { id: "openrouter", name: "OpenRouter", style: "chat", url: "https://openrouter.ai/api/v1", models: ["typesafe/jev-1.16"], decides: ["typesafe/jev-1.16"] },
   ],
-  acts: { provider: "anthropic", model: "claude-haiku-5-5" },
-  checks: { provider: "openrouter", model: "typesafe/jev-1.16" },      // best of those measured with test/judge
+  acts: null, checks: null,      // see `suggest`
 };
 
 export const isLocal = (url: string) => ["127.0.0.1", "[::1]", "localhost"].includes(new URL(url).hostname);
 
+/** A key belongs to one server: another path there may be the same account, another host never is. */
+export const sameServer = (a: string, b: string) => { try { return new URL(a).origin === new URL(b).origin; } catch { return false; } };
+/** What each style adds to the address by itself. People copy it along from the documentation. */
+const ENDS: Record<Style, RegExp> = { anthropic: /(\/v1)?(\/(messages|models))?$/, responses: /\/(responses|models)$/, chat: /\/(chat\/completions|models)$/, systemone: /\/(systemone|models)$/, ollama: /$/ };
+/** Some gateways list thousands of models. */
+const MOST = 10000;
 /** Throws with a sentence for the person if an address must not get keys or page content. */
 export function readUrl(text: unknown): string {
   let u: URL;
@@ -40,12 +45,16 @@ const text = (x: unknown, what: string, most = 200) => {
 };
 export function readProvider(x: any): Provider {
   if (!Object.hasOwn(STYLES, x?.style)) throw new Error("Unknown API style.");
-  if (!Array.isArray(x.models) || x.models.length > 2000) throw new Error("The list of models is not valid.");
+  if (!Array.isArray(x.models) || x.models.length > MOST) throw new Error("The list of models is not valid.");
   if (x.style === "ollama" && !isLocal(readUrl(x.url))) throw new Error("This API style works for this Mac only. Choose OpenAI Chat Completions for a server elsewhere.");
   const models = [...new Set<string>(x.models.map((m: unknown) => text(m, "A model name")))];
-  const decides = Array.isArray(x.decides) ? models.filter((m) => x.decides.includes(m)) : [];
+  const decides = x.style === "systemone" ? models : Array.isArray(x.decides) ? models.filter((m) => x.decides.includes(m)) : [];
   return { id: text(x.id, "The id", 60), name: text(x.name, "The name", 60), style: x.style, url: readUrl(x.url), models, ...(decides.length ? { decides } : {}), ...(x.listed === true ? { listed: true } : {}) };
 }
+/** The same for what a person typed or pasted, where the address may have an ending too many. */
+export function readTyped(x: any): Provider { const p = readProvider(x); return { ...p, url: readUrl(p.url.replace(ENDS[p.style], "")) }; }
+/** A list with these names in it, never longer than allowed. */
+export const withNames = (models: string[], names: string[]) => { const first = new Set(models.slice(0, MOST - names.length)); if (models.length + names.length <= MOST) return [...new Set([...models, ...names])]; return [...first, ...names.filter((m) => !first.has(m))]; };
 /** Checks settings from the file or the window. A role whose provider or model is gone becomes empty, never another one. */
 export function readSettings(x: any): Settings {
   if (!Array.isArray(x?.providers) || x.providers.length > 30) throw new Error("The settings are not valid.");
@@ -57,6 +66,15 @@ export function readSettings(x: any): Settings {
 }
 export const decidesOnly = (providers: Provider[], r: NonNullable<Role>) => !!providers.find((p) => p.id === r.provider)?.decides?.includes(r.model);
 
+/** The pair that did best in our tests (test/judge), under whatever name a provider or gateway has it. */
+const HAIKU = /(^|[/.])claude-haiku-5[-.]5(-\d{8})?$/i, JEV = /(^|\/)jev-(\d+)\.(\d+)$/i;
+/** Fills in a role that nobody has chosen, only with a model that can be used right now. A choice stays, unless its provider cannot be used any more. Without a match the person chooses. */
+export function suggest(s: Settings, usable: (p: Provider) => boolean, fill = true): Settings {
+  const can = s.providers.filter(usable), keep = (r: Role) => (can.some((p) => p.id === r?.provider) ? r : null), of = (list: (p: Provider) => string[]) => can.flatMap((p) => list(p).map((model) => ({ provider: p.id, model })));
+  const version = (m: string) => { const [, , a, b] = JEV.exec(m)!; return Number(a) * 1000 + Number(b); };
+  const haiku = () => of((p) => p.models.filter((m) => HAIKU.test(m) && !p.decides?.includes(m)))[0] ?? null, jev = () => of((p) => (p.decides ?? []).filter((m) => JEV.test(m))).sort((a, b) => version(b.model) - version(a.model))[0] ?? of((p) => (p.decides ?? []).filter((m) => /(^|\/)jev-latest$/i.test(m)))[0] ?? null;
+  return { ...s, acts: keep(s.acts) ?? (fill ? haiku() : null), checks: keep(s.checks) ?? (fill ? jev() : null) };
+}
 /** Asks a provider which models it has. Only those are kept that can do one of the two roles, as far as the provider tells. */
 export async function listModels(p: Provider, key: string, timeout = 10000): Promise<Pick<Provider, "models" | "decides"> & { style?: Style }> {
   const get = async (url: string, withKey = true) => {
@@ -66,21 +84,23 @@ export async function listModels(p: Provider, key: string, timeout = 10000): Pro
     if (!r.ok) throw Object.assign(new Error(r.statusText), { status: r.status });
     return await r.json() as any;
   };
-  const names = (list: any[]) => [...new Set(list.map((m) => m?.id ?? m?.name).filter((m): m is string => typeof m === "string" && !!m && m.length <= 200))].slice(0, 2000);
+  const names = (list: any[]) => [...new Set(list.map((m) => m?.id ?? m?.name).filter((m): m is string => typeof m === "string" && !!m && m.length <= 200 && !(key.length > 7 && m.includes(key))))].slice(0, MOST);
   if (isLocal(p.url)) {                                    // Ollama says what each model can do; outside the saved address, so without the key
     const own = await get(`${new URL(p.url).origin}/api/tags`, false).catch(() => null);
     if (Array.isArray(own?.models)) {
       const can = (what: string) => names(own.models.filter((m: any) => m?.capabilities?.includes(what)).map((m: any) => ({ id: m.name })));
-      const decides = can("decision"); return { models: [...can("completion"), ...decides].slice(0, 2000), decides, style: "ollama" };
+      const decides = can("decision"); return { models: [...can("completion"), ...decides].slice(0, MOST), decides, style: "ollama" };
     }
   }
-  const open = new URL(p.url).hostname === "openrouter.ai";
-  const data = (await get(p.style === "anthropic" ? `${p.url}/v1/models?limit=1000` : `${p.url}/models${open ? "?output_modalities=all" : ""}`))?.data;
+  // OpenRouter says what each model gives, also through a gateway that passes the list on.
+  const open = /openrouter/i.test(p.url) && p.style !== "systemone";
+  const sent = await get(p.style === "anthropic" ? `${p.url}/v1/models?limit=1000` : `${p.url}/models${open ? "?output_modalities=all" : ""}`), data = sent?.data ?? (p.style === "systemone" ? sent?.models : undefined);
   if (!Array.isArray(data)) throw new Error("The provider sent no list of models.");
-  if (open) {
+  if (p.style === "systemone") { const decides = names(data.map((m) => (typeof m === "string" ? { id: m } : m))); return { models: decides, decides }; }
+  if (data.some((m) => Array.isArray(m?.architecture?.output_modalities))) {
     const gives = (m: any, what: string) => m?.architecture?.output_modalities?.includes(what);
     const decides = names(data.filter((m) => gives(m, "decisions"))).sort();
-    return { models: [...names(data.filter((m) => gives(m, "text") && m.supported_parameters?.includes("structured_outputs") && !/:batch$/.test(m.id))).sort(), ...decides], decides };
+    return { models: [...names(data.filter((m) => gives(m, "text") && m.supported_parameters?.includes("structured_outputs") && !/:batch$/.test(m.id))).sort().slice(0, MOST - decides.length), ...decides], decides };
   }
   // Others only send names. These words stand for models that do not write text.
   return { models: names(data).filter((m) => !/embed|whisper|tts|transcri|realtime|audio|speech|image|dall-e|sora|video|moderation|rerank/i.test(m)), decides: [] };
@@ -94,7 +114,9 @@ export async function decide(p: Provider, key: string, model: string, state: unk
     headers: { "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) }, body: JSON.stringify({ model, state, questions }) });
   const body = await r.json().catch(() => null) as any;
   if (!r.ok) throw Object.assign(new Error(String(body?.error?.message ?? body?.error ?? r.statusText)), { status: r.status });
-  if (!sameModel(model, String(body?.model ?? ""))) throw new Error("Another model answered.");
+  // Through a gateway the same model may come with or without its maker in front. A name such as "jev-latest" stands for whatever is newest.
+  const by = String(body?.model ?? ""), bare = (m: string) => m.split("/").pop()!, both = model.includes("/") && by.includes("/");
+  if (!by || !(/-latest$/.test(model) || (both ? sameModel(model, by) : sameModel(bare(model), bare(by))))) throw new Error("Another model answered.");
   return body.answers;
 }
 export const isShare = (x: unknown): x is number => typeof x === "number" && x >= 0 && x <= 1;
@@ -123,6 +145,7 @@ const oneLine = (q: Question) => `\nWrite the answer as JSON on one single line,
 const EFFORT = /^claude-(sonnet|opus|fable)-5/;
 /** Asks one model and returns its JSON. The caller checks the content: a schema is a request to the model, not a guarantee. */
 export async function ask(p: Provider, key: string, model: string, q: Question, timeout = 60000, signal?: AbortSignal): Promise<Answer> {
+  if (p.style === "systemone") throw new Error("A decision model can only check.");
   const start = performance.now(); let first = 0, out = "", by = "";
   const add = (t: string) => { first ||= performance.now(); out += t; if (out.length > 200000) throw new Error("The answer is too long."); };
   // The SDKs also read keys, headers and a log level from the environment. Only the settings count here.
@@ -132,7 +155,7 @@ export async function ask(p: Provider, key: string, model: string, q: Question, 
   const over = signal ? AbortSignal.any([signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout);
   if (p.style === "anthropic") {
     const stream = new Anthropic({ ...common, apiKey: key || "none", authToken: null }).messages.stream({
-      model, max_tokens: 4000, system: q.system, output_config: { format: { type: "json_schema", schema: q.schema }, ...(EFFORT.test(model) ? { effort: "low" as const } : {}) },
+      model, max_tokens: 12000, system: q.system, output_config: { format: { type: "json_schema", schema: q.schema }, ...(EFFORT.test(model) ? { effort: "low" as const } : {}) },
       messages: [{ role: "user", content: [
         ...(q.image ? [{ type: "image" as const, source: { type: "base64" as const, media_type: q.image.type, data: q.image.base64 } }] : []),
         { type: "text", text: q.text }] }],
@@ -144,7 +167,7 @@ export async function ask(p: Provider, key: string, model: string, q: Question, 
     // Its own interface, because only there the size of the memory can be set: through the other one a model of 3 GB took 42 GB.
     // A text that is too long is refused, not cut: a judge must not miss the end of it.
     const r = await fetch(`${new URL(p.url).origin}/api/chat`, { method: "POST", redirect: "error", signal: over, headers: { "content-type": "application/json" }, body: JSON.stringify({
-      model, stream: true, think: false, truncate: false, keep_alive: "10m", format: q.schema, options: { num_ctx: CONTEXT, num_predict: 2000, temperature: 0 },
+      model, stream: true, think: false, truncate: false, keep_alive: "10m", format: q.schema, options: { num_ctx: CONTEXT, num_predict: 4000, temperature: 0 },
       messages: [{ role: "system", content: q.system + oneLine(q) }, { role: "user", content: q.text, ...(q.image ? { images: [q.image.base64] } : {}) }] }) });
     if (!r.ok) throw Object.assign(new Error(String((await r.json().catch(() => null) as any)?.error ?? r.statusText)), { status: r.status });
     let rest = "", end = ""; const words = new TextDecoder();
@@ -198,6 +221,7 @@ export async function ask(p: Provider, key: string, model: string, q: Question, 
 export async function write({ provider: p, key, model }: { provider: Provider; key: string; model: string }, q: Pick<Question, "system" | "text" | "image">, add: (text: string) => void, signal: AbortSignal, timeout = 60000): Promise<void> {
   for (const k of Object.keys(process.env)) if (/^(ANTHROPIC|OPENAI)_/.test(k)) delete process.env[k];
   const common = { baseURL: p.url, maxRetries: 0, timeout, fetchOptions: { redirect: "error" as const } }, over = AbortSignal.any([signal, AbortSignal.timeout(timeout)]), max = 1500, image = q.image && `data:${q.image.type};base64,${q.image.base64}`;
+  let complete = false;
   try {
     if (p.style === "anthropic") {
       const stream = await new Anthropic({ ...common, apiKey: key || "none", authToken: null }).messages.create({
@@ -205,23 +229,42 @@ export async function write({ provider: p, key, model }: { provider: Provider; k
         ...(EFFORT.test(model) ? { output_config: { effort: "low" as const } } : /^claude-haiku-[5-9]/.test(model) ? { thinking: { type: "disabled" as const } } : {}),
         messages: [{ role: "user", content: [...(q.image ? [{ type: "image" as const, source: { type: "base64" as const, media_type: q.image.type, data: q.image.base64 } }] : []), { type: "text", text: q.text }] }],
       }, { signal: over });
-      for await (const e of stream) if (e.type === "content_block_delta" && e.delta.type === "text_delta") add(e.delta.text);
+      for await (const e of stream) {
+        if (e.type === "content_block_delta" && e.delta.type === "text_delta") add(e.delta.text);
+        if (e.type === "message_delta") complete = e.delta.stop_reason === "end_turn";
+      }
     } else if (p.style === "ollama") {
       const r = await fetch(`${new URL(p.url).origin}/api/chat`, { method: "POST", redirect: "error", signal: over, headers: { "content-type": "application/json" }, body: JSON.stringify({ model, stream: true, think: false, truncate: false, keep_alive: "10m", options: { num_ctx: CONTEXT, num_predict: max, temperature: 0 }, messages: [{ role: "system", content: q.system }, { role: "user", content: q.text, ...(q.image ? { images: [q.image.base64] } : {}) }] }) });
       if (!r.ok) throw Object.assign(new Error(String((await r.json().catch(() => null) as any)?.error ?? r.statusText)), { status: r.status });
       let rest = ""; const words = new TextDecoder();
-      for await (const part of r.body!) { const lines = (rest + words.decode(part, { stream: true })).split("\n"); rest = lines.pop()!; for (const l of lines) if (l.trim()) { const e = JSON.parse(l); if (e.error) throw new Error(String(e.error)); if (e.message?.content) add(e.message.content); } }
+      const line = (l: string) => {
+        if (!l.trim()) return;
+        const e = JSON.parse(l); if (e.error) throw new Error(String(e.error));
+        if (e.message?.content) add(e.message.content);
+        if (e.done) complete = e.done_reason === "stop";
+      };
+      for await (const part of r.body!) { const lines = (rest + words.decode(part, { stream: true })).split("\n"); rest = lines.pop()!; lines.forEach(line); }
+      line(rest + words.decode());
     } else {
       const client = new OpenAI({ ...common, apiKey: key || "none", organization: null, project: null });
       if (p.style === "responses") {
         const stream = await client.responses.create({ model, instructions: q.system, store: false, stream: true, max_output_tokens: max, reasoning: { effort: "low" }, input: [{ role: "user", content: [...(image ? [{ type: "input_image" as const, image_url: image, detail: "auto" as const }] : []), { type: "input_text", text: q.text }] }] }, { signal: over });
-        for await (const e of stream) { if (e.type === "response.output_text.delta") add(e.delta); if (e.type === "error") throw new Error(e.message); if (e.type === "response.failed") throw new Error(e.response.error?.message ?? "The model failed."); }
+        for await (const e of stream) {
+          if (e.type === "response.output_text.delta") add(e.delta);
+          if (e.type === "error") throw new Error(e.message);
+          if (e.type === "response.failed") throw new Error(e.response.error?.message ?? "The model failed.");
+          if (e.type === "response.completed") complete = e.response.status === "completed";
+        }
       } else {
         const stream = await client.chat.completions.create({ model, stream: true, max_tokens: max, messages: [{ role: "system", content: q.system }, { role: "user", content: [...(image ? [{ type: "image_url" as const, image_url: { url: image } }] : []), { type: "text", text: q.text }] }] }, { signal: over });
-        for await (const e of stream) { const t = e.choices[0]?.delta?.content; if (t) add(t); }
+        for await (const e of stream) {
+          const c = e.choices[0]; if (c?.delta?.content) add(c.delta.content);
+          if (c?.finish_reason) complete = c.finish_reason === "stop";
+        }
       }
     }
     over.throwIfAborted();
+    if (!complete) throw new Error("The model stopped early.");
   } catch (e) { if (signal.aborted) return; throw new Error(`${p.name}: ${explain(e, key)}`); }
 }
 
@@ -251,11 +294,54 @@ export async function tryModel(p: Provider, key: string, model: string, timeout 
       schema: { type: "object", properties: { colour: { type: "string", enum: names }, number: { type: "integer" } }, required: ["colour", "number"], additionalProperties: false },
     }, timeout, signal);
     const v = a.value as any, time = `First words after ${(a.firstMs / 1000).toFixed(1)} s, done after ${(a.ms / 1000).toFixed(1)} s.`
-      + (sameModel(model, a.model) ? "" : ` The provider answered with another model: ${a.model.slice(0, 80)}.`);
+      + (sameModel(model, a.model) ? "" : ` The provider answered with another model: ${(key ? a.model.replaceAll(key, "[key]") : a.model).slice(0, 80)}.`);
     if (!hasForm(v, "colour", "number") || v.number !== number || !names.includes(v.colour)) return { ok: false, pictures: false, text: "The model answered, but not in the requested form. It cannot be used here." };
     if (v.colour !== colour) return { ok: true, pictures: false, text: `Works, but the model did not recognize the picture. ${time}` };
     return { ok: true, pictures: true, text: `Works, with pictures. ${time}` };
-  } catch (e) { return { ok: false, pictures: false, text: explain(e, key) }; }
+  } catch (e) {
+    const asked = p.decides?.includes(model) ? "/systemone" : { anthropic: "/v1/messages", responses: "/responses", chat: "/chat/completions", systemone: "/systemone", ollama: "" }[p.style];
+    const more = (e as any)?.status !== 404 || !asked ? "" : ` Asked: ${p.url}${asked}.${asked !== "/systemone" && /jev|laya|system-?one/i.test(model) ? " For a decision model such as Jev, choose the API style System One." : ""}`;
+    return { ok: false, pictures: false, text: explain(e, key) + (key ? more.replaceAll(key, "[key]") : more).slice(0, 500) };
+  }
+}
+export type Found = { provider: Provider; model: string } & Tried;
+/** Finds out how a server wants to be asked, with real small requests. `style`: what the person chose. That is tried first and alone, the others only if it does not work.
+ *  `decides`: models already known to decide only. `saved`: the address is in use as it is, so nothing is cut from it.
+ *  `names`: the model to ask, if the person knows one, else some from the server's own list. */
+export async function findOut(x: { id: string; name: string; url: string; style: Style | "auto"; models: string[]; decides?: string[]; saved?: boolean }, key: string, names: string[] = [], timeout = 30000): Promise<Found | { ok: false; text: string }> {
+  const plain = readUrl(readUrl(x.url).replace(/\/(messages|responses|chat\/completions|systemone|models)$/, "")), versioned = /\/v\d+[a-z]*$/.test(plain);
+  const at = (style: Style, url: string, more: Partial<Provider> = {}) => readTyped({ id: x.id || "new", name: x.name || new URL(plain).hostname.slice(0, 60), models: [], ...more, style, url });
+  const known = x.decides ?? [], first = x.style === "auto" ? null : { ...at(x.style, x.url, { models: x.models }), ...(x.saved ? { url: readUrl(x.url) } : {}) };
+  // Which models there are: through the paths and kinds of key that are common. The first good answer in this order counts.
+  const places = [...new Set(versioned ? [plain] : [`${plain}/v1`, plain])];
+  const asks = [...(first ? [first] : []), ...(isLocal(plain) ? [at("chat", places[0])] : []), ...places.flatMap((u) => [at("chat", u), at("systemone", u)]), at("anthropic", plain)];
+  const lists = await Promise.all(asks.map((p) => listModels(p, key, Math.min(timeout, 10000)).then((got) => ({ p, got, e: null }), (e) => ({ p, got: null, e }))));
+  const listed = lists.filter((l) => l.got?.models.length), refused = lists.find((l) => [401, 403].includes(l.e?.status));
+  const pool = [...new Set(listed.flatMap((l) => l.got!.models))], decides = new Set([...known, ...listed.flatMap((l) => (l.p.style === "systemone" && listed.some((o) => o.p.style !== "systemone") ? [] : l.got!.decides ?? []))]);
+  // Small models answer fast and cost little. One that only decides says nothing about the other styles.
+  const talks = pool.filter((m) => !decides.has(m)), small = talks.filter((m) => /haiku|mini|nano|luna|flash|small|lite/i.test(m)).sort((a, b) => a.length - b.length);
+  const tests = names.length ? names.slice(0, 1) : [...new Set([small[0], talks[0], talks.at(-1), pool[0]])].filter((m): m is string => !!m).slice(0, 3);
+  if (!tests.length) return { ok: false, text: refused ? explain(refused.e, key) : lists.some((l) => l.e?.status || l.got) ? "The server sent no list of models. Enter the name of one model and test again." : explain(lists[0].e, key) };
+  const got = (p: Provider) => listed.find((l) => l.p.url === p.url && (l.p.style === p.style || l.p.style === "chat" && p.style === "responses"))?.got;
+  // A server with one list for both kinds of model does not say which of them decide. Only the one that was asked is known to.
+  const both = (url: string) => x.style !== "systemone" && listed.find((l) => l.p.url === url && l.p.style === "chat")?.got;
+  const build = (style: Style, url: string, model: string) => { const b = style === "systemone" ? both(url) : null, own0 = x.models.includes(model) ? x.models : [model]; if (b) return { ...at("chat", url, { models: withNames(b.models, own0), listed: true, decides: [...new Set([...(b.decides ?? []), ...known, model])] }), url }; const g = got(at(style, url)), own = x.models.includes(model) ? x.models : [model]; return { ...at(g?.style ?? style, url, { ...(g ? { models: withNames(g.models, own), listed: true } : { models: own }), decides: [...(g?.decides ?? []), ...known] }), url }; };
+  const go = async (style: Style, url: string, model: string): Promise<Found> => { const provider = build(style, url, model); return { provider, model, ...(await tryModel(provider, key, model, timeout)) }; };
+  const failed: Found[] = [];
+  if (first) { const r = await go(first.style, first.url, tests[0]); if (r.ok || first.style === "ollama") return r; failed.push(r); }
+  for (const model of tests) {
+    const order: Style[] = /claude/i.test(model) || /anthropic/i.test(plain) ? ["anthropic", "responses", "chat", "systemone"] : /openrouter/i.test(plain) || isLocal(plain) ? ["chat", "responses", "anthropic", "systemone"] : ["responses", "chat", "anthropic", "systemone"];
+    // A model known to decide is asked in one way only, whatever the style.
+    const styles: Style[] = decides.has(model) ? [talks.length ? "chat" : "systemone"] : order;
+    const ways = styles.flatMap((s) => (s === "anthropic" ? [plain] : places).map((u) => at(s, u))).filter((p, i, all) => all.findIndex((o) => o.style === p.style && o.url === p.url) === i && !(first && first.style === p.style && first.url === p.url && model === tests[0]));
+    const all = await Promise.all(ways.map((p) => go(p.style, p.url, model))), best = all.find((r) => r.ok && r.pictures) ?? all.find((r) => r.ok);
+    if (best) return best;
+    failed.push(...all);
+    const no = all.find((r) => /refused the key/.test(r.text)); if (no && all.every((r) => r === no || /refused the key|\(40[45]\)/.test(r.text))) return { ok: false, text: no.text };      // another model changes nothing
+  }
+  // The way that got furthest says most about what is wrong. "Not found" says least.
+  const why = failed.find((r) => !/\(404\)|\(405\)|No connection|error: /.test(r.text)) ?? failed.find((r) => !/\(404\)|\(405\)/.test(r.text)) ?? failed[0];
+  return { ok: false, text: `Nothing worked, tried with ${tests.join(", ")}. ${STYLES[why.provider.style]}: ${why.text}`.slice(0, 600) };
 }
 /** One sentence for the person. Never contains the key, also when a server repeats it. */
 export function explain(e: unknown, key: string): string {

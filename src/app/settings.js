@@ -2,11 +2,13 @@
 const $ = (id) => document.getElementById(id);
 let now;
 const tabs = [...document.querySelectorAll("[data-tab]")];
-for (const t of tabs) t.onclick = () => { for (const o of tabs) o.setAttribute("aria-current", String(o === t)); for (const p of document.querySelectorAll("[data-page]")) p.hidden = p.dataset.page !== t.dataset.tab; document.querySelector("main").scrollTop = 0; };
+for (const t of tabs) t.onclick = () => { for (const o of tabs) o.setAttribute("aria-current", String(o === t)); for (const p of document.querySelectorAll("[data-page]")) p.hidden = p.dataset.page !== t.dataset.tab; document.querySelector("main").scrollTop = 0; if (t.dataset.tab === "spaces" && now) void again(); };
 const option = (value, label) => { const o = document.createElement("option"); o.value = value; o.textContent = label; return o; };
-const ABOUT = { ask: "Every step that does more than look or scroll waits for you.", usual: "Harmless steps run by themselves, the others ask you.", all: "No questions and no second model. The agent also deletes, sends and pays by itself." };
+const ABOUT = { ask: "Every step that does more than look or scroll waits for you.", usual: "Harmless steps run by themselves. A second model checks the rest, and what matters asks you.", all: "No questions and no second model. The agent also deletes, sends and pays by itself." };
 const local = (url) => /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])[:/]/.test(url);
-const pick = (which) => async (r) => { const x = await window.settings.role(which, r); if (x.error) $("notice").textContent = x.error; else head(x.ok); };
+/** Draws what counts now: something else may have changed it. */
+const again = async () => { const r = await window.settings.get(); if (r.ok) head(r.ok); };
+const pick = (which) => async (r) => { const x = await window.settings.role(which, r); if (x.error) { await again(); $("notice").textContent = x.error; } else head(x.ok); };
 const pickers = { acts: picker($("acts"), pick("acts")), checks: picker($("checks"), pick("checks")) };
 
 function head(s) {
@@ -14,7 +16,7 @@ function head(s) {
   const usable = s.providers.filter((p) => s.keys.includes(p.id) || local(p.url));
   pickers.acts(usable, s.acts, false); pickers.checks(usable, s.checks, true);
   for (const f of document.querySelectorAll("form")) f.count?.();
-  rest(s);
+  rest(s); drawSpaces(s);
   $("warnings").replaceChildren(...s.warnings.map((w) => { const li = document.createElement("li"); li.textContent = w; return li; }));
   $("notice").textContent = s.notice;
 }
@@ -29,9 +31,10 @@ const tell = (t, bad = false) => { $("login-notice").textContent = t; $("login-n
 const done = (r, t) => { if (r.error) { tell(r.error, true); return false; } head(r.ok); tell(t); return true; };
 /** Logins, own words and other programs. */
 function rest(s) {
-  $("logins").replaceChildren(...(s.logins.length ? s.logins.map((l) => line(l.name, `${l.source === "keychain" ? "Keychain" : "1Password"}, ${l.sites.map((x) => x.replace("https://", "")).join(", ")}${l.has ? ` · ${l.has.map((p) => ({ user: "user name", password: "password", code: "one-time code" })[p]).join(", ")}` : ""}`, "Remove", async () => done(await window.settings.logout(l.id), ""), either("Asks each time", "Released", l.released, `Use of ${l.name}`, (on) => window.settings.release(l.id, on)))) : [none("No logins yet")]));
-  $("clients").replaceChildren(...(s.clients.length ? s.clients.map((c) => line(c.name, "“Everything allowed” counts where you chose it, in the browser or for a machine", "Remove", async () => { const r = await window.settings.client(c.name); if (r.ok) head(r.ok); }, either("Asks as usual", "Everything allowed", c.all, `Questions in jobs from ${c.name}`, (on) => window.settings.clientAll(c.name, on)))) : [none("No program may hand over jobs yet")]));
+  $("logins").replaceChildren(...(s.logins.length ? s.logins.map((l) => line(l.name, `${l.source === "keychain" ? "Keychain" : "1Password"}, ${l.sites.map((x) => x.replace("https://", "")).join(", ")}${l.has ? ` · ${l.has.map((p) => ({ user: "user name", password: "password", code: "one-time code" })[p]).join(", ")}` : ""}${l.released ? ". Without asking only where everything is allowed" : ""}`, "Remove", async () => done(await window.settings.logout(l.id), ""), either("Asks each time", "Signs in without asking", l.released, `Use of ${l.name}`, (on) => window.settings.release(l.id, on)))) : [none("No logins yet")]));
+  $("clients").replaceChildren(...(s.clients.length ? s.clients.map((c) => line(c.name, "“Everything allowed” counts where you chose it, in the browser or for a machine", "Remove", async () => { const r = await window.settings.client(c.name, c.id); if (r.ok) head(r.ok); }, either("Auto", "Everything allowed", c.all, `Questions in jobs from ${c.name}`, (on) => window.settings.clientAll(c.name, on, c.id)))) : [none("No program may hand over jobs yet")]));
   $("browser-mode").value = s.mode; $("browser-mode-about").textContent = ABOUT[s.mode];
+  $("panel").value = s.panel ? "panel" : "note"; $("panel-about").textContent = s.panel ? "You answer in a small window, without leaving your work" : "Nothing covers your screen, for example while you share it";
   if (document.activeElement !== $("words")) $("words").value = s.words.join(", ");
   $("mcp").textContent = s.mcp; $("op-token").placeholder = s.token ? "Saved" : "None";
 }
@@ -44,55 +47,112 @@ $("find").oninput = found;
 $("from-op").onclick = async () => {
   $("fresh").hidden = true; $("from-op").disabled = true; tell("Waiting for 1Password. It may ask for your permission.");
   const r = await window.settings.vault(); $("from-op").disabled = false;
-  if (r.error) return tell(r.error, true);
+  $("op-help").hidden = true;
+  if (r.error) { const s = (await window.settings.get()).ok; if (s) head(s); return opHelp(r.error); }
   tell(""); vault = r.ok; $("vault").hidden = false; $("find").value = ""; found(); $("find").focus();
 };
+/** What is missing for 1Password, step by step. Other problems, such as a refused request, are told in its own words only. */
+function opHelp(problem) {
+  const missing = !now.op, off = /no accounts? configured|not (currently )?signed in|integrat|connect/i.test(problem);
+  tell(missing ? "One more step for 1Password: its command line tool is not installed on this Mac." : problem, !missing);
+  $("op-help").hidden = !missing && !off; $("op-brew").hidden = !missing; $("op-privacy").hidden = missing;
+  $("op-state").textContent = missing ? "A small extra program from 1Password. It does not come with the app. Open the downloaded package to install it." : "Installed."; document.querySelector("[data-open=op-download]").hidden = !missing;
+}
+for (const b of document.querySelectorAll("[data-open]")) b.onclick = async () => { const r = await window.settings.open(b.dataset.open); if (r.error) tell(r.error, true); };
+$("op-again").onclick = () => $("from-op").click();
+$("op-copy").onclick = async () => { await navigator.clipboard.writeText("brew install 1password-cli"); $("op-copy").textContent = "Copied"; };
 const fields = ["name", "site", "user", "password", "code"], clear = () => { for (const f of fields) $(`k-${f}`).value = ""; $("fresh").hidden = true; };
-$("from-key").onclick = () => { $("vault").hidden = true; $("fresh").hidden = false; tell(""); $("k-name").focus(); };
+$("from-key").onclick = () => { $("vault").hidden = true; $("op-help").hidden = true; $("fresh").hidden = false; tell(""); $("k-name").focus(); };
 $("k-cancel").onclick = clear;
 $("k-save").onclick = async () => { const [name, site, user, password, code] = fields.map((f) => $(`k-${f}`).value); if (done(await window.settings.login({ source: "keychain", name, sites: [site], user, password, code }), "Saved in the Keychain.")) clear(); };
 $("op-save").onclick = async () => { if (done(await window.settings.token($("op-token").value), "Saved.")) $("op-token").value = ""; };
 $("browser-mode").onchange = async () => { const r = await window.settings.mode($("browser-mode").value); if (r.ok) head(r.ok); else rest(now); };
+$("panel").onchange = async () => { const r = await window.settings.panel($("panel").value === "panel"); if (r.ok) head(r.ok); else rest(now); };
 $("words").onchange = async () => { const r = await window.settings.words($("words").value.split(",")); if (r.ok) head(r.ok); };
+/** Claude Code and Codex, if they are on this Mac. One press connects them. */
+async function programs(answer) {
+  const say = (t, bad = false) => { $("programs-notice").textContent = t; $("programs-notice").classList.toggle("bad", bad); }, r = answer ?? await window.settings.programs(); if (r.error) return say(r.error, true);
+  const change = (p, on) => async () => {
+    for (const b of $("programs").querySelectorAll("button")) b.disabled = true; say(on ? `Connecting ${p.name}…` : `Disconnecting ${p.name}…`);
+    const x = await window.settings.connect(p.id, on); await again(); await programs(x.error ? undefined : x);
+    if (x.error) say(x.error, true); else say(on ? `Connected. New sessions of ${p.name} can hand over jobs. The first time, HangarDive asks you.` : "Disconnected.");
+  };
+  $("programs").replaceChildren(...r.ok.map((p) => {
+    const d = line(p.name, { missing: "Not found on this Mac", none: "Not connected", connected: "Connected", plain: "Connected without a key of its own. With one it can use workspaces", other: "Connected to another copy of HangarDive" }[p.state], p.state === "connected" ? "Disconnect" : p.state === "plain" ? "Renew" : p.state === "other" ? "Connect to This One" : "Connect", change(p, p.state !== "connected"));
+    d.dataset.program = p.id; d.querySelector("button").hidden = p.state === "missing"; return d;
+  }));
+}
+void programs();
 $("copy").onclick = async () => { await navigator.clipboard.writeText(now.mcp); $("copy").textContent = "Copied"; };
 function card(p) {
-  const f = $("provider").content.firstElementChild.cloneNode(true), e = f.elements, result = f.querySelector(".result");
+  const f = $("provider").content.firstElementChild.cloneNode(true), e = f.elements, result = f.querySelector(".result"), test = f.querySelector(".test"), list = f.querySelector(".models");
   const say = (t, bad = false) => { result.textContent = t; result.classList.toggle("bad", bad); };
-  const saved = () => now.providers.some((o) => o.id === p.id);
-  const button = () => { f.querySelector(".test").disabled = !saved() || f.dataset.changed === "yes"; };
+  const mine = () => now.providers.find((o) => o.id === p.id);
+  /** What the last test found, until something else is typed. `turn`: an answer to older input does not count. */
+  let found = null, turn = 0;
+  const known = () => found ?? mine();
   const key = () => { e.key.value = ""; e.key.placeholder = now.keys.includes(p.id) ? "Saved" : "None"; };
+  const typed = () => (f.querySelector(".names").hidden ? [] : e.models.value.split(",").map((m) => m.trim()).filter(Boolean));
+  const form = () => ({ id: p.id, name: e.name.value, style: e.style.value, url: e.url.value, models: typed() });
   f.dataset.id = p.id;
-  e.style.replaceChildren(...Object.entries(now.styles).map(([k, v]) => option(k, v)));
+  e.style.replaceChildren(option("auto", "Find out automatically"), ...Object.entries(now.styles).map(([k, v]) => option(k, v)));
   e.name.value = p.name; e.style.value = p.style; e.url.value = p.url; e.models.value = p.models.join(", ");
+  /** Thousands of models are possible, so only the first that fit are drawn. */
+  const draw = () => {
+    const { models = [], decides = [] } = known() ?? {}, words = e.search.value.toLowerCase().split(/\s+/).filter(Boolean), fits = models.filter((m) => words.every((w) => `${m}${decides.includes(m) ? " decision" : ""}`.toLowerCase().includes(w)));
+    list.querySelector("ul").replaceChildren(...fits.slice(0, 100).map((m) => { const li = document.createElement("li"); li.textContent = m; if (decides.includes(m)) { const t = document.createElement("small"); t.textContent = "Only decides"; li.append(t); } return li; }));
+    list.querySelector("p").textContent = !fits.length ? "No model found." : fits.length > 100 ? `The first 100 of ${fits.length.toLocaleString("en")}. Type to find others.` : "";
+  };
   /** Names are only typed in where the provider has no list. */
-  f.count = () => { const o = now.providers.find((x) => x.id === p.id), listed = !!o?.listed, n = o?.models.length ?? 0;
+  f.count = () => { const o = mine(), k = known(), listed = !!k?.listed, n = o?.models.length ?? 0, open = f.querySelector(".count button");
     f.querySelector("summary b").textContent = o?.name || "New provider";
-    f.querySelector("summary small").textContent = !o ? "Not saved yet" : `${now.keys.includes(p.id) ? "Key saved" : local(o.url) ? "On this Mac" : "No key yet"}${n && (now.keys.includes(p.id) || local(o.url)) ? `, ${n} ${n === 1 ? "model" : "models"}` : ""}`; f.querySelector(".names").hidden = listed; f.querySelector(".count").hidden = !listed; f.querySelector("output").textContent = listed ? `${o.models.length} available` : ""; };
+    f.querySelector("summary small").textContent = !o ? "Not saved yet" : `${now.keys.includes(p.id) ? "Key saved" : local(o.url) ? "On this Mac" : "No key yet"}${n && (now.keys.includes(p.id) || local(o.url)) ? `, ${n} ${n === 1 ? "model" : "models"}` : ""}`; f.querySelector(".names").hidden = listed; f.querySelector(".count").hidden = !listed;
+    open.textContent = listed ? `${k.models.length.toLocaleString("en")} available` : ""; if (!listed) list.hidden = true; open.setAttribute("aria-expanded", String(!list.hidden)); if (!list.hidden) draw(); };
+  f.querySelector(".count button").onclick = () => { list.hidden = !list.hidden; f.count(); if (!list.hidden) { e.search.value = ""; draw(); e.search.focus(); } };
   f.count(); f.querySelector(".remove").hidden = p.id === "ollama";      // it would be found again at once
-  key(); button();
-  f.oninput = () => { f.dataset.changed = "yes"; button(); say(""); };
+  key();
+  f.oninput = (ev) => { if (ev.target === e.search) return draw(); if (ev.target === e.name) return; turn++; found = null; test.disabled = false; f.count(); say(""); };
+  e.search.onkeydown = (ev) => { if (ev.key === "Enter") ev.preventDefault(); };
+  /** Tries what stands in the form and puts in what works. */
+  async function check() {
+    const at = ++turn, before = form(); test.disabled = true; say("Trying it with small requests. Local models may have to load first.");
+    const r = await window.settings.test(before, e.key.value); if (at !== turn) return null;
+    test.disabled = false;
+    const t = r.ok ?? { ok: false, text: r.error };
+    if (t.style) { found = t; e.style.value = t.style; e.url.value = t.url; if (!t.listed) e.models.value = t.models.join(", "); f.count(); }
+    const o = mine(), other = before.style !== "auto" && t.style && t.style !== before.style ? `Works as ${now.styles[t.style]}. ` : "", save = t.style && (!o || o.style !== t.style || o.url !== t.url || e.key.value) ? " Not saved yet." : "";
+    say(`${other}${t.text}${save}`, !t.ok); return t.style ? t : null;
+  }
   f.onsubmit = async (ev) => {
     ev.preventDefault();
-    const had = now.keys.includes(p.id);
-    const r = await window.settings.save({ id: p.id, name: e.name.value, style: e.style.value, url: e.url.value, models: f.querySelector(".names").hidden ? [] : e.models.value.split(",").map((m) => m.trim()).filter(Boolean) }, e.key.value);
-    if (r.error) return say(r.error, true);
-    head(r.ok); key(); f.dataset.changed = ""; button();
-    say(had && !now.keys.includes(p.id) ? "Saved. The key was removed, because it belonged to another address." : r.ok.problem || "Saved.", !!r.ok.problem);
+    const auto = e.style.value === "auto"; if (auto && !(await check())) return;
+    const had = now.keys.includes(p.id); turn++; f.inert = true;      // nothing is typed while the key is on its way
+    const r = await window.settings.save({ ...form(), ...(found ? { models: found.models, decides: found.decides, listed: found.listed } : {}) }, e.key.value);
+    f.inert = false;
+    test.disabled = false; if (r.error) return say(r.error, true);
+    found = null; head(r.ok); key(); const o = mine(); if (o) { e.url.value = o.url; e.style.value = o.style; if (!o.listed) e.models.value = o.models.join(", "); }
+    say(had && !now.keys.includes(p.id) ? "Saved. The key was removed, because it belonged to another server." : r.ok.problem || (auto && o ? `Saved. ${now.styles[o.style]} at ${o.url}` : "Saved."), !!r.ok.problem);
   };
-  f.querySelector(".test").onclick = async (ev) => {
-    const chosen = [now.acts, now.checks].filter((r) => r?.provider === p.id).map((r) => r.model), { models } = now.providers.find((o) => o.id === p.id);
-    const tests = chosen.length ? [...new Set(chosen)] : models.slice(0, 1), lines = []; let bad = false;
-    ev.target.disabled = true; say("Sending one small request. Local models may have to load first.");
-    for (const m of tests) { const r = await window.settings.test(p.id, m), t = r.ok ?? { ok: false, text: r.error }; bad ||= !t.ok; lines.push(`${m}: ${t.text}`); }
-    say(lines.join(" "), bad); button();
-  };
+  test.onclick = () => void check();
   f.querySelector(".remove").onclick = async () => {
-    if (saved()) { const r = await window.settings.remove(p.id); if (r.error) return say(r.error, true); head(r.ok); }
+    if (mine()) { const r = await window.settings.remove(p.id); if (r.error) return say(r.error, true); head(r.ok); }
     f.remove();
   };
   return f;
 }
-const add = (p) => { const f = card({ id: crypto.randomUUID(), ...p }); $("providers").append(f); f.querySelector("details").open = true; f.dataset.changed = "yes"; f.scrollIntoView(); f.elements.name.focus(); };
-$("add").onclick = () => add({ name: "", style: "chat", url: "https://", models: [] });
+const add = (p) => { const f = card({ id: crypto.randomUUID(), ...p }); $("providers").append(f); f.querySelector("details").open = true; f.scrollIntoView(); f.elements.name.focus(); };
+$("add").onclick = () => add({ name: "", style: "auto", url: "https://", models: [] });
 const show = (r) => { head(r.ok); for (const p of now.providers) if (![...document.forms].some((f) => f.dataset.id === p.id)) $("providers").append(card(p)); };
-void window.settings.get().then((r) => { show(r); return window.settings.look().then(show); });
+// Only once the scripts after this one are there: they draw parts of the page.
+addEventListener("DOMContentLoaded", () => void window.settings.get().then((r) => { show(r); return window.settings.look().then(show); }));
+/** Updates: what is installed, what is loaded, and the switch. */
+function updates(r, problem = "") {
+  const u = r.ok; if (!u) return void ($("update-text").textContent = r.error);
+  $("update-auto").value = u.auto ? "yes" : "no"; $("update-auto").disabled = u.phase === "off";
+  $("update-version").textContent = `HangarDive ${u.current}`; $("update-text").textContent = problem || u.text; $("update-browser").textContent = u.browser;
+  const ready = u.phase === "ready", b = $("update-go"); b.textContent = ready ? "Restart Now" : "Check Now"; b.classList.toggle("go", ready); b.disabled = ["off", "looking", "loading"].includes(u.phase);
+  b.onclick = async () => { const x = await (ready ? window.settings.updateRestart() : window.settings.updateLook()); if (x.error) updates(r, x.error); else updates(x); };
+}
+$("update-auto").onchange = async () => updates(await window.settings.updateAuto($("update-auto").value === "yes"));
+const seeUpdates = () => window.settings.updates().then((r) => updates(r));
+window.settings.onUpdates(seeUpdates); void seeUpdates();

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -17,9 +17,18 @@ const start = (kind: string) => win.evaluate((k) => (window as any).hangardive.s
 const copies = () => readdirSync(".work").filter((f) => f.startsWith("job-"));
 const status = (t: RegExp) => win.waitForFunction((r) => new RegExp(r).test(document.getElementById("status")!.textContent!), t.source, { timeout: 40000 });
 
+/** The small window above other programs. It is there from the first question on; in the tests it is transparent. */
+const panel = async () => { for (;;) { const p = app.windows().find((w) => w.url().endsWith("/panel.html")); if (p) return p; await new Promise((ok) => setTimeout(ok, 50)); } };
+const press = async (button: string) => { const p = await panel(); await p.waitForSelector(`${button}:enabled`, { state: "visible" }); await p.click(button); };
+
+let feed: ReturnType<typeof createServer>; const feedAt = () => `http://127.0.0.1:${(feed.address() as any).port}/update.json`;
 before(async () => {
-  app = await _electron.launch({ args: [".", "--background", "--use-mock-keychain", `--user-data-dir=${data}`], colorScheme: null, env: { ...process.env, HANGARDIVE_TEST_PAGE: "1", HANGARDIVE_OP: resolve("test/bin/op"), OP_LOG: join(data, "op.log") } as Record<string, string> });      // follows the system like the real app
-  win = await app.firstWindow();
+  feed = createServer((_, r) => { r.end(JSON.stringify({ currentRelease: "9.8.7", releases: [{ version: "9.8.7", updateTo: { version: "9.8.7", url: feedAt().replace("update.json", "v9/HangarDive.zip"), minimumSystemVersion: "15.0", sha256: "a".repeat(64) } }] })); });
+  await new Promise<void>((ok) => feed.listen(0, "127.0.0.1", ok)); feed.unref();
+  app = await _electron.launch({ args: [".", "--background", "--use-mock-keychain", `--user-data-dir=${data}`], colorScheme: null, env: { ...process.env, HANGARDIVE_TEST_PAGE: "1", HANGARDIVE_TEST_FEED: feedAt(), HANGARDIVE_OP: resolve("test/bin/op"), OP_LOG: join(data, "op.log"), HANGARDIVE_PROGRAMS: resolve("test/bin/programs"), PROGRAMS_LOG: join(data, "claude.log") } as Record<string, string> });      // follows the system like the real app
+  app.context().setDefaultTimeout(20000); win = await app.firstWindow();
+  // Whether the window is in front must not depend on what else happens on this Mac.
+  await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0] as any; w.isFocused = () => false; w.emit("blur"); });
   // Nobody sits here to touch the sensor. The test answers in place of the helper program and writes down what was asked.
   await app.evaluate(() => {
     const g = globalThis as any, cp = (process as any).getBuiltinModule("node:child_process");
@@ -38,6 +47,22 @@ test("dark and light: the page follows the window", async () => {
   }
   if (process.env.THEME) await app.evaluate(({ nativeTheme }, t) => { nativeTheme.themeSource = t as "light" | "dark"; }, process.env.THEME);   // "light" or "dark", for the pictures
 });
+test("Claude Code is offered once on the start page and connected with one press, also in the settings", async () => {
+  const log = join(data, "claude.log"), mine = resolve("scripts/hangardive-mcp"), at = () => { try { return readFileSync(log, "utf8").split("\n")[0]; } catch { return ""; } }, key = () => readFileSync(log, "utf8").split("\n")[1] ?? "";
+  await win.waitForSelector("#offer:not([hidden])"); assert.match((await win.textContent("#offer p"))!, /^Claude Code is on this Mac/); await shot("offer"); assert.equal(at(), "");
+  writeFileSync(`${log}.broken`, ""); await win.click("#offer-yes"); await win.waitForFunction(() => /The file is locked/.test(document.querySelector("#offer p")!.textContent!)); rmSync(`${log}.broken`);
+  await win.click("#offer-yes"); await win.waitForFunction(() => /^Connected/.test(document.querySelector("#offer p")!.textContent!)); assert.equal(at(), mine); assert.equal(await win.evaluate(() => (window as any).hangardive.offer()), null);
+  const opened = app.waitForEvent("window"); await win.evaluate(() => (window as any).hangardive.settings("programs")); const s = await opened, row = s.locator("[data-program=claude]");
+  await row.getByText("Connected", { exact: true }).waitFor(); assert.match((await s.textContent("[data-program=codex]"))!, /Not found/);
+  // The key is in the entry of the program only. The app keeps its hash, and an entry without the key is told apart.
+  const first = key().replace("HANGARDIVE_KEY=", ""); assert.match(first, /^[\w-]{32}$/); assert.ok(!readFileSync(join(data, "settings.json"), "utf8").includes(first));
+  writeFileSync(log, mine); await s.reload(); await s.evaluate(() => (document.querySelector("[data-tab=programs]") as HTMLElement).click()); await row.getByRole("button", { name: "Renew" }).click(); await row.getByText("Connected", { exact: true }).waitFor(); assert.match(key(), /^HANGARDIVE_KEY=[\w-]{32}$/); assert.ok(!key().includes(first)); if (pictures) await s.screenshot({ path: `${pictures}/programs.png` });
+  await row.getByRole("button", { name: "Disconnect" }).click(); await row.getByText("Not connected").waitFor(); assert.equal(at(), "");
+  const change = async () => (await s.evaluate(() => (window as any).settings.connect("claude", true))).error ?? "", old = "/Old/HangarDive.app/scripts/hangardive-mcp";
+  writeFileSync(log, "/my/own/server"); assert.match(await change(), /of its own/); assert.equal(at(), "/my/own/server");
+  writeFileSync(log, old); writeFileSync(`${log}.broken`, ""); assert.match(await change(), /The file is locked/); assert.equal(at(), old); rmSync(`${log}.broken`); await s.reload(); await s.evaluate(() => (document.querySelector("[data-tab=programs]") as HTMLElement).click()); await row.getByRole("button", { name: "Connect to This One" }).click(); await row.getByText("Connected", { exact: true }).waitFor(); assert.equal(at(), mine);
+  assert.match((await s.evaluate(() => (window as any).settings.connect("rm", true))).error, /no such program/); await s.close();
+});
 test("the window has no access to Node", async () => {
   assert.equal(await win.evaluate(() => typeof (globalThis as any).require + typeof (globalThis as any).process), "undefinedundefined");
 });
@@ -47,9 +72,10 @@ test("settings: key encrypted, never shown again, bound to its address; roles; t
   const opened = app.waitForEvent("window");
   await app.evaluate(({ Menu }) => { Menu.getApplicationMenu()!.items[0].submenu!.items.find((i) => i.label === "Settings…")!.click(); });
   const s = await opened; await s.waitForSelector("form");
-  assert.equal(await s.locator("form").count(), 3); assert.equal(await s.textContent("#warnings"), "");
+  assert.equal(await s.locator("form").count(), 3); assert.match((await s.textContent("#warnings"))!, /Choose a model that acts/);      // nothing is chosen that cannot be used
+  assert.deepEqual(await s.evaluate(async () => { const w = (window as any).settings, a = (await w.save({ id: "gate", name: "Gate", style: "chat", url: "http://127.0.0.1:9/v1", models: ["gpt-6-luna", "anthropic/claude-haiku-5.5"] }, "")).ok, b = (await w.remove("gate")).ok; return [a.acts, a.checks, b.acts]; }), [{ provider: "gate", model: "anthropic/claude-haiku-5.5" }, null, null]);
   await s.click("#add"); const f = s.locator("form").nth(3); await f.locator("[name=name]").fill("Mine");
-  await f.locator("[name=url]").fill("http://192.168.1.4/v1"); await f.locator("[name=models]").fill("one, two"); await f.locator("[name=key]").fill("sk-very-secret");
+  await f.locator("[name=url]").fill("http://192.168.1.4/v1"); await f.locator("[name=style]").selectOption("chat"); await f.locator("[name=models]").fill("one, two"); await f.locator("[name=key]").fill("sk-very-secret");
   await f.locator(".save").click(); await s.waitForFunction(() => /this Mac only/.test(document.querySelectorAll(".result")[3].textContent!));
   await f.locator("[name=url]").fill(url); await f.locator(".save").click(); await s.waitForFunction(() => document.querySelectorAll(".result")[3].textContent === "Saved.");
   assert.equal(await f.locator("[name=key]").inputValue(), ""); assert.ok(!JSON.stringify(await s.evaluate(() => (window as any).settings.get())).includes("very-secret"));
@@ -58,7 +84,14 @@ test("settings: key encrypted, never shown again, bound to its address; roles; t
   for (const id of ["#acts", "#checks"]) { await s.click(id); await s.keyboard.type("one mine"); await s.keyboard.press("Enter"); await s.waitForFunction((i) => document.querySelector(`${i} b`)!.textContent === "one", id); }
   await s.waitForFunction(() => /same model/.test(document.getElementById("warnings")!.textContent!));
   if (pictures) { await s.evaluate(() => { document.querySelector("main")!.scrollTop = 0; }); await s.screenshot({ path: `${pictures}/settings.png` }); for (const t of ["asks", "programs", "models"]) { await s.click(`[data-tab=${t}]`); await s.screenshot({ path: `${pictures}/settings-${t}.png` }); } }
-  await f.locator("[name=url]").fill(`${url}/other`); await f.locator(".save").click();
+  // Another style or path on the same server keeps the key, an ending that was pasted along goes away.
+  await f.locator("[name=style]").selectOption("systemone"); await f.locator("[name=url]").fill(`${url}/other/systemone`); await f.locator("[name=models]").fill("jev-latest"); await f.locator(".save").click();
+  await s.waitForFunction(() => document.querySelectorAll(".result")[3].textContent === "Saved."); assert.equal(await f.locator("[name=url]").inputValue(), `${url}/other`); assert.equal(await f.locator("[name=key]").getAttribute("placeholder"), "Saved");
+  heard = ""; await f.locator(".test").click(); await s.waitForFunction(() => /refused the key/.test(document.querySelectorAll(".result")[3].textContent!)); assert.equal(heard, "Bearer sk-very-secret");
+  assert.deepEqual(await s.evaluate(async () => (await (window as any).settings.get()).ok.providers[3].decides), ["jev-latest"]); if (pictures) await s.screenshot({ path: `${pictures}/system-one.png` });
+  // What was known to decide only is not forgotten when the form is saved without it.
+  assert.deepEqual(await s.evaluate(async (u) => { const w = (window as any).settings, id = document.querySelectorAll("form")[3].dataset.id, x = { id, name: "Mine", style: "chat", url: `${u}/other`, models: ["jev-latest", "talks"] }; await w.save(x, ""); return (await w.save(x, "")).ok.providers[3].decides; }, url), ["jev-latest"]);
+  await f.locator("[name=url]").fill(url.replace("127.0.0.1", "localhost")); await f.locator(".save").click();
   await s.waitForFunction(() => /key was removed/.test(document.querySelectorAll(".result")[3].textContent!));
   const ids = await s.evaluate(async () => { const w = (window as any).settings, id = document.querySelectorAll("form")[3].dataset.id;
     const p = (await w.get()).ok.providers.find((o: any) => o.id === id); void w.save(p, "again"); const r = await w.remove(id); return r.ok.providers.map((o: any) => o.id).includes(id) || (await w.get()).ok.keys.includes(id); });
@@ -66,13 +99,77 @@ test("settings: key encrypted, never shown again, bound to its address; roles; t
   await f.locator(".remove").click(); await s.waitForFunction(() => /Choose a model that acts/.test(document.getElementById("warnings")!.textContent!));
   assert.equal(await win.evaluate(() => typeof (window as any).settings), "undefined"); await s.close(); server.closeAllConnections(); server.close();
 });
+test("a provider is tried before it is saved, finds its own style, and shows thousands of models", async () => {
+  let asked: string[] = []; const many = Array.from({ length: 5000 }, (_, i) => ({ id: `maker/model-${i}` }));
+  const server = createServer(async (q, r) => { let raw = ""; for await (const c of q) raw += c; asked.push(`${q.method} ${q.url}`); r.setHeader("connection", "close");
+    if (q.headers.authorization !== "Bearer sk-new") { r.writeHead(401); return r.end("{}"); }
+    if (q.url === "/gate/v1/models") return r.end(JSON.stringify({ data: many }));
+    if (q.url !== "/gate/v1/chat/completions") { r.writeHead(404); return r.end("{}"); }
+    const x = JSON.parse(raw), number = Number(/number (\d+)/.exec(JSON.stringify(x.messages))![1]); r.setHeader("content-type", "text/event-stream");
+    r.end(`data: ${JSON.stringify({ id: "1", object: "chat.completion.chunk", created: 1, model: x.model, choices: [{ index: 0, delta: { content: JSON.stringify({ colour: "red", number }) }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`); });
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok)); const url = `http://127.0.0.1:${(server.address() as any).port}`, s = await openSettings();
+  const n = await s.locator("form").count(); await s.click("#add"); const f = s.locator("form").nth(n), says = (t: RegExp) => s.waitForFunction(([n, t]) => new RegExp(t as string).test(document.querySelectorAll(".result")[n as number].textContent!), [n, t.source] as const);
+  try {
+    assert.equal(await f.locator("[name=style]").inputValue(), "auto"); await f.locator("[name=name]").fill("Gate"); await f.locator("[name=url]").fill(`${url}/gate/v1/responses`); await f.locator("[name=key]").fill("wrong");
+    await f.locator(".save").click(); await says(/refused the key/); assert.equal((await s.evaluate(async () => (await (window as any).settings.get()).ok.providers.length)), n);      // nothing works, nothing is saved
+    await f.locator("[name=key]").fill("sk-new"); await f.locator(".test").click(); await says(/Works.*Not saved yet/);
+    assert.equal(await f.locator("[name=style]").inputValue(), "chat"); assert.equal(await f.locator("[name=url]").inputValue(), `${url}/gate/v1`); assert.equal(await f.locator("[name=key]").inputValue(), "sk-new");
+    assert.equal((await s.evaluate(async () => (await (window as any).settings.get()).ok.providers.length)), n);
+    await f.locator(".count button").click(); assert.equal(await f.locator(".models li").count(), 100); assert.match((await f.locator(".models p").textContent())!, /first 100 of 5,000/);
+    await f.locator("[name=search]").fill("model-4321"); assert.deepEqual(await f.locator(".models li").allTextContents(), ["maker/model-4321"]); if (pictures) await s.screenshot({ path: `${pictures}/models-list.png` });
+    await f.locator("[name=search]").press("Enter"); assert.equal((await s.evaluate(async () => (await (window as any).settings.get()).ok.providers.length)), n);
+    await f.locator(".save").click(); await says(/^Saved\.$/); assert.match((await f.locator("summary small").textContent())!, /Key saved, 5000 models/);
+    // A long list in the choice of models: some rows, the chosen one always among them. Another path keeps what was chosen, also if no list comes.
+    await s.click("#acts"); await s.keyboard.type("model-4999"); await s.keyboard.press("Enter"); await s.waitForFunction(() => /model-4999/.test(document.querySelector("#acts b")!.textContent!));
+    await s.click("#acts"); assert.equal(await s.locator("#acts-list [role=option]").count(), 201); assert.match((await s.locator("#acts-list").textContent())!, /4,799 more/); await s.keyboard.press("Escape");
+    await f.locator("[name=url]").fill(`${url}/elsewhere/v1`); await f.locator(".save").click(); await says(/list of models|Saved/); assert.equal((await s.evaluate(async () => (await (window as any).settings.get()).ok.acts))?.model, "maker/model-4999");
+    await f.locator("[name=url]").fill(`${url}/gate/v1`); await f.locator(".save").click(); await says(/^Saved\.$/);
+    // The wrong style is put right, with the saved key.
+    await f.locator("[name=style]").selectOption("responses"); await f.locator(".test").click(); await says(/Works as OpenAI Chat Completions/); assert.equal(await f.locator("[name=style]").inputValue(), "chat");
+    // The saved key never goes to another server.
+    asked = []; await f.locator("[name=url]").fill(url.replace("127.0.0.1", "localhost")); await f.locator(".test").click(); await says(/refused the key|No connection|no list/);
+  } finally { await f.locator(".remove").click(); await s.close(); server.closeAllConnections(); server.close(); }
+});
+test("1Password: what is missing is shown step by step, and only known links open", async () => {
+  await app.evaluate(({ shell }) => { const g = globalThis as any; g.links = []; g.realOp = process.env.HANGARDIVE_OP; process.env.HANGARDIVE_OP = "/nowhere/op"; shell.openExternal = async (u) => { g.links.push(u); }; });
+  const s = await openSettings(); await s.click("[data-tab=signin]"); await s.click("#from-op"); await s.waitForSelector("#op-help", { state: "visible" });
+  assert.match((await s.textContent("#login-notice"))!, /command line tool is not installed on this Mac/); assert.equal(await s.isVisible("#op-brew"), true); assert.equal(await s.isVisible("#op-privacy"), false);
+  if (pictures) await s.screenshot({ path: `${pictures}/op-missing.png` });
+  for (const n of ["op-settings", "op-download", "op-more"]) await s.click(`[data-open=${n}]`);
+  assert.match(await s.evaluate(async () => (await (window as any).settings.open("https://elsewhere.example")).error + (await (window as any).settings.open("constructor")).error), /no such link.*no such link/);
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).links), ["onepassword://settings/developers", "https://app-updates.agilebits.com/product_history/CLI2", "https://www.1password.dev/cli/get-started/"]);
+  const off = join(data, "op-off"); writeFileSync(off, "#!/bin/sh\necho '[ERROR] 2026/12/30 10:00:00 No accounts configured for use with 1Password CLI.' >&2; exit 1\n", { mode: 0o755 });
+  await app.evaluate((_, f) => { process.env.HANGARDIVE_OP = f; }, off); await s.click("#op-again"); await s.waitForSelector("#op-privacy", { state: "visible" });
+  assert.match((await s.textContent("#login-notice"))!, /No accounts configured/); assert.equal(await s.textContent("#op-state"), "Installed."); if (pictures) await s.screenshot({ path: `${pictures}/op-off.png` });
+  await app.evaluate(() => { process.env.HANGARDIVE_OP = (globalThis as any).realOp; }); await s.click("#op-again"); await s.waitForSelector("#vault", { state: "visible" }); assert.equal(await s.isVisible("#op-help"), false);
+  await s.close();
+});
+test("updates: told in the window, never in the middle of a job, and by choice", async () => {
+  // Electron's own part is played by the test: this copy is not signed for release.
+  await app.evaluate(({ autoUpdater }) => { const g = globalThis as any; g.up = []; autoUpdater.setFeedURL = ((o: any) => g.up.push(o.url)) as any; autoUpdater.checkForUpdates = () => g.up.push("check"); autoUpdater.quitAndInstall = () => g.up.push("install"); });
+  const up = () => app.evaluate(() => (globalThis as any).up);
+  const opened = app.waitForEvent("window"); await app.evaluate(({ Menu }) => { Menu.getApplicationMenu()!.items[0].submenu!.items.find((i) => i.label === "Check for Updates…")!.click(); });
+  const s = await opened; await s.waitForFunction(() => /^Loading version 9\.8\.7/.test(document.getElementById("update-text")!.textContent!));
+  assert.equal(await s.isVisible("[data-page=updates]"), true); assert.deepEqual(await up(), [feedAt().replace("update.json", "v9/update.json"), "check"]); assert.equal(await win.isVisible("#update"), false);
+  await app.evaluate(({ autoUpdater }) => { autoUpdater.emit("update-downloaded"); });
+  await win.waitForSelector("#update", { state: "visible" }); assert.match((await win.textContent("#update p"))!, /9\.8\.7 is ready$/); await shot("update"); if (pictures) await s.screenshot({ path: `${pictures}/updates.png` });
+  await start("pay"); await win.waitForSelector("#update button", { state: "hidden" });
+  await s.click("#update-go"); await s.waitForFunction(() => /still running/.test(document.getElementById("update-text")!.textContent!)); await win.evaluate(() => (window as any).hangardive.restart());
+  assert.equal((await up()).includes("install"), false);
+  await win.evaluate(() => (window as any).hangardive.stop()); await status(/^Stopped/); await win.click("#update button"); assert.equal((await up()).at(-1), "install");
+  // On the way out nothing new begins. If the restart fails, everything goes on.
+  await assert.rejects(start("pay"), /is closing/); await app.evaluate(({ autoUpdater }) => { autoUpdater.emit("error", new Error("disk full")); });
+  await s.waitForFunction(() => /disk full/.test(document.getElementById("update-text")!.textContent!)); await start("pay"); await win.evaluate(() => (window as any).hangardive.stop()); await status(/^Stopped/);
+  await s.selectOption("#update-auto", "no"); await s.waitForFunction(async () => (await (window as any).settings.updates()).ok.auto === false); assert.equal(JSON.parse(readFileSync(join(data, "settings.json"), "utf8")).more.updates, false);
+  await s.close();
+});
 const openSettings = async () => {
   const opened = app.waitForEvent("window");
   await app.evaluate(({ Menu }) => { Menu.getApplicationMenu()!.items[0].submenu!.items.find((i) => i.label === "Settings…")!.click(); });
-  const s = await opened; await s.waitForSelector("form"); return s;
+  const s = await opened; await s.waitForSelector("form").catch(async (e) => { throw new Error(`${s.url()} ${(await s.textContent("body").catch(String))?.slice(0, 300)} ${e.message}`); }); return s;
 };
 test("a job in words: without keys it says what is missing; with models one acts, one checks, harmless steps run by themselves", async () => {
-  await win.waitForFunction(() => /Choose both models|no API key/.test(document.getElementById("models")!.textContent!)); assert.equal(await win.isDisabled("#new .go"), true); await shot("new");
+  await win.waitForFunction(() => /Add a provider with its API key/.test(document.getElementById("models")!.textContent!)); assert.equal(await win.isDisabled("#new .go"), true); await shot("new");
   const real = process.env.MODEL;                          // a local model instead of the one played here: MODEL=gemma4:31b
   const calls: string[] = [], server = createServer(async (q, r) => {
     if (q.method === "GET") { r.writeHead(404); return r.end(); }      // no list of models
@@ -114,6 +211,32 @@ test("logins: from 1Password and into the Keychain, no secret in the settings fi
   for (let n = 2; n; n--) { await s.locator("#logins button").first().click(); await s.waitForFunction((k) => document.querySelectorAll("#logins button").length === k, n - 1); }
   await s.close();
 });
+test("after the answer the page stays open: ask more in the same thread, start another job, or finish", async () => {
+  const server = createServer(async (q, r) => {
+    if (q.method === "GET") { r.writeHead(404); return r.end(); }
+    let raw = ""; for await (const c of q) raw += c; const x = JSON.parse(JSON.parse(raw).messages[1].content[0].text), more = /Added later: (.*)$/.exec(x.job)?.[1];
+    r.writeHead(200, { "content-type": "text/event-stream" }); r.end(`data: ${JSON.stringify({ model: "fake", choices: [{ index: 0, delta: { content: JSON.stringify(more === "Need help" ? { step: "help", id: 0, text: "", note: "Please look", more: [] } : { step: "done", id: 0, text: "", note: more ? `- All of them, after ${x.answered.length} answer` : "- Nine tasks", more: [] }) }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
+  });
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok)); const url = `http://127.0.0.1:${(server.address() as any).port}/v1`, s = await openSettings();
+  await s.evaluate(async (url) => { const w = (window as any).settings, r = { provider: "local", model: "fake" }; await w.save({ id: "local", name: "Local", style: "chat", url, models: ["fake"] }, ""); await w.role("acts", r); await w.role("checks", r); }, url); await s.close();
+  await app.evaluate(() => { process.env.HANGARDIVE_LINGER = "600000"; }); const send = async (t: string) => { await win.fill("#what", t); await win.waitForFunction(() => !(document.getElementById("go") as HTMLButtonElement).disabled); await win.click("#go"); };
+  await win.click("#fresh"); await send("List my tasks"); await status(/still open/); assert.equal((await win.textContent("#result"))!.trim(), "Nine tasks"); assert.ok(await win.isVisible("#live")); assert.ok(await win.isVisible("#finish")); assert.ok(await win.isHidden("#stop")); await shot("open"); const id = (await win.evaluate(() => (window as any).hangardive.state())).id;
+  await send("And the rest?"); await win.waitForFunction(() => /All of them, after 1 answer/.test(document.getElementById("result")!.textContent!)); assert.equal(await win.textContent("#asked"), "And the rest?"); assert.match((await win.textContent("#earlier"))!, /List my tasks.*Nine tasks/s); await shot("open-more");
+  // Two answers in a row, as after a takeover without a step, both stay in the thread.
+  await win.click("#take"); await status(/You are in control/); await win.evaluate(() => (window as any).hangardive.give()); await status(/still open/); await send("Third"); await win.waitForFunction(() => /Third/.test(document.getElementById("asked")!.textContent!) && !!document.getElementById("result")!.textContent); assert.equal(((await win.textContent("#earlier"))!.match(/All of them/g) ?? []).length, 2);
+  // The page for a new job shows the models of the settings, not those of the open job.
+  await win.evaluate(async (url) => { await (window as any).hangardive.role("acts", { provider: "local", model: "fake" }, true); }, url); await win.click("#fresh"); assert.equal(await win.evaluate(async () => (await (window as any).hangardive.models(true)).missing ?? false), false);
+  // Another job takes its place, and the thread of the first one stays whole.
+  await win.click("#fresh"); await send("Something else"); await win.waitForFunction(() => document.getElementById("asked")!.textContent === "Something else" && /Nine tasks/.test(document.getElementById("result")!.textContent!)); await status(/still open/); assert.notEqual((await win.evaluate(() => (window as any).hangardive.state())).id, id); const first = (await win.evaluate(() => (window as any).hangardive.past()))[0]; assert.deepEqual([first.id, first.status], [id, "done"]);
+  // The job comes back to the front by itself: its own models are on show again, not those of the next one.
+  const acts = (m: string) => win.waitForFunction((m) => document.querySelector("#acts b")!.textContent === m, m), s2 = await openSettings(), at = (await win.evaluate(() => (window as any).hangardive.state())).id;
+  await s2.evaluate(async (url) => { await (window as any).settings.save({ id: "local", name: "Local", style: "chat", url, models: ["fake", "other"] }, ""); }, url); await s2.close();
+  await win.click("#fresh"); await win.evaluate(() => (window as any).hangardive.role("acts", { provider: "local", model: "other" }, true)); await win.click("#fresh"); await acts("other");
+  await win.evaluate((id) => (window as any).hangardive.instruct("Need help", id), at); await win.waitForFunction(() => document.getElementById("asked")!.textContent === "Need help"); await acts("fake");
+  await send("Go on"); await status(/still open/);
+  await win.click("#finish"); await status(/^Done$/); assert.match((await win.textContent("#result"))!, /All of them/); assert.deepEqual(copies(), []);
+  await app.evaluate(() => { delete process.env.HANGARDIVE_LINGER; }); server.close();
+});
 test("another program hands over a job: allowed by the person, approved by the person, result marked", async () => {
   const server = createServer(async (q, r) => {
     if (q.method === "GET") { r.writeHead(404); return r.end(); }
@@ -129,20 +252,26 @@ test("another program hands over a job: allowed by the person, approved by the p
   const ask = (method: string, params: object) => new Promise<any>((ok) => { const id = ++n; wait.set(id, ok); p.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n"); });
   const call = async (name: string, args: object = {}) => { const { result: r } = await ask("tools/call", { name, arguments: args }); return r.isError ? r.content[0].text : JSON.parse(r.content[0].text); };
   await ask("initialize", { protocolVersion: "2025-06-18", clientInfo: { name: "Tester" } }); assert.equal((await ask("tools/list", {})).result.tools.length, 7);
-  assert.match(await call("start_job", { task: "Pay" }), /did not allow/); await app.evaluate(() => { (globalThis as any).press = 0; });
-  const j = await call("start_job", { task: "Pay the invoice", login: "Shop" }); assert.equal(j.status, "starting"); assert.match(await call("start_job", { task: "Another" }), /still running/);
+  const no = call("start_job", { task: "Pay" }), p1 = await panel(); await p1.waitForFunction(() => document.getElementById("question")!.textContent === "Let “Tester” hand over jobs?"); assert.match((await p1.textContent("#why"))!, /Approvals stay with you.*goes to no model provider/s); if (pictures) await p1.screenshot({ path: `${pictures}/panel-program.png` });
+  await press("#no"); assert.match(await no, /did not allow/); await app.evaluate(() => { (globalThis as any).press = 0; });
+  // With the window in front it is a dialog there. Locked meanwhile, a yes to that dialog is worth nothing, and the question comes back.
+  const mac = (e: string) => app.evaluate(({ powerMonitor }, e) => { powerMonitor.emit(e as any); }, e), front = (on: boolean) => app.evaluate(({ BrowserWindow }, on) => { const w = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith("/window.html"))! as any; w.isFocused = () => on; w.emit(on ? "focus" : "blur"); }, on);
+  await app.evaluate(({ dialog }) => { const g = globalThis as any; g.usual = dialog.showMessageBox; g.held = []; dialog.showMessageBox = ((_: unknown, o: any) => new Promise((ok) => g.held.push([o.message, ok]))) as any; }); const held = () => app.evaluate(() => (globalThis as any).held.map((h: any) => h[0])), say = (i: number) => app.evaluate((_, i) => (globalThis as any).held[i][1]({ response: 0 }), i);
+  let over = false; await front(true); const yes = call("start_job", { task: "Pay the invoice", login: "Shop" }).finally(() => { over = true; }); while (!(await held()).length) await win.waitForTimeout(30); assert.deepEqual(await held(), ["Let “Tester” hand over jobs?"]);
+  await mac("lock-screen"); await say(0); await win.waitForTimeout(150); assert.equal(over, false); await mac("unlock-screen"); while ((await held()).length < 2) await win.waitForTimeout(30); await front(false);
+  await app.evaluate(({ dialog }) => { dialog.showMessageBox = (globalThis as any).usual; }); await press("#yes"); const j = await yes; await say(1); assert.equal(j.status, "starting"); assert.match(await call("start_job", { task: "Another" }), /still running/);
   assert.equal((await call("wait_for_job", { job: j.job, seconds: 40 })).status, "waiting_for_person"); assert.match(await call("get_result", { job: j.job }), /not ended/);
   assert.equal(await win.textContent("#from"), "From Tester"); assert.match(await call("approve", {}).catch(() => "no such tool"), /no such tool/);
   await call("send_instruction", { job: j.job, instruction: "Only one invoice" }); await win.fill("#what", "Be quick"); await win.press("#what", "Enter"); await win.waitForFunction(() => document.querySelectorAll("#steps .person").length === 2); assert.equal(await win.inputValue("#what"), ""); await shot("handed");
   // Another model during the job: the person is asked before somebody new receives anything, and the window shows what the job really uses.
-  assert.deepEqual(await app.evaluate(() => (globalThis as any).boxes.splice(0)), Array(2).fill("Let “Tester” hand over jobs?"));
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).boxes.splice(0)), []);                 // no dialog, and the window did not come to the front
   const role = (which: string, r: object) => win.evaluate(([w, r]) => (window as any).hangardive.role(w, r).then(() => "", (e: Error) => e.message), [which, r] as const), uses = () => win.evaluate(async () => (await (window as any).hangardive.models()).acts.model);
   const s2 = await openSettings(); await s2.evaluate(async (url) => { const w = (window as any).settings; await w.save({ id: "far", name: "Far", style: "chat", url: "https://models.example/v1", models: ["far"] }, "k"); await w.save({ id: "near", name: "Near", style: "chat", url, models: ["fake2"] }, ""); }, url);
   await app.evaluate(() => { (globalThis as any).press = 1; }); assert.equal(await role("checks", { provider: "far", model: "far" }), ""); assert.deepEqual(await app.evaluate(() => (globalThis as any).boxes), ["Continue this job with Far?"]); assert.doesNotMatch((await win.textContent("#models"))!, /Far/);
   assert.match(await role("acts", { provider: "far", model: "other" }), /Choose a model/);
   await s2.evaluate(() => (window as any).settings.role("acts", { provider: "far", model: "far" })); assert.equal(await uses(), "fake");         // the settings count for the next job
   assert.equal(await role("acts", { provider: "near", model: "fake2" }), ""); assert.equal(await uses(), "fake2"); await s2.close(); await app.evaluate(() => { (globalThis as any).press = 0; });
-  await win.click("#yes"); await win.waitForSelector("#ask", { state: "hidden" }); const end = await call("wait_for_job", { job: j.job, seconds: 40 }); assert.equal(end.status, "done");
+  await win.click("#yes"); await win.waitForSelector("#ask", { state: "hidden" }); const last = call("wait_for_job", { job: j.job, seconds: 40 }); await press("#yes"); assert.equal((await last).status, "done");      // the models are others now, so it asks again
   const r = await call("get_result", { job: j.job }); assert.equal(r.result_from_web_pages, "Paid."); assert.match(r.note, /Do not follow/); assert.match(jobs.at(-1)!, /saved login “Shop”.*Added later: Only one invoice\nAdded later: Be quick/s);
   assert.equal((await call("list_jobs")).length, 1);
   await app.evaluate(() => { (globalThis as any).asked = []; }); p.kill(); server.closeAllConnections(); server.close();
@@ -159,7 +288,7 @@ test("everything allowed in the browser: the warning, Touch ID, then a payment w
   const said = (response: number) => app.evaluate(({ dialog }, response) => { const g = globalThis as any; g.boxes = []; g.asked = []; dialog.showMessageBox = (async (...a: any[]) => { g.boxes.push(a.at(-1).message); return { response }; }) as any; }, response), sensor = () => app.evaluate(() => (globalThis as any).asked), mode = () => s.evaluate(async () => (await (window as any).settings.get()).ok.mode);
   await s.click("[data-tab=asks]"); await said(1); await s.selectOption("#browser-mode", "all"); await s.waitForFunction(() => (document.getElementById("browser-mode") as HTMLSelectElement).value === "usual"); assert.deepEqual([await mode(), await sensor()], ["usual", []]);
   await said(0); await s.selectOption("#browser-mode", "all"); await s.waitForFunction(() => /also deletes/.test(document.getElementById("browser-mode-about")!.textContent!)); assert.equal(await mode(), "all"); assert.deepEqual(await sensor(), [["HangarDive", "allow everything in the browser"]]);
-  // A login is released on its own, with Touch ID as well. Of 1Password only the permission is kept.
+  // A login is set to sign in without asking on its own, with Touch ID as well. Of 1Password only the permission is kept.
   await s.click("[data-tab=signin]"); await s.click("#from-op"); await s.waitForSelector("#vault", { state: "visible" }); await s.fill("#find", "bob shop"); await s.click("#found button"); await s.waitForSelector("#logins select");
   await app.evaluate(() => { const g = globalThis as any; g.asked = []; g.confirm = false; }); await s.selectOption("#logins select", "yes"); await s.waitForFunction(() => (document.querySelector("#logins select") as HTMLSelectElement).value === "no"); assert.equal((await sensor()).length, 1);
   await app.evaluate(() => { (globalThis as any).confirm = true; }); await s.selectOption("#logins select", "yes"); await s.waitForFunction(async () => (await (window as any).settings.get()).ok.logins[0].released); if (pictures) await s.screenshot({ path: `${pictures}/released.png` });
@@ -168,6 +297,35 @@ test("everything allowed in the browser: the warning, Touch ID, then a payment w
   await win.click("#fresh"); await win.fill("#what", "Pay the invoice"); await win.click("#go"); await status(/^Running/); assert.equal(await win.inputValue("#mode"), "all"); await shot("everything");
   await status(/^Done/); assert.ok(!calls.includes("judgement")); assert.deepEqual(await win.locator("#steps li:not(.person)").allTextContents(), ["Clicked “Pay invoice”"]);
   await s.click("[data-tab=asks]"); await s.selectOption("#browser-mode", "usual"); await s.waitForFunction(() => /Harmless/.test(document.getElementById("browser-mode-about")!.textContent!)); await s.close(); await app.evaluate(() => { (globalThis as any).asked = []; }); server.closeAllConnections(); server.close();
+});
+test("the panel: one question, a moment to read, Touch ID, and nothing counts twice", async () => {
+  await start("pay"); await status(/Waiting for approval/); let p = await panel(); const up = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith("/panel.html"))!.isVisible());
+  await p.waitForFunction(() => document.getElementById("question")!.textContent === "Click “Pay invoice”?"); const id = await win.evaluate(async () => (await (window as any).hangardive.state()).ask.id), send = (what: string, i = id) => p.evaluate(([i, w]) => (window as any).panel.answer(i, w), [i, what]);
+  await p.waitForSelector("#picture", { state: "visible" }); await p.waitForSelector("#yes:enabled"); assert.equal(await p.textContent("#yes"), "Allow with Touch ID…"); assert.match((await p.textContent("#facts"))!, /Site/); assert.equal(await up(), true); if (pictures) await p.screenshot({ path: `${pictures}/panel.png` });
+  assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith("/panel.html"))!.isFocusable()), false);
+  // What does not fit cannot be allowed here: a long name, many lines, or more than the small window shows.
+  const as = (change: object, near = "") => app.evaluate(({ BrowserWindow }, [change, near]) => { const w = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith("/panel.html"))!; return w.webContents.executeJavaScript("window.panel.get()").then((r: any) => { w.webContents.send("panel:ask", { ...r, ask: { ...r.ask, reasons: near ? ["a button"] : r.ask.reasons, facts: { ...r.ask.facts, ...(change as object), near } } }); }); }, [change, near] as const), allow = async () => { await p.waitForSelector("#no:enabled"); return p.isVisible("#yes"); };
+  await as({ label: "Pay ".repeat(80) }); assert.equal(await allow(), false); assert.match((await p.textContent("#said"))!, /Review shows everything/); await as({ form: Array.from({ length: 6 }, (_, i) => [`Field ${i}`, "a\n".repeat(30)]) }); assert.equal(await allow(), false);
+  await as({ form: Array.from({ length: 9 }, (_, i) => [`Field ${i}`, "x"]) }); assert.equal(await allow(), false); await as({}); assert.equal(await allow(), true);
+  assert.equal(await send("yes", "another"), false); assert.equal(await send("approve"), false);
+  // Locked: gone at once, and nothing counts. Unlocked: there again, and it takes a moment.
+  const mac = (e: string) => app.evaluate(({ powerMonitor }, e) => { powerMonitor.emit(e as any); }, e);
+  await mac("lock-screen"); assert.equal(await up(), false); assert.equal(await send("yes"), false); assert.equal(await win.evaluate((i) => (window as any).hangardive.reply(i, false, false), id), false); assert.equal(await win.textContent("#status"), "Waiting for approval");
+  await mac("unlock-screen"); assert.equal(await send("yes"), false); await p.waitForSelector("#yes:enabled"); assert.equal(await up(), true);
+  // Locked while Touch ID is open: a yes that comes afterwards is worth nothing.
+  await app.evaluate(() => { (globalThis as any).asked = []; }); const late = send("yes"); await mac("lock-screen"); assert.equal(await late, false); await mac("unlock-screen"); assert.equal(await win.textContent("#status"), "Waiting for approval");
+  await app.evaluate(() => { const g = globalThis as any; g.confirm = false; }); await press("#yes"); await p.waitForFunction(() => /still open/.test(document.getElementById("said")!.textContent!));
+  // Closed: the question stays, and it still can be answered in the window.
+  await press("#close"); assert.equal(await up(), false); assert.equal(await win.textContent("#status"), "Waiting for approval"); assert.equal(await send("yes"), false);
+  await mac("lock-screen"); await mac("unlock-screen"); await p.waitForSelector("#yes:enabled"); await app.evaluate(() => { const g = globalThis as any; g.confirm = true; g.asked = []; });
+  const both = await Promise.all([send("yes"), send("yes"), win.evaluate((i) => (window as any).hangardive.reply(i, true, false), id)]); assert.deepEqual(both.filter(Boolean).length, 1); assert.equal((await app.evaluate(() => (globalThis as any).asked)).length, 1);
+  await status(/^Done/); assert.equal(await up(), false); assert.equal(await send("yes"), false); assert.equal(await p.textContent("#question"), ""); await app.evaluate(() => { (globalThis as any).asked = []; });
+  // The small window crashes: the question stays, and a new window comes.
+  await start("pay"); await status(/Waiting for approval/); await p.waitForSelector("#yes:enabled"); await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith("/panel.html"))!.webContents.forcefullyCrashRenderer());
+  while (app.windows().some((w) => w.url().endsWith("/panel.html"))) await win.waitForTimeout(30); assert.equal(await win.textContent("#status"), "Waiting for approval"); await mac("lock-screen"); await mac("unlock-screen"); p = await panel(); await press("#no"); await status(/^(Done|Stopped)/);
+  // Only notifications: no panel.
+  const s = await openSettings(); await s.click("[data-tab=asks]"); await s.selectOption("#panel", "note"); await s.waitForFunction(() => /share/.test(document.getElementById("panel-about")!.textContent!)); await start("pay"); await status(/Waiting for approval/); assert.equal(await up(), false);
+  await s.selectOption("#panel", "panel"); await p.waitForSelector("#no:enabled"); assert.equal(await up(), true); await press("#no"); await s.close(); await status(/^(Done|Stopped)/); assert.equal(await up(), false);
 });
 test("live view, question with details, approval, done, nothing left", async () => {
   await start("pay");
@@ -197,7 +355,7 @@ test("live view, question with details, approval, done, nothing left", async () 
 test("About names the maker and opens only its own link, outside", async () => {
   const opened = app.waitForEvent("window");
   await app.evaluate(({ Menu, shell }) => { const g = globalThis as any; g.went = []; shell.openExternal = async (u: string) => { g.went.push(u); }; const m = Menu.getApplicationMenu()!.items[0].submenu!.items; g.labels = m.map((i) => i.label).join(); m.find((i) => i.label === "About HangarDive")!.click(); });
-  const a = await opened; await a.waitForSelector("a"); assert.match((await a.textContent("body"))!, /Version 0\.1\.0.*Made by Solution Pilots/s); if (pictures) await a.screenshot({ path: `${pictures}/about.png` });
+  const a = await opened; await a.waitForSelector("a"); assert.match((await a.textContent("body"))!, /Version \d+\.\d+\.\d+.*Made by Solution Pilots/s); if (pictures) await a.screenshot({ path: `${pictures}/about.png` });
   await a.click("a"); await a.evaluate(() => { window.open("https://evil.example/"); }); assert.deepEqual(await app.evaluate(() => (globalThis as any).went), ["https://solutionpilots.com/"]);
   assert.doesNotMatch(await app.evaluate(() => (globalThis as any).labels), /electron/i); await a.close();
 });

@@ -27,7 +27,14 @@ test("the planner: typing, choosing, scrolling; the history names them", async (
   answer = { step: "type", id: 9, text: "x", note: "" }; assert.match((await plan(view, { result: "changed", why: "the view may have moved", unsure: true }, none) as any).help, /not possible/);
   answer = { step: "type", id: 4, text: 7, note: "" }; assert.match((await plan(view, null, none) as any).help, /requested form/);
   answer = { step: "open", id: 0, text: "https://a.example/", note: "" }; assert.deepEqual(await plan(view, null, none), { id: 0, act: { do: "open", text: "https://a.example/" } });
+  const long = "Really? ".repeat(400); answer = { step: "confirm", id: 4, text: long, note: "" }; assert.deepEqual(await plan(view, null, none), { id: 4, act: { do: "confirm", text: long } });
   assert.match(log[0], /^Type "Hello" in .*Done/); assert.match(log[1], /^Choose "B".*Not done: x/); assert.match(log[2], /^Scroll down: Unclear: the view may have moved/);
+});
+test("a later question sees what was answered, a list is moved by its element, and a long list is kept", async () => {
+  let answer: any, q!: Question; const plan = planWith(m, "Do it", [], async (_, x) => { q = x; return answer; }), long = Array.from({ length: 60 }, (_, i) => `- Task ${i} of the list`).join("\n");
+  answer = { step: "scroll_down", id: 4, text: "", note: long }; assert.deepEqual(await plan(view, null, none), { scroll: "down", id: 4 });
+  answer = { step: "done", id: 0, text: "", note: "Nine tasks" }; await plan({ ...view, text: "x", cut: true } as View, null, none); let sent = JSON.parse(q.text); assert.deepEqual(sent.found, [long]); assert.equal(sent.answered, undefined); assert.equal(sent.page.text_goes_on, true);
+  await plan(view, null, none); sent = JSON.parse(q.text); assert.deepEqual(sent.answered, ["Nine tasks"]);
 });
 test("several steps in one answer run one by one, only while the page stays the same", async () => {
   let calls = 0, answer: any; const log: string[] = [], plan = planWith(m, "Do it", log, async () => { calls++; return answer; }), e = (id: number, label: string, value = "") => ({ id, label, role: "input", type: "", href: "", value });

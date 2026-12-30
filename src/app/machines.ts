@@ -5,6 +5,7 @@ import { buildDesktop, desktopImage, desktopState, stopBuilding, sweepBuilds } f
 import { sweepHelpers } from "../platform/machine-mac.ts";
 import { LIMITS, Machines, type Lost, type Source, type Start } from "../platform/machines.ts";
 import { allowAll, reach, wider } from "./mode.ts";
+import { settle } from "./settings.ts";
 import type { Machine } from "../core/machine.ts";
 import type { Mode } from "../core/reach.ts";
 import type { Place } from "../platform/place.ts";
@@ -53,11 +54,10 @@ export function machineDesk(place: Place, userData: string, o: { driver: () => P
   });
 
   /** "Everything allowed", and everything that lets such a machine reach more, needs the warning and Touch ID. */
-  async function change(id: string, x: Parameters<Machines["update"]>[1]) {
+  const change = (id: string, x: Parameters<Machines["update"]>[1]) => settle(Object.keys(x).map((k) => `machine ${id} ${k}`), () => {
     const old = store.get(id), share = x.share === undefined ? old.share : x.share && { ...old.share, ...x.share } as typeof old.share, next = { ...old, ...x, share };
-    if (next.mode === "all" && (old.mode !== "all" || wider(old, next)) && !(await allowAll(place, o.window(), `on “${old.name}”`, reach(next)))) return;
-    store.update(id, x);
-  }
+    return { asks: next.mode === "all" && (old.mode !== "all" || wider(old, next)) ? [[JSON.stringify([old.name, next.network, next.targets, next.share, next.after]), () => allowAll(place, o.window(), `on “${old.name}”`, reach(next))]] : [], save: () => { store.update(id, x); } };
+  });
   async function setUp(id: string, net: string) {
     if (!Object.hasOwn(REACHES, net)) throw new Error("There is no such choice for the network.");
     const m = store.get(id), start = await o.driver();

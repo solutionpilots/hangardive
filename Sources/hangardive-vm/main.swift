@@ -80,7 +80,11 @@ final class Channel: NSObject, VZVirtioSocketListenerDelegate {
     private var early = [UInt8]()                        // what the host sent before the guest was there
     var onEnd: (String) -> Void = { _ in }
 
-    private func end(_ why: String) { DispatchQueue.main.async { self.onEnd(why) } }
+    /// A job has no time limit, so this has to work even if the VM does not let itself be stopped.
+    private func end(_ why: String) {
+        DispatchQueue.main.async { self.onEnd(why) }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 10) { _exit(1) }
+    }
 
     /// Reads from the host from the very start, so that a host that dies during boot is noticed.
     func start() {
@@ -91,6 +95,12 @@ final class Channel: NSObject, VZVirtioSocketListenerDelegate {
                 early += part
                 return early.count < 1 << 20
             }
+            end("host closed the channel")
+        }
+        // The thread above stands still while the guest takes nothing. A host that is gone is noticed all the same.
+        Thread.detachNewThread { [self] in
+            var host = pollfd(fd: 3, events: Int16(POLLHUP), revents: 0)
+            while poll(&host, 1, 0) <= 0 { sleep(2) }
             end("host closed the channel")
         }
     }

@@ -1,5 +1,7 @@
 /** claude-haiku-5-5 is Claude Haiku 5.5. Other names stay as the provider writes them, without the maker in front. */
 const nice = (m) => { const n = m.split("/").pop(), c = /^claude-([a-z]+)-(\d{1,2})(?:[-.](\d{1,2}))?$/.exec(n); return c ? `Claude ${c[1][0].toUpperCase()}${c[1].slice(1)} ${c[2]}${c[3] ? `.${c[3]}` : ""}` : n; };
+/** So many rows are drawn at most. A gateway may have thousands of models. */
+const ROWS = 200;
 // A button that opens a list of models with a search field. Used in both windows.
 function picker(button, choose) {
   const box = document.createElement("div"), search = document.createElement("input"), list = document.createElement("div");
@@ -13,11 +15,12 @@ function picker(button, choose) {
   const mark = (n) => { const all = items(); at = Math.max(0, Math.min(all.length - 1, n)); all.forEach((o, i) => { o.classList.toggle("at", i === at); }); if (all[at]) { search.setAttribute("aria-activedescendant", all[at].id); all[at].scrollIntoView({ block: "nearest" }); } };
   const text = (tag, words, name = "") => { const e = document.createElement(tag); e.textContent = words; e.className = name; return e; };
   function draw() {
-    const words = search.value.toLowerCase().split(/\s+/).filter(Boolean); let n = 0;
+    const words = search.value.toLowerCase().split(/\s+/).filter(Boolean); let n = 0, all = 0;
     list.replaceChildren(...groups.flatMap((g) => {
       const fits = g.models.filter((m) => words.every((w) => `${m} ${nice(m)} ${g.name}${g.decides.includes(m) ? " decision" : ""}`.toLowerCase().includes(w)));
-      if (!fits.length) return [];
-      const rows = fits.map((m) => {
+      const room = ROWS - n, first = fits.slice(0, room), own = chosen?.provider === g.id && fits.includes(chosen.model) && !first.includes(chosen.model) ? [chosen.model] : []; all += fits.length;
+      if (!first.length && !own.length) return [];
+      const rows = [...own, ...first].map((m) => {
         const o = text("div", ""), mine = chosen?.provider === g.id && chosen.model === m;
         o.role = "option"; o.id = `${list.id}-${n++}`; o.setAttribute("aria-selected", String(mine));
         o.append(text("span", nice(m))); o.title = m; if (g.decides.includes(m)) o.append(text("small", "Decision model"));
@@ -26,6 +29,7 @@ function picker(button, choose) {
       });
       return [text("h3", g.name), ...rows];
     }));
+    if (all > n) list.append(text("p", `${(all - n).toLocaleString("en")} more. Type to find them.`));
     if (!n) list.append(text("p", groups.length ? "No model found." : "Add a provider in the settings first."));
     mark(words.length ? 0 : Math.max(0, items().findIndex((o) => o.ariaSelected === "true")));
   }

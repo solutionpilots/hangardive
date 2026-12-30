@@ -3,6 +3,7 @@
 import { createHmac } from "node:crypto";
 import { isLocal } from "./models.ts";
 import type { Facts } from "./guest.ts";
+import { visible } from "./rules.ts";
 
 /** `sites`: exact origins such as https://example.com. `ref`: where the store finds it. `has`: which parts are filled in there, as far as known. Never holds a secret. */
 export type Login = { id: string; name: string; sites: string[]; source: "1password" | "keychain"; ref: string; vault?: string; has?: Part[] };
@@ -62,7 +63,7 @@ export class Veil {
   add(value: string, name: string) {
     this.on = true;
     if (value.trim()) this.raw.set(value.trim(), `<${name}>`);
-    for (const v of [value, value.normalize("NFKC").replace(/\s+/g, " ").trim(), encodeURIComponent(value), new URLSearchParams([["", value]]).toString().slice(1), Buffer.from(value).toString("base64")]) if (v) this.known.set(v, `<${name}>`);
+    for (const v of [value, visible(value).normalize("NFKC").replace(/\s+/g, " ").trim(), encodeURIComponent(value), new URLSearchParams([["", value]]).toString().slice(1), Buffer.from(value).toString("base64")]) if (v) this.known.set(v, `<${name}>`);
   }
   /** A short one counts only as a whole word, or half of a page would go. */
   private find(v: string, flags: string) { const q = v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); return new RegExp(v.length > 4 ? q : `(?<![\\p{L}\\p{N}])${q}(?![\\p{L}\\p{N}])`, flags); }

@@ -46,7 +46,7 @@ const GREY = [
 ].map((t) => gunzipSync(Buffer.from(t, "base64")));
 
 /** Speaks like the engine: one line, its answer, the next line. `stale_target`, `cut_short` and a halt end a turn. */
-function setup(turns: string[][] | null, o: { mode?: Mode; slow?: number; waits?: number[]; screen?: Words; judge?: Judge | null; parkMs?: number; think?: (h: Hands) => Brain; onInput?: (e: HostInput[], show: (w: Words) => void) => void | Promise<void> } = {}) {
+function setup(turns: string[][] | null, o: { mode?: Mode; slow?: number; waits?: number[]; screen?: Words; judge?: Judge | null; parkMs?: number; linger?: number; think?: (h: Hands) => Brain; onRead?: () => void; onInput?: (e: HostInput[], show: (w: Words) => void) => void | Promise<void> } = {}) {
   let now = o.screen ?? EDITOR, seq = 1, over = (_: string) => {}, lose = (_: Error) => {}; const sent: HostInput[][] = [], released: number[] = [], answers: string[] = [], runs: string[] = [], pictures = new Map<Buffer, Words>();
   const show = (w: Words) => { now = w; seq++; };
   let width = 1280;
@@ -60,7 +60,7 @@ function setup(turns: string[][] | null, o: { mode?: Mode; slow?: number; waits?
     end: () => over("ended"), gone: new Promise((r) => (over = (why) => { lose(new Error(why)); r(why); })),
   };
   const reader: Reader = {
-    words: async (j) => { if (o.slow) await new Promise((r) => setTimeout(r, o.slow)); return seen(pictures.get(j)!); }, cut: async () => "AAAA", end: () => {},
+    words: async (j) => { if (o.slow) await new Promise((r) => setTimeout(r, o.slow)); o.onRead?.(); return seen(pictures.get(j)!); }, cut: async () => "AAAA", end: () => {},
     changed: async (a, b, box) => { const [x, y] = [a, b].map((j) => Object.entries(pictures.get(j)!)), odd = [...x, ...y].filter(([t, p]) => !(x.some((e) => e[0] === t && e[1][0] === p[0]) && y.some((e) => e[0] === t && e[1][0] === p[0]))); return { columns: odd.some(([, [px, py]]) => px >= box.x && px <= box.x + box.w && py >= box.y && py <= box.y + box.h) ? 40 : 0, all: odd.length / 20 }; },
   };
   const think = o.think ?? ((hands: Hands): Brain => {
@@ -85,7 +85,7 @@ function setup(turns: string[][] | null, o: { mode?: Mode; slow?: number; waits?
       }),
     };
   });
-  const job = new DesktopJob("test", () => machine, think, 5, o.parkMs, o.judge === undefined ? yes : o.judge, () => reader, { mode: o.mode });
+  const job = new DesktopJob("test", () => machine, think, 5, o.parkMs, o.judge === undefined ? yes : o.judge, () => reader, { mode: o.mode, linger: o.linger });
   const late = setTimeout(() => job.stop(), 9000); void job.finished.then(() => clearTimeout(late));      // a test that waits for nothing ends
   const until = async (...s: Status[]) => { while (!s.includes(job.state.status)) { assert.ok(!["done", "stopped", "failed"].includes(job.state.status), `the job ended: ${job.state.why}`); await once(job, "state"); } };
   return { job, sent, released, answers, runs, show, resize, until, die: (why: string) => over(why), captures: () => captures, keys: () => sent.flat().map((e) => (e.t === "text" ? `"${e.text}"` : e.t === "key" ? (e.down ? e.key : "") : e.t === "down" ? `${e.button}@${e.x},${e.y}` : "")).filter(Boolean).join(" ") };
@@ -173,6 +173,54 @@ test("taking over throws away what is queued, lets go of all keys, and the agent
   assert.equal(t.job.state.status, "done"); assert.ok(!t.keys().includes("two"));
   assert.equal(t.runs.length, 2); assert.match(t.runs[1], /^test\nTyped “one”\n# the person may have changed/);
 });
+test("letting go of Shift before the mouse still releases it on the machine", async () => {
+  const t = setup([["ask help"]]); await t.until("waiting"); t.job.take();
+  const mouse = { x: 0.5, y: 0.5, button: 0, clicks: 1 };
+  t.job.input([{ ...mouse, t: "down", buttons: 1, mods: 8 }]);
+  await new Promise((r) => setTimeout(r, 20));
+  t.job.input([{ ...mouse, t: "up", buttons: 0, mods: 0 }]);
+  await new Promise((r) => setTimeout(r, 20));
+  t.job.stop(); await t.job.finished;
+  assert.deepEqual(t.sent.flat().map((e) => e.t === "key" ? [e.key, e.down] : e.t), [["shift", true], "down", "up", ["shift", false]]);
+});
+test("a letter that blocks the mouse up still releases the button and Shift", async () => {
+  const t = setup([["ask help"]], { onInput: (events) => {
+    if (events.some((e) => e.t === "text")) throw new Error("Text needs a US keyboard character.");
+  } });
+  await t.until("waiting"); t.job.take();
+  const mouse = { x: 0.5, y: 0.5, button: 0, clicks: 1 };
+  t.job.input([{ ...mouse, t: "down", buttons: 1, mods: 8 }]);
+  await new Promise((r) => setTimeout(r, 20));
+  t.job.input([{ ...mouse, t: "up", buttons: 0, mods: 0 }, { t: "key", down: true, key: "ö", code: "", vk: 0, text: "ö", mods: 0, repeat: false }]);
+  await once(t.job, "state"); const released = [...t.released]; t.job.stop(); await t.job.finished;
+  assert.match(t.job.state.notice, /US keyboard/); assert.deepEqual(released, [0, 2]);
+});
+test("the person hears why a letter cannot be typed on the machine", async () => {
+  const t = setup([["ask help"]], { onInput: () => { throw new Error("Text needs a US keyboard character."); } });
+  await t.until("waiting"); t.job.take();
+  t.job.input([{ t: "key", down: true, key: "ö", code: "", vk: 0, text: "ö", mods: 0, repeat: false }]);
+  await new Promise((r) => setTimeout(r, 20));
+  t.job.give(); await new Promise((r) => setTimeout(r, 20));
+  const { notice, status } = t.job.state; t.job.stop(); await t.job.finished;
+  assert.equal(status, "takeover"); assert.match(notice, /US keyboard/);
+});
+test("a new instruction during a series of keys drops the rest", async () => {
+  const t = setup([["press down 3"], ["done ok"]], { onInput: () => { if (t.sent.length === 1) t.job.instruct("Stop here."); } });
+  await t.job.finished; assert.equal(t.job.state.answer, "ok"); assert.equal(t.keys(), "down");
+});
+test("taking back an approval while the pointer moves stops the double click", async () => {
+  const t = setup([["double 500 440"], ["done ok"]], { screen: MAIL, judge: important, onInput: () => t.job.forget() });
+  await t.until("waiting"); assert.ok(t.job.reply(t.job.state.ask!.id, true, true, true));
+  await t.job.finished; assert.equal(t.keys(), "");
+});
+test("a new instruction while reading a sheet drops the old route to a cell", async () => {
+  const sheet = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [String(i + 1), [22, 222 + i * 17]])) as Words;
+  let change = false;
+  const t = setup([['click "B3"'], ["done ok"]], { screen: sheet, slow: 10, onRead: () => { if (change) { change = false; t.job.instruct("Leave the sheet alone."); } } });
+  t.job.on("state", (s) => { if (s.status === "running" && !s.added.length) { change = true; t.show(sheet); } });
+  await t.job.finished;
+  assert.equal(t.job.state.answer, "ok"); assert.deepEqual(t.sent, []);
+});
 test("a takeover while a step is on its way waits for it, and the next step does not happen", async () => {
   let free = () => {}; const t = setup([["type \"one\"", "type \"two\""], ["done ok"]], { onInput: () => new Promise<void>((r) => (free = r)) });
   while (!t.sent.length) await new Promise((r) => setTimeout(r, 2));
@@ -215,6 +263,12 @@ test("our engine: writes on past a new window, clicks on words, and counts done 
   const asked: any[] = [], t = setup(null, { think: own(['press alt+f2\nexpect "Run Program"\ntype "mousepad\\n"\nexpect "Mousepad"\nclick "Edit"\ndone "too early"\ntype "never"', 'done "seen"'], asked), screen: { Applications: [60, 15] }, onInput: (e, show) => { if (e.some((x) => x.t === "key" && x.key === "f2")) setTimeout(() => show({ "Run Program": [640, 340], Close: [700, 420], Launch: [780, 420] }), 40); if (e.some((x) => x.t === "key" && x.key === "enter")) setTimeout(() => show(EDITOR), 60); } });
   await t.job.finished; assert.equal(t.job.state.why, ""); assert.equal(t.job.state.answer, "seen"); assert.equal(t.keys(), 'alt f2 "mousepad" enter left@89,40'); assert.equal(asked.length, 2);
   assert.deepEqual(asked[1]["so far"].slice(0, 2), ["press alt+f2", 'expect "Run Program"']); assert.match(asked[1]["so far"].at(-1), /^done: not yet/);
+});
+test("a missing dialog does not prove that the step before it worked", async () => {
+  const asked: any[] = [], brain = own(['click 300 400\nif "Save" press enter\ndone "too early"', 'done "seen"'], asked)(async (line) => line.startsWith("expect") ? "stale_target: missing" : "");
+  brain.look({ jpeg: Buffer.from("1"), seq: 1, width: 800, height: 600 });
+  assert.deepEqual(await brain.run("save"), { how: "done", text: "seen" });
+  assert.match(asked[1]["so far"].at(-1), /^done: not yet/);
 });
 test("what was typed with Enter does not count as its own result, and Enter waits until the field has it", async () => {
   let n = 0; const t = setup(null, { think: own(['type "mousepad\\n"\nexpect "Mousepad"\ndone "ok"']), screen: { Applications: [60, 15] }, onInput: (_, show) => { if (++n === 1) show({ Applications: [60, 15], mousepad: [600, 380] }); else setTimeout(() => show({ Applications: [60, 15], mousepad: [600, 380], "Untitled 1 - Mousepad": [640, 200] }), 400); } });
@@ -450,6 +504,9 @@ function check(line: string, screen: Words = EDITOR, focus: Partial<Focus> = {},
   const l = look(s, seen(screen), { ...NOTHING, ...focus }, behind && seen(behind)); return { l, v: l.free ? { reasons: [], heavy: false, repeat: false } : judgeStep(l, s, own) };
 }
 const asks = (line: string, why: RegExp | null, screen?: Words, focus?: Partial<Focus>, heavy = false) => { const { v } = check(line, screen, focus); if (why) assert.match(v.reasons.join(), why, line); else assert.deepEqual(v.reasons, [], line); assert.equal(v.heavy, heavy, line); };
+test("a soft hyphen in what was read hides no word from the rules on a machine", () => {
+  assert.equal(check("click 300 300", { "De\u00adlete": [300, 300] }).v.heavy, true); assert.deepEqual(check("click 300 300", { "Open Fal\u00adcon": [300, 300] }, {}, ["falcon"]).v.reasons, ["your word “falcon”"]);
+});
 const FILES: Words = { "Save As": [640, 100], "Name:": [300, 140], "note.txt": [400, 140], Trash: [250, 220], Documents: [250, 250], Cancel: [900, 100], Save: [980, 100] };
 const RUN: Words = { "Run Program": [640, 340], mousepad: [600, 380], Close: [700, 420], Launch: [780, 420] };
 const TERMINAL: Words = { "user@desktop: ~$ ls": [120, 60] };
@@ -841,4 +898,13 @@ let b = Buffer.alloc(0); process.stdin.on("data", (d) => { b = Buffer.concat([b,
     fake(99); r = startReader({ bin }); await assert.rejects(r.words(jpeg), /cannot be read/); assert.ok(runs() <= 4); r.end();
     await assert.rejects(r.words(jpeg));
   } finally { rmSync(bin, { recursive: true, force: true }); }
+});
+test("after an answer the machine stays: a later question goes on with it", async () => {
+  const t = setup([["done first"], ["done second"]], { linger: 60000 }); while (t.job.state.status !== "open") await new Promise((r) => setTimeout(r, 5));
+  assert.equal(t.job.state.answer, "first"); assert.equal(t.job.instruct("And now?"), true); while (String(t.job.state.answer) !== "second") await new Promise((r) => setTimeout(r, 5));
+  t.job.stop(); await t.job.finished; assert.equal(t.job.state.status, "done"); assert.deepEqual(t.job.state.steps.filter((s) => s.kind !== "step").map((s) => s.text), ["first", "And now?"]);
+});
+test("while the answer stands, the picture of the machine goes on", async () => {
+  const t = setup([["done first"]], { linger: 60000 }); let shown = 0; while (t.job.state.status !== "open") await new Promise((r) => setTimeout(r, 5));
+  await new Promise((r) => setTimeout(r, 100)); t.job.on("screen", () => shown++); t.show(EDITOR); for (let n = 0; n < 200 && !shown; n++) await new Promise((r) => setTimeout(r, 5)); assert.ok(shown > 0); t.job.stop(); await t.job.finished;
 });

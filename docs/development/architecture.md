@@ -18,7 +18,15 @@ The TypeScript runs as it is, without a build step. `npm run check` only checks 
 
 A step on an element takes two kinds of messages. `prepare` returns the facts about an element and a one-time number. After the decision the app prepares the step again, and the facts must still be the same. `commit` sends the latest number back, and the executor acts only if element, page and values are still the same. Both directions are signed with a key made for the job.
 
+## The browser's machine
+
+`scripts/make-image.sh` makes the image, `src/platform/image-mac.ts` says whether it fits the app and how old it is, and `scripts/run-vm.sh` runs one job in a copy of it. The image is made again when a guest file changed, and after 30 days, as nothing inside updates itself. For the second reason the old one stays in use until the new one takes its place, with a log of its own in `setup`. A new image is whole in the folder `next` before `scripts/swap-image.sh` moves it into place. If that is cut short, even by a power cut, the app does the rest at its next start. The file `version` goes away first and comes back last, so that a job which starts in that moment never mixes the two.
+
+A job sets no time limit for its VM. The VM ends when the line to the app closes, which macOS does if the app crashes. The helper looks for that also while the guest takes nothing, and leaves after ten seconds if the VM cannot be stopped.
+
 ## Jobs on a machine
+
+`src/core/workspaces.ts` reads the workspaces and says which logins and which programs a job there may have. A job gets a copy of its workspace when it starts. `src/app/sessions.ts` keeps the cookies between jobs; they travel over the same signed channel as everything else (`cookies` and `bring` in `guest/executor.py`).
 
 `src/core/desktop.ts` runs a job on a machine that is only known as a picture (see [Machines](machines.md)). It shares `work.ts` with the job in the browser: questions, approvals, takeover, pause, later instructions, stop. For each line of the engine:
 
@@ -47,4 +55,4 @@ The engine is `loopWith` in `loop.ts`. It asks the model with the newest picture
 - `done` only counts after a new picture or a fulfilled `expect`.
 - The same steps nine times in a row, or four answers without a step, end with a question to the person.
 
-It has no process of its own and works with every provider in `models.ts`. It was measured against Freefall on the same tasks and was faster.
+It has no process of its own and works with every provider in `models.ts`. The idea of writing steps as short lines comes from [Freefall](https://github.com/walidboulanouar/freefall); none of its code is in here.

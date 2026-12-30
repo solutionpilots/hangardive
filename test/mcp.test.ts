@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
-import { Bridge } from "../src/app/bridge.ts";
+import { Bridge, mayAdd } from "../src/app/bridge.ts";
 
 test("without the app the MCP server says so, and keeps running", async () => {
   for (const node of [[process.execPath, "src/mcp/server.ts"], ["scripts/hangardive-mcp"]]) {
@@ -37,6 +37,55 @@ test("errors reach another program without the paths of this Mac", async () => {
   } finally { bridge.close(); rmSync(folder, { recursive: true, force: true }); }
 });
 
+test("a program that leaves while the person is asked starts nothing", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "b-")); let started = 0, gone!: AbortSignal, say!: (yes: string) => void;
+  const bridge = new Bridge(folder, { allowed: (_, g) => { gone = g; return new Promise((ok) => (say = ok)); }, mayAll: () => false, start: async () => { started++; throw new Error("no"); } });
+  try {
+    await new Promise((ok) => setTimeout(ok, 100)); const s = connect(bridge.path); s.write(JSON.stringify({ id: 1, tool: "start_job", client: "Tester", args: { task: "x" } }) + "\n");
+    while (!say) await new Promise((ok) => setTimeout(ok, 10)); assert.equal(gone.aborted, false); s.destroy();
+    while (!gone.aborted) await new Promise((ok) => setTimeout(ok, 10)); say("yes"); await new Promise((ok) => setTimeout(ok, 50)); assert.equal(started, 0);
+  } finally { bridge.close(); rmSync(folder, { recursive: true, force: true }); }
+});
+
+test("a program that lost the workspace of its job adds nothing to it, and cannot see the job of another one with the same name", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "b-")); let may = true; const added: string[] = [];
+  const job = Object.assign(new EventEmitter(), { state: { id: "j", title: "x", status: "running", mode: "usual", client: "Tester" }, instruct: (t: string) => { added.push(t); return true; } });
+  const bridge = new Bridge(folder, { known: (k) => (k === "right" ? { name: "Tester", id: "1" } : null), allowed: async () => "yes", mayAll: () => false, mayAdd: () => may, start: async () => job as any });
+  try {
+    await new Promise((ok) => setTimeout(ok, 100)); const s = connect(bridge.path), lines = createInterface({ input: s })[Symbol.asyncIterator](), ask = async (tool: string, args: object, key?: string) => { s.write(JSON.stringify({ id: 1, tool, client: "Tester", key, args }) + "\n"); return JSON.parse(String((await lines.next()).value)); }, more = { job: "j", instruction: "more" };
+    await ask("start_job", { task: "x", workspace: "A" }, "right"); assert.equal((await ask("send_instruction", more, "right")).error, undefined);
+    for (const key of [undefined, "wrong"]) assert.ok((await ask("send_instruction", more, key)).error);
+    may = false; assert.match((await ask("send_instruction", more, "right")).error, /no longer allows/); assert.deepEqual(added, ["more"]); s.destroy();
+  } finally { bridge.close(); rmSync(folder, { recursive: true, force: true }); }
+});
+test("a program loses the right to add to a job on a machine but can still read its answer", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "b-")), machine = { id: "m", others: true };
+  const job = Object.assign(new EventEmitter(), { state: { id: "j", title: "x", status: "running", mode: "usual", answer: "ready" }, instruct: () => true });
+  const bridge = new Bridge(folder, { allowed: async () => "yes", mayAll: () => false, start: async () => job as any,
+    mayAdd: (who) => mayAdd(who, machine.id, undefined, { get: () => machine }, () => undefined) });
+  try {
+    await new Promise((ok) => setTimeout(ok, 100));
+    const s = connect(bridge.path), lines = createInterface({ input: s })[Symbol.asyncIterator]();
+    const ask = async (tool: string, args: object) => { s.write(JSON.stringify({ id: 1, tool, client: "Tester", args }) + "\n"); return JSON.parse(String((await lines.next()).value)); };
+    const more = { job: "j", instruction: "more" };
+    await ask("start_job", { task: "x", machine: "Work" }); assert.ok((await ask("send_instruction", more)).ok);
+    machine.others = false; assert.match((await ask("send_instruction", more)).error, /machine/);
+    job.state.status = "done"; assert.equal((await ask("get_result", { job: "j" })).ok.result_from_the_machine, "ready");
+  } finally { bridge.close(); rmSync(folder, { recursive: true, force: true }); }
+});
+test("a long program name ends in an ellipsis at the server and at the app", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "b-")), names: string[] = [];
+  const bridge = new Bridge(folder, { allowed: async (who) => { names.push(who.name); return "yes"; }, mayAll: () => false, start: async () => { throw new Error("no"); } });
+  const p = spawn(process.execPath, ["src/mcp/server.ts"], { env: { ...process.env, HANGARDIVE_SOCKET: bridge.path, HANGARDIVE_KEY: "" } });
+  try {
+    const lines = createInterface({ input: p.stdout })[Symbol.asyncIterator](), name = "a".repeat(80) + "b";
+    const send = async (method: string, params: object) => { p.stdin.write(JSON.stringify({ id: 1, method, params }) + "\n"); await lines.next(); };
+    await send("initialize", { clientInfo: { name } }); await send("tools/call", { name: "list_jobs" });
+    const s = connect(bridge.path), direct = createInterface({ input: s })[Symbol.asyncIterator]();
+    s.write(JSON.stringify({ id: 1, tool: "list_jobs", client: name }) + "\n"); await direct.next();
+    assert.deepEqual(names, Array(2).fill("a".repeat(79) + "…"));
+  } finally { p.stdin.end(); bridge.close(); rmSync(folder, { recursive: true, force: true }); }
+});
 test("an instruction never runs in a freer mode than its program may use", async () => {
   for (const may of [false, true]) {
     const folder = mkdtempSync(join(tmpdir(), "b-")), done: string[] = [];
@@ -45,7 +94,10 @@ test("an instruction never runs in a freer mode than its program may use", async
     try {
       await new Promise((ok) => setTimeout(ok, 100));
       const s = connect(bridge.path), lines = createInterface({ input: s })[Symbol.asyncIterator](), ask = async (tool: string, args: object) => { s.write(JSON.stringify({ id: 1, tool, client: "Tester", args }) + "\n"); return JSON.parse(String((await lines.next()).value)); };
-      await ask("start_job", { task: "x" }); job.state.mode = "all"; assert.equal((await ask("send_instruction", { job: "j", instruction: "more" })).error, undefined);
+      await ask("start_job", { task: "x" }); job.state.mode = "all";
+      assert.match((await ask("send_instruction", { job: "j", instruction: "x".repeat(4001) })).error, /4,000/);
+      assert.deepEqual(done, []); assert.equal(job.state.mode, "all");
+      assert.equal((await ask("send_instruction", { job: "j", instruction: "more" })).error, undefined);
       assert.deepEqual(done, may ? ["more in all"] : ["usual, Tester added an instruction", "more in usual"]); s.destroy();
     } finally { bridge.close(); rmSync(folder, { recursive: true, force: true }); }
   }

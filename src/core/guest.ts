@@ -9,12 +9,13 @@ export type Facts = {
   choice: string;                                          // the value behind the entry that is to be chosen from a list; for a login the part that belongs here; for Enter the button
   entry?: boolean;                                         // the address or title says that this page is for signing in
   top?: string;                                            // set for an element of an embedded page: the address of the page around it. `page` is then the embedded one
+  long?: boolean;                                          // the text that decides about this step goes on after what is shown here
   alone?: boolean;                                         // no other sign-in form can be seen
   screen?: string; window?: string; cut?: string;                           // only for a machine known as a picture: all text on it, and a JPEG of the place if nothing is written there
   signin?: string;                                         // names the form if it only signs in and this step fills it in or sends it
 };
-export type View = { title: string; page: string; query: string; doc: string; text: string; loading?: boolean; frames?: { page: string; text: string }[]; asked?: { kind: string; text: string; answer: string }[]; logins?: { name: string; has?: string[] }[]; above: boolean; below: boolean;   // above, below: there is more to scroll to
-  elements: { id: number; label: string; role: string; type: string; href: string; frame?: string; away?: boolean;   // frame: the embedded page it is in. away: that one is covered or outside the window right now
+export type View = { title: string; page: string; query: string; doc: string; text: string; cut?: boolean; sight?: string; loading?: boolean; frames?: { page: string; text: string }[]; asked?: { kind: string; text: string; answer: string; cut?: boolean }[]; logins?: { name: string; has?: string[] }[]; above: boolean; below: boolean;   // above, below: there is more to scroll to. cut: the text goes on. sight: of a long page, the text the window shows right now
+  elements: { id: number; label: string; role: string; type: string; href: string; frame?: string; away?: boolean; more?: boolean;   // frame: the embedded page it is in. away: that one is covered or outside the window right now. more: it stands in a part of the page, such as a list, that goes on below
     disabled?: boolean; secret?: boolean; checked?: boolean; value?: string; options?: string[] }[] };
 /** What to do with an element. Typing replaces what the field holds; choosing takes one entry of a list by its name;
  *  opening goes to the address in `text` and needs no element.
@@ -35,8 +36,17 @@ export type Outcome = { result: "done" | "refused" | "changed" | "unknown"; why?
 /** The VM is not trusted: what it says about an element is only used in exactly the expected shape. */
 function isFacts(f: any): f is Facts {
   const text = ["label", "role", "type", "page", "query", "href", "submits_to", "dialog", "near", "same", "choice"];
-  return !!f && [f.signin, f.top].every((s) => ["string", "undefined"].includes(typeof s)) && [f.entry, f.alone].every((b) => ["boolean", "undefined"].includes(typeof b)) && text.every((k) => typeof f[k] === "string") && typeof f.secret === "boolean" && typeof f.disabled === "boolean" &&
+  return !!f && [f.signin, f.top].every((s) => ["string", "undefined"].includes(typeof s)) && [f.entry, f.alone, f.long].every((b) => ["boolean", "undefined"].includes(typeof b)) && text.every((k) => typeof f[k] === "string") && typeof f.secret === "boolean" && typeof f.disabled === "boolean" &&
     Array.isArray(f.form) && f.form.every((x: unknown) => Array.isArray(x) && x.length === 2 && x.every((y) => typeof y === "string"));
+}
+
+/** Everything of one job goes in one line of at most a megabyte, see `serve` in the executor. */
+const COOKIES = 900_000;
+export function readCookies(text: string): string {
+  const all = JSON.parse(text);
+  if (!Array.isArray(all) || !all.every((c) => c && typeof c === "object" && ["name", "value", "domain", "path"].every((k) => typeof c[k] === "string"))) throw new Error("the kept sign-ins cannot be read");
+  if (Buffer.byteLength(JSON.stringify(text)) > COOKIES) throw new Error("the websites keep too much for this");
+  return text;
 }
 
 export class Guest {
@@ -111,15 +121,29 @@ export class Guest {
     return { jpeg: s.jpeg, point: good ? [p[0], p[1]] : null };
   }
 
+  /** The cookies of the browser, to be kept for a later job. They come from a machine that is not trusted, so they only ever go back into one of the same workspace. Text, or "" if there are none. */
+  async cookies(): Promise<string> {
+    const r = await this.ask({ do: "cookies" });
+    if (!r.ok) throw new Error(r.why);
+    if (!Array.isArray(r.cookies)) throw new Error("the browser gave no list of its cookies");
+    return r.cookies.length ? readCookies(JSON.stringify(r.cookies)) : "";
+  }
+  /** How many there were, and how many of them the browser refused. */
+  async bring(cookies: string): Promise<{ all: number; refused: number }> {
+    const list = JSON.parse(readCookies(cookies)), r = await this.ask({ do: "bring", cookies: list });
+    if (!r.ok) throw new Error(r.why);
+    return { all: list.length, refused: Number(r.refused) || 0 };
+  }
+
   /** Only for a person who has taken over. */
   async input(events: Input[]): Promise<void> {
     const r = await this.ask({ do: "input", events });
     if (!r.ok) throw new Error(r.why);
   }
 
-  /** Moves the view and nothing else, so nobody is asked. */
-  async scroll(doc: string, down: boolean, still = () => true): Promise<Outcome> {
-    const r = await this.ask({ do: "scroll", doc, down }, still);
+  /** Moves the view and nothing else, so nobody is asked. `id`: an element in the part to move, else the middle of the window counts. */
+  async scroll(doc: string, down: boolean, still = () => true, id = 0): Promise<Outcome> {
+    const r = await this.ask({ do: "scroll", doc, down, ...(id ? { id } : {}) }, still);
     return r.ok ? { result: "done" } : r.unsure ? { result: "changed", why: "the view may have moved", unsure: true } : { result: "changed", why: r.why };
   }
 
@@ -161,7 +185,8 @@ export class Guest {
   private async open(doc: string, text: string, decide: Decide, still: () => boolean): Promise<Outcome> {
     let u: URL;
     try { u = new URL(text); } catch { return { result: "changed", why: "this is not a complete address" }; }
-    if (!/^https?:$/.test(u.protocol) || u.username || u.password || u.port) return { result: "changed", why: "only plain web addresses can be opened" };
+    // Any port: what the browser may reach is decided by the relay.
+    if (!/^https?:$/.test(u.protocol) || u.username || u.password) return { result: "changed", why: "only plain web addresses can be opened" };
     const from = this.at;
     if (from.doc !== doc) return { result: "changed", why: "another page is open" };
     const facts: Facts = { label: u.host, role: "address", type: "", secret: false, disabled: false, page: from.page, query: from.query, href: u.href, submits_to: "", form: [], dialog: "", near: "", same: "", choice: "" };

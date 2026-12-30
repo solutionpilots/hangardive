@@ -33,7 +33,9 @@ async function shot(page: Page, name: string) {
 async function launch() {
   app = await _electron.launch({ args: [".", "--background", "--use-mock-keychain", `--user-data-dir=${data}`], colorScheme: null,
     env: { ...process.env, HANGARDIVE_TEST_PAGE: "1", HANGARDIVE_WORK: work, HANGARDIVE_TEST_MACHINE: resolve("test/fake-machine.ts"), HANGARDIVE_TEST_DESKTOP: resolve("test/fake-desktop.ts") } as Record<string, string> });
-  win = await app.firstWindow();
+  app.context().setDefaultTimeout(20000); win = await app.firstWindow();
+  // Whether the window is in front must not depend on what else happens on this Mac.
+  await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0] as any; w.isFocused = () => false; w.emit("blur"); });
   await app.evaluate(({ dialog, shell }, trash) => {
     const g = globalThis as any, fs = (process as any).getBuiltinModule("node:fs"), path = (process as any).getBuiltinModule("node:path");
     g.boxes = []; g.details = []; g.answers = []; g.checked = false; g.pick = ""; g.hold = ""; g.release = null;
@@ -46,6 +48,14 @@ async function launch() {
     dialog.showOpenDialog = (async () => ({ canceled: !g.pick, filePaths: g.pick ? [g.pick] : [] })) as any;
     shell.trashItem = async (p: string) => { fs.mkdirSync(trash, { recursive: true }); fs.renameSync(p, path.join(trash, path.basename(p))); };
   }, trash);
+  // A program that wants to hand over jobs is asked about in the panel, as nobody has the window in front here. It answers like the dialogs.
+  const here = app; let done = "";
+  const look = async () => {
+    if (here !== app) return; const p = here.windows().find((w) => w.url().endsWith("/panel.html")), q = await p?.evaluate(async () => { const r = await (window as any).panel.get(); return r?.kind === "program" ? r : null; }).catch(() => null);
+    if (p && q && q.id !== done) { done = q.id; await p.waitForSelector("#yes:enabled"); const no = await here.evaluate((_, q) => { const g = globalThis as any; g.boxes.push(q.title); g.details.push(q.text); return g.answers.length ? g.answers.shift() : 1; }, q); await p.click(no ? "#no" : "#yes"); }
+    setTimeout(() => void look().catch(() => {}), 100);
+  };
+  void look().catch(() => {});
 }
 const dialogs = (o: { answers?: number[]; checked?: boolean; pick?: string; hold?: string } = {}) => app.evaluate((_, o) => { Object.assign(globalThis as any, { boxes: [], details: [], answers: [], checked: false, pick: "", hold: "" }, o); }, o);
 const details = () => app.evaluate(() => (globalThis as any).details as string[]);

@@ -1,15 +1,19 @@
 #!/bin/sh
 # Builds HangarDive.app with everything in it: code, guest files, the two macOS programs. The VM image is made on the first start.
 # Usage: scripts/make-app.sh [FOLDER]      default: /Applications
+# FEED: the address where the app looks for new versions. Without it the app does not update itself. See make-release.sh.
 # SIGN: a signing identity for other Macs, such as "Developer ID Application: …". Without it the app is signed for this Mac only.
+# TEST_BUILD=1: for test/packed.mjs, test/update.mjs and make-pictures.mjs, which drive the app through --inspect. It gets another bundle ID, so that it is never taken for HangarDive or an update of it.
 set -e
 cd "$(dirname "$0")/.."
 APP="${1:-/Applications}/HangarDive.app"; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-V=$(/usr/bin/plutil -extract version raw -o - package.json); ID=com.solutionpilots.hangardive
+V=$(/usr/bin/plutil -extract version raw -o - package.json); OWN=com.solutionpilots.hangardive; ID=${BUNDLE_ID:-$OWN${TEST_BUILD:+.test}}
+[ -z "$TEST_BUILD" ] || [ "$ID" != $OWN ] || { echo "a test build needs another BUNDLE_ID" >&2; exit 1; }
 scripts/build.sh >/dev/null
 # npm install does not bring Electron itself, it comes with its first use.
 [ -d node_modules/electron/dist/Electron.app ] || node node_modules/electron/install.js
 cp -Rc node_modules/electron/dist/Electron.app "$T/HangarDive.app"; C="$T/HangarDive.app/Contents"; A="$C/Resources/app"
+[ -n "$TEST_BUILD" ] || node scripts/fuses.ts "$T/HangarDive.app"
 mkdir "$T/i.iconset"
 for n in 16 32 128 256 512; do
   sips -z $n $n assets/icon.png --out "$T/i.iconset/icon_${n}x${n}.png" >/dev/null
@@ -24,20 +28,23 @@ set_ CFBundleShortVersionString "$V"; set_ CFBundleVersion "$V"; set_ LSMinimumS
 for k in NSCameraUsageDescription NSMicrophoneUsageDescription NSBluetoothAlwaysUsageDescription NSBluetoothPeripheralUsageDescription NSAudioCaptureUsageDescription; do /usr/libexec/PlistBuddy -c "Delete :$k" "$C/Info.plist" 2>/dev/null || true; done
 # macOS asks the person once before the app may reach their internal network, and shows this sentence.
 /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string Machines and the browser reach your internal network only if you chose that for them in the settings." "$C/Info.plist"
+# An old version with a known fault, signed as it is, must not be passed off as an update.
+/usr/libexec/PlistBuddy -c "Add :ElectronSquirrelPreventDowngrades bool true" "$C/Info.plist"
 mkdir -p "$A/bin" "$A/scripts"
-cp -R src guest assets package.json package-lock.json "$A/"; cp scripts/make-image.sh scripts/run-vm.sh scripts/hangardive-mcp "$A/scripts/"
+[ -z "$FEED" ] || printf '%s\n' "$FEED" > "$A/update-feed"
+cp -R src guest assets package.json package-lock.json "$A/"; cp scripts/make-image.sh scripts/swap-image.sh scripts/run-vm.sh scripts/hangardive-mcp "$A/scripts/"
 [ ! -f scripts/make-desktop.sh ] || cp scripts/make-desktop.sh "$A/scripts/"
-for b in hangardive-vm hangardive-read HangarDive; do cp ".build/release/$b" "$A/bin/"; done
+for b in hangardive-vm hangardive-read hangardive-panel.node HangarDive; do cp ".build/release/$b" "$A/bin/"; done
 # Debug symbols name the folder it was built in.
-strip -S "$A"/bin/hangardive-vm "$A"/bin/hangardive-read "$A"/bin/HangarDive
+strip -S "$A"/bin/hangardive-vm "$A"/bin/hangardive-read "$A"/bin/hangardive-panel.node "$A"/bin/HangarDive
 # A program that the code starts but the package lacks would show only in the middle of a job.
-for b in $(grep -rhoE 'bin, "[A-Za-z-]+"' src | cut -d'"' -f2 | sort -u); do [ -x "$A/bin/$b" ] || { echo "missing in the package: $b" >&2; exit 1; }; done
+for b in $(grep -rhoE 'bin, "[A-Za-z.-]+"' src | cut -d'"' -f2 | sort -u); do [ -x "$A/bin/$b" ] || { echo "missing in the package: $b" >&2; exit 1; }; done
 find "$A" -name __pycache__ -prune -exec rm -rf {} +
 (cd "$A" && npm ci --omit=dev --ignore-scripts --prefer-offline --no-audit --no-fund >/dev/null)
 cp node_modules/electron/dist/LICENSE "$C/Resources/LICENSE.electron.txt"; cp node_modules/electron/dist/LICENSES.chromium.html THIRD-PARTY.md "$C/Resources/"
 cp LICENSE "$C/Resources/LICENSE.txt"; cp NOTICE "$C/Resources/NOTICE.txt"
 sign() { codesign -f -s "${SIGN:--}" ${SIGN:+--options runtime --timestamp} "$@" 2>/dev/null || { echo "signing failed: $*" >&2; exit 1; }; }
-sign -i $ID.vm --entitlements scripts/vm.entitlements "$A/bin/hangardive-vm"; sign -i $ID.presence "$A/bin/HangarDive"; sign -i $ID.read "$A/bin/hangardive-read"
+sign -i $ID.vm --entitlements scripts/vm.entitlements "$A/bin/hangardive-vm"; sign -i $ID.presence "$A/bin/HangarDive"; sign -i $ID.read "$A/bin/hangardive-read"; sign -i $ID.panel "$A/bin/hangardive-panel.node"
 # Every part by itself, from the inside out. codesign --deep leaves out libraries inside frameworks, and other Macs then refuse to load them.
 find "$C"/Frameworks/*.framework -type f \( -name '*.dylib' -o -perm +111 \) > "$T/parts"; [ -s "$T/parts" ]
 while read -r f; do kind=$(file -b -E "$f"); case $kind in Mach-O*) sign "$f" ;; esac; done < "$T/parts"

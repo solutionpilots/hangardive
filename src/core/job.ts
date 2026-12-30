@@ -4,30 +4,37 @@ import type { Duplex } from "node:stream";
 import { judge, type Mode, type Verdict } from "./rules.ts";
 import { loginsAt, matchLogin, PARTS, siteOf, type Login, type Part, type ReadPart } from "./logins.ts";
 import { Guest, type Action, type Facts, type Input, type Outcome, type Screen, type View } from "./guest.ts";
-import { Work } from "./work.ts";
+import { TAKEN, Work } from "./work.ts";
 
 /** A running VM. `gone` resolves when it has ended and its disk copy is deleted. */
 export type Vm = { line: Duplex; gone: Promise<void>; end: () => void };
 export type StartVm = () => Vm;
 /** The next step: something with one element (without `act` a click), or moving the view, or looking at a picture of it, or asking the person to take over. */
-export type Step = { id: number; act?: Action } | { scroll: "up" | "down" } | { look: true } | { help: string };
+export type Step = { id: number; act?: Action } | { scroll: "up" | "down"; id?: number } | { look: true } | { help: string };
+export type Previous = Outcome & { before?: Outcome | null };
 /** Proposes the next step, or says that the job is finished: null, or with an answer for the person. */
-export type Planner = (view: View, last: Outcome | null, signal: AbortSignal, picture?: string) => Promise<Step | { done: string } | null>;
+export type Planner = (view: View, last: Previous | null, signal: AbortSignal, picture?: string) => Promise<Step | { done: string } | null>;
 /** What the second model thinks of one step. It can add a question or make it stricter, never remove a rule's question. */
 export type Opinion = { level: "harmless" | "important" | "severe"; covered: boolean; why: string };
 export type Judge = (facts: Facts, signal: AbortSignal, act: Action) => Promise<Opinion>;
 /** `has`: for a sign-in, which parts the login holds, null if not known yet. */
 export type Ask = { second: string; act: Action; has?: Login["has"] | null } & { id: string; facts: Facts } & Verdict;
-export type Status = "starting" | "running" | "waiting" | "takeover" | "paused" | "stopping" | "done" | "stopped" | "failed";
-export type State = { id: string; title: string; status: Status; page: string; ask: Ask | null; help: string; notice: string; why: string; allowed: string[]; hosts: string[]; unlisted?: { reached?: true; refused?: true }; answer: string; client: string; added: string[]; mode: Mode; steps: { text: string; kind: "step" | "person" }[] };   // allowed: buttons approved for the rest of the job. hosts: sites the browser reached for, blocked ones marked. client: the program that handed over the job. added: later instructions
+export type Status = "starting" | "running" | "open" | "waiting" | "takeover" | "paused" | "stopping" | "done" | "stopped" | "failed";
+export type State = { id: string; title: string; status: Status; page: string; ask: Ask | null; help: string; notice: string; why: string; allowed: string[]; hosts: string[]; unlisted?: { reached?: true; refused?: true }; answer: string; client: string; added: string[]; mode: Mode; steps: { text: string; kind: "step" | "person" | "answer" }[] };   // allowed: buttons approved for the rest of the job. hosts: sites the browser reached for, blocked ones marked. client: the program that handed over the job. added: later instructions. status "open": the answer is there, and the machine stays a while for more
 
 const SCROLLS = 30;
 const SAME = 3;                                            // the same step on the same, unchanged page. After that the person is asked for help
 /** Choosing how to verify, or another way to do it. */
+/** Ways to verify that send something to the person, or that the saved login cannot do. */
+const SENDS = /push|sms|text|(?<!\p{L})(call|phone|mail|e-?mail|send|anruf|telefon|senden|schick\p{L}*)(?!\p{L})|nachricht|e-?mail|passkey|security key|sicherheitsschlüssel/iu;
 const VERIFY = /authenticat|one.?time|(?<!\p{L})(code|otp|totp|verify|verification)(?!\p{L})|(another|other|different) (way|method|option)|security method|einmal|bestätigungs|prüfcode|andere (methode|option|möglichkeit)/iu;
+/** The app or the code itself, not "another method" or a plain "Verify". */
+const APP = /authenticator|(one.?time|verification|security|6.?digit) (code|password)|(?<!\p{L})t?otp(?!\p{L})|einmal(code|passwort|kennwort)|(bestätigungs|prüf|sicherheits)code/iu;
 const LOGIN_MS = 180000;                                    // one approved sign-in has to be finished by then
-/** What a job may use besides the page: saved logins with a way to read them, the person's own words that always ask, who sent it, and how much it asks. `release` opens a login the person has released for use without them, else false. */
-export type Extra = { logins?: () => Login[]; read?: ReadPart; words?: string[]; client?: string; mode?: Mode; release?: (l: Login, signal: AbortSignal) => Promise<boolean> };
+/** What a job may use besides the page: saved logins with a way to read them, the person's own words that always ask, who sent it, and how much it asks. `release` opens a login the person has released for use without them, else false. `remember`: accept when a website offers to stay signed in. `kept`: sign-ins from the last job go in, and those of this one are kept. `linger`: how long the machine stays after an answer, so that the person can ask more. */
+export type Extra = { logins?: () => Login[]; read?: ReadPart; words?: string[]; client?: string; mode?: Mode; release?: (l: Login, signal: AbortSignal) => Promise<boolean>; linger?: number; remember?: boolean; kept?: Kept };
+/** Where the sign-ins of a workspace are kept between jobs. */
+export type Kept = { load: () => Promise<string>; save: (cookies: string) => Promise<void> };
 /** One approved sign-in on one website: each part of the login goes in once, and the form that was just filled in goes out once without another question.
  *  `form` and `to` are the form that was approved and where it sends. Only after its button was pressed (`sent`) and a new page has loaded, a next form on the same website that sends
  *  to the same one may take the remaining parts: password or code on a page of their own. `filled`: something went in and is not sent yet. */
@@ -50,6 +57,7 @@ function told(act: Action, label: string): string {
   }
 }
 
+const KEEP_MS = 10000;
 export class Job extends Work {
   private vm: Vm;
   private guest: Guest;
@@ -82,14 +90,31 @@ export class Job extends Work {
   protected async ready() {
     for (let n = 0; ; n++) {
       if (this.over) return;
-      try { const v = await this.guest.view(); if (v.elements.length || v.text) return; } catch (e) { if (n > 50) throw e; }
+      try { const v = await this.guest.view(); if (v.elements.length || v.text) return await this.bring(); } catch (e) { if (n > 50) throw e; }
       if (n > 100) throw new Error("the browser in the VM did not start");
       await wait(200);
     }
   }
 
+  private saved = Date.now();
+  /** Off for the rest of a job that did not get the kept ones: it would write its own, emptier list over them. */
+  private keeps = true;
+  /** The Keychain may not answer. Neither Stop nor the job waits for that. */
+  private soon<T>(p: Promise<T>): Promise<T> { let t: ReturnType<typeof setTimeout>; return this.orLost(Promise.race([p, new Promise<never>((_, no) => { t = setTimeout(() => no(new Error("no answer")), KEEP_MS); })])).finally(() => clearTimeout(t)); }
+  private async bring() {
+    if (!this.extra.kept) return;
+    try { const c = await this.soon(this.extra.kept.load()); if (!c || this.over) return; const { all, refused } = await this.guest.bring(c); if (all && refused >= all) throw new Error("the browser took none of them"); this.note(`Signed in as after the last job here${refused ? `, without ${refused} of ${all} cookies, which the browser refused` : ""}`); }
+    catch { this.keeps = false; if (!this.over) this.note("The kept sign-ins could not be used"); }
+  }
+  /** Now and then, and with every answer: a job that is stopped loses only what came after the last time. */
+  private async keep() {
+    this.saved = Date.now(); if (!this.extra.kept || !this.keeps || this.over) return;
+    try { const c = await this.orLost(this.guest.cookies()); await this.soon(this.extra.kept.save(c)); }
+    catch { if (!this.over) { this.keeps = false; this.note("Sign-ins of this job could not be kept"); } }
+  }
+
   protected async work(): Promise<Outcome | null> {
-    let last = null as Outcome | null, known = this.takes, misses = 0, scrolls = 0, looks = 0, picture: string | undefined; let seen = ""; const tried = new Map<string, number>();
+    let last = null as Previous | null, known = this.takes, misses = 0, scrolls = 0, looks = 0, picture: string | undefined; let seen = ""; const tried = new Map<string, number>();
     while (!this.over) {
       if (this.wanted) this.hold(this.wanted, this.wantedWhy);
       if (known !== this.takes) {
@@ -97,9 +122,12 @@ export class Job extends Work {
         known = this.takes;
         misses = 0; tried.clear();
         // A click that was done stays done, or the planner would do it again.
-        last = { result: last?.result === "done" ? "done" : "changed", why: this.why, takeover: true };
+        const before = last?.before === undefined ? last : last.before;
+        last = { result: last?.result === "done" ? "done" : "changed", why: this.why, takeover: this.why === TAKEN, before };
       }
-      const takes = this.takes;
+      if (Date.now() - this.saved > 15000) await this.keep();
+      if (this.over || known !== this.takes) continue;
+      const takes = known;
       // Before a page is ready, hidden menus still look visible. Some pages never finish, so only for a while.
       let view = await this.guest.view();
       const until = Date.now() + this.settleMs, more = () => view.loading && Date.now() < until && takes === this.takes && !this.over;
@@ -114,8 +142,8 @@ export class Job extends Work {
       picture = undefined;
       if (this.over) return last;
       if (takes !== this.takes) continue;                  // the page may be another one by now
-      if (!next) return last;
-      if ("done" in next) { this.set({ answer: next.done }); return last; }
+      if (!next) { await this.keep(); return last; }
+      if ("done" in next) { this.set({ answer: next.done }); await this.keep(); if (takes !== this.takes || this.over) { if (!this.over) this.set(this.turned()); continue; } if (await this.stay()) continue; return last; }
       if ("help" in next) { await this.askForHelp(next.help); continue; }
       if ("look" in next) {
         // A picture could show what the text no longer does.
@@ -126,8 +154,9 @@ export class Job extends Work {
       }
       looks = 0;
       if ("scroll" in next) {
-        last = await this.guest.scroll(view.doc, next.scroll === "down", () => !this.over && takes === this.takes);
-        if (++scrolls >= SCROLLS && takes === this.takes) { scrolls = 0; await this.askForHelp(`The agent scrolled ${SCROLLS} times without doing anything else.`); }
+        last = await this.guest.scroll(view.doc, next.scroll === "down", () => !this.over && takes === this.takes, next.id);
+        await wait(Math.min(300, this.everyMs));          // many lists load more only now
+        if (++scrolls >= SCROLLS && takes === this.takes && !this.over) { scrolls = 0; await this.askForHelp(`The agent scrolled ${SCROLLS} times without doing anything else.`); }
         continue;
       }
       scrolls = 0;
@@ -148,7 +177,10 @@ export class Job extends Work {
       this.acting = false; this.leaning = null;
       this.target = null;
       if (this.wanted && last.result !== "unknown") this.hold(this.wanted, this.wantedWhy);
-      if (last.result === "refused" && takes !== this.takes) continue;     // the question went away, nobody refused
+      if (last.result === "refused" && takes !== this.takes) {
+        last = { result: "changed", why: "the question was withdrawn" };
+        continue;
+      }
       if (last.result === "unknown" || last.result === "refused") return last;      // never tried again
       misses = last.result === "changed" ? misses + 1 : 0;
       if (misses >= 5 && takes === this.takes) await this.askForHelp("The step did not work five times in a row, because the page keeps changing or cannot be read.");
@@ -158,7 +190,7 @@ export class Job extends Work {
 
   /** How long the guest may still act. */
   private leaves = () => (this.leaning ? this.leaning.until - Date.now() : 60000);
-  private valid(s: SignIn) { return this.signIn === s && Date.now() < s.until; }
+  private valid(s: SignIn) { return this.signIn === s && Date.now() < s.until && (this.extra.logins?.() ?? []).some((l) => l.id === s.login.id); }
   private endSignIn() { this.signIn?.end.abort(); this.signIn = null; }
   /** The approved sign-in, if this is its website and a form that only signs in, and it sends to a website of that login. */
   /** The next form may only take what comes later in a sign-in: after the password a code, never the name or password again. */
@@ -178,8 +210,8 @@ export class Job extends Work {
   private async decide(facts: Facts, act: Action, takes: number): Promise<boolean | string> {
     if (this.over || takes !== this.takes) return false;
     this.recalled = false; this.leaning = null; const top = this.target!.doc;
-    const verdict = judge(facts, act, this.extra.words);
-    this.within = act.do === "click" && !!facts.entry && VERIFY.test(facts.label) && siteOf(facts.page) === this.signIn?.site && !verdict.reasons.length;
+    const verdict = judge(facts, act, this.extra.words, this.extra.remember);
+    this.within = !!this.extra.remember && !!verdict.quiet && siteOf(facts.page) === this.signIn?.site || act.do === "click" && !!facts.entry && VERIFY.test(facts.label) && siteOf(facts.page) === this.signIn?.site && !verdict.reasons.length;
     let login: Login | null = null;
     if (act.do === "login") {
       if (facts.top !== undefined && siteOf(facts.top) !== siteOf(facts.page)) return "the sign-in is embedded from another website; the person has to do it";
@@ -193,6 +225,9 @@ export class Job extends Work {
     const s = this.state.mode !== "ask" && (act.do === "click" || act.do === "enter") && (facts.top === undefined || siteOf(facts.top) === siteOf(facts.page)) ? this.signingIn(facts) : null;
     if (s?.filled && s.form === facts.signin && s.to === facts.submits_to && !facts.dialog && !facts.href && verdict.reasons.every((r) => /^(Using a password|Signing in|Sending|A button that only says .*)$/.test(r)) && /log ?in|log ?on|sign ?in|anmeld|einlogg|next|continue|weiter|submit|verify|bestätig/i.test(`${facts.label} ${facts.choice}`)) { s.filled = false; this.leaning = s; return (this.acting = true); }
     const here = !facts.submits_to && (facts.top === undefined || siteOf(facts.top) === siteOf(facts.page)) && (!facts.href || /^https?:/.test(facts.href) && siteOf(facts.href) === siteOf(facts.page));
+    // Choosing the one-time code belongs to a sign-in that is approved and holds one. The second model has no say in it.
+    const way = this.signIn;
+    if (this.within && way?.sent && this.valid(way) && way.login.has?.includes("code") && !way.used.has("code") && here && !facts.dialog && APP.test(facts.label) && !SENDS.test(facts.label) && this.state.mode !== "ask") return (this.acting = true);
     // A released login goes in without the person, on its own website like every other one. If its store does not open it, they are asked.
     const alone = !!login && this.state.mode === "all" && !!this.extra.release && await this.thisTurn((signal) => this.extra.release!(login, signal)).catch(() => false);
     if (this.over || takes !== this.takes) return false;

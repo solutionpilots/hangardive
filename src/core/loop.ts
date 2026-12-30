@@ -1,7 +1,6 @@
 // The engine for a job on a machine: the picture goes straight to the model, and each line of the answer is carried out as soon as it is complete.
 // It has no way to a screen, a mouse or a keyboard: every line goes to `Hands`, and whoever made them decides about it.
 // Its idea for speed: a model call costs a second, a line almost nothing. So the model writes on past a change of the screen, and `expect` makes sure on this Mac that the change has really come.
-// The way of writing steps as short lines comes from Freefall (MIT, see THIRD-PARTY.md).
 import type { Model } from "./engine.ts";
 import type { Picture } from "./machine.ts";
 import { write } from "./models.ts";
@@ -146,7 +145,7 @@ class Loop implements Brain {
         if (/^[a-z_]+\s*("|-?\d)/i.test(line) && !LINE.test(line)) { wrote++; bad = line; why = "there is no such command"; past.push(`${line} -> NOT DONE: ${why}`); continue; }
         if (!LINE.test(line)) { past.push(`# ${line.replace(/^#\s*/, "").slice(0, 200)}`); continue; }      // some models explain themselves in between. It helps them to know later what they thought
         const [, when = "", then = ""] = /^if\s+("(?:[^"\\]|\\.)+")\s+([^]+)$/i.exec(line) ?? [];
-        if (when) { const no = await this.hands(`expect ${when} 1000`); if (stop.aborted) return { how: "halted", text: "" }; if (no.startsWith(STALE)) { sure = true; past.push(`${line} -> it did not come up`); continue; } if (no) return { how: "failed", text: no }; line = then; }
+        if (when) { const no = await this.hands(`expect ${when} 1000`); if (stop.aborted) return { how: "halted", text: "" }; if (no.startsWith(STALE)) { past.push(`${line} -> it did not come up`); continue; } if (no) return { how: "failed", text: no }; line = then; }
         const [, verb = "", said = ""] = /^(\w+)\s*([^]*)$/.exec(line) ?? [], text = said.replace(/^"([^]*)"$/, "$1").replace(/\\n/g, "\n").replace(/\\"/g, '"'); wrote++;
         if (verb === "note") { notes.push(text.slice(0, 500)); if (notes.length > 40) notes.shift(); continue; }
         if (verb === "look") { past.push("look"); break; }

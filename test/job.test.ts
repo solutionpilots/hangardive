@@ -5,10 +5,11 @@ import { duplexPair, type Duplex } from "node:stream";
 import { createInterface } from "node:readline";
 import { once } from "node:events";
 import { test } from "node:test";
-import { Job, type Judge, type Opinion, type Planner, type Status } from "../src/core/job.ts";
+import { Job, type Extra, type Judge, type Opinion, type Planner, type Status } from "../src/core/job.ts";
+import { planWith } from "../src/core/engine.ts";
 
 const facts = { label: "Pay", role: "button", type: "", secret: false, disabled: false, page: "p", query: "", href: "", submits_to: "", form: [], dialog: "", near: "", same: "", choice: "" };
-function setup(answers: Record<string, object> = {}, planner?: Planner, parkMs?: number, second?: Judge) {
+function setup(answers: Record<string, object> = {}, planner?: Planner, parkMs?: number, second?: Judge, linger = 0, extra: Extra = {}) {
   const [host, guest] = duplexPair() as [Duplex, Duplex];
   const seen: string[] = [], inputs: any[] = [], acts: any[] = []; let key: Buffer, run = "", ended = 0, gone = () => {};
   guest.on("error", () => {}); host.on("error", () => {});
@@ -23,7 +24,7 @@ function setup(answers: Record<string, object> = {}, planner?: Planner, parkMs?:
     const ms = (answers[b.do] as any)?.ms; if (ms) setTimeout(say, ms); else say();
   });
   const vm = { line: host, gone: new Promise<void>((r) => (gone = r)), end: () => { ended++; host.destroy(); gone(); } };
-  const job = new Job("test", () => vm, planner ?? (async (_, last) => (last ? null : { id: 1 })), 5, parkMs, second);
+  const job = new Job("test", () => vm, planner ?? (async (_, last) => (last ? null : { id: 1 })), 5, parkMs, second ?? null, false, { linger, ...extra });
   const until = async (s: Status) => { while (job.state.status !== s) await once(job, "state"); };
   return { job, seen, acts, inputs, until, host, ended: () => ended };
 }
@@ -35,6 +36,69 @@ test("an approved click is done once and the VM ends", async () => {
   await t.job.finished;
   assert.equal(t.job.state.status, "done"); assert.ok(t.ended() >= 1);
   assert.equal(t.seen.filter((x) => x === "commit").length, 1);
+});
+test("a long instruction is rejected in full, and one at the limit stays whole", async () => {
+  const t = setup(); await t.until("waiting");
+  const ask = t.job.state.ask, text = "a".repeat(3990) + "Do not pay";
+  const rejected = t.job.instruct(text + "!"), same = t.job.state.ask === ask;
+  const accepted = t.job.instruct(text);
+  t.job.stop(); await t.job.finished;
+  assert.equal(rejected, false); assert.ok(same); assert.equal(accepted, true); assert.deepEqual(t.job.state.added, [text]);
+});
+function withHistory(linger = 0) {
+  const log: string[] = [];
+  const plan = planWith({ provider: { id: "p", name: "P", style: "chat", url: "https://a.example", models: ["m"] }, model: "m", key: "" }, "test", log,
+    async () => log.length ? { step: "done", id: 0, text: "", note: "done" } : { step: "click", id: 1, text: "", note: "" });
+  const t = setup({ view: { elements: [{ id: 1, label: "Pay", role: "button", type: "", href: "" }] }, commit: { ms: 50 } }, plan, undefined, undefined, linger);
+  return { ...t, log };
+}
+for (const how of ["pause", "takeover", "instruction", "mode", "stop"]) test(`while keeping sign-ins, ${how} drops the planned second click`, async () => {
+  let release = () => {}, saving = 0;
+  const kept = { load: async () => "", save: async () => { if (!saving++) await new Promise<void>((r) => { release = r; }); } };
+  const log: string[] = [];
+  const plan = planWith({ provider: { id: "p", name: "P", style: "chat", url: "https://a.example", models: ["m"] }, model: "m", key: "" }, "test", log,
+    async () => log.length ? { step: "done", id: 0, text: "", note: "done" } : { step: "click", id: 1, text: "", note: "", more: [{ step: "click", id: 1, text: "" }] });
+  const t = setup({ view: { elements: [{ id: 1, label: "Pay", role: "button", type: "", href: "" }] }, cookies: { cookies: [] } }, plan, undefined, undefined, 0, { mode: "all", kept });
+  t.job.on("state", (s) => { if (s.steps.length && !saving) Object.assign(t.job, { saved: 0 }); });
+  while (!saving) await new Promise((r) => setTimeout(r, 2));
+  if (how === "pause") t.job.pause("wait");
+  if (how === "takeover") t.job.take();
+  if (how === "instruction") t.job.instruct("Do not click again.");
+  if (how === "mode") t.job.setMode("ask");
+  if (how === "stop") t.job.stop();
+  release();
+  await new Promise((r) => setTimeout(r, 30));
+  const status = t.job.state.status;
+  if (how === "pause") t.job.resume();
+  if (how === "takeover") t.job.give();
+  if (t.job.state.ask) t.job.stop();
+  await t.job.finished;
+  assert.equal(t.seen.filter((s) => s === "commit").length, 1);
+  assert.equal(t.seen.filter((s) => s === "prepare").length, 2);
+  if (how === "pause" || how === "takeover") assert.equal(status, how === "pause" ? "paused" : "takeover");
+  if (how !== "stop") assert.equal(t.job.state.answer, "done");
+});
+test("a new instruction during a click keeps the result in the planner's history", async () => {
+  const t = withHistory(), { log } = t;
+  await Promise.race([t.until("waiting"), t.job.finished]); assert.equal(t.job.state.status, "waiting", t.job.state.why);
+  t.job.reply(t.job.state.ask!.id, true, true);
+  while (!t.seen.includes("commit")) await new Promise((r) => setTimeout(r, 2));
+  t.job.instruct("Now check the receipt."); await t.job.finished;
+  assert.match(log[0], /Click on "Pay".*Done.*new instruction/); assert.doesNotMatch(log[0], /took over/);
+});
+test("an instruction during a takeover keeps the takeover in the history", async () => {
+  const t = withHistory(60000); await t.until("waiting"); t.job.reply(t.job.state.ask!.id, true, true);
+  await t.until("open"); t.job.take(); t.job.instruct("Now check the receipt."); t.job.give();
+  await t.until("open"); t.job.stop(); await t.job.finished;
+  assert.match(t.log.at(-1)!, /Done.*took over and handed back/);
+});
+for (const how of ["takeover", "instruction", "mode"]) test(`a question withdrawn by ${how} is not a refusal`, async () => {
+  const t = withHistory(); await t.until("waiting");
+  if (how === "takeover") { t.job.take(); t.job.give(); }
+  if (how === "instruction") t.job.instruct("Check the receipt.");
+  if (how === "mode") t.job.setMode("ask");
+  await t.job.finished;
+  assert.ok(!t.seen.includes("commit")); assert.match(t.log[0], /the question was withdrawn/); assert.doesNotMatch(t.log[0], /refused/);
 });
 test("pictures keep coming while the person decides, but none between the last look and the click", async () => {
   const t = setup(); await t.until("waiting");
@@ -294,4 +358,18 @@ test("the contacted list: refused junk cannot hide what was reached, a flood doe
   await new Promise((r) => setTimeout(r, 250)); const { hosts, unlisted } = t.job.state;
   assert.equal(hosts.length, 502); assert.deepEqual(hosts.slice(-2), ["db.example.com:1433", "shop.example.com:443"]); assert.deepEqual(unlisted, { refused: true }); assert.ok(drawn <= 3, `${drawn}`);
   t.job.stop(); await t.job.finished;
+});
+test("after an answer everything stays for a while: ask more, take over, finish, or let the time run out", async () => {
+  let n = 0; const told: any[] = [], say: Planner = async (_, last) => { told.push(last); return { done: `answer ${++n}` }; };
+  const t = setup({}, say, undefined, undefined, 60000); await t.until("open"); assert.equal(t.job.state.answer, "answer 1"); assert.equal(t.ended(), 0);
+  assert.equal(t.job.instruct("And the rest?"), true); assert.equal(t.job.state.status, "running"); await t.until("open");
+  assert.deepEqual([t.job.state.answer, t.job.state.added, t.job.state.steps.map((s) => [s.kind, s.text])], ["answer 2", ["And the rest?"], [["answer", "answer 1"], ["person", "And the rest?"]]]); assert.ok(!told[1].takeover);
+  t.job.take(); assert.equal(t.job.state.status, "takeover"); assert.equal(t.job.state.steps.at(-1)!.text, "answer 2"); t.job.give(); await t.until("open"); assert.equal(t.job.state.answer, "answer 3");
+  t.job.stop(); await t.job.finished; assert.deepEqual([t.job.state.status, t.job.state.why, t.job.state.answer], ["done", "", "answer 3"]); assert.ok(t.ended() >= 1); assert.equal(t.job.instruct("more"), false); assert.equal(told[2].takeover, true);
+  const u = setup({}, say, undefined, undefined, 30); await u.job.finished; assert.equal(u.job.state.status, "done");
+  const v = setup({}, say, undefined, undefined, 60000); await v.until("open"); v.host.destroy(); await v.job.finished; assert.equal(v.job.state.status, "done"); assert.match(v.job.state.answer, /^answer/);      // the machine is lost, the answer is not
+});
+test("stopped while a scrolled list settles: no question afterwards", async () => {
+  let n = 0; const seen: string[] = [], t = setup({}, async () => (n++, { scroll: "down" })); t.job.on("state", (s: any) => { if (seen.at(-1) !== s.status) seen.push(s.status); if (n === 30 && s.status === "running") setTimeout(() => t.job.stop(), 1); });
+  const timer = setInterval(() => { if (t.seen.filter((x) => x === "scroll").length >= 30) t.job.stop(); }, 1); await t.job.finished; clearInterval(timer); assert.ok(!seen.slice(seen.indexOf("stopping")).includes("waiting"), seen.join()); assert.equal(t.job.state.status, "stopped");
 });

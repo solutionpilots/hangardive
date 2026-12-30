@@ -1,0 +1,125 @@
+// Workspaces in the real app window with the real VM: settings, the choice next to the job, and jobs from another program. Run: npm run test:app
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { after, before, test } from "node:test";
+import { _electron, type ElectronApplication, type Page } from "playwright-core";
+
+let app: ElectronApplication, win: Page, s: Page, server: Server;
+const data = mkdtempSync(join(tmpdir(), "hangardive-")), log = join(data, "claude.log"), pictures = process.env.PICTURES; process.on("exit", () => rmSync(data, { recursive: true, force: true }));
+const more = () => JSON.parse(readFileSync(join(data, "settings.json"), "utf8")).more, space = (name: string) => more().spaces.find((w: any) => w.name === name);
+const until = async (f: () => unknown) => { for (let n = 0; n < 400; n++) { if (await f()) return; await new Promise((r) => setTimeout(r, 50)); } assert.fail(`did not happen: ${f}`); };
+const status = (t: RegExp) => win.waitForFunction((r) => new RegExp(r).test(document.getElementById("status")!.textContent!), t.source, { timeout: 40000 });
+const shot = async (p: Page, name: string) => { if (pictures) for (const mode of ["light", "dark"] as const) { await app.evaluate(({ nativeTheme }, m) => { nativeTheme.themeSource = m; }, mode); await p.waitForTimeout(150); await p.screenshot({ path: `${pictures}/${name}-${mode}.png` }); } };
+/** Which button the next dialogs get, whether the sensor is touched, and what was asked so far. */
+const answers = (press: number, confirm = true) => app.evaluate((_, o) => { Object.assign(globalThis as any, { boxes: [], asked: [], ...o }); }, { press, confirm });
+const boxes = () => app.evaluate(() => (globalThis as any).boxes as string[]), sensor = () => app.evaluate(() => ((globalThis as any).asked as string[][]).map((a) => a[1]));
+const heard: { model: string; job: string }[] = [];
+const card = (name: string) => s.locator(".space").filter({ has: s.locator("summary b", { hasText: new RegExp(`^${name}$`) }) });
+const update = (name: string, x: object) => s.evaluate(async ([id, x]) => { const r = await (window as any).settings.spaceUpdate(id, x); return r.error ?? ""; }, [space(name)?.id ?? "", x] as const);
+
+before(async () => {
+  // Pays the invoice of the test page. The person is asked for that, except where everything is allowed.
+  server = createServer(async (q, r) => {
+    if (q.method === "GET") { r.writeHead(404); return r.end(); }
+    let raw = ""; for await (const c of q) raw += c; const b = JSON.parse(raw), x = JSON.parse(b.messages[1].content[0].text), judge = b.response_format.json_schema.name === "judgement"; heard.push({ model: b.model, job: x.job });
+    const out = judge ? { level: "important", covered: true, why: "Pays." } : x.page.elements.some((o: any) => /^Paid [1-9]/.test(o.label)) ? { step: "done", id: 0, text: "", note: "Paid." } : { step: "click", id: x.page.elements.find((o: any) => o.label === "Pay invoice").id, text: "", note: "" };
+    r.writeHead(200, { "content-type": "text/event-stream" }); r.end(`data: ${JSON.stringify({ model: "fake", choices: [{ index: 0, delta: { content: JSON.stringify(out) }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
+  });
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+  app = await _electron.launch({ args: [".", "--background", "--use-mock-keychain", `--user-data-dir=${data}`], colorScheme: null, env: { ...process.env, HANGARDIVE_TEST_PAGE: "1", HANGARDIVE_OP: resolve("test/bin/op"), HANGARDIVE_PROGRAMS: resolve("test/bin/programs"), PROGRAMS_LOG: log } as Record<string, string> });
+  app.context().setDefaultTimeout(20000); win = await app.firstWindow();
+  await app.evaluate(({ BrowserWindow, dialog }) => {
+    const g = globalThis as any, w = BrowserWindow.getAllWindows()[0] as any, cp = (process as any).getBuiltinModule("node:child_process"); w.isFocused = () => false; w.emit("blur");
+    Object.assign(g, { boxes: [], asked: [], press: 0, confirm: true });
+    dialog.showMessageBox = (async (...a: any[]) => { g.boxes.push(a.at(-1).message); return { response: g.press }; }) as any;
+    cp.execFile = (file: string, args: string[], _: unknown, done: (e: Error | null) => void) => { g.asked.push([file.split("/").pop(), ...args]); setTimeout(() => done(g.confirm ? null : new Error("no")), 50); };
+    (process as any).getBuiltinModule("node:module").syncBuiltinESMExports();
+  });
+  const opened = app.waitForEvent("window"); await win.evaluate(() => (window as any).hangardive.settings("spaces")); s = await opened; await s.waitForSelector(".space");
+  await s.evaluate(async (url) => { const w = (window as any).settings, r = { provider: "local", model: "one" }; await w.save({ id: "local", name: "Local", style: "chat", url, models: ["one", "two"] }, ""); await w.role("acts", r); await w.role("checks", r); const l = await w.login({ source: "1password", name: "Shop", sites: ["https://shop.example"], ref: "abc", vault: "v1" }); if (l.error) throw new Error(l.error); }, `http://127.0.0.1:${(server.address() as any).port}/v1`);
+  await s.reload(); await s.evaluate(() => (document.querySelector("[data-tab=spaces]") as HTMLElement).click());
+});
+after(async () => { await app.close(); server.closeAllConnections(); server.close(); });
+
+test("the settings are drawn every time, also when the app answers before the page has loaded all its scripts", async () => {
+  for (let n = 0; n < 15; n++) { await s.close(); const opened = app.waitForEvent("window"); await win.evaluate(() => (window as any).hangardive.settings("spaces")); s = await opened; await s.waitForSelector(".space", { timeout: 5000 }); }
+});
+test("only Default at first: nothing about workspaces in the menu, and its own page has no second copy of the other settings", async () => {
+  assert.deepEqual(await s.locator(".space summary b").allTextContents(), ["Default"]); await card("Default").locator("summary").click();
+  assert.equal(await card("Default").locator("select[name=network], select[name=mode], button[name=remove]").count(), 0);
+  await win.click("#machine"); assert.doesNotMatch(await win.locator(".places").innerText(), /Workspace/); await win.keyboard.press("Escape");
+});
+test("a new workspace: public web, Auto, every login asks; what is entered counts, what is refused goes back", async () => {
+  await s.fill("#space-new input", "Accounting"); await s.click("#space-new button"); const c = card("Accounting"); await c.locator("[name=instructions]").waitFor({ state: "visible" });
+  const id = more().logins[0].id; assert.deepEqual({ ...space("Accounting"), id: 0 }, { id: 0, name: "Accounting", browser: { mode: "internet", only: [] }, mode: "usual", words: [], instructions: "", logins: { [id]: "ask" }, stay: false, remember: false, models: null, others: [] });
+  for (const [name, why] of [["accounting", /already/], ["Browser", /taken/], ["x".repeat(61), /60/]] as const) assert.match(await s.evaluate(async (n) => (await (window as any).settings.spaceAdd(n)).error, name), why);
+  await c.locator("[name=instructions]").fill("Begin at login.example."); await c.locator("[name=words]").fill("Falcon, Osprey"); await c.locator("[name=words]").blur(); await until(() => space("Accounting").words.length === 2); assert.equal(space("Accounting").instructions, "Begin at login.example.");
+  await c.locator("[name=network]").selectOption("only"); await c.locator("[name=target]").fill("shop.example"); await c.locator("[name=allow]").click(); await until(() => space("Accounting").browser.only.length === 1); assert.equal(space("Accounting").browser.mode, "only");
+  // Models of its own, chosen on the card. The general choice stays.
+  await c.locator("[name=own]").selectOption("yes"); await c.locator(".acts").click(); await s.keyboard.type("two"); await s.keyboard.press("Enter"); await until(() => space("Accounting").models?.acts.model === "two"); assert.equal(space("Accounting").models.checks.model, "one");
+  assert.equal(await s.evaluate(async () => (await (window as any).settings.get()).ok.acts.model), "one"); await shot(s, "workspace");
+});
+test("keeping sign-ins, everything allowed and a login without asking need Touch ID; without it nothing changes", async () => {
+  const c = card("Accounting"), id = more().logins[0].id, file = () => join(data, "sessions", space("Accounting").id);
+  await answers(0, false); await c.locator("[name=stay]").selectOption("yes"); await until(async () => (await sensor()).length === 1); await until(async () => await c.locator("[name=stay]").inputValue() === "no"); assert.equal(space("Accounting").stay, false);
+  assert.equal(await update("Accounting", { login: id, use: "alone" }), ""); assert.equal(space("Accounting").logins[id], "ask"); assert.deepEqual(more().opened, []);
+  await answers(1); assert.equal(await update("Accounting", { mode: "all" }), ""); assert.equal(space("Accounting").mode, "usual"); assert.deepEqual([await boxes().then((b) => b.length), await sensor()], [1, []]);
+  await answers(0); await c.locator("[name=stay]").selectOption("yes"); await until(() => space("Accounting").stay); await update("Accounting", { login: id, use: "alone" }); await update("Accounting", { mode: "all", remember: true });
+  assert.deepEqual([space("Accounting").mode, space("Accounting").logins[id], space("Accounting").remember, more().opened.length], ["all", "alone", true, 1]); assert.equal((await sensor()).length, 3); assert.match((await sensor())[0], /keep sign-ins in “Accounting”/); assert.deepEqual(more().released, []);
+  // Wider while everything is allowed is asked again, and switching something off deletes what was kept.
+  await answers(1); await update("Accounting", { network: "all" }); assert.equal(space("Accounting").browser.mode, "only"); assert.equal((await boxes()).length, 1); await answers(0);
+  const plant = () => { mkdirSync(join(data, "sessions"), { recursive: true }); writeFileSync(file(), "x"); };
+  plant(); await s.evaluate(() => (window as any).settings.get()); await s.reload(); await s.click("[data-tab=spaces]"); await card("Accounting").locator("summary").click(); await card("Accounting").locator("[name=forget]").click(); await until(() => !existsSync(file()));
+  plant(); await update("Accounting", { login: id, use: "off" }); assert.equal(existsSync(file()), false); assert.deepEqual([space("Accounting").logins, more().opened], [{}, []]);
+  plant(); await update("Accounting", { stay: false }); assert.equal(existsSync(file()), false); await update("Accounting", { mode: "usual" });
+});
+test("the job runs in the chosen workspace: its instructions, its models, its name; another place stays as it was", async () => {
+  await win.click("#machine"); await win.locator(".places button", { hasText: "Accounting" }).click(); assert.match((await win.textContent("#machine"))!, /Accounting/); await until(async () => (await win.evaluate(async () => (await (window as any).hangardive.models(true, `space:${(await (window as any).hangardive.machines()).spaces[0].id}`)).acts.model)) === "two"); await shot(win, "chosen");
+  heard.length = 0; await win.fill("#what", "Pay the invoice"); await win.click("#go"); await status(/Waiting for approval/); assert.match((await win.textContent("#from"))!, /In Accounting/);
+  assert.equal(heard[0].model, "two"); assert.ok(heard.some((h) => h.model === "one")); assert.ok(heard.every((h) => h.job.includes("Begin at login.example.") && h.job.includes("accept that"))); assert.equal(await win.textContent("#title").catch(() => "Pay the invoice"), "Pay the invoice"); await shot(win, "running");
+  // Deleted meanwhile: the job goes on with what it had, but gets no login any more.
+  await win.evaluate(() => (window as any).hangardive.stop()); await status(/^Stopped/);
+  await win.click("#fresh"); await win.click("#machine"); await win.locator(".places button", { hasText: "Browser" }).first().click(); heard.length = 0; await win.fill("#what", "Pay the invoice"); await win.click("#go"); await status(/Waiting for approval/);
+  assert.deepEqual([...new Set(heard.map((h) => `${h.model} ${h.job}`))], ["one Pay the invoice"]); assert.doesNotMatch((await win.textContent("#from"))!, /In /); await win.evaluate(() => (window as any).hangardive.stop()); await status(/^Stopped/);
+});
+test("another program may use a workspace only with its own key and after the person allowed it there; the name alone is nothing", async () => {
+  await s.evaluate(() => (window as any).settings.connect("claude", true)); const key = readFileSync(log, "utf8").split("\n")[1].replace("HANGARDIVE_KEY=", ""), link = more().links[0].id;
+  const program = (key?: string) => {
+    const p = spawn("scripts/hangardive-mcp", { env: { ...process.env, HANGARDIVE_SOCKET: join(data, "mcp/app.sock"), ...(key ? { HANGARDIVE_KEY: key } : {}) }, stdio: ["pipe", "pipe", "inherit"] }), wait = new Map<number, (x: any) => void>(); let n = 0;
+    createInterface({ input: p.stdout }).on("line", (l) => { const m = JSON.parse(l); wait.get(m.id)?.(m); });
+    const ask = (method: string, params: object) => new Promise<any>((ok) => { const id = ++n; wait.set(id, ok); p.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n"); });
+    void ask("initialize", { protocolVersion: "2025-06-18", clientInfo: { name: "claude-code" } });
+    return { p, call: async (name: string, args: object = {}) => { const { result: r } = await ask("tools/call", { name, arguments: args }); return r.isError ? r.content[0].text as string : JSON.parse(r.content[0].text); } };
+  };
+  const answer = async (yes: boolean) => { for (;;) { const p = app.windows().find((w) => w.url().endsWith("/panel.html")), q = await p?.evaluate(async () => { const r = await (window as any).panel.get(); return r?.kind === "program" ? r.title : ""; }).catch(() => ""); if (p && q) { await p.waitForSelector("#yes:enabled"); await p.click(yes ? "#yes" : "#no"); await until(async () => (await p.evaluate(async () => (await (window as any).panel.get())?.title ?? "")) !== q); return q as string; } await new Promise((ok) => setTimeout(ok, 50)); } };
+  const real = program(key), poser = program();
+  let r = real.call("start_job", { task: "Pay", workspace: "Accounting" }); assert.equal(await answer(true), "Let “Claude Code” hand over jobs?"); assert.match(await r, /no workspace with this name that you may use\. The person can allow one/);
+  const c = card("Accounting"); await s.reload(); await s.click("[data-tab=spaces]"); await c.locator("summary").click(); await c.locator(".others select").selectOption("yes"); await until(() => space("Accounting").others.length === 1); assert.deepEqual(space("Accounting").others[0].id, link);
+  r = real.call("start_job", { task: "Pay", workspace: "accounting" }); assert.equal(await answer(false), "Let “Claude Code” hand over jobs in “Accounting”?"); assert.match(await r, /did not allow/);
+  r = real.call("start_job", { task: "Pay", workspace: "Accounting" }); await answer(true); const j = await r; assert.equal(j.status, "starting"); await status(/Waiting for approval/); assert.match((await win.textContent("#from"))!, /In Accounting.*From Claude Code|From Claude Code.*In Accounting/);
+  // The same name without the key: told apart, no workspace, and the job of the other one is not its own.
+  r = poser.call("list_jobs"); assert.match(await answer(true), /\(not the connected one\)/); assert.deepEqual(await r, []); assert.match(await poser.call("get_result", { job: j.job }), /no such job|There is no/i);
+  assert.match(await poser.call("start_job", { task: "Pay", workspace: "Accounting" }), /connects your program with the button/); assert.match(await real.call("start_job", { task: "x", workspace: "Accounting", machine: "Linux" }), /takes no workspace/);
+  assert.equal(await real.call("start_job", { task: "x", workspace: "Nothing" }), "There is no workspace with this name that you may use. You may use “Accounting”.");
+  await real.call("stop_job", { job: j.job }); await status(/^Stopped/);
+  // No second question while nothing changed. Other models or a wider reach are asked again.
+  assert.equal((await real.call("start_job", { task: "Pay", workspace: "Accounting" })).status, "starting"); await status(/Waiting for approval/); await win.evaluate(() => (window as any).hangardive.stop()); await status(/^Stopped/);
+  await update("Accounting", { network: "internet" }); r = real.call("start_job", { task: "Pay", workspace: "Accounting" }); assert.match(await answer(false), /in “Accounting”/); await r;
+  // Disconnecting takes everything away.
+  assert.ok(more().clients.some((c: any) => c.name === "claude-code" && !c.id));      // the one without a key, allowed above
+  await s.evaluate(() => (window as any).settings.connect("claude", false)); assert.deepEqual([more().links, more().clients, space("Accounting").others], [[], [], []]);
+  real.p.kill(); poser.p.kill();
+});
+test("deleting asks first, takes the kept sign-ins along, and the window chooses no other place by itself", async () => {
+  const id = space("Accounting").id, file = join(data, "sessions", id); mkdirSync(join(data, "sessions"), { recursive: true }); writeFileSync(file, "x");
+  await win.evaluate(() => (document.getElementById("fresh") as HTMLElement)?.click()); await win.click("#machine"); await win.locator(".places button", { hasText: "Accounting" }).click();
+  await answers(1); await card("Accounting").locator("[name=remove]").click(); await until(async () => (await boxes()).length === 1); assert.ok(space("Accounting")); assert.ok(existsSync(file));
+  await answers(0); await card("Accounting").locator("[name=remove]").click(); await until(() => !space("Accounting")); assert.equal(existsSync(file), false); assert.equal(await card("Accounting").count(), 0);
+  await until(async () => /Choose where/.test((await win.textContent("#machine"))!)); await win.fill("#what", "Pay"); assert.equal(await win.isDisabled("#go"), true);
+  assert.match(await win.evaluate(async (id) => (window as any).hangardive.job("Pay", "", `space:${id}`).then(() => "started", (e: Error) => e.message), id), /was deleted/);
+});

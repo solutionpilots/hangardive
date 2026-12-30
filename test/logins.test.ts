@@ -29,6 +29,7 @@ test("the veil hides secrets everywhere, also inside addresses", () => {
   v.add("my p@ss word!", "password"); v.add("bob", "user name"); v.add("bob@a.example", "user name");
   assert.ok(!/p@ss|p%40ss/.test(JSON.stringify(v.over(x)))); assert.equal(v.over("bob, bobby and bob@a.example"), "<user name>, bobby and <user name>"); assert.equal((v.over(x) as any).a[1], 1);
   assert.deepEqual(v.over({ query: "?u=1", text: "see https://a.example/x?user=bob#t now", href: "https://a.example/" }), { query: "?u=1", text: "see https://a.example/x?user=<user name>#t now", href: "https://a.example/" });
+  v.add("se\u00adcret\ufe0f1", "password"); assert.equal(v.over("it is secret1"), "it is <password>");      // the text of a page comes without signs nobody sees
   v.add("a b(!'~c", "password"); assert.ok(!v.over(`x=${new URLSearchParams({ p: "a b(!'~c" })}`).includes("%7Ec"));
 });
 test("rules: a saved login always needs the person; Enter counts as the button; own words always ask", () => {
@@ -47,6 +48,6 @@ test("damaged settings never make a job freer, and keep what can be read", () =>
   const cut = read({ mode: "ask" }, 20); assert.deepEqual([cut.more.words, cut.more.logins.length, cut.more.clients.length], [["project falcon"], 1, 1]);
   const bad = read({ logins: [{}, login] }); assert.deepEqual([bad.more.logins.map((l) => l.name), bad.more.words, bad.more.mode, bad.lost], [["Shop"], ["project falcon"], "ask", ["saved logins"]]);
   assert.deepEqual([read({ mode: "alll" }).more.mode, readMode("alll"), readMode(undefined)], ["ask", "ask", "usual"]); assert.equal(readSaved("not a file").more.mode, "ask");
-  // A file from before there were modes, words or clients is whole.
-  const old = readSaved(JSON.stringify({ settings: DEFAULTS, keys: {}, more: { logins: [login] } })); assert.deepEqual([old.lost, old.more.mode, old.more.logins.length], [[], "usual", 1]);
+  // A file from before there were modes, words or clients is whole. The reach of the browser was in every version.
+  const old = readSaved(JSON.stringify({ settings: DEFAULTS, keys: {}, more: { browser: { mode: "internet", only: [] }, logins: [login] } })); assert.deepEqual([old.lost, old.more.mode, old.more.logins.length], [[], "usual", 1]);
 });

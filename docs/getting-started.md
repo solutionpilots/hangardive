@@ -11,7 +11,9 @@
 
 Download [HangarDive.dmg](https://github.com/solutionpilots/hangardive/releases/latest/download/HangarDive.dmg), open it and drag HangarDive to Applications.
 
-This release is not notarised by Apple yet, so macOS blocks the first start. Open **System Settings, Privacy & Security**, scroll down and click **Open Anyway**. Once is enough. To check the download first, compare `shasum -a 256 HangarDive.dmg` with `SHA256SUMS` on the [release page](https://github.com/solutionpilots/hangardive/releases).
+The app is signed by SOLUTION PILOTS OU and notarised by Apple, so there is nothing to unlock. macOS may ask once whether you want to open it. To check the download first, compare `shasum -a 256 HangarDive.dmg` with `SHA256SUMS` on the [release page](https://github.com/solutionpilots/hangardive/releases).
+
+HangarDive then keeps itself up to date: it looks for a new version once a day and installs it when you quit. You can switch that off under **Settings, Updates**. Some updates bring a new browser machine: HangarDive then makes it again by itself, which loads about 350 MB and takes some minutes. Until it is ready, no job can start in the browser. The machine is also made again when it is older than 30 days, so that its browser stays current. That begins while no job runs, and you can go on starting jobs meanwhile.
 
 Or build it yourself, in a copy of this repository:
 
@@ -22,7 +24,7 @@ scripts/make-app.sh          # builds /Applications/HangarDive.app
 
 ## 2. Set up the browser machine
 
-Open HangarDive and press **Set Up**. It downloads Debian and Chromium once, about 350 MB, and builds the machine for the browser. That takes a minute or two.
+Open HangarDive and press **Set Up**. It downloads Debian and Chromium, about 350 MB, and builds the machine for the browser. That takes a minute or two.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/setup-dark.png"><img src="images/setup.png" alt="The first start, with the button Set Up"></picture>
 

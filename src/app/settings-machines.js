@@ -4,6 +4,7 @@
   const page = document.querySelector("[data-page=machines]"), list = $("machines"), cards = new Map();
   const SIZES = [[1024, 768], [1280, 800], [1440, 900], [1920, 1080]], GIGABYTES = [2, 4, 8, 16, 32], PROCESSORS = [1, 2, 4, 6, 8, 12];
   let view = null, failed = "";
+  const wireHere = (c, now, save) => wire(c, now, save, (t) => { failed = t; draw(view); });
 
   /** Runs one action and shows what there is afterwards, also after a refusal. */
   const act = async (action, ...a) => {
@@ -19,33 +20,6 @@
     const all = [...new Set([...values, now])].sort((a, b) => parseInt(a) - parseInt(b));
     select.replaceChildren(...all.map((v) => option(String(v), label(v)))); select.value = String(now);
   };
-  const SAYS = { off: "The machine can reach nothing.", only: "The targets below and nothing else, with any program.", internet: "Everything public, but not your internal network.", all: "The internet and your internal network, not your Mac itself." };
-  /** The network row and its list. `now`: what is set. `save` sends { network } or { targets }. */
-  const wire = (c, now, save) => {
-    const e = (name) => c.querySelector(`[name=${name}]`), add = async () => {
-      const typed = e("target").value.trim(); if (!typed) return;
-      e("allow").disabled = true;
-      const r = await window.settings.target(typed);         // looks the name up once, so it can take a moment
-      e("allow").disabled = false;
-      if (r.error) { failed = r.error; return draw(view); }
-      e("target").value = "";
-      await save({ targets: [...now().targets, r.ok] });
-    };
-    e("network").onchange = () => save({ network: e("network").value });
-    e("allow").onclick = add; e("target").onkeydown = (k) => { if (k.key === "Enter") { k.preventDefault(); void add(); } };
-  };
-  const reach = (c, { network, targets }, during, save, says = SAYS, warn = false) => {
-    c.querySelector("[name=network]").value = network; c.querySelector("small.network").textContent = says[network]; c.querySelector("small.network").classList.toggle("warn", warn);
-    c.querySelector(".targets").hidden = network !== "only" && during !== "only";
-    c.querySelector(".targets ul").replaceChildren(...targets.map((t) => {
-      const li = $("target").content.firstElementChild.cloneNode(true), name = !/^[\d./]+$/.test(t.to), box = li.querySelector("input"), others = (f) => save({ targets: targets.flatMap((o) => (o === t ? f : [o])) });
-      li.querySelector("b").textContent = t.to; li.querySelector("small").textContent = t.ports ? `${/[-,]/.test(t.ports) ? "Ports" : "Port"} ${t.ports.replaceAll(",", ", ")}` : "All ports";
-      li.querySelector(".inside").hidden = !name; li.querySelector(".inside").title = "This name leads to a computer in your internal network. Without this, such an answer is refused."; box.checked = t.inside;
-      box.onchange = () => others([{ ...t, inside: box.checked }]);
-      li.querySelector("button").setAttribute("aria-label", `Remove ${t.to}`); li.querySelector("button").onclick = () => others([]);
-      return li;
-    }));
-  };
   const spec = (id) => view.machines.find((m) => m.id === id);
   const machineCard = (id) => {
     const c = $("machine").content.firstElementChild.cloneNode(true), e = (name) => c.querySelector(`[name=${name}]`);
@@ -53,7 +27,7 @@
     e("name").onchange = () => act("update", id, { name: e("name").value });
     e("name").onkeydown = (k) => { if (k.key === "Enter") e("name").blur(); };
     e("after").onchange = () => act("update", id, { after: e("after").value });
-    wire(c, () => spec(id), (x) => act("update", id, x)); e("during").onchange = () => fill(c, spec(id));
+    wireHere(c, () => spec(id), (x) => act("update", id, x)); e("during").onchange = () => fill(c, spec(id));
     for (const k of ["memoryMb", "cpus"]) e(k).onchange = () => act("update", id, { [k]: Number(e(k).value) });
     e("others").onchange = () => act("update", id, { others: e("others").value === "yes" });
     e("mode").onchange = () => act("update", id, { mode: e("mode").value });
@@ -122,7 +96,7 @@
     for (const x of page.querySelectorAll("#get, #newer, [data-add]")) x.disabled = !!v.working;
   };
   let shown = false;                                        // the first drawing opens nothing
-  wire($("browser"), () => ({ targets: view.browser.only }), (x) => act("browser", x));
+  wireHere($("browser"), () => ({ targets: view.browser.only }), (x) => act("browser", x));
   $("get").onclick = $("newer").onclick = () => act("add", "ready");
   for (const b of page.querySelectorAll("[data-add]")) b.onclick = () => act("add", b.dataset.add);
   window.settings.onMachines(load);

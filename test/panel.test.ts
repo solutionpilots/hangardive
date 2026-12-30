@@ -1,0 +1,116 @@
+// The words of a question, and what the small window does with them. The page is the real one in a browser, the app behind it is played. Needs CHROMIUM.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { after, before, test } from "node:test";
+import { createContext, runInContext } from "node:vm";
+import { chromium, type Browser, type Page } from "playwright-core";
+
+const words = createContext({ URL }); runInContext(readFileSync("src/app/words.js", "utf8"), words);
+const say = (code: string, a: object) => { words.a = a; return JSON.parse(runInContext(`JSON.stringify(${code})`, words)); };
+const headline = (a: object): string => say("headline(a)", a), glance = (a: object): [string, string][] => say("glance(a.facts, a.act, a.reasons, a.has)", a), rows = (a: object): [string, string][] => say("rows(a.facts, a.act, a.has)", a);
+const ask = (facts: object, act: object = { do: "click" }) => ({ id: "1", second: "", heavy: false, reasons: [], act, facts: { label: "Save", role: "button", type: "submit", secret: false, disabled: false, page: "https://shop.example/orders", query: "", href: "", submits_to: "", form: [], dialog: "", near: "", same: "", choice: "", ...facts } });
+const machine = (type: string, role = "", label = "Report") => ask({ label, type, role, page: "", screen: "Report" });
+
+let browser: Browser, page: Page;
+before(async () => {
+  browser = await chromium.launch({ executablePath: process.env.CHROMIUM!, args: ["--use-mock-keychain"] }); page = await browser.newPage({ viewport: { width: 372, height: 900 } });
+  await page.addInitScript(() => { (window as any).panel = { onAsk: (f: unknown) => { (window as any).show = f; }, onPicture() {}, get: async () => null, drawn: async () => {}, answer: async () => true }; });
+  await page.goto(pathToFileURL(resolve("src/app/panel.html")).href);
+});
+after(() => browser?.close());
+const allows = async (r: object) => { await page.evaluate((r) => (window as any).show({ id: "1", kind: "step", ...r }), r); return page.isVisible("#yes"); };
+
+test("on a machine a double click, a triple click and another button are named, in the question and under Details", () => {
+  for (const [type, role, says] of [["double click", "", "Double click"], ["triple click", "", "Triple click"], ["", "right mouse button", "Right click"], ["double click", "right mouse button", "Right double click"]] as const) {
+    const a = machine(type, role); assert.equal(headline(a), `${says} “Report”?`); assert.equal(headline(machine(type, role, "")), `${says} the marked place?`);
+    assert.equal(new Map(rows(a)).get("Click"), says.toLowerCase());
+  }
+  assert.equal(headline(machine("")), "Click “Report”?"); assert.equal(new Map(rows(machine(""))).has("Click"), false);
+  assert.equal(headline(ask({})), "Click “Save”?"); assert.equal(new Map(rows(ask({}))).has("Click"), false);      // in the browser type and role are those of the element
+});
+test("only on a machine does typing a line break press Enter", () => {
+  const type = (text: string, label = "", screen?: string) => ask({ label, screen }, { do: "type", text });
+  assert.equal(headline(type("git push\n", "", "")), "Type this text and press Enter?");
+  assert.equal(headline(type("git push\n", "Terminal", "Report")), "Type into “Terminal” and press Enter?");
+  assert.equal(headline(type("git push", "", "")), "Type this text?");
+  assert.equal(headline(type("a\nb", "Note")), "Type into “Note”?");
+  for (const show of [glance, rows]) {
+    assert.equal(new Map(show(type("a\nb\n", "", ""))).get("Text"), "a⏎\nb⏎\n");
+    assert.equal(new Map(show(type("a\nb", "Note"))).get("Text"), "a\nb");
+  }
+});
+test("a form that goes to the same path with other details says where it goes", () => {
+  const to = (submits_to: string, query = "") => new Map(glance(ask({ submits_to, query }))).get("Sends to");
+  assert.equal(to("https://shop.example/orders?action=delete"), "shop.example/orders with details in the address"); assert.equal(to("https://shop.example/orders?account=2", "?account=1"), "shop.example/orders with details in the address");
+  assert.equal(to("https://shop.example/pay"), "shop.example/pay"); assert.equal(to("https://shop.example/orders"), undefined); assert.equal(to("https://shop.example/orders?account=1", "?account=1#top"), undefined);
+  for (const signin of ["form", ""]) {                     // a login goes to exactly this address, so it is named also within one site
+    const login = (submits_to: string) => new Map(glance(ask({ submits_to, query: "?account=2", signin, choice: "password" }, { do: "login", text: "Shop" }))).get("Sends to");
+    assert.equal(login("https://shop.example/orders?account=3"), "shop.example/orders with details in the address"); assert.equal(login("https://shop.example/session"), "shop.example/session"); assert.equal(login("https://shop.example/orders?account=2"), undefined);
+  }
+});
+test("the panel allows only what it shows: not an address with details, and no machine or program whose name is cut off", async () => {
+  assert.equal(await allows({ ask: ask({}) }), true); assert.equal(await allows({ ask: ask({ submits_to: "https://shop.example/orders?action=delete" }) }), false); assert.equal(await page.isVisible("#review"), true);
+  assert.equal(await allows({ ask: ask({ submits_to: "https://shop.example/orders?account=3", query: "?account=2", signin: "form" }, { do: "login", text: "Shop" }) }), false);
+  const about = { ask: ask({}), machine: "Office with a rather long name", client: "A program with a rather long name, too" };
+  assert.equal(await allows(about), true); assert.equal(await page.evaluate(() => { const e = document.getElementById("from")!; return e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight + 1; }), true);
+  assert.equal(await allows({ ...about, client: "long name ".repeat(40) }), false);
+});
+test("a filled hidden field is named as such without blocking approval", async () => {
+  const form = [["otp", "<hidden>"], ["empty", ""]];
+  for (const act of [{ do: "click" }, { do: "login", text: "Shop" }]) {
+    assert.equal(await allows({ ask: ask({ form, signin: "form" }, act) }), true);
+    assert.match((await page.textContent("#facts"))!, /1 hidden secret field/);
+  }
+  assert.equal(await allows({ ask: ask({ form: [...form, ["code", "<hidden>"]] }) }), true);
+  assert.match((await page.textContent("#facts"))!, /2 hidden secret fields/);
+  await allows({ ask: ask({ form: [["empty", ""]] }) });
+  assert.doesNotMatch((await page.textContent("#facts"))!, /hidden secret/);
+});
+test("the panel names the job’s workspace and the program", async () => {
+  const main = readFileSync("src/app/main.ts", "utf8");
+  const waiting = main.match(/function waiting\(\)[^]*?\n}/)![0];
+  const job = { state: { title: "Pay", client: "Tester", ask: ask({}) } };
+  const r = runInContext(stripTypeScriptTypes(waiting) + "\nwaiting()", createContext({ job, program: null, on: new Map(), last: null, spaceName: () => "Accounting" }));
+  assert.equal(await allows(r), true);
+  assert.equal(await page.textContent("#from"), "In Accounting · From Tester");
+  assert.equal(await allows({ ...r, space: "Long name ".repeat(40) }), false);
+});
+test("a long job is marked as shortened and can still be allowed", async () => {
+  const r = { ask: ask({}), job: "Pay the invoice" };
+  assert.equal(await allows(r), true);
+  const height = () => page.locator("section").evaluate((e) => e.clientHeight);
+  const short = await height();
+  assert.equal(await allows({ ...r, job: r.job.repeat(40) }), true);
+  assert.match(await page.innerText("section"), /Job shortened/);
+  assert.ok(await height() > short);
+  assert.equal(await allows(r), true);
+  assert.doesNotMatch(await page.innerText("section"), /Job shortened/);
+  assert.equal(await height(), short);
+});
+test("the window follows the running job’s mode even when the job stays the same", async () => {
+  const win = await browser.newPage();
+  try {
+    await win.addInitScript(() => {
+      (window as any).hangardive = {
+        onState: (f: unknown) => { (window as any).sendState = f; },
+        onScreen() {}, onMachines() {}, onImage() {}, onModels() {}, onPast() {}, onUpdate() {},
+        image: async () => ({ state: "ready" }), machines: async () => ({ machines: [], spaces: [] }),
+        models: async () => ({ providers: [], text: "Local.", mode: "all" }),
+        past: async () => [], state: async () => null, update: async () => ({}), offer: async () => null,
+      };
+    });
+    await win.goto(pathToFileURL(resolve("src/app/window.html")).href);
+    const show = async (mode: string, id = "1", machine?: { id: string; name: string }) => {
+      await win.evaluate((s) => (window as any).sendState({ title: "Pay", status: "running", allowed: [], hosts: [], steps: [], ...s }), { id, mode, machine });
+      return await win.textContent("#models");
+    };
+    assert.match((await show("all"))!, /Everything is allowed.*saved logins/i);
+    assert.match((await show("ask"))!, /asks about every step/);
+    assert.equal(await show("usual"), "Local.");
+    assert.match((await show("all"))!, /Everything is allowed.*saved logins/i);
+    assert.equal(await show("all", "2", { id: "m", name: "Linux" }), "Local. Everything is allowed.");      // a machine has no saved logins
+  } finally { await win.close(); }
+});

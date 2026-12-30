@@ -26,6 +26,15 @@ test("words that only begin like a dangerous one ask for no rule, the dangerous 
   // A form with a dropdown in it is sent, nothing is deleted.
   assert.deepEqual(judge(f({ label: "Submit", submits_to: "https://a.example/done", form: [["Dropdown (select)", "Two"], ["Postcode", "1150"]] })), { reasons: ["Sending"], heavy: false, repeat: true });
 });
+test("signs nobody sees do not hide a word, in a label, an address, an own word or a choice", () => {
+  for (const c of ["\u00ad", "\u034f", "\u200b", "\u2064", "\ufe0f", "\u{e0020}", "\u0001"]) {
+    const at = `U+${c.codePointAt(0)!.toString(16)}`;
+    for (const x of [{ label: `Lö${c}schen` }, { label: `Pa${c}y` }, { label: "Go", dialog: `Dele${c}te it?` }, { label: "Go", href: `https://a.example/de${encodeURIComponent(c)}lete` }]) assert.equal(judge(f(x)).heavy, true, `${at} ${JSON.stringify(x)}`);
+    assert.equal(judge(f({}), { do: "choose", text: `De${c}lete` }).heavy, true, at);
+    for (const [label, own] of [[`Fal${c}con`, "falcon"], ["Falcon", `fal${c}con`]]) assert.equal(judge(f({ label }), { do: "click" }, [own]).reasons.length, 1, at);
+  }
+  assert.equal(judge(f({ label: "Lo\u00ad\u0308schen" })).heavy, true);
+});
 test("nothing special: no reason, also when a delete button is somewhere near or in the host name", () => {
   const plain: Partial<Facts>[] = [{ label: "Invoice 7" }, { label: "Show details", near: "Invoice 7 Delete" }, { label: "Display" }, { label: "Track your order" }, { label: "New e-mail" }, { label: "My account" }, { label: "Search", submits_to: "https://a.example/s", form: [["q", "how do I delete my account"]] }, { label: "Help", href: "https://pay.example/help" }];
   for (const x of plain) assert.deepEqual(judge(f(x)), { reasons: [], heavy: false, repeat: true }, x.label);
@@ -83,4 +92,11 @@ test("refusing cookies asks for no rule; the same word about something else does
 
 test("a link around a button hides none of its fields", () => {
   assert.ok(judge(f({ label: "Go", role: "button", href: "https://a.example/#", form: [["action", "delete"]] })).heavy);
+});
+test("declining to be remembered is never a question; other ways of saying no, and other things around it, are", () => {
+  const near = "Remember this device? You will not be asked for a code next time.", v = (x: Partial<Facts>, own: string[] = []) => judge(f({ near, ...x }), { do: "click" }, own);
+  for (const label of ["Skip", "Not now", "No thanks", "Don't trust this device", "Überspringen"]) assert.deepEqual([v({ label }).reasons, v({ label }).quiet], [[], true], label);
+  assert.ok(v({ label: "Skip", near: "", dialog: "Save login? Sign in faster next time." }).quiet); assert.ok(v({ label: "Skip", near: "Welcome", form: [["Trust this device", "false"]] }).quiet);
+  for (const x of [{ label: "Yes" }, { label: "Remember" }, { label: "Skip", near: "Skip the payment check?" }, { label: "Skip", href: "https://evil.example/" }, { label: "Skip", submits_to: "https://evil.example/" }, { label: "Skip", submits_to: "https://a.example/next" }, { label: "Skip", dialog: "Remember this device and send the message?" }, { label: "Skip", form: [["comment", "x"]] as [string, string][] }, { label: "Skip", top: "https://evil.example/" }, { label: "Skip", dialog: "Delete the trusted device?" }, { label: "Skip", href: "https://a.example/delete?id=1" }, { label: "Skip", form: [["password", "<secret>"]] as [string, string][] }]) assert.ok(!v(x).quiet, JSON.stringify(x));
+  assert.ok(!v({ label: "Skip" }, ["device"]).quiet); assert.match(v({ label: "Skip" }, ["device"]).reasons.join(), /your word/);
 });

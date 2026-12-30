@@ -1,7 +1,7 @@
 // Steps on a machine that is only known as a picture: what one line of the engine means, the facts about it that can be read on the screen, and the rules for them.
 import type { Action, Facts } from "./guest.ts";
 import type { HostInput } from "./machine.ts";
-import { HEAVY, judge, promises, type Verdict } from "./rules.ts";
+import { HEAVY, judge, promises, visible, type Verdict } from "./rules.ts";
 
 /** What the text recognition found: [text, line, x, y, width, height], in pixels. */
 export type Seen = { width: number; height: number; words: [string, number, number, number, number, number][] };
@@ -475,7 +475,7 @@ export function judgeStep(l: Looked, s: Step, own: string[] = [], job = ""): Ver
     if (l.term && /^(ctrl\+)?(shift\+)?(v|insert)$/.test(k) && k.includes("+")) add("Pasting into a terminal");
   }
   const texts = [f.label, f.dialog, f.near, "text" in act ? act.text : ""].join("\n").toLowerCase();
-  for (const w of own) if (w.trim() && texts.includes(w.trim().toLowerCase())) add(`your word “${w}”`);
+  for (const w of own) if (visible(w).trim() && visible(texts).includes(visible(w).trim().toLowerCase())) add(`your word “${w}”`);
   if (l.term?.who && !l.runs && !alone && v.reasons.join() === "Running a command" && programs[0] && programs.every((p) => p === programs[0])) { v.repeat = true; v.group = `“${programs[0]}” of ${l.term.who} in this terminal`; }
   if (l.unsure && v.reasons.join() === "Deleting text") { v.repeat = true; v.group = `deleting text in “${l.unsure}”`; }
   v.quiet = !v.reasons.length && started && (act.do === "enter" || act.do === "type" && act.text.endsWith("\n"));

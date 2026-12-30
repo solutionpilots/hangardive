@@ -2,10 +2,29 @@
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="../images/settings-models-dark.png"><img src="../images/settings-models.png" alt="The settings for models and providers"></picture>
 
-Open **Settings**, enter the API key of a provider and save. The list of models loads by itself. Ollama needs no key and appears as soon as it runs.
+Open **Settings**, enter the API key of a provider and save. **Test** tries it first, without saving anything. The list of models loads by itself, and a click on the number shows it. Ollama needs no key and appears as soon as it runs.
+
+HangarDive fills in Claude Haiku 5.5 as the agent and Jev as the checker if one of your providers offers them. Otherwise you choose both.
 
 - The **agent** reads the page and plans. It should be a capable, fast model.
 - **Checked by** judges the steps, except scrolling and filling in a saved login, which you approve yourself. Choose a different family, because two models of one family tend to make the same mistakes. The app warns you if they are the same.
+
+## Your own address
+
+**Add Provider** takes any server that speaks one of these styles, for example a gateway of your organization. Enter address and key and click **Test**: HangarDive tries the styles below, with and without `/v1`, and fills in what works. This takes a few very small requests, which your provider may charge for. If the server sends no list of models, enter the name of one.
+
+You can also choose the style yourself. The address is the part before the ending, and HangarDive removes the ending if you paste it along:
+
+| API style | HangarDive asks |
+|---|---|
+| Anthropic Messages | address + `/v1/messages` |
+| OpenAI Responses | address + `/responses` |
+| OpenAI Chat Completions | address + `/chat/completions` |
+| System One (decision models) | address + `/systemone` |
+
+Decision models such as Jev need the style **System One** and can only check, not act. OpenRouter and Ollama say by themselves which of their models are of this kind. The saved key stays while you change the style or the path, and is removed when the address points to another server.
+
+## What works
 
 Tried so far, all in small tests of our own:
 

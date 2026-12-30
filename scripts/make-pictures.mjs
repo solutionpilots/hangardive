@@ -1,5 +1,5 @@
 // Pictures and films of the real app for the documentation, from an empty profile, so nothing of yours is in them.
-// Run: node scripts/make-pictures.mjs /Applications/HangarDive.app OUTPUT [setup|start|browser|approval|desktop|settings …]
+// Run: TEST_BUILD=1 scripts/make-app.sh FOLDER; node scripts/make-pictures.mjs FOLDER/HangarDive.app OUTPUT [setup|start|browser|approval|desktop|settings …]
 // Needs ANTHROPIC_API_KEY and OPENROUTER_API_KEY, ffmpeg, 12 GB of free space, and costs a few cents.
 // PROFILE=folder keeps the profile with its machines for the next run. Delete it afterwards: it holds the keys.
 import { spawnSync } from "node:child_process";
@@ -73,13 +73,26 @@ try {
     for (const [tab, name] of [["models", "models"], ["machines", "machines"], ["signin", "logins"], ["asks", "approvals"], ["programs", "programs"]]) {
       await s.click(`[data-tab=${tab}]`); await wait(500);
       if (tab === "machines") { await look(s, "machines"); await s.locator("#machines summary").first().click(); await s.locator("#machines select[name=network]").first().selectOption("only"); await s.locator("#machines input[name=target]").first().fill("db.example.com:1433"); await wait(500); await look(s, "machine"); await s.locator("#machines select[name=network]").first().selectOption("off"); }
-      else await look(s, `settings-${name}`);
+      else {
+        // The path of this copy would show whose Mac it is.
+        if (tab === "programs") await s.evaluate(() => { const w = document.createTreeWalker(document.body, 4); for (let n; n = w.nextNode();) n.data = n.data.replace(/\/\S*\/HangarDive\.app/g, "/Applications/HangarDive.app"); });
+        await look(s, `settings-${name}`);
+      }
     }
     await s.close();
   }
   if (wants("approval")) {
     await win.click("#fresh"); await type("Open selenium.dev/selenium/web/web-form.html, write “Hello from HangarDive” into the text input and submit the form."); await until("^(Waiting for approval|Done|Failed|Needs)"); await wait(600);
-    say(`approval: ${await status()}`); await look(win, "approval"); await win.click("#no"); await until("^(Done|Stopped|Failed|Needs)");
+    say(`approval: ${await status()}`); await look(win, "approval");
+    await win.click("#no"); await until("^(Done|Stopped|Failed|Needs)");
+    // A short form, so that everything fits into the small window.
+    await win.click("#fresh"); await type("Open the-internet.herokuapp.com/forgot_password, write hello@example.com into the field and press the button."); await until("^(Waiting for approval|Done|Failed|Needs)"); say(`panel: ${await status()}`);
+    // The small window comes only while the person is somewhere else and the Mac is not locked.
+    await app.evaluate(({ BrowserWindow, powerMonitor }) => { powerMonitor.emit("unlock-screen"); BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith("/window.html")).hide(); });
+    let panel; for (let n = 0; n < 50 && !panel; n++) { await wait(200); panel = app.windows().find((w) => w.url().endsWith("/panel.html")); }
+    if (!panel) throw new Error("no small window"); await panel.waitForSelector("#no:enabled"); await look(panel, "panel"); say("panel");
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith("/window.html")).showInactive());
+    await win.click("#no"); await until("^(Done|Stopped|Failed|Needs)");
   }
 } catch (e) { if (e) { failed = true; console.error(e); await win?.screenshot({ path: join(out, "failed.png") }).catch(() => {}); } }
 finally { await app?.close(); if (!process.env.PROFILE) rmSync(data, { recursive: true, force: true }); }

@@ -1,22 +1,41 @@
-// The built app from an empty start: sets up its VM, does the test job, deletes everything. Downloads about 350 MB.
-// Run: node test/packed.mjs FOLDER/HangarDive.app
+// The built app from an empty start. Run: node test/packed.mjs FOLDER/HangarDive.app
+// The app for other people cannot be driven from outside: it has to start, answer over MCP and run nothing that NODE_OPTIONS or --inspect bring.
+// A test build (TEST_BUILD=1, see scripts/make-app.sh) sets up its VM, does the test job, deletes everything. Downloads about 350 MB.
 // DESKTOP=1 also gets the Linux desktop and lets real models write a file there. That needs ANTHROPIC_API_KEY and OPENROUTER_API_KEY, 12 GB of free space, and costs about a cent.
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawn } from "node:child_process";
 import { _electron } from "playwright-core";
+import { open } from "../scripts/fuses.ts";
 const at = resolve(process.argv[2], "Contents"), data = mkdtempSync(join(tmpdir(), "hd-packed-")), t = Date.now(), say = (x) => console.log(`${Math.round((Date.now() - t) / 1000)} s  ${x}`);
-const HOOKS = ["TEST_MACHINE", "TEST_DESKTOP", "OP"].map((n) => `HANGARDIVE_${n}`);
+const HOOKS = ["TEST_MACHINE", "TEST_DESKTOP", "TEST_FEED", "TEST_PANEL", "OP", "OLLAMA", "PROGRAMS", "LINGER"].map((n) => `HANGARDIVE_${n}`);
+const executablePath = join(at, "MacOS/HangarDive"), args = ["--background", "--use-mock-keychain", `--user-data-dir=${data}`], env = { HOME: process.env.HOME, PATH: "/usr/bin:/bin", TMPDIR: process.env.TMPDIR, HANGARDIVE_TEST_PAGE: "1", ...Object.fromEntries(HOOKS.map((h) => [h, "/nonexistent"])) };
 let app, p;
-try {
-  app = await _electron.launch({ executablePath: join(at, "MacOS/HangarDive"), args: ["--background", "--use-mock-keychain", `--user-data-dir=${data}`], cwd: "/", env: { HOME: process.env.HOME, PATH: "/usr/bin:/bin", TMPDIR: process.env.TMPDIR, HANGARDIVE_TEST_PAGE: "1", ...Object.fromEntries(HOOKS.map((h) => [h, "/nonexistent"])) } });
+/** The MCP server with the app's own Node, and no other program in the way. */
+async function mcp() {
+  p = spawn(join(at, "Resources/app/scripts/hangardive-mcp"), { env: { HANGARDIVE_SOCKET: join(data, "mcp/app.sock"), PATH: "/usr/bin:/bin" }, stdio: ["pipe", "pipe", "inherit"] }); let out = "";
+  p.stdout.on("data", (d) => { out += d; }); p.stdin.write('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_jobs"}}\n');
+  for (let n = 0; n < 50 && !out; n++) await new Promise((r) => setTimeout(r, 100));
+  assert.match(out, /Add a provider with its API key/); say("MCP answers");
+}
+/** The app for other people. */
+async function shipped() {
+  const hook = join(data, "hook.cjs"), hit = join(data, "hit"); writeFileSync(hook, `require("fs").writeFileSync(${JSON.stringify(hit)}, "")`);
+  const c = spawn(executablePath, ["--inspect=0", ...args], { cwd: "/", env: { ...env, NODE_OPTIONS: `--require=${hook}` }, stdio: ["ignore", "ignore", "pipe"] }), gone = new Promise((r) => c.once("exit", r)); let err = ""; c.stderr.on("data", (d) => { err += d; });
+  try {
+    for (let n = 0; n < 300 && !existsSync(join(data, "mcp/app.sock")); n++) { assert.equal(c.exitCode ?? c.signalCode, null, err); await new Promise((r) => setTimeout(r, 100)); }
+    await mcp(); assert.doesNotMatch(err, /Debugger listening/); assert.equal(existsSync(hit), false); say("no code from outside");
+  } finally { c.kill(); await gone; }
+}
+try { if (!open(resolve(process.argv[2])).length) await shipped(); else {
+  app = await _electron.launch({ executablePath, args, cwd: "/", env });
   // Nothing in the environment can make the installed app run other code.
   assert.deepEqual(await app.evaluate((_, hooks) => hooks.filter((h) => process.env[h] !== undefined), HOOKS), []);
   const win = await app.firstWindow(), pic = process.env.PICTURES;
   await win.waitForSelector("#build", { state: "visible" }); if (pic) await win.screenshot({ path: `${pic}/setup.png` });
-  assert.equal(await app.evaluate(({ app }) => app.getVersion()), "0.1.0"); assert.equal(await win.isDisabled("#new .go"), true);
+  assert.equal(await app.evaluate(({ app }) => app.getVersion()), JSON.parse(readFileSync(join(at, "Resources/app/package.json"), "utf8")).version); assert.equal(await win.isDisabled("#new .go"), true);
   await win.click("#build"); await win.waitForSelector("#setup-busy", { state: "visible", timeout: 5000 }).catch(async () => { throw new Error(await win.textContent("#setup-text")); }); say("setting up");
   await win.waitForFunction(() => document.getElementById("setup").hidden || !document.getElementById("build").hidden, null, { timeout: 900000 });
   assert.equal(await win.isVisible("#setup"), false, await win.textContent("#setup-text")); say(`VM ready, ${readdirSync(join(data, "vm"))}`);
@@ -24,11 +43,7 @@ try {
   await win.evaluate(() => window.hangardive.start("upload")); await status("Waiting for approval"); say("first question");
   await win.check("#for-job"); await win.click("#yes"); await status("^Done"); say("job done");
   assert.deepEqual(readdirSync(join(data, "vm")).filter((f) => f.startsWith("job-")), []);
-  // The MCP server with the app's own Node, and no other program in the way.
-  p = spawn(join(at, "Resources/app/scripts/hangardive-mcp"), { env: { HANGARDIVE_SOCKET: join(data, "mcp/app.sock"), PATH: "/usr/bin:/bin" }, stdio: ["pipe", "pipe", "inherit"] }); let out = "";
-  p.stdout.on("data", (d) => { out += d; }); p.stdin.write('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_jobs"}}\n');
-  for (let n = 0; n < 50 && !out; n++) await new Promise((r) => setTimeout(r, 100));
-  assert.match(out, /Choose both models|no API key/); say("MCP answers");
+  await mcp();
   if (process.env.DESKTOP) {
     const opened = app.waitForEvent("window"); await win.evaluate(() => window.hangardive.settings("models")); const set = await opened; await set.waitForFunction(() => window.settings);
     await set.evaluate(async ([a, o]) => { const w = window.settings;
@@ -46,5 +61,5 @@ try {
       assert.match(await win.textContent("#status"), /^Done/); say(`desktop job ${n} done: ${await win.textContent("#result")}`);
     }
   }
-} finally { p?.kill(); await app?.close(); rmSync(data, { recursive: true, force: true }); assert.ok(!existsSync(data)); }
+} } finally { p?.kill(); await app?.close(); rmSync(data, { recursive: true, force: true }); assert.ok(!existsSync(data)); }
 say("all good");

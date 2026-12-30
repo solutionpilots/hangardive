@@ -1,17 +1,59 @@
 # Changes
 
-## 0.1.0 (2026-12-29)
+## 0.3.0 (2026-12-30)
+
+- Workspaces: for each kind of job in the browser its own sites, logins, questions, words that ask, models, and instructions the agent gets first. Without one everything stays as it was
+- Stay signed in, if you want: sign-ins can be kept for the next job in the same workspace, and the agent can accept when a website offers it
+- Claude Code and Codex are connected with a key of their own. With it they can use the workspaces you allow. Connections from before keep working, press Renew to give them a key
+- When the agent needs you, a small window appears above other apps, also in full screen, and you answer there without leaving your work. Settings, Approvals: or a notification only
+- A question about a double click or another mouse button on a machine says so
+- The main window no longer comes to the front by itself when another program hands over a job
+- While the Mac is locked nothing can be allowed, and a Touch ID dialog that is still open ends
+- The default for questions is now called Auto. It works as before
+
+Safety:
+
+- Soft hyphens and other signs nobody sees no longer hide a word from the rules, from your own words, or the name of a secret field
+- If a button shows something else than it tells screen readers, both count and the question names both. Picture and reset buttons are named by their text
+- Labels count up to 1,000 characters. A longer one always asks
+- On a machine, the question says when typing also presses Enter. The small window names the workspace, counts hidden secret fields and says if it shortened the job
+- The browser’s machine is made again by itself when it is older than 30 days, while no job runs. It starts from a fixed Debian image with a known checksum
+- The app no longer takes code from `NODE_OPTIONS` or a debugger with `--inspect`
+- A login you add or release while a job runs in Default is there for the next job only. Taking one away counts at once
+- If you pause, take over or change what you allowed at the very moment the app saves or waits, no step planned before is carried out
+- If you take a permission back while its Touch ID dialog is still open, it stays taken back
+- Taking away a machine stops further instructions from other programs
+
+Fixed:
+
+- A workspace whose models are no longer available stays and asks you to choose again, instead of disappearing with its sign-ins
+- Damaged settings, or settings that cannot be read when the app starts, no longer delete kept sign-ins
+- If the browser refuses kept sign-ins, the job says so. If it refuses all of them, what was kept stays
+- The unfinished end of an answer that a model broke off is never carried out
+- Instructions of up to 4,000 characters reach the job in full, longer ones are refused instead of cut
+- Jobs in the browser no longer end after two hours
+- The agent can open an allowed address with a port of its own, such as `intranet.example:8443`
+- A long question of a page can be answered with OK
+- On a machine, a dialog that never opens no longer counts as proof that the step before it worked
+- When you take over on a machine, letting go of the mouse also releases Shift, Control and Option
+- An open question in the settings no longer holds up other changes, and the page Workspaces shows newly connected programs at once
+- The daily look for updates counts over restarts
+
+## 0.1.0 (2026-12-30)
 
 First version.
 
 - Jobs in plain words in a disposable virtual machine, with live view and takeover
 - A window like a chat: steps, questions and answer below each other, the live view beside them, earlier jobs on the left
+- After an answer the page stays open for a while, so you can ask more
 - Two models of your choice, changeable while a job runs: Anthropic, OpenAI, OpenRouter, Ollama and compatible services
 - Three levels of approval, for one step or for the rest of the job, with Touch ID for the dangerous ones
 - For the browser and for each machine: ask about everything, as usual, or everything allowed, which needs a warning and Touch ID
 - Saved logins from 1Password and the Apple Keychain, with one-time codes
 - Jobs go on while the Mac is locked
-- MCP server, so that other agents can hand over jobs
+- Updates itself: looks once a day, loads in the background and installs when you quit. Can be switched off
+- Finds out by itself how a model provider or gateway wants to be asked
+- MCP server, so that other agents can hand over jobs, with one press to connect Claude Code or Codex
 - Machines: a ready Linux desktop with one click, or one of your own from an ISO or a disk image, reset after each job, without network and shared folder unless you say so. The agent works there by the picture, with the same approvals
 - You decide per machine what it reaches: nothing, only the names and addresses you list, the internet, or your internal network too. A choice of its own for the browser
 - Your own words that always ask

@@ -60,6 +60,87 @@ test("labels: hidden characters are removed, icon buttons have their name, passw
   let seen!: Facts; await guest.click(t.doc, t.id, async (f) => { seen = f; return false; });
   assert.match(seen.near, /Invoice 7/); assert.deepEqual(hits, []);
 });
+/** Puts this into the page once. */
+const add = (html: string) => `if(!window.once){once=1;document.body.insertAdjacentHTML('beforeend',${JSON.stringify(html)})}`;
+/** The facts of the element with this id in the page, without a click. */
+const factsOf = async (label: string, act: any = { do: "click" }) => { const t = await find(label); let f!: Facts; const r = await guest.act(t.doc, t.id, act, async (x) => { f = x; return false; }); assert.equal(r.result, "refused", `${label}: ${r.why}`); return f; };
+test("a soft hyphen or another sign nobody sees hides no word: not from the rules, not from own words, not that a field is secret", async () => {
+  script = add("<div><button>De\u00adlete ac\u00adcount</button></div><div><button>Open Fal\u2064con</button></div><div><button>Lo\u00ad\u0308schen\u0001 \ufe0fall</button></div><p><label>Kenn\u00adwort <input value=geheim1></label></p><p><input placeholder='Zugangs\u034fcode' value=geheim2></p><form method=post><input name=user placeholder='IB\u00adAN'></form><button>Ready</button>");
+  start(); const t = await find("Ready"); assert.ok(!/geheim/.test(JSON.stringify(t.v)), "a secret field was told");
+  assert.equal(judge(await factsOf("Delete account")).heavy, true); assert.equal(judge(await factsOf("Löschen all")).heavy, true);
+  assert.deepEqual(judge(await factsOf("Open Falcon"), { do: "click" }, ["falcon"]).reasons, ["your word “falcon”"]);
+  const bank = t.v.elements.find((e) => e.label === "IBAN")!; assert.match((await guest.act(t.doc, bank.id, { do: "login", text: "x" }, async () => false)).why!, /card or bank/);
+});
+test("what an element shows and what it tells screen readers both count, and the same text twice changes nothing", async () => {
+  const icon = "<i style=\"font-family:'Material Icons'\">", both: [string, string][] = [
+    ["<button aria-label='Show details'>Delete account</button>", "Delete account (Show details)"], ["<button aria-label='Delete account'>Show details</button>", "Show details (Delete account)"],
+    ["<input type=button aria-label='Show more' value='Pay now'>", "Pay now (Show more)"], ["<label for=n>Show help</label><button id=n>Remove file</button>", "Remove file (Show help)"], ["<label><input type=checkbox aria-label=News> Transfer the money</label>", "Transfer the money (News)"]], same: [string, string][] = [
+    ["<button aria-label='Archive'>ARCHIVE</button>", "Archive"], ["<button aria-label='Open report 7'>Open</button>", "Open report 7"], ["<button aria-label='report 8'>Open report 8 now</button>", "Open report 8 now"],
+    ["<button aria-label='Notifications'>🔔 3</button>", "Notifications"], ["<button aria-label='Close'>x</button>", "Close"], [`<button aria-label='Billing'>${icon}payments</i></button>`, "Billing"], [`<button aria-label='Back'>${icon}arrow_back</i></button>`, "Back"],
+    ["<label>Land <select aria-label=Country><option>One<option>Two</select></label>", "Land (Country)"], ["<label>Size <select><option>S<option>M</select></label>", "Size"], ["<textarea aria-label=Note>hello</textarea>", "Note"]];
+  script = add([...both, ...same].map(([html]) => `<div>${html}</div>`).join("") + "<p><label>Kennwort <input aria-label=Field value=geheim1></label></p><p><label>Code <input aria-label=Entry value=geheim2></label></p><p><label>Code for the door <input aria-label=Code value=geheim3></label></p><button>Ready</button>");
+  start(); const t = await find("Ready"); assert.ok(!/geheim/.test(JSON.stringify(t.v)), "a secret field was told");
+  for (const [html, label] of both) { const f = await factsOf(label); assert.equal(f.label, label, html); assert.equal(judge(f).heavy, true, html); }
+  for (const [html, label] of same) { const f = await factsOf(label); assert.equal(f.label, label, html); assert.deepEqual(judge(f).reasons, [], html); }
+});
+test("a button that is a picture has the name of the picture, and one that resets a form its own text", async () => {
+  script = add("<form action=/x><input name=q><input type=image name=img1 alt='Pay now' width=40 height=20><input type=reset name=r1 value='Delete draft'></form>");
+  start(); for (const l of ["Pay now", "Delete draft"]) assert.equal(judge(await factsOf(l)).heavy, true, l);
+});
+test("a long label counts whole, and one that is longer still is marked and always asks", async () => {
+  const filler = (n: number) => "Lorem ipsum dolor ".repeat(n);
+  script = add(`<div><button>First ${filler(20)}delete account</button></div><div><button>Second ${filler(80)}delete account</button></div><form action=/x><input aria-label=Field><button>Fourth ${filler(80)}</button></form><div><button aria-label='Third'>More… </button></div><select aria-label=List style='width:200px'><option>Short<option value=2>${filler(80)}delete</select>`);
+  start(); const t = await find("More... (Third)"), at = (w: string) => t.v.elements.find((e) => e.label.startsWith(w))!; let f!: Facts; const look = async (id: number, act: any = { do: "click" }) => { const r = await guest.act(t.doc, id, act, async (x) => { f = x; return false; }); assert.equal(r.result, "refused", r.why); return judge(f, act); };
+  assert.match(at("First").label, /^.{199}…$/); assert.equal((await look(at("First").id)).heavy, true); assert.match(f.label, /delete account$/);
+  const v = await look(at("Second").id); assert.match(f.label, /^.{999}…$/); assert.deepEqual(v.reasons, ["A button with more text than can be shown"]); assert.equal(v.repeat, false);
+  assert.deepEqual((await look(at("More").id)).reasons, []);          // the page wrote these dots itself
+  assert.deepEqual((await look(at("Field").id, { do: "enter" })).reasons, ["A button with more text than can be shown"]); assert.deepEqual((await look(at("Field").id, { do: "type", text: "x" })).reasons, []);
+  const list = at("List"); assert.deepEqual((await look(list.id, { do: "choose", text: "Short" })).reasons, []); assert.deepEqual((await look(list.id, { do: "choose", text: list.options![1] })).reasons, ["A choice with more text than can be shown"]);
+});
+test("a long visible text does not push out what is told to screen readers: not for a button, a field beside it, a login or a card", async () => {
+  const long = (n: number) => "Where should we send news about your orders from now on? ".repeat(n);
+  script = add(`<form action=/x><label>${long(2)}<input aria-label='E-mail address' value=me@a.example></label><button>Save</button></form><div><button aria-label='Delete account'>${long(20)}</button></div>
+    <form method=post action=/in><label>${long(5)}<input type=password aria-label='New password'></label></form><form method=post action=/in><label>${long(20)}<input name=user aria-label=IBAN></label></form><button>Ready</button>`);
+  start(); const t = await find("Ready"), at = (w: string) => t.v.elements.find((e) => e.label.endsWith(`(${w})`)); assert.ok(judge(await factsOf("Save")).reasons.includes("Changing the account"));
+  let f!: Facts; await guest.act(t.doc, t.v.elements.find((e) => e.role === "button" && /^Where/.test(e.label))!.id, { do: "click" }, async (x) => { f = x; return false; });
+  assert.equal(judge(f).heavy, true); assert.equal(f.long, true); assert.match(f.label, /… \(Delete account\)$/); assert.ok(f.label.length <= 1000); assert.ok(at("Delete account"));
+  const fields = t.v.elements.filter((e) => e.role === "input" && /^Where/.test(e.label)), no = async (id: number, why: RegExp) => { const r = await guest.act(t.doc, id, { do: "login", text: "x" }, async () => false); assert.match(r.why ?? r.result, why); };
+  await no(fields[1].id, /not clear/); await no(fields[2].id, /card or bank/);
+});
+test("what is told to screen readers stays, too, if the visible text says it only after the cut", async () => {
+  const long = (n: number) => "Where should we send news about your orders from now on? ".repeat(n);
+  script = add(`<div><button aria-label='Delete account'>${long(20)} Delete account</button></div><form action=/x><label>${long(20)} E-mail address<input aria-label='E-mail address' value=me@a.example></label><button>Save</button></form>
+    <div><button aria-label='Delete account'>Delete account ${long(3)}</button></div><button>Ready</button>`);
+  start(); const t = await find("Ready"), of = async (id: number) => { let f!: Facts; await guest.act(t.doc, id, { do: "click" }, async (x) => { f = x; return false; }); return f; };
+  const f = await of(t.v.elements.find((e) => e.role === "button" && /^Where/.test(e.label))!.id); assert.match(f.label, /… \(Delete account\)$/); assert.equal(judge(f).heavy, true); assert.equal(f.long, true);
+  const s = judge(await factsOf("Save")); assert.ok(s.reasons.includes("Changing the account"), s.reasons.join()); assert.equal(s.heavy, true);
+  const same = await of(t.v.elements.find((e) => /^Delete account/.test(e.label))!.id); assert.match(same.label, /^Delete account .* from now on\?$/); assert.equal(same.long, undefined);
+});
+test("a login does not go into a field that only its title calls a bank account", async () => {
+  script = add(`<form method=post action=/in><input title='Kontonummer (IBAN)'><button>Log in</button></form>`);
+  start(); const t = await find("Kontonummer (IBAN)"); let asked = 0; const r = await guest.act(t.doc, t.id, { do: "login", text: "x" }, async () => { asked++; return false; }); assert.match(r.why ?? r.result, /card or bank/); assert.equal(asked, 0);
+});
+test("a text that is cut in the middle of an emoji, or holds half of one, does not end the job", async () => {
+  script = add(`<div><button>${"x".repeat(198)}😀 more</button></div><div><button style="width:300px;overflow:hidden">${"y".repeat(998)}😀 more</button></div><select aria-label=List><option id=o>One</select><button>Ready</button>`) + ";document.getElementById('o').value='\\ud83d'";
+  start(); const t = await find("Ready"), at = (c: string) => t.v.elements.find((e) => e.label.startsWith(c))!.id;
+  for (const [id, act] of [[at("x"), { do: "click" }], [at("y"), { do: "click" }], [at("List"), { do: "choose", text: "One" }]] as const) assert.equal((await guest.act(t.doc, id, act, async () => false)).result, "refused");
+  assert.deepEqual(await guest.act(t.doc, at("List"), { do: "choose", text: "One" }, async () => true), { result: "done" });
+  for (const pad of ["", "a"]) { script = `if(window.pad!=='${pad}'){pad='${pad}';document.body.innerHTML='<button>Go${pad}</button><p style="position:fixed;inset:0;margin:0;font-size:6px;overflow:hidden;overflow-wrap:anywhere">${pad}'+'😀'.repeat(7000)+'</p>'}`;
+    await wait(300); const v = await guest.view(); assert.equal(v.cut, true); assert.ok(v.sight!.length > 3900, `${v.sight!.length}`); }
+});
+test("a long title or name of a picture is marked and asks, too; words in a font for signs still count", async () => {
+  const long = "Lorem ipsum dolor ".repeat(80);
+  script = add(`<div><button title='First ${long}'></button></div><div><button><img alt='Second ${long}' width=20 height=20></button></div><div><button style="font-family:'Segoe UI Symbol'" aria-label='Show details'>Delete account</button></div><button>Ready</button>`);
+  start(); const t = await find("Ready"); let f!: Facts;
+  for (const w of ["First", "Second"]) { await guest.act(t.doc, t.v.elements.find((e) => e.label.startsWith(w))!.id, { do: "click" }, async (x) => { f = x; return false; }); assert.match(f.label, /^.{999}…$/, w); assert.deepEqual(judge(f).reasons, ["A button with more text than can be shown"], w); }
+  assert.equal(judge(await factsOf("Delete account (Show details)")).heavy, true);
+});
+test("an address with a port of its own can be opened, one with a password in it can not", async () => {
+  start(); const t = await find("Pay invoice"); let seen!: Facts;
+  assert.match((await guest.act(t.doc, 0, { do: "open", text: base.replace("//", "//me:pw@") }, async () => true)).why!, /plain web addresses/);
+  assert.deepEqual(await guest.act(t.doc, 0, { do: "open", text: base + "other" }, async (f) => { seen = f; return true; }), { result: "done" });
+  assert.equal(seen.label, new URL(base).host); for (let n = 0; n < 50 && (await guest.view()).page !== base + "other"; n++) await wait(50); assert.equal((await guest.view()).page, base + "other");
+});
 test("what surrounds a button is found without a form, and a field called action does not hide the form's address", async () => {
   script = `if(!window.once){once=1;document.body.insertAdjacentHTML('beforeend','<div>Delete file report.pdf?<div><div><button>Confirm</button> <button>Cancel</button></div></div></div><div><p><input type=email value=new@a.example></p><button type=button>Save</button></div><form action="/x"><input type=hidden name=action value=delete><input type=hidden name=elements value=1><button>Go</button></form>')}`;
   start(); const seen: Record<string, Facts> = {};
@@ -120,6 +201,22 @@ test("a list entry counts with its value, and nothing reaches the page before th
 test("a request that is called back while it waits is never sent", async () => {
   start(); const t = await find("Pay invoice"); let ok = true; const busy = guest.screen(), s = guest.scroll(t.doc, true, () => ok); ok = false;
   assert.match((await s).why!, /called back/); await busy; assert.equal((await guest.view()).title, "Invoices");
+});
+test("a list at the side scrolls by one of its elements, and loads more", async () => {
+  script = `if(!window.side){side=1;document.body.insertAdjacentHTML('afterbegin','<div id="side" style="position:fixed;left:0;top:0;width:150px;height:200px;overflow:auto;background:white"></div>');const more=()=>{for(let i=0;i<20;i++)document.getElementById('side').insertAdjacentHTML('beforeend','<div style="height:30px"><button>Task '+(++window.side-1)+'</button></div>')};more();document.getElementById('side').onscroll=e=>{if(side<60&&e.target.scrollTop+e.target.clientHeight>e.target.scrollHeight-60)more()}}`;
+  start(); const t = await find("Task 1"); let v = await guest.view(); assert.equal(v.elements.find((e) => e.label === "Task 1")!.more, true); assert.ok(!v.elements.find((e) => e.label === "Pay invoice")!.more); assert.equal(v.cut, false);
+  let n = 0; while ((await guest.scroll(t.doc, true, undefined, t.id)).result === "done" && v.elements.find((e) => e.label === "Task 1")!.more) { await wait(50); v = await guest.view(); assert.ok(++n < 40); }
+  assert.ok(v.elements.some((e) => e.label === "Task 60")); assert.equal(v.above, false);      // the page itself has not moved
+});
+test("of a long page the text in the window is told, also in a list without buttons", async () => {
+  script = `if(!window.long){long=1;document.body.insertAdjacentHTML('beforeend','<div id="l" style="position:fixed;inset:0;overflow:auto;background:white">'+Array.from({length:900},(_,i)=>'<p>Row number '+i+' of the list</p>').join('')+'<button>Last</button></div>')}`;
+  start(); const t = await find("Last"); let v = await guest.view(); assert.equal(v.cut, true); assert.match(v.sight!, /^Row number 0 of the list\nRow number 1 /); assert.ok(!/Row number 899|Invoice/.test(v.sight!));
+  for (let n = 0; n < 100 && (await guest.scroll(t.doc, true)).result === "done"; n++); v = await guest.view(); assert.match(v.sight!, /Row number 899/); assert.ok(!/Row number 0 /.test(v.sight!)); assert.ok(!v.text.includes("Row number 899"));
+});
+test("a log in one single text is told where it is scrolled to", async () => {
+  script = `if(!window.log){log=1;document.body.innerHTML='<pre id="l" style="position:fixed;inset:0;margin:0;overflow:auto;background:white"></pre><button style="position:fixed;right:0;top:0">Next</button>';l.textContent=Array.from({length:900},(_,i)=>'Line '+i+' of the log').join('\\n')}`;
+  start(); const t = await find("Next"); let v = await guest.view(); assert.match(v.sight!, /^Line 0 of/); assert.ok(!/Line 899/.test(v.sight!));
+  for (let n = 0; n < 100 && (await guest.scroll(t.doc, true)).result === "done"; n++); v = await guest.view(); assert.match(v.sight!, /Line 899/); assert.ok(!/Line 0 /.test(v.sight!));
 });
 test("scrolling moves the page or the part in the middle, says when it ends, and shows what comes later", async () => {
   script = `if(!window.once){once=1;document.body.insertAdjacentHTML('beforeend','<div style="height:3000px">tall</div><button>Bottom</button>')}`;

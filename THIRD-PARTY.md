@@ -13,10 +13,6 @@ On its first start the app downloads Debian and Chromium from debian.org to buil
 
 The ready desktop uses Debian, Xfce, Mousepad, LibreOffice Calc, Firefox ESR, Xarchiver, Synaptic and the SPICE guest agent. Their licences are in the same folder inside the desktop.
 
-## Freefall
-
-The app contains no code of [Freefall](https://github.com/walidboulanouar/freefall) (MIT). From it come the idea to write the steps on a machine as short lines and to carry each one out while the answer is still coming, and the names of several commands in `src/core/loop.ts`.
-
 ## OSMates
 
 The desktop helper adapts the window capture and input code from OSMates.

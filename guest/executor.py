@@ -4,7 +4,7 @@
 A step (click, type into a field, choose from a list, Enter, a part of a saved login) takes two messages. `prepare` looks at the element again and returns what it is now. `commit` must follow
 within a second, works once, and acts only if the element is still exactly that. Everything is signed and numbered.
 """
-import hashlib, hmac, json, os, secrets, select, signal, socket, subprocess, sys, time
+import hashlib, hmac, json, os, re, secrets, select, signal, socket, subprocess, sys, time, unicodedata
 
 COMMIT_S = 1.0
 READ_S = 3.0                                             # less than the host waits for an answer
@@ -12,12 +12,14 @@ BROWSER_S = 8.0                                          # a stuck browser must 
 FRAME_S = 1.0                                            # an embedded page that hangs must not hold up the page around it
 FRAMES_S = 1.5                                           # for all of them together, when the page is read
 SPAN = 10 ** 6                                           # ids of elements: number of the embedded page times this, plus the id in there
+QUESTION = 4000                                          # letters of a question of the page. A longer one cannot be shown whole, so it cannot be approved
 OPEN_S = 20.0                                            # sites may be slow; still well below what the host waits
 JS = r"""
 (() => {
   if (globalThis.hangardive) return;
   const nodes = new Map(), ids = new WeakMap(); let next = 1;
-  const clean = (s, n = 200) => (s || '').normalize('NFKC').replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/g, '').replace(/\s+/g, ' ').trim().slice(0, n);
+  // As a person reads it: without signs nobody sees, such as soft hyphens, which would hide a word from the rules (`visible` in rules.ts does the same). What is cut ends with "…".
+  const clean = (s, n = 200) => { const t = (s || '').replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]|[^\P{Cc}\s]/gu, '').normalize('NFKC').replace(/\s+/g, ' ').trim(); return (t.length > n ? t.slice(0, n - 1) + '…' : t).toWellFormed(); };      // half an emoji cannot be sent
   // Web components keep their content in a tree of their own. It is part of the page, so all searches and all ways up cross its border.
   const parent = e => e.parentElement || (e.getRootNode() instanceof ShadowRoot ? e.getRootNode().host : null);
   const every = (s, root = document) => { const out = []; for (const e of root.querySelectorAll('*')) { if (e.matches(s)) out.push(e); if (e.shadowRoot) out.push(...every(s, e.shadowRoot)); } return out; };
@@ -40,11 +42,23 @@ JS = r"""
   const secret = e => { if (hidden.has(e)) return true; if (!e.matches('input,textarea,select')) return false;
     let yes = e.type === 'password' || /one-time-code|(^|\s)cc-(?!name|type)|password/i.test(e.getAttribute('autocomplete') || '');
     if (!yes && (e.matches(typed) || e.type === 'hidden')) { const css = getComputedStyle(e).webkitTextSecurity;
-      const names = [e.name, e.id, e.placeholder, e.title, label(e)].map(s => clean(s).replace(/(\p{Ll})(\p{Lu})/gu, '$1 $2').replace(/[_.\[\]-]+/g, ' ').trim());
+      const names = [e.name, e.id, e.placeholder, e.title, ...texts(e)].map(s => clean(s, 5000).replace(/(\p{Ll})(\p{Lu})/gu, '$1 $2').replace(/[_.\[\]-]+/g, ' ').trim());
       yes = !!css && css !== 'none' || names.some(s => words.test(s) || /^code$/i.test(s)); }
     if (yes) hidden.add(e); return yes; };
-  const label = e => clean(e.getAttribute('aria-label') || (e.getAttribute('aria-labelledby') || '').split(/\s+/).map(i => i && e.getRootNode().getElementById?.(i)?.innerText || '').join(' ').trim() || (e.labels && [...e.labels].map(l => l.innerText).join(' ')) ||
-    (e.matches('input[type=submit],input[type=button]') ? e.value : '') || (e.matches(edit) ? e.title || e.getAttribute('aria-placeholder') || e.getAttribute('data-placeholder') || e.getAttribute('placeholder') || 'Text' : words0(e, true)) || e.title || e.placeholder || (e.querySelector('img') || {}).alt || e.name);
+  // What an element shows, what its <label> says and what it tells screen readers. They can differ, and then all of them count. Left out is what another one says already
+  // in its first 400 characters, because a question always shows those,
+  // and beside a name also signs such as "×" or "3" and the name of a sign in an icon font, such as "arrow_back".
+  const icon = x => !x.children.length && /^\s*[a-z\d_]+\s*$/.test(x.innerText || '') && /icon|symbol|glyph/i.test(getComputedStyle(x).fontFamily.split(',')[0]);
+  const texts = e => { const said = e.getAttribute('aria-label') || (e.getAttribute('aria-labelledby') || '').split(/\s+/).map(i => i && e.getRootNode().getElementById?.(i)?.innerText || '').join(' ').trim(), field = e.matches('select,textarea');
+    const shown = e.matches('input') ? (/^(submit|button|reset)$/.test(e.type) ? e.value : e.type === 'image' ? e.alt : '') : field || e.matches(edit) ? '' : words0(e, true);
+    const own = said && shown ? [e, ...e.querySelectorAll('*')].filter(icon).reduce((t, x) => t.replace(x.innerText, ' '), shown) : shown;
+    return [own, [...e.labels || []].map(l => field ? l.innerText.replace(e.innerText, '') : l.innerText).join(' '), said].map(t => clean(t, 5000)).filter(Boolean); };
+  const told = e => { const all = texts(e), names = all.filter(t => /\p{L}/u.test(t) && !/^[a-z]$/i.test(t)), key = t => ' ' + t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + ' ';
+    return names.length ? names.filter((t, i) => !names.some((o, j) => i !== j && (key(o) === key(t) ? j > i : key(clean(o, 400).replace(/\S*…$/, '')).includes(key(t))))) : all.slice(-1); };
+  // A long visible text is cut before what follows in brackets, or that would be gone. Only a cut leaves a "…": one that the page wrote is "..." by now.
+  const LABEL = 1000, label = (e, n = LABEL) => { const [first, ...more] = told(e), rest = more.length ? ` (${clean(more.join(', '), n >> 1)})` : ''; if (first) return clean(first, n - rest.length) + rest;
+    return clean((e.matches(edit) ? e.title || e.getAttribute('aria-placeholder') || e.getAttribute('data-placeholder') || e.getAttribute('placeholder') || 'Text' : e.matches('select,textarea') ? clean(words0(e, true)) : '') || e.title || e.placeholder || (e.querySelector('img') || {}).alt || e.name, n); };
+  const choice = o => clean(o.label, LABEL);
   const seen = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && e.checkVisibility({visibilityProperty: true, opacityProperty: true}); };
   // A field called "action" hides form.action. So these two are read past the page's own names.
   const formGet = name => { const g = Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, name).get; return f => g.call(f); };
@@ -54,7 +68,7 @@ JS = r"""
   // The text around the element: its row or section, or a parent further up, once there is more than buttons in it.
   const around = e => { const says = q => clean(words0(q), 5000).length - every(sel, q.shadowRoot || q).reduce((n, x) => n + clean(x.innerText).length + 1, 0) > 3;
     const box = closest(e, 'li,tr,section,article,form'), p = up(box || parent(e), 6, says) || box; return p ? clean(words0(p), 400) : ''; };
-  const named = x => { const n = clean(x.name || x.id || label(x) || x.type, 80); return /^(email|tel)$/.test(x.type) && !n.toLowerCase().includes(x.type) ? n + ' (' + x.type + ')' : n; };
+  const named = x => { const made = /^([:«_]r[\da-z]*[:»_]|.*[\da-f]{12,}.*)$/i.test(x.id), n = clean(x.name || (made ? '' : x.id), 80) || label(x) || x.type; return /^(email|tel)$/.test(x.type) && !n.toLowerCase().includes(x.type) ? n + ' (' + x.type + ')' : n; };
   // The fields that belong to it: those of its form, or without a form those next to it.
   const fields = (e, f) => { if (f) return [...[...formFields(f)].filter(x => x === e ? !!x.name : x.matches(inputs)), ...f.querySelectorAll(edit)];
     const all = q => [...every(inputs, q), ...(q.shadowRoot ? every(inputs, q.shadowRoot) : [])], p = e.matches('a[href]') ? null : up(parent(e), 4, q => all(q).length); return p ? all(p).slice(0, 40) : []; };
@@ -83,13 +97,17 @@ JS = r"""
     for (let q = topAt(innerWidth / 2, innerHeight / 2); q && q !== page && q !== document.body; q = parent(q))
       if (/auto|scroll/.test(getComputedStyle(q).overflowY) && moves(q, d)) return q;
     return moves(page, d) ? page : null; };
+  // The part of the page around an element that can move, such as a list at the side. Not the page itself.
+  const region = (e, d) => { const page = document.scrollingElement || document.documentElement;
+    for (let q = parent(e); q && q !== page && q !== document.body; q = parent(q)) if (q.scrollHeight > q.clientHeight + 1 && moves(q, d) && /auto|scroll/.test(getComputedStyle(q).overflowY)) return q;
+    return null; };
   // Which part of a saved login belongs into this field.
   // Only where it is clear; new passwords, PINs and codes that release a payment are left to the person.
-  const words2 = e => [e.name, e.id, e.placeholder, e.title, label(e)].map(s => clean(s).replace(/(\p{Ll})(\p{Lu})/gu, '$1 $2').replace(/[_.\[\]-]+/g, ' ').trim()).join(' | ');
-  const entry = () => /log-?in|sign-?(in|on)|auth|sso|anmeld|2fa|mfa/i.test(location.pathname + ' ' + document.title);
+  const words2 = (e, n = 200) => [e.name, e.id, e.placeholder, e.title, ...texts(e)].map(s => clean(s, n).replace(/(\p{Ll})(\p{Lu})/gu, '$1 $2').replace(/[_.\[\]-]+/g, ' ').trim()).join(' | ');
+  const entry = () => /log-?in|sign-?(in|on)|auth|sso|anmeld|2fa|mfa/i.test(location.pathname + ' ' + clean(document.title));
   const own = e => e.form ? [...formFields(e.form)] : every('input,select,textarea').filter(x => !x.form);
   const part = e => { const auto = ' ' + (e.getAttribute('autocomplete') || '').toLowerCase() + ' ', says = words2(e);
-    if (/(?<!\p{L})(pin|puk|tan|cvv2?|cvc2?)(?!\p{L})|transa[ck]tion|payment|zahlung|überweis|new pass|neues? (pass|kenn)/iu.test(says)) return '';
+    if (/(?<!\p{L})(pin|puk|tan|cvv2?|cvc2?)(?!\p{L})|transa[ck]tion|payment|zahlung|überweis|new pass|neues? (pass|kenn)/iu.test(words2(e, 5000))) return '';      // what speaks against it counts wherever it stands
     if (e.type === 'password') return auto.includes(' new-password ') || own(e).filter(x => x.type === 'password' && seen(x)).length > 1 ? '' : 'password';
     if (auto.includes(' one-time-code ') || /(?<!\p{L})(otp|totp|mfa|2fa)(?!\p{L})|one ?time|einmal|authenticator|(verification|security|login|authentication)[ -]?code|(bestätigungs|sicherheits|anmelde)[ -]?code/iu.test(says) || /(?<!\p{L})code(?!\p{L})/iu.test(says) && entry()) return 'code';
     if (e.type === 'search' || /searchbox|combobox/.test(e.getAttribute('role') || '')) return '';
@@ -101,7 +119,7 @@ JS = r"""
       if (!f && (x.type === 'search' || /search|such/i.test(words2(x)) || /searchbox|combobox/.test(x.getAttribute('role') || ''))) continue;
       if (x.type === 'checkbox') { if (/remember (me|this|my|user|login)|remember_?me|(stay|keep me) (signed|logged)|angemeldet bleiben|eingeloggt bleiben|(benutzer\p{L}*|login|mich) merken/iu.test(words2(x))) continue; return false; }
       const p = (x.matches(typed) || x.type === 'password') && !x.matches('textarea') ? part(x) : ''; if (!p || parts.includes(p)) return false; parts.push(p); }
-    const says = every('h1,h2').map(h => label(h)).join(' ') + ' ' + (f ? [...formFields(f)].filter(x => x.type === 'submit').map(label).join(' ') : '');
+    const says = every('h1,h2').map(h => label(h, 200)).join(' ') + ' ' + (f ? [...formFields(f)].filter(x => x.type === 'submit').map(x => label(x, 200)).join(' ') : '');
     return parts.length > 0 && (parts.join() !== 'user' || entry() || /log ?in|sign ?in|anmeld|einlogg/i.test(says)); };
   const signin = f => { if (!f || !only(formFields(f), f)) return '';
     if (!forms.has(f)) forms.set(f, world + ':' + ++count); return forms.get(f); };
@@ -112,7 +130,7 @@ JS = r"""
   // The method the browser will really use, whatever the page wrote.
   const method = (f, b) => b && b.hasAttribute('formmethod') ? b.formMethod : formGet('method')(f), filled = new WeakSet();
   const target = (f, b) => b && b.hasAttribute('formaction') ? b.formAction : formAction(f);
-  const cards = e => /(^|\s)cc-/.test(e.autocomplete || '') || /card|karte|cvv|cvc|iban/i.test([e.name, e.id, e.placeholder, label(e)].join(' '));
+  const cards = e => /(^|\s)cc-/.test(e.autocomplete || '') || /card|karte|cvv|cvc|iban/i.test([e.name, e.id, e.placeholder, e.title, ...texts(e)].map(s => clean(s, 5000)).join(' '));
   // The button that Enter presses in this field.
   const main = e => { const f = e.form; return f ? [...formFields(f)].find(x => x.type === 'submit' || x.type === 'image') || null : null; };
   // Why this step cannot be done with this element, or ''.
@@ -125,7 +143,7 @@ JS = r"""
     if (act.do === 'login') return !(e.matches(typed) || e.type === 'password') || e.matches('textarea') || e.type === 'file' ? 'this is not a field for a login' : e.readOnly ? 'the field is read-only' : cards(e) ? 'saved logins do not go into card or bank fields' : !part(e) || !only(own(e), e.form) ? 'it is not clear that this is a sign-in and which part belongs here; the person has to fill it in'
         : e.form && (e.form.hasAttribute('method') && method(e.form) !== 'post' || [...formFields(e.form)].some(x => x.hasAttribute('formmethod') && x.formMethod !== 'post')) ? 'this form would put the login into the address; the person has to sign in' : '';
     if (secret(e)) return 'the agent does not fill in passwords, codes or cards';
-    if (act.do === 'choose') { const n = lists(e).filter(o => clean(o.label) === act.text).length;
+    if (act.do === 'choose') { const n = lists(e).filter(o => choice(o) === act.text).length;
       return !e.matches('select') ? 'this is not a list' : e.multiple ? 'this list takes several choices' : n === 1 ? '' : n ? 'the list has this choice more than once' : 'the list has no such choice'; }
     if (e.matches(edit)) return '';
     if (!e.matches(typed) || e.type === 'file') return 'this is not a text field';
@@ -146,32 +164,49 @@ JS = r"""
     const before = e.value; if (act.do === 'login') { hidden.add(e); filled.add(e);       // from now on nobody is told what is in it
       // Without a method a form would write the login into the address, should the page not send it by itself.
       if (e.form && !e.form.hasAttribute('method')) e.form.setAttribute('method', 'post'); }
-    if (act.do === 'choose') { const o = lists(e).find(o => clean(o.label) === act.text); if (!o) return { gone: 'the list changed' }; o.selected = true; }
+    if (act.do === 'choose') { const o = lists(e).find(o => choice(o) === act.text); if (!o) return { gone: 'the list changed' }; o.selected = true; }
     else { e.value = act.text; if (e.value !== act.text) { e.value = before; return { gone: 'the field does not take this text' }; } }
     e.dispatchEvent(new InputEvent('input', act.do !== 'choose' ? { bubbles: true, composed: true, inputType: 'insertText', data: act.text } : { bubbles: true, composed: true }));
     e.dispatchEvent(new Event('change', { bubbles: true }));
     return { done: true }; };
+  // What the window shows right now, for a page with more text than fits. Hidden and covered parts are left out, and what is typed is never text.
+  const sight = most => { let t = '', last = null; const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), r = document.createRange();
+    while (t.length < most && w.nextNode()) { const n = w.currentNode, p = n.parentElement; if (!p || !n.data.trim() || p.closest('script,style,noscript,textarea,select')) continue;
+      r.selectNodeContents(n); const b = r.getBoundingClientRect(); if (!b.width || b.bottom <= 0 || b.top >= innerHeight || b.right <= 0 || b.left >= innerWidth) continue;
+      const x = Math.min(innerWidth - 1, Math.max(0, (Math.max(0, b.left) + Math.min(innerWidth, b.right)) / 2)), y = (Math.max(0, b.top) + Math.min(innerHeight, b.bottom)) / 2, e = topAt(x, y); if (!e || !(p.contains(e) || e.contains(p))) continue;
+      const css = getComputedStyle(p); if (css.visibility !== 'visible') continue;
+      const c = up(p, 30, q => /auto|scroll|hidden|clip/.test(getComputedStyle(q).overflowY)), k = c && c.getBoundingClientRect(); if (k && (y < k.top || y > k.bottom)) continue;
+      // One long text, such as a log: only the lines in the window.
+      let from = 0, to = n.length; const top = Math.max(0, k ? k.top : 0), low = Math.min(innerHeight, k ? k.bottom : innerHeight);
+      if (b.top < top || b.bottom > low) { const spot = (x, y) => { const c = n.getRootNode() === document && document.caretRangeFromPoint(x, y); return c && c.startContainer === n ? c.startOffset : -1; }, a = Math.max(0, b.left) + 1;
+        if (b.top < top) from = Math.max(0, spot(a, top + 2)); if (b.bottom > low) { const o = spot(Math.min(innerWidth, b.right) - 1, low - 2); if (o > from) to = o; } }
+      t += (last && last !== p ? '\n' : ' ') + n.data.slice(from, to).replace(/\s+/g, ' ').trim(); last = p; }
+    return t.trim().slice(0, most).toWellFormed(); };
   globalThis.hangardive = {
-    view(most = 400, chars = 6000) { const far = e => { const r = e.getBoundingClientRect(); return Math.max(0, r.top - innerHeight, -r.bottom); };
+    view(most = 400, chars = 12000) { const far = e => { const r = e.getBoundingClientRect(); return Math.max(0, r.top - innerHeight, -r.bottom); };
       let found = every(sel).filter(seen);
       // Too many: those near what is on the screen, still in the order of the page.
       if (found.length > most) { const near = new Set(found.map(e => [far(e), e]).sort((a, b) => a[0] - b[0]).slice(0, most).map(x => x[1])); found = found.filter(e => near.has(e)); }
       const out = found.map(e => { if (!ids.has(e)) { ids.set(e, next); nodes.set(next++, new WeakRef(e)); }
-        const x = { id: ids.get(e), label: label(e), role: e.getAttribute('role') || e.tagName.toLowerCase(), type: e.type || '', href: e.href || '' };
+        const x = { id: ids.get(e), label: label(e, 200), role: e.getAttribute('role') || e.tagName.toLowerCase(), type: e.type || '', href: e.href || '' };
         if (e.disabled) x.disabled = true;
+        if (region(e, 1)) x.more = true;
         if (secret(e)) x.secret = true;
         else if (e.type === 'checkbox' || e.type === 'radio') x.checked = e.checked;
-        else if (e.matches('select')) { x.value = [...e.selectedOptions].map(o => clean(o.label)).join(', '); x.options = lists(e).slice(0, 100).map(o => clean(o.label)); }
+        else if (e.matches('select')) { x.value = [...e.selectedOptions].map(o => clean(o.label)).join(', '); x.options = lists(e).slice(0, 100).map(choice); }
         else if (e.matches(typed) || e.matches(edit)) x.value = clean(val(e), 500);
         return x; });
-      return { title: clean(document.title), page: here(), query: location.search + location.hash, loading: document.readyState !== "complete", text: document.body ? clean(words0(document.body), chars) : '',
+      return { title: clean(document.title), page: here(), query: location.search + location.hash, loading: document.readyState !== "complete", text: document.body ? clean(words0(document.body), chars) : '', ...(() => { const n = document.body ? clean(words0(document.body), chars + 1).length : 0; return { cut: n > chars, ...(n > 6000 ? { sight: sight(4000) } : {}) }; })(),
         above: !!scroller(-1), below: !!scroller(1), elements: out }; },
-    scroll(d) { const q = scroller(d); if (!q) return false; q.scrollBy({ top: d * q.clientHeight * 0.8, behavior: 'instant' }); return true; },
+    scroll(d, id = 0) { const e = id && nodes.get(id) && nodes.get(id).deref(), q = e && region(e, d) || scroller(d); if (!q) return false; q.scrollBy({ top: d * q.clientHeight * 0.8, behavior: 'instant' }); return true; },
     look(id, act = { do: 'click' }) { const e = nodes.get(id) && nodes.get(id).deref();
       if (!e || !e.isConnected) return { gone: 'the element is no longer there' };
       if (!seen(e) || !hit(e)) return { gone: 'the element is hidden or covered' };
       const no = unfit(e, act); if (no) return { gone: no }; const f = facts(e);
-      if (act.do === 'choose') f.choice = lists(e).find(o => clean(o.label) === act.text).value;      // what the page gets, not only what it shows
+      // What decides about this step, if it was cut: the element, the entry of a list, or the button that Enter presses.
+      const says = act.do === 'choose' ? lists(e).find(o => choice(o) === act.text) : act.do === 'enter' ? main(e) : e;
+      if (says && (act.do === 'choose' ? choice(says) : label(says)).includes('…')) f.long = true;
+      if (act.do === 'choose') f.choice = says.value.toWellFormed();      // what the page gets, not only what it shows
       if (act.do === 'login') { f.choice = part(e); f.submits_to = e.form ? target(e.form, main(e)) : ''; f.signin = signin(e.form); }
       if (act.do === 'click' && main(e) === e) f.signin = signin(e.form);
       if (act.do === 'enter') { const b = main(e); f.choice = b ? label(b) : ''; f.submits_to = e.form ? target(e.form, b) : ''; f.same = JSON.stringify([f.same, e.form ? JSON.parse(sends(e.form, b))[1] : '']); f.signin = signin(e.form); }
@@ -193,6 +228,17 @@ JS = r"""
       return perform(nodes.get(id).deref(), act); } };
 })()
 """
+
+
+def whole(t):
+    """Half an emoji, which a page can hold, cannot be sent."""
+    return t.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+
+
+def visible(t):
+    """A question of the page in one line, without signs nobody sees. The same signs as in `clean`."""
+    t = re.sub("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2065\u3164\ufe00-\ufe0f\uffa0\ufff0-\ufff8\U000e0000-\U000e0fff]", "", whole(t))
+    return " ".join("".join(c for c in t if c.isspace() or unicodedata.category(c) not in ("Cf", "Cc")).split())
 
 
 class Refused(Exception):
@@ -255,10 +301,10 @@ class Browser:
 
     def dialog(self, got):
         """The page waits until its dialog is answered. Plain messages get an OK, questions a Cancel, unless the person approved this very text."""
-        p = got["params"]; whole = " ".join(p.get("message", "").split()); text = whole[:600] + (" (cut)" if len(whole) > 600 else "")
+        p = got["params"]; asks = visible(p.get("message", "")); cut = {"cut": True} if len(asks) > QUESTION else {}
         yes = p["type"] in ("alert", "beforeunload")
-        if p["type"] == "confirm" and self.accept and self.accept[0] == whole and got.get("sessionId") == self.session and time.monotonic() < self.accept[1]: yes, self.accept = True, None
-        if p["type"] != "beforeunload": self.asked = (self.asked + [{"kind": p["type"], "text": text, "answer": "OK" if yes else "Cancel"}])[-5:]
+        if p["type"] == "confirm" and self.accept and self.accept[0] == asks and got.get("sessionId") == self.session and time.monotonic() < self.accept[1]: yes, self.accept = True, None
+        if p["type"] != "beforeunload": self.asked = (self.asked + [{"kind": p["type"], "text": asks[:QUESTION], "answer": "OK" if yes else "Cancel", **cut}])[-5:]
         self.tell("Page.handleJavaScriptDialog", {"accept": yes}, got.get("sessionId", self.session))
 
     def tell(self, method, params, session):
@@ -473,6 +519,18 @@ class Executor:
                     else: point, _ = self.b.run(f"hangardive.where({id})", str(m["doc"]))
                 except Refused: pass
             return {"jpeg": self.b.picture(), "point": point}
+        if do == "cookies":                              # to be kept for the next job of the same workspace
+            keys = ("name", "value", "domain", "path", "secure", "httpOnly", "sameSite", "expires", "priority", "sourceScheme", "sourcePort", "partitionKey")
+            # Without an end they belong to this browser. The browser says -1 then, but does not take that back.
+            return {"cookies": [{k: c[k] for k in keys if k in c and (k != "expires" or c[k] > 0)} for c in self.b.call("Storage.getCookies")["cookies"]]}
+        if do == "bring":
+            cookies, refused = m["cookies"], 0
+            try: self.b.call("Storage.setCookies", {"cookies": cookies})
+            except Refused:                              # one that is refused takes no other with it
+                for c in cookies:
+                    try: self.b.call("Storage.setCookies", {"cookies": [c]})
+                    except Refused: refused += 1
+            return {"refused": refused}
         if do == "input":                                # the person has taken over; the host sends this in no other case
             self.ready = None                            # whatever was looked at before is out of date
             events = m["events"]
@@ -481,7 +539,9 @@ class Executor:
             return {}
         if do == "scroll":                               # only moves the view
             self.ready = None
-            out, _ = self.b.run(f"hangardive.scroll({1 if m['down'] is True else -1})", str(m["doc"]), time.monotonic() + READ_S)
+            n, id = divmod(int(m.get("id", 0)), SPAN); move = f"hangardive.scroll({1 if m['down'] is True else -1}, {id})"
+            if n: out = self.b.read(self.b.find(n, str(m["doc"]))[0], move)
+            else: out, _ = self.b.run(move, str(m["doc"]), time.monotonic() + READ_S)
             if out is not True: raise Refused("there is nothing more in this direction")
             return {}
         if do == "open":                                 # one signed request; the host has checked and asked about the address
@@ -498,6 +558,7 @@ class Executor:
             self.ready = None
             act = m.get("act", {"do": "click"})
             if act["do"] not in ("click", "type", "choose", "enter", "login", "confirm") or not isinstance(act.get("text", ""), str): raise Refused("unknown step")
+            if act["do"] == "confirm" and any(q.get("cut") and q["text"][:200] == visible(act["text"])[:200] for q in self.b.asked): raise Refused("the question of the page is too long to be answered with OK")
             # json.dumps writes ASCII only, so it is safe inside the expression
             n, id = divmod(int(m["id"]), SPAN)
             facts, doc = self.b.look_inside(n, id, act, str(m["doc"])) if n else self.b.run(f"hangardive.look({id}, {json.dumps(act)})", str(m["doc"]))
@@ -515,7 +576,7 @@ class Executor:
             self.used.add(action)
             act = ready[5]
             if act["do"] == "login": act = {**act, "text": str(m["text"])}       # arrives with the permission, never before it
-            self.b.asked, self.b.accept = [], (act["text"], time.monotonic() + 5) if act["do"] == "confirm" else None
+            self.b.asked, self.b.accept = [], (visible(act["text"]), time.monotonic() + 5) if act["do"] == "confirm" else None
             expected = json.dumps(json.dumps(ready[3], ensure_ascii=False, separators=(",", ":")))
             expires = min(ready[4] + COMMIT_S, time.monotonic() + float(m.get("within", 60000)) / 1000)      # an approved sign-in may end earlier
             until = int((time.time() + expires - time.monotonic()) * 1000)
@@ -550,7 +611,7 @@ def serve(lines, write, key, run, executor):
         except Refused as e: body = {"ok": False, "why": str(e)}
         except Unsure as e: body = {"ok": False, "unsure": True, "why": str(e)}
         except (ValueError, KeyError, TypeError): body = {"ok": False, "why": "bad request"}
-        text = json.dumps(body, ensure_ascii=False)
+        text = whole(json.dumps(body, ensure_ascii=False))
         write(json.dumps({"run": run, "seq": seq, "body": text, "mac": mac(key, "guest", run, seq, text)}) + "\n")
 
 

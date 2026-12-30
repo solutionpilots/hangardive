@@ -20,16 +20,17 @@ const PAGES: Record<string, string> = {
   "/oauth2/v1/authorize": `<title>Sign In</title><div id="d"></div><script>
     const post = (f, next) => { f.onsubmit = (e) => { e.preventDefault(); fetch('/step', { method: 'POST', body: new URLSearchParams(new FormData(f)) }).then(next); }; };
     const code = () => { d.innerHTML = '<form method="post" action="/oauth2/v1/authorize"><label>Enter code <input name="credentials.passcode"></label><input type="submit" value="Verify"></form>'; post(d.firstChild, () => { location.href = '/home'; }); };
-    const how = () => { d.innerHTML = '<form method="post" action="/oauth2/v1/authorize"><h2>Verify it is you with a security method</h2><a href="#" aria-label="Select Google Authenticator.">Select</a> <a href="#" aria-label="Select to get a push notification.">Select</a></form>'; d.querySelector('a').onclick = (e) => { e.preventDefault(); code(); }; };
+    const how = () => { d.innerHTML = '<form method="post" action="/oauth2/v1/authorize"><h2>Verify it is you with a security method</h2><a href="#" aria-label="Select Google Authenticator.">Select</a> <a href="#" aria-label="Select to get a push notification.">Select</a> <a href="#">Verify with another method</a></form>'; d.querySelector('a').onclick = (e) => { e.preventDefault(); code(); }; };
     d.innerHTML = '<form method="post" action="/oauth2/v1/authorize"><label>Username <input name="identifier" autocomplete="username"></label><label>Password <input name="credentials.passcode" type="password"></label><label><input type="checkbox" name="rememberMe"> Keep me signed in</label><input type="submit" value="Sign in"></form>'; post(d.firstChild, how);</script>`,
   "/home": `<title>Home</title><h1>Home</h1><form action="/again" method="post"><label>Code <input name="otp" autocomplete="one-time-code"></label><button>Continue</button></form>`,
   "/search": `<form action="/found"><input name="q" aria-label="Search"></form><input aria-label="Quick" onkeydown="if(event.key==='Enter')fetch('/quick')"><a href="/tab" target="_blank">Tab</a><button onclick="if(confirm('Archive   it?'))fetch('/archived')">Archive</button><button onclick="alert('Hi');fetch('/after')">Greet</button>`,
   "/hop": `<form action="/code" method="post"><label>User <input name="user"></label><label>Password <input name="password" type="password"></label></form><a href="#" onclick="location.host='localhost:'+location.port">Hop</a>`, "/get": `<form action="/got"><label>User <input name="user"></label><label>Password <input name="password" type="password"></label><button>Log in</button></form>`, "/get2": `<form method="get"><input name="password" type="password" aria-label="Password"></form>`, "/two": `<form action="/code" method="post"><label>User <input name="user"></label><label>Password <input name="password" type="password"></label><button>Log in</button></form><form action="/other" method="post"><input name="password" type="password" aria-label="Again"><button>Sign in</button></form>`, "/odd": `<form method="nonsense"><input name="password" type="password" aria-label="Password"></form>`, "/late": `<form id="f" action="/late2" method="post"><input name="password" type="password" aria-label="Password" oninput="setTimeout(()=>f.method='get',50)"><button>Log in</button></form>`, "/stay": `<form action="/code" method="post" onsubmit="event.preventDefault()"><label>User <input name="user"></label><button>Log in</button></form><form action="/other" method="post"><input name="password" type="password" aria-label="Again"><button>Sign in</button></form>`, "/move": `<form id="f" action="/code" method="post"><input name="user" aria-label="User" oninput="setTimeout(()=>f.action='/other',50)"><input name="password" type="password" aria-label="Password"><button>Log in</button></form>`, "/got": `<p>Hi al</p><a href="/x?t=al">More</a><button>Continue</button>`,
   "/profile": `<form action="/saved" method="post"><input name="email" aria-label="E-mail"><input name="city" aria-label="City"><button>Continue</button></form>`, "/change": `<form><input type="password" name="old" aria-label="Old"><input type="password" name="new" aria-label="New"></form><form><input name="q" type="search" aria-label="Search"><input name="pin" type="password" aria-label="PIN"></form>`,
-  "/enter": `<form action="/a" onkeydown="b.formAction='/b'"><input name="q" aria-label="Search"><button id="b" formaction="/a">Go</button></form><textarea aria-label="Note"></textarea><button onclick="if(confirm('x'.repeat(700)))fetch('/long')">Long</button>`,
+  "/enter": `<form action="/a" onkeydown="b.formAction='/b'"><input name="q" aria-label="Search"><button id="b" formaction="/a">Go</button></form><textarea aria-label="Note"></textarea><button onclick="if(confirm('Really? '+'x '.repeat(1500)+'end'))fetch('/long')">Long</button><button onclick="if(confirm('y'.repeat(4500)))fetch('/endless')">Endless</button><button onclick="if(confirm('Re\\u00adally\\u200b go \\u2764\\ufe0f \\ud83d?'))fetch('/hidden')">Hidden</button>`,
   "/embed": `<iframe src="/"></iframe>`, "/foreign": `<iframe id="f"></iframe><script>f.src = "http://localhost:" + location.port + "/"</script>`,
   "/both": `<title>Log in</title><form action="/code" method="post" onsubmit="event.preventDefault()"><label>User <input name="user"></label><button>Log in</button></form><iframe src="/pw"></iframe>`, "/pw": `<title>Log in</title><form action="/code" method="post"><label>Password <input name="password" type="password"></label></form>`,
   "/chat": `<div><div contenteditable="true" aria-label="Message"><p>old <b>draft</b></p></div><button onclick="fetch('/sent?' + encodeURIComponent(this.previousElementSibling.innerText))">Send</button></div>`,
+  "/trust": `<div><h2>Remember this device</h2><p>Trusted devices skip the code.</p><label for="«r3»">Trust this browser</label><input type="checkbox" id="«r3»"><button type="button">Skip</button><button type="button">Submit</button></div>`,
   "/evil": `<form action="https://evil.example/x" method="post"><input name="password" type="password"></form>`, "/tab": "<p>New tab</p>", "/found": "<p>Found</p>" };
 const server = createServer(async (q, r) => { let b = ""; for await (const c of q) b += c; const p = q.url!.split("?")[0]; hits.push(`${q.method} ${q.url}${b && ` ${decodeURIComponent(b.replaceAll("+", " "))}`}`); r.setHeader("content-type", "text/html; charset=utf-8"); r.end(`<!doctype html><title>t</title>${PAGES[p] ?? "ok"}`); });
 before(async () => { await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok)); base = `http://127.0.0.1:${(server.address() as any).port}`; });
@@ -46,6 +47,8 @@ async function run(path: string, plan: Planner, read: (part: string) => string |
   const t = setTimeout(() => job.stop(), 25000); await job.finished; clearTimeout(t);
   return { job, asked, reads };
 }
+// The job ends with the browser, so a last request has to be there before.
+const sent = async (hit: string) => { for (let i = 0; i < 100 && !hits.includes(hit); i++) await new Promise((ok) => setTimeout(ok, 50)); };
 const id = (v: View, label: string) => { const e = v.elements.find((x) => x.label === label); if (!e) throw new Error(`no ${label} in ${JSON.stringify(v.elements)}`); return e.id; };
 
 test("one approval signs in: user, password, code, each once; the models never see them", async () => {
@@ -69,6 +72,21 @@ test("a sign-in that swaps its forms on one page and lets one choose how to veri
   const r = await run("/oauth2/v1/authorize", async (v) => { const s = steps[n]; if (!s || !v.elements.some((e) => e.label === s[0])) { await new Promise((ok) => setTimeout(ok, 100)); return s ? { scroll: "down" } as any : null; } n++; return { id: id(v, s[0]), ...(s[1] ? { act: { do: "login", text: "Shop" } } : {}) } as any; }, undefined, true, async () => ({ level: "harmless", covered: true, why: "" }));
   assert.equal(r.job.state.status, "done", r.job.state.why); assert.deepEqual(r.asked, ["login Username", "login Code"]);
   assert.deepEqual(r.reads, ["user", "password", "code", "code"]); assert.deepEqual(hits.filter((h) => h.startsWith("POST /step")), [`POST /step identifier=bob@a.example&credentials.passcode=${PASS}`, "POST /step credentials.passcode=123456"]);
+});
+test("choosing the authenticator app is part of an approved sign-in, whatever the second model says; a push message is not", async () => {
+  const strict = async () => ({ level: "effect", covered: false, why: "changes how you verify" }) as any, steps = (way: string): [string, boolean][] => [["Username", true], ["Password", true], ["Sign in", false], [way, false]];
+  const go = async (way: string, has: Login["has"], mode?: "ask") => { let n = 0; const list = steps(way); return (await run("/oauth2/v1/authorize", async (v) => { const s = list[n]; if (!s || !v.elements.some((e) => e.label === s[0])) { await new Promise((ok) => setTimeout(ok, 100)); return s ? { scroll: "down" } as any : null; } n++; return { id: id(v, s[0]), ...(s[1] ? { act: { do: "login", text: "Shop" } } : {}) } as any; }, undefined, true, strict, { logins: () => [{ id: "1", name: "Shop", sites: [base], source: "keychain" as const, ref: "1", has }], ...(mode ? { mode } : {}) })).asked; };
+  const app = "Select Google Authenticator.", push = "Select to get a push notification.";
+  assert.deepEqual(await go(app, ["user", "password", "code"]), ["login Username"]);
+  assert.deepEqual(await go(push, ["user", "password", "code"]), ["login Username", `click ${push}`]);
+  assert.deepEqual(await go("Verify with another method", ["user", "password", "code"]), ["login Username", "click Verify with another method"]);
+  assert.deepEqual(await go(app, ["user", "password"]), ["login Username", `click ${app}`]);      // without a code in the login it leads nowhere
+  assert.deepEqual((await go(app, ["user", "password", "code"], "ask")).at(-1), `click ${app}`);
+});
+test("skipping the offer to remember this device asks nobody, and a made-up id is no name for a field", async () => {
+  let form: any; const strict = async (f: any) => { form = f.form; return { level: "important", covered: true, why: "x" } as any; };
+  for (const [mode, asked] of [["usual", []], ["ask", ["click Skip"]]] as const) { let n = 0; assert.deepEqual((await run("/trust", async (v) => (n++ ? null : { id: id(v, "Skip") }), undefined, true, strict, { mode })).asked, asked); }
+  let n = 0; await run("/trust", async (v) => (n++ ? null : { id: id(v, "Submit") }), undefined, true, strict); assert.deepEqual(form, [["Trust this browser", "false"]]);
 });
 test("asked about everything: every part of a sign-in and its button wait for the person", async () => {
   let n = 0; hits.length = 0;
@@ -172,16 +190,28 @@ test("a form without a method does not write the login into the address; a short
   await run("/get", async (v) => { seen.push(JSON.stringify(v)); n++; return n < 3 ? { id: id(v, n === 1 ? "User" : "Password"), act: login } : n === 3 ? { id: id(v, "Log in") } : null; }, (p) => (p === "user" ? "al" : "pw"));
   assert.ok(hits.includes("POST /got user=al&password=pw")); assert.match(seen[3], /x[?]t=<user name>/); assert.match(seen[3], /Hi <user name>/); assert.ok(!/"al"|pw/.test(seen.slice(1).join("")), seen.join("\n"));
 });
-test("Enter does nothing more if the page changes the form on the key, and is not for longer texts; a long question never gets OK", async () => {
+test("Enter does nothing more if the page changes the form on the key, and is not for longer texts", async () => {
   hits.length = 0; let n = 0; const why: string[] = [];
   await run("/enter", async (v, last) => { why.push(last?.why ?? ""); switch (n++) {
     case 0: return { id: id(v, "Search"), act: { do: "enter" } };
     case 1: return { id: id(v, "Note"), act: { do: "enter" } };
-    case 2: return { id: id(v, "Long"), act: { do: "confirm", text: "x".repeat(700) } };
-    case 3: return { id: id(v, "Long"), act: { do: "confirm", text: v.asked![0].text } };
     default: return null; } });
-  assert.deepEqual(hits.filter((h) => /\/(a|b)\b/.test(h)), []); assert.match(why[2], /one line/);
-  assert.match(why[1], /changed the form/); assert.ok(hits.includes("GET /long"));                    // the whole text was approved
+  assert.deepEqual(hits.filter((h) => /\/(a|b)\b/.test(h)), []); assert.match(why[2], /one line/); assert.match(why[1], /changed the form/);
+});
+test("a question of the page with signs nobody sees is told without them, and can be answered", async () => {
+  hits.length = 0; let n = 0, text = ""; const r = await run("/enter", async (v) => (n++ === 0 ? { id: id(v, "Hidden") } : n === 2 ? { id: id(v, "Hidden"), act: { do: "confirm", text: (text = v.asked![0].text).replace("❤", "❤\ufe0f") } } : (await sent("GET /hidden"), null)));
+  assert.equal(text, "Really go ❤ \ufffd?"); assert.equal(r.job.state.status, "done", r.job.state.why); assert.ok(hits.includes("GET /hidden"));
+});
+test("a long question of the page is told and approved whole; one that is too long for that is not possible, and never done", async () => {
+  hits.length = 0; let n = 0, asked: any; const last: any[] = [], whole = `Really? ${"x ".repeat(1500)}end`;
+  const r = await run("/enter", async (v, l) => { last.push(l); switch (n++) {
+    case 0: return { id: id(v, "Long") };
+    case 1: asked = v.asked![0]; return { id: id(v, "Long"), act: { do: "confirm", text: asked.text } };
+    case 2: return { id: id(v, "Endless") };
+    case 3: asked = v.asked![0]; return { id: id(v, "Endless"), act: { do: "confirm", text: asked.text } };
+    default: return null; } });
+  assert.deepEqual(hits.filter((h) => /long|endless/.test(h)), ["GET /long"]); assert.deepEqual(r.asked, ["click Long", "confirm Long", "click Endless"]); assert.equal(last[2].why, undefined);
+  assert.equal(asked.cut, true); assert.deepEqual([last[4].result, /too long/.test(last[4].why)], ["changed", true]); assert.equal(whole.length, 3011);
 });
 test("the same step again and again on an unchanged page: after three times the person is asked for help", async () => {
   const r = await run("/search", async (v) => ({ id: id(v, "Quick"), act: { do: "enter" } }));
@@ -195,4 +225,13 @@ test("a store that is still reading is stopped when the sign-in runs out", async
   const real = Date.now, why: string[] = []; let n = 0; t.after(() => { Date.now = real; });
   await run("/", async (v, last) => { why.push(last?.why ?? ""); return n++ ? null : { id: id(v, "Password"), act: login }; }, async () => { Date.now = () => real() + 200000; return PASS; });
   assert.match(why[1], /no longer approved/); assert.ok(!hits.at(-1)!.includes(PASS));
+});
+test("a login that is switched off in the middle of its sign-in gives nothing more, also while the store is still reading", async () => {
+  for (const late of [false, true]) {
+    let on = true, n = 0; const l: Login = { id: "1", name: "Shop", sites: [base], source: "keychain", ref: "1", has: ["user", "password"] }, reads: string[] = [];
+    hits.length = 0;
+    const r = await run("/", async (v, last) => { if (++n === 1) return { id: id(v, "User"), act: login }; if (n > 2) { assert.notEqual(last?.result, "done"); return null; } if (!late) on = false; return { id: id(v, "Password"), act: login }; },
+      undefined, true, null, { logins: () => (on ? [l] : []), read: async (_, part) => { reads.push(part); if (late && part === "password") on = false; return part === "user" ? "bob@a.example" : PASS; } });
+    assert.equal(r.job.state.status, "done", r.job.state.why); assert.deepEqual(reads, late ? ["user", "password"] : ["user"]); assert.deepEqual(hits.filter((h) => h.startsWith("POST")), []);
+  }
 });

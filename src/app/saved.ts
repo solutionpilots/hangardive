@@ -1,15 +1,19 @@
 // What stands in settings.json, read so that damage never makes a job freer than the person chose.
 import { readLogin, type Login } from "../core/logins.ts";
 import { DEFAULTS, readSettings, type Settings } from "../core/models.ts";
-import { readReach, savedReach, type Reach } from "../core/reach.ts";
+import { forBrowser, readReach, savedReach, type Reach } from "../core/reach.ts";
 import { readMode, type Mode } from "../core/rules.ts";
+import { fitModels, readInstructions, readWorkspace, type Workspace } from "../core/workspaces.ts";
 
-export type Stored = { url: string; data: string };     // a key belongs to one address and is not sent to another
+export type Stored = { url: string; data: string };     // a key belongs to one server and is not sent to another
 /** Everything besides models. `token`: a service account of 1Password, encrypted, if the person uses one. `clients`: programs that may hand over jobs, each with the models and the reach of the browser the person agreed to; `all`: also where everything is allowed.
- *  `mode`: how much jobs in the browser ask. `released`: logins the person has released for use without them; one from the Keychain with its parts, encrypted. `browser`: what the browser reaches, the public web unless they chose otherwise. */
-export type More = { browser: Reach; logins: Login[]; words: string[]; clients: { name: string; agreed: string; reach?: Reach; all?: boolean }[]; token: string; mode: Mode; released: { id: string; data: string }[] };
+ *  `panel`: whether questions come up in a small window above other programs. `offer`: whether the start page may offer to connect Claude Code. `updates`: whether the app looks for new versions by itself. `mode`: how much jobs in the browser ask. `released`: logins the person has released for use without them; one from the Keychain with its parts, encrypted. `browser`: what the browser reaches, the public web unless they chose otherwise.
+ *  All of these are the workspace "Default", together with `base`. `spaces`: the further ones. `opened`: like `released`, for the workspaces that use a login without asking. `links`: programs connected with the button, each known by a secret of its own, of which only the hash is kept; a client with an `id` is one of them. */
+export type Base = Pick<Workspace, "instructions" | "stay" | "remember">;
+export type Link = { id: string; program: string; hash: string };
+export type More = { browser: Reach; logins: Login[]; words: string[]; clients: { name: string; id?: string; agreed: string; reach?: Reach; all?: boolean }[]; token: string; mode: Mode; released: { id: string; data: string }[]; updates: boolean; offer: boolean; panel: boolean; base: Base; spaces: Workspace[]; links: Link[]; opened: { id: string; data: string }[] };
 export const readWords = (x: unknown) => [...new Set((Array.isArray(x) ? x : []).map((w) => String(w).normalize("NFKC").trim()).filter((w) => w && w.length <= 60))].slice(0, 100);
-export const FRESH: More = { browser: savedReach({ more: {} }), logins: [], words: [], clients: [], token: "", mode: "usual", released: [] };
+export const FRESH: More = { browser: savedReach({ more: {} }), logins: [], words: [], clients: [], token: "", mode: "usual", released: [], updates: true, offer: true, panel: true, base: { instructions: "", stay: false, remember: false }, spaces: [], links: [], opened: [] };
 
 /** A file that was cut off, up to its last whole value. */
 function mend(text: string): any {
@@ -33,20 +37,30 @@ export function readSaved(text: string): { settings: Settings; keys: Record<stri
     if (list === undefined ? cut : !Array.isArray(list)) lost.add(what);
     return (Array.isArray(list) ? list : []).flatMap((e) => { try { return [read(e)]; } catch { lost.add(what); return []; } });
   };
+  /** Files from before 0.3 have none of these, later ones have all. */
+  const newer = [m.base, m.spaces, m.links, m.opened].some((v) => v !== undefined);
+  const later = <T>(list: unknown, what: string, read: (e: any) => T) => (list === undefined ? [] : each(list, what, read));
+  const base = (b: any): Base => { let instructions = ""; try { instructions = readInstructions(b?.instructions); } catch { lost.add("the instructions for every job"); } if (newer && typeof b?.stay !== "boolean") lost.add("whether sign-ins are kept"); return { instructions, stay: b?.stay === true, remember: b?.remember === true }; };
   const text1 = (...v: unknown[]) => { if (!v.every((t) => typeof t === "string")) throw new Error("not valid"); };
   let settings = DEFAULTS; try { settings = readSettings(x?.settings); } catch { lost.add("the providers and the chosen models"); }
   const keys = Object.fromEntries(each(x?.keys === undefined ? undefined : Object.entries(x.keys ?? {}), "saved API keys", ([id, k]) => { text1(k?.url, k?.data); return [id, k as Stored]; }));
   const more: More = {
-    // Unreadable is narrow, see savedReach. In a file that was cut off a missing choice is an unreadable one.
-    browser: cut && m.browser === undefined ? readReach(null) : savedReach(x),
+    // Unreadable is narrow. Every version has saved this choice, so a missing one is damage, too.
+    browser: readReach(m.browser),
     logins: each(m.logins, "saved logins", readLogin), words: readWords(each(m.words, "your own words that always ask", (w) => { text1(w); return w; })),
     clients: each(m.clients, "programs that may hand over jobs", (c) => { text1(c?.name, c?.agreed); return c; }), token: typeof m.token === "string" ? m.token : "", mode: readMode(m.mode),
     released: each(m.released, "which logins are released", (r) => { text1(r?.id, r?.data); return r; }),
+    base: base(m.base), spaces: later(m.spaces, "workspaces", (w) => fitModels(readWorkspace(w, (what) => lost.add(what)), settings.providers)).filter((w, i, all) => all.findIndex((o) => o.id === w.id || o.name.toLowerCase() === w.name.toLowerCase()) === i),
+    links: later(m.links, "connected programs", (l) => { text1(l?.id, l?.program, l?.hash); return { id: l.id, program: l.program, hash: l.hash }; }),
+    opened: later(m.opened, "which logins are released", (r) => { text1(r?.id, r?.data); return { id: r.id, data: r.data }; }),
+    updates: m.updates !== false, offer: m.offer !== false, panel: m.panel !== false,
   };
+  if (newer && m.spaces === undefined) lost.add("workspaces");
   if (m.token === undefined ? cut : typeof m.token !== "string") lost.add("the access to 1Password");
-  if (cut && m.browser === undefined) lost.add("what the browser reaches");
+  if (!forBrowser(m.browser?.mode)) lost.add("what the browser reaches");
   if (m.mode === undefined ? cut : m.mode !== more.mode) lost.add("how much jobs ask");
   if (cut) lost.add("whatever stood at the end of the file");
-  if (lost.size) more.mode = "ask";
+  if (m.updates !== undefined && typeof m.updates !== "boolean") lost.add("whether the app updates itself");
+  if (lost.size) { more.mode = "ask"; for (const w of more.spaces) w.mode = "ask"; }
   return { settings, keys, more, lost: [...lost] };
 }

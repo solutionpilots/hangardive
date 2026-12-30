@@ -18,9 +18,9 @@ function run(file: string, args: string[], env: Record<string, string>, input: s
 const base = () => ({ PATH: "/usr/bin:/bin", HOME: process.env.HOME ?? "", USER: process.env.USER ?? "", TMPDIR: process.env.TMPDIR ?? "/tmp" });
 
 /** Fixed places only: a program that merely calls itself `op` somewhere in PATH is not asked for passwords. */
-const OP = () => (process.env.HANGARDIVE_TEST_PAGE && process.env.HANGARDIVE_OP) || ["/opt/homebrew/bin/op", "/usr/local/bin/op"].find(existsSync);
+export const OP = () => (process.env.HANGARDIVE_TEST_PAGE && process.env.HANGARDIVE_OP ? [process.env.HANGARDIVE_OP] : ["/opt/homebrew/bin/op", "/usr/local/bin/op"]).find(existsSync);
 async function op(args: string[], token: string, signal: AbortSignal): Promise<string> {
-  const file = OP(); if (!file) throw new Error("The 1Password command line tool is not installed. See 1password.dev/cli.");
+  const file = OP(); if (!file) throw new Error("The 1Password command line tool is not installed. Settings, Logins shows how.");
   const r = await run(file, args, { ...base(), OP_CACHE: "false", OP_BIOMETRIC_UNLOCK_ENABLED: "true", ...(token ? { OP_SERVICE_ACCOUNT_TOKEN: token } : {}) }, null, signal);
   if (r.code !== 0) throw new Error(`1Password: ${r.err.replace(/^\[ERROR\] [\d/: ]*/, "").trim().split("\n")[0].slice(0, 200) || "no answer"}`);
   return r.out;

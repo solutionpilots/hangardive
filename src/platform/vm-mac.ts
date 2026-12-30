@@ -5,8 +5,8 @@ import type { Vm } from "../core/job.ts";
 import { scriptEnv, type Place } from "./place.ts";
 import type { Relay } from "../core/relay.ts";
 
-/** Without a relay the VM has no network at all. The relay ends with the VM. */
-export function startVm(place: Place, relay?: Relay, seconds = 7200): Vm {
+/** Without a relay the VM has no network at all. The relay ends with the VM. `seconds`: a limit, for tests. A job has none: it may wait for the person, and the VM ends with its line, also if the app crashes. */
+export function startVm(place: Place, relay?: Relay, seconds = 0): Vm {
   const p = spawn("scripts/run-vm.sh", [String(seconds), "--channel", ...(relay ? ["--relay", relay.path] : [])], { cwd: place.root, env: scriptEnv(place), stdio: ["ignore", "ignore", "inherit", "pipe"] });
   const line = p.stdio[3] as Duplex;
   line.on("error", () => {});

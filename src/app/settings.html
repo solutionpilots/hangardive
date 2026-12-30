@@ -10,9 +10,11 @@
 <nav aria-label="Settings">
   <button class="item" data-tab="models" aria-current="true"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8l5.4 3.1v6.2L8 14.2l-5.4-3.1V4.9zM2.6 4.9L8 8l5.4-3.1M8 8v6.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Models</button>
   <button class="item" data-tab="machines"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3h12v8H2zM6 14h4M8 11v3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Machines</button>
+  <button class="item" data-tab="spaces"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 5V3.5h4.5L8 5h6v8H2zM2 7.5h12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Workspaces</button>
   <button class="item" data-tab="signin"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 9.5a4 4 0 1 0-3.6-2.3L2 12.1V14h2.4v-1.6H6v-1.6h1.4l1-1.5c.6.2 1.3.2 2.1.2zM11.3 4.7h.01" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Logins</button>
   <button class="item" data-tab="asks"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8l5 1.8v4.2c0 3.1-2.1 5.3-5 6.4-2.9-1.1-5-3.3-5-6.4V3.6zM5.9 8l1.5 1.5 2.8-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Approvals</button>
   <button class="item" data-tab="programs"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5h12v9H2zM4.5 6.5L6.5 8l-2 1.5M8.5 10h3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Other programs</button>
+  <button class="item" data-tab="updates"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v7.5M4.8 7L8 10.2 11.2 7M3 13.5h10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Updates</button>
 </nav>
 <main>
   <p id="notice" role="alert"></p>
@@ -48,12 +50,26 @@
       </section>
     </details>
   </div>
+  <div data-page="spaces" hidden>
+    <h2>Workspaces</h2>
+    <p class="soft">A workspace sets what a job in the browser may reach and use, how much it asks, and what it is told first. You choose one next to the job, under “On”. Without one, the browser uses Default.</p>
+    <p id="space-notice" class="bad" role="alert"></p>
+    <div id="spaces"></div>
+    <section id="space-new"><div class="row"><input name="name" maxlength="60" placeholder="Name of a new workspace" aria-label="Name of a new workspace" spellcheck="false"><button type="button">Add</button></div></section>
+  </div>
   <div data-page="signin" hidden>
     <h2>Logins</h2>
-    <p class="soft">The agent sees the name and which parts a login has, never the values. Each sign-in needs Touch ID or your password, and only pages of the websites listed with a login can get it. A login you release also works without you, on its websites, where everything is allowed.</p>
+    <p class="soft">The agent sees the name and which parts a login has, never the values. Each sign-in needs Touch ID or your password, and only pages of the websites listed with a login can get it. If you choose “Signs in without asking” for a login, the agent uses it without you, on its websites, where everything is allowed.</p>
   <section id="logins"></section>
   <div class="add"><button id="from-op">Add from 1Password…</button><button id="from-key">New in Keychain…</button></div>
   <p id="login-notice" class="result" role="status"></p>
+  <section id="op-help" hidden aria-label="Connect 1Password">
+    <div class="row"><span>1. Let 1Password talk to other programs<small>In the 1Password app: Settings, Developer, then turn on “Integrate with 1Password CLI”.</small></span><button data-open="op-settings">Open 1Password</button></div>
+    <div class="row"><span>2. Install its command line tool<small id="op-state"></small></span><button data-open="op-download">Download…</button></div>
+    <div class="row" id="op-brew"><span><small>Or with Homebrew, in Terminal:</small><code>brew install 1password-cli</code></span><button id="op-copy">Copy</button></div>
+    <div class="row" id="op-privacy"><span>3. Allow it in macOS<small>If macOS asked and you refused: System Settings, Privacy &amp; Security, Files &amp; Folders, HangarDive, “Data shared by 1Password”.</small></span><button data-open="privacy">Open System Settings</button></div>
+    <div class="row"><button class="link" data-open="op-more">More information</button><span></span><button id="op-again" class="go">Try Again</button></div>
+  </section>
   <section id="vault" hidden><div class="row"><input id="find" type="search" placeholder="Search your 1Password logins" aria-label="Search your 1Password logins"></div><div id="found"></div></section>
   <section id="fresh" hidden>
     <label class="row"><span>Name</span><input id="k-name" maxlength="80"></label>
@@ -68,7 +84,8 @@
   <div data-page="asks" hidden>
     <h2>Approvals</h2>
     <p class="soft">Reading and searching run by themselves. Sending, uploading or saving asks you first. Many steps you can allow for the rest of a job. Payments, account changes and saved logins need Touch ID or your password every time. Each machine has its own choice, on its page.</p>
-  <section><label class="row"><span>In the browser<small id="browser-mode-about"></small></span><select id="browser-mode"><option value="ask">Ask about everything</option><option value="usual">As usual</option><option value="all">Everything allowed</option></select></label></section>
+  <section><label class="row"><span>In the browser<small id="browser-mode-about"></small></span><select id="browser-mode"><option value="ask">Ask about everything</option><option value="usual">Auto</option><option value="all">Everything allowed</option></select></label></section>
+  <section><label class="row"><span>When the agent needs you<small id="panel-about"></small></span><select id="panel"><option value="panel">Show it above other apps</option><option value="note">Notification only</option></select></label></section>
   <section><label class="row"><span>Your words<small>A step with one of these asks you. Separate with commas</small></span><input id="words"></label></section>
   </div>
   <div data-page="programs" hidden>
@@ -76,21 +93,53 @@
     <p class="soft">Claude Code and other programs that speak MCP can hand over jobs. They can never approve a step or choose how much a job asks.</p>
   <section id="clients"></section>
   <h3>Connect a program</h3>
+  <section id="programs"></section>
+  <p id="programs-notice" class="soft" role="status"></p>
+  <p class="soft">Another program that speaks MCP needs this command:</p>
   <section><div class="row"><code id="mcp"></code><button id="copy">Copy</button></div></section>
+  </div>
+  <div data-page="updates" hidden>
+    <h2>Updates</h2>
+    <p class="soft">New versions come from GitHub. macOS installs only one that is signed by the same developer. Your settings, logins and machines stay.</p>
+  <section>
+    <label class="row"><span>Update automatically<small>Looks once a day and loads in the background. The new version is there the next time you open HangarDive.</small></span><select id="update-auto"><option value="yes">On</option><option value="no">Off</option></select></label>
+    <div class="row"><span><b id="update-version"></b><small id="update-text" role="status"></small></span><button id="update-go">Check Now</button></div>
+    <div class="row"><span>Browser machine<small id="update-browser"></small></span></div>
+  </section>
   </div>
 </main>
 <template id="provider">
   <form autocomplete="off"><details><summary class="row"><span><b></b><small></small></span></summary>
     <label class="row"><span>Name</span><input name="name" maxlength="60" required></label>
-    <label class="row"><span>API style</span><select name="style"></select></label>
+    <label class="row"><span>API style<small>System One is for models that only decide, such as Jev</small></span><select name="style"></select></label>
     <label class="row"><span>Address</span><input name="url" spellcheck="false" required></label>
     <label class="row names"><span>Models<small>Only if the provider sends no list. Separate with commas</small></span><input name="models" spellcheck="false"></label>
-    <div class="row count"><span>Models</span><output></output></div>
+    <div class="row count"><span>Models</span><button type="button" class="link"></button></div>
+    <div class="models" hidden><div class="row"><input type="search" name="search" placeholder="Search models" aria-label="Search models" spellcheck="false"></div><ul tabindex="0" aria-label="Models"></ul><p class="soft" role="status"></p></div>
     <label class="row"><span>API key</span><input name="key" type="password" autocomplete="off"></label>
     <div class="row"><p class="result" role="status"></p><button type="button" class="remove stop">Remove</button><button type="button" class="test">Test</button><button class="go save">Save</button></div>
   </details></form>
 </template>
 <template id="target"><li class="row"><span><b></b><small></small></span><label class="inside"><input type="checkbox"><span>Internal</span></label><button type="button">Remove</button></li></template>
+<template id="space">
+  <section class="machine space"><details><summary class="row"><span><b></b><small></small></span></summary>
+    <label class="row more"><span>Name</span><input name="name" maxlength="60"></label>
+    <label class="row tall"><span>Instructions<small>The agent gets this first with every job here, for example where to begin. It allows nothing.</small></span><textarea name="instructions" rows="3" maxlength="2000" placeholder="Begin at login.example.com"></textarea></label>
+    <label class="row more"><span>Network<small class="network"></small></span><select name="network"><option value="internet">Internet</option><option value="only">Only these</option><option value="all">Internet and internal network</option></select></label>
+    <div class="targets more" hidden><ul></ul><div class="row"><input name="target" maxlength="280" spellcheck="false" placeholder="shop.example.com, *.example.com, 10.1.0.0/16" aria-label="A name, an address or a range, with ports if you like"><button type="button" name="allow">Add</button></div></div>
+    <label class="row more"><span>Questions<small class="mode"></small></span><select name="mode"><option value="ask">Ask about everything</option><option value="usual">Auto</option><option value="all">Everything allowed</option></select></label>
+    <label class="row more"><span>Words that always ask<small>In addition to those under Approvals. Separate with commas</small></span><input name="words"></label>
+    <div class="logins more"></div>
+    <label class="row"><span>Keep sign-ins<small class="stay"></small></span><button type="button" name="forget">Sign Out Everywhere</button><select name="stay"><option value="no">Forget after each job</option><option value="yes">Keep for the next job</option></select></label>
+    <label class="row"><span>“Stay signed in” on websites<small>Whether the agent accepts when a website offers it while signing in.</small></span><select name="remember"><option value="no">Leave it to the job</option><option value="yes">Accept</option></select></label>
+    <label class="row more"><span>Models<small class="models-about"></small></span><select name="own"><option value="no">As under Models</option><option value="yes">Own models</option></select></label>
+    <div class="row more roles" hidden><span>Agent</span><button type="button" class="pick acts"><b></b></button></div>
+    <div class="row more roles" hidden><span>Checked by</span><button type="button" class="pick checks"><b></b></button></div>
+    <div class="others more"></div>
+    <p class="row soft base">Network, questions and logins of Default are on the pages Machines, Approvals and Logins.</p>
+    <div class="row actions more"><button type="button" name="remove">Delete…</button><span></span></div>
+  </details></section>
+</template>
 <template id="machine">
   <section class="machine"><details><summary class="row"><span><b></b><small></small></span></summary>
     <label class="row"><span>Name</span><input name="name" maxlength="60"></label>
@@ -102,7 +151,7 @@
     <label class="row"><span>Screen size<small>What the agent sees. Bigger shows more and is slower to read.</small></span><select name="screen"></select></label>
     <div class="row"><span>Shared folder<small class="share"></small></span><label class="write"><input type="checkbox" name="write"><span>May change files<small>The machine can leave programs and links here. Opening them on your Mac can run code without warning.</small></span></label><button type="button" name="unshare">Remove</button><button type="button" name="share">Choose…</button></div>
     <label class="row"><span>Other programs<small>Whether a program you allowed, such as an assistant, may hand over jobs for this machine.</small></span><select name="others"><option value="no">Not this machine</option><option value="yes">May use it</option></select></label>
-    <label class="row"><span>Questions<small class="mode"></small></span><select name="mode"><option value="ask">Ask about everything</option><option value="usual">As usual</option><option value="all">Everything allowed</option></select></label>
+    <label class="row"><span>Questions<small class="mode"></small></span><select name="mode"><option value="ask">Ask about everything</option><option value="usual">Auto</option><option value="all">Everything allowed</option></select></label>
     <div class="row installing"><span>Installation disk<small>Still in. Take it out once the system is installed.</small></span><button type="button" name="eject">Take Out</button></div>
     <div class="row blank"><span>Installation disk<small>No system is installed yet. Put an installation ISO in again.</small></span><button type="button" name="attach">Attach ISO…</button></div>
     <label class="row"><span>Network during Set Up<small>Only while its window is open. Not saved.</small></span><select name="during"><option value="off">Off</option><option value="only">Only these</option><option value="internet">Internet</option><option value="all">Internet and internal network</option></select></label>
@@ -111,6 +160,7 @@
 </template>
 <script src="picker.js"></script>
 <script src="settings.js"></script>
+<script src="settings-spaces.js"></script>
 <script src="settings-machines.js"></script>
 </body>
 </html>

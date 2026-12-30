@@ -10,7 +10,9 @@ bootcmd:
   # No login prompt on the console: nobody needs it, and it would cut off the log.
   - systemctl mask --now serial-getty@hvc0.service
   - "(echo HANGARDIVE-BOOT; uname -r; ip -br address; ip route; cat /etc/resolv.conf) > /dev/hvc0 2>&1"
+# The image to begin with is a fixed one, see scripts/make-image.sh. This brings it up to date.
 package_update: true
+package_upgrade: true
 apt: {conf: 'APT::Install-Recommends "false";'}
 packages: [xserver-xorg-core, xserver-xorg-legacy, xserver-xorg-input-libinput, xinit, xauth, openbox, chromium, chromium-sandbox, fonts-dejavu-core, scrot, dbus-x11, procps, python3]
 write_files:

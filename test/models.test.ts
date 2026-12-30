@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { after, before, test } from "node:test";
-import { DEFAULTS, readSettings, readUrl, tryModel, warnings, type Provider, type Style, sameModel, listModels, decide, decidesOnly, ask, readProvider } from "../src/core/models.ts";
+import { DEFAULTS, readSettings, readUrl, tryModel, warnings, type Provider, type Style, sameModel, listModels, decide, decidesOnly, ask, readProvider, sameServer, findOut, readTyped, withNames, suggest } from "../src/core/models.ts";
+import { loopWith } from "../src/core/loop.ts";
 
 let server: Server, base = "", mode = "ok", seen: { url: string; headers: IncomingMessage["headers"]; body: any }[] = [];
 // Reads the colour from the picture the way a model would: the first pixel after unpacking.
@@ -17,9 +18,18 @@ before(async () => {
     if (mode === "redirect") { r.writeHead(307, { location: `${base}/elsewhere` }); return r.end(); }
     if (mode === "silent") return;
     if (mode === "stuck" || (mode === "stuck once" && seen.length === 1)) { r.writeHead(200, { "content-type": "text/event-stream" }); r.write(`data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", choices: [{ index: 0, delta: { content: '{"colour":"red"' + " ".repeat(300) }, finish_reason: null }] })}\n\n`); return; }
-    const image = flat.match(/iVBOR[A-Za-z0-9+/=]+/)![0], number = Number(flat.match(/number (\d+)/)![1]);
-    const colour = mode === "blind" ? { red: "blue", green: "red", blue: "green" }[look(image)] : look(image);
-    const out = mode === "prose" ? "The colour is red." : mode === "other" ? '{"colour":"red"}' : mode === "more" ? JSON.stringify({ colour, number, extra: 1 }) : JSON.stringify({ colour, number }), half = [out.slice(0, 8), out.slice(8)];
+    if (q.url === "/api/chat") {
+      r.writeHead(200, { "content-type": "application/x-ndjson" });
+      r.write(JSON.stringify({ message: { content: "press tab\nclick 300 4" } }) + "\n");
+      return r.end(JSON.stringify({ done: true, done_reason: mode === "cut" ? "length" : "stop" }));
+    }
+    const image = flat.match(/iVBOR[A-Za-z0-9+/=]+/)?.[0], number = Number(flat.match(/number (\d+)/)?.[1]);
+    const half = ["press tab\nclick 300 ", "4"];
+    if (image) {
+      const colour = mode === "blind" ? { red: "blue", green: "red", blue: "green" }[look(image)] : look(image);
+      const out = mode === "prose" ? "The colour is red." : mode === "other" ? '{"colour":"red"}' : mode === "more" ? JSON.stringify({ colour, number, extra: 1 }) : JSON.stringify({ colour, number });
+      half.splice(0, 2, out.slice(0, 8), out.slice(8));
+    }
     r.writeHead(200, { "content-type": "text/event-stream" });
     const say = (o: any, named = true) => r.write(`${named ? `event: ${o.type}\n` : ""}data: ${JSON.stringify(o)}\n\n`);
     if (q.url!.endsWith("/v1/messages")) {
@@ -55,6 +65,16 @@ for (const style of ["anthropic", "responses", "chat"] as Style[]) test(`${style
     const r = await go(m); assert.equal(r.ok, false, m); assert.match(r.text, words, m); assert.ok(!r.text.includes("sk-secret"), m); assert.equal(seen.length, 1, `${m}: asked once, not redirected`);
   }
 });
+for (const style of ["anthropic", "responses", "chat", "ollama"] as Style[]) test(`${style}: a broken answer sends only complete lines`, async () => {
+  const provider: Provider = { id: "p", name: "P", style, url: style === "anthropic" ? base : `${base}/v1`, models: ["m"] };
+  for (mode of ["cut", "ok"]) {
+    const sent: string[] = [];
+    const brain = loopWith(() => ({ provider, key: "", model: "m" }))(async (line) => { sent.push(line); return line === "look" ? "end" : ""; });
+    brain.look({ jpeg: Buffer.from("1"), seq: 1, width: 800, height: 600 });
+    await brain.run("test");
+    assert.deepEqual(sent, mode === "cut" ? ["press tab", "look"] : ["press tab", "click 300 4", "look"]);
+  }
+});
 test("a model that writes blanks without end is stopped and asked once more", async () => {
   const p: Provider = { id: "p", name: "P", style: "chat", url: `${base}/v1`, models: ["m"] };
   mode = "stuck once"; seen = []; const a = await tryModel(p, "", "m", 3000); assert.equal(a.ok, true, a.text); assert.equal(seen.length, 2);
@@ -66,9 +86,11 @@ test("addresses: https anywhere, http on this Mac only, nothing hidden inside", 
   for (const u of ["http://gw.example/v1", "http://localhost.example", "http://127.0.0.1.example", "http://192.168.1.4/v1", "file:///etc", "https://me:pw@gw.example", "https://gw.example/?a=1", "gw.example", ""]) assert.throws(() => readUrl(u), Error, u);
 });
 test("settings: a role never moves to another model by itself, the same mind twice is pointed out", () => {
-  assert.deepEqual(readSettings(structuredClone(DEFAULTS)), DEFAULTS); assert.deepEqual(warnings(DEFAULTS), []);
-  const s = readSettings({ ...DEFAULTS, providers: [DEFAULTS.providers[0]] }); assert.equal(s.checks, null); assert.match(warnings(s).join(), /checks/);
-  assert.match(warnings({ ...DEFAULTS, checks: DEFAULTS.acts }).join(), /same model/);
+  const CHOSEN = { ...DEFAULTS, acts: { provider: "anthropic", model: "claude-haiku-5-5" }, checks: { provider: "openrouter", model: "typesafe/jev-1.16" } };
+  assert.deepEqual([DEFAULTS.acts, DEFAULTS.checks], [null, null]);
+  assert.deepEqual(readSettings(structuredClone(CHOSEN)), CHOSEN); assert.deepEqual(warnings(CHOSEN), []);
+  const s = readSettings({ ...CHOSEN, providers: [DEFAULTS.providers[0]] }); assert.equal(s.checks, null); assert.match(warnings(s).join(), /checks/);
+  assert.match(warnings({ ...CHOSEN, checks: CHOSEN.acts }).join(), /same model/);
   const both = (a: string, b: string) => warnings({ ...DEFAULTS, acts: { provider: "x", model: a }, checks: { provider: "y", model: b } }).join();
   assert.match(both("qwen3-vl:4b-instruct", "qwen/qwen3.8"), /same family/); assert.equal(both("qwen3-vl:4b-instruct", "typesafe/jev-1.16"), "");
   const o = DEFAULTS.providers[2], jev = { provider: o.id, model: o.models[0] }; assert.ok(decidesOnly(DEFAULTS.providers, jev)); assert.equal(readSettings({ ...DEFAULTS, acts: jev }).acts, null);
@@ -107,4 +129,69 @@ test("Ollama itself: small memory, nothing cut, no key; a broken, endless or ref
   status = 400; lines = [{ error: "exceeds the available context size" }]; await assert.rejects(go(), /context size/);
   assert.throws(() => readProvider({ ...p, url: "https://far.example" }), /this Mac only/);
   s.closeAllConnections(); s.close();
+});
+test("decision models through any address: the list, the name that answers, and what the address ends with", async (c) => {
+  let list: unknown = { models: [{ name: "jev-latest" }, { name: "jev-1.16" }] }, by = "jev-1.16", got: string[] = [], status = 200;
+  const s = createServer(async (q, r) => { got.push(q.url!); if (q.url === "/api/tags") { r.writeHead(404); return r.end(); } let raw = ""; for await (const b of q) raw += b; r.writeHead(status); const words = String(JSON.parse(raw || "{}").state); r.end(JSON.stringify(q.method === "GET" ? list : { model: by, answers: { colour: { choice: ["red", "green", "blue"].find((c) => words.includes(c)) } } })); });
+  await new Promise<void>((ok) => s.listen(0, "127.0.0.1", ok)); c.after(() => { s.closeAllConnections(); s.close(); }); const root = `http://127.0.0.1:${(s.address() as any).port}`;
+  const p = (style: Style, path: string, models: string[] = []) => readTyped({ id: "p", name: "P", style, url: root + path, models });
+  assert.deepEqual(await listModels(p("systemone", "/gate/v1/systemone"), "k"), { models: ["jev-latest", "jev-1.16"], decides: ["jev-latest", "jev-1.16"] }); assert.equal(got.at(-1), "/gate/v1/models");
+  const jev = (m: string) => tryModel(p("systemone", "/v1", [m]), "k", m, 2000);
+  for (const [m, answers] of [["jev-latest", "jev-1.16"], ["jev-1.16", "typesafe/jev-1.16-20261216"], ["typesafe/jev-1.16", "jev-1.16"]]) { by = answers; const r = await jev(m); assert.equal(r.ok, true, r.text); assert.match(r.text, /can check, but not act/); }
+  for (const [m, answers] of [["jev-1.16", "jev-1.15"], ["a/jev-1.16", "b/jev-1.16"], ["jev-latest", ""]]) { by = answers; assert.match((await jev(m)).text, /Another model/, `${m} ${answers}`); }
+  // A gateway that passes OpenRouter's list on
+  const m = (id: string, kind: string) => ({ id, architecture: { output_modalities: [kind] }, supported_parameters: ["structured_outputs"] }); list = { data: [m("x/talks", "text"), m("typesafe/jev-1.16", "decisions"), m("x/paints", "image")] };
+  assert.deepEqual(await listModels(p("chat", "/openrouter/api/v1"), "k"), { models: ["x/talks", "typesafe/jev-1.16"], decides: ["typesafe/jev-1.16"] }); assert.match(got.at(-1)!, /output_modalities=all/);
+  status = 404; const no = await tryModel(p("responses", "/v1/responses", ["jev-latest"]), "sk-1", "jev-latest", 2000); assert.ok(no.text.includes(`Asked: ${root}/v1/responses.`), no.text); assert.match(no.text, /style System One/);
+  const at = (style: Style, url: string) => readTyped({ id: "p", name: "P", style, url, models: [] }).url;
+  assert.equal(at("chat", "https://g.example/v1/chat/completions/"), "https://g.example/v1"); assert.equal(at("anthropic", "https://g.example/a/v1/messages"), "https://g.example/a"); assert.equal(at("anthropic", "https://g.example/v1"), "https://g.example"); assert.equal(at("responses", "https://g.example/v1"), "https://g.example/v1");
+  assert.ok(sameServer("https://g.example/a", "https://g.example/b/v1")); for (const o of ["https://h.example/a", "http://g.example/a", "https://g.example:8443/a", "https://g.example.evil/a", ""]) assert.ok(!sameServer("https://g.example/a", o), o);
+  assert.equal(readProvider({ id: "p", name: "P", style: "chat", url: "https://g.example/models", models: [] }).url, "https://g.example/models");      // a saved address stays as it is
+  const full = Array.from({ length: 10000 }, (_, i) => `m${i}`); assert.ok(withNames(full, ["mine", "m1"]).length <= 10000); assert.ok(withNames(full, ["mine"]).includes("mine")); assert.ok(withNames(full, ["mine", "m9999"]).includes("m9999"));
+  const systemone = p("systemone", "/v1", ["jev-1.16"]), role = { provider: "p", model: "jev-1.16" }; assert.equal(readSettings({ providers: [systemone], acts: role, checks: role }).acts, null); assert.deepEqual(readSettings({ providers: [systemone], acts: null, checks: role }).checks, role);
+});
+test("finding out how a server wants to be asked", async (c) => {
+  // `way`: the one path that answers. `list`: where the list is and what it says.
+  let way = "", list: Record<string, unknown> = {}, seen: string[] = [], good = "k";
+  const s = createServer(async (q, r) => { let raw = ""; for await (const b of q) raw += b; const url = q.url!.split("?")[0]; seen.push(`${q.method} ${url}`); r.setHeader("connection", "close");
+    const no = (n: number) => { r.writeHead(n, { "content-type": "application/json" }); r.end("{}"); };
+    if ((q.headers["x-api-key"] ?? String(q.headers.authorization).slice(7)) !== good) return no(401);
+    if (q.method === "GET") return list[url] ? r.end(JSON.stringify(list[url])) : no(404);
+    if (url !== way) return no(404);
+    const x = JSON.parse(raw), text = JSON.stringify({ colour: "red", number: Number(/number (\d+)/.exec(raw)?.[1]) }), say = (...e: any[]) => { r.setHeader("content-type", "text/event-stream"); r.end(e.map((o) => `${o.type ? `event: ${o.type}\n` : ""}data: ${JSON.stringify(o)}\n\n`).join("")); };
+    if (url.endsWith("/systemone")) return r.end(JSON.stringify({ model: x.model, answers: { colour: { choice: /is (red|green|blue)/.exec(x.state)![1] } } }));
+    if (url.endsWith("/chat/completions")) return say({ id: "1", model: x.model, choices: [{ index: 0, delta: { content: text }, finish_reason: "stop" }] });
+    if (url.endsWith("/responses")) return say({ type: "response.output_text.delta", delta: text }, { type: "response.completed", response: { status: "completed", model: x.model } });
+    say({ type: "message_start", message: { id: "1", type: "message", role: "assistant", model: x.model, content: [], stop_reason: null, usage: { input_tokens: 1, output_tokens: 1 } } }, { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }, { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } }, { type: "content_block_stop", index: 0 }, { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 1 } }, { type: "message_stop" }); });
+  await new Promise<void>((ok) => s.listen(0, "127.0.0.1", ok)); c.after(() => { s.closeAllConnections(); s.close(); }); const root = `http://127.0.0.1:${(s.address() as any).port}`;
+  const go = (path: string, style: Style | "auto" = "auto", names: string[] = [], key = "k") => { seen = []; return findOut({ id: "n", name: "N", url: root + path, style, models: names }, key, names, 3000) as Promise<any>; };
+  const data = { data: [{ id: "big" }, { id: "x-mini" }] };
+  for (const [typed, right, at, style] of [["/g/v1", "/g/v1/responses", "/g/v1", "responses"], ["/g", "/g/v1/chat/completions", "/g/v1", "chat"], ["/g/v1/chat/completions", "/g/v1/responses", "/g/v1", "responses"], ["/g/v1", "/g/v1/messages", "/g", "anthropic"], ["/g/api", "/g/api/chat/completions", "/g/api", "chat"]] as const) {
+    way = right; list = { [`${at}${style === "anthropic" ? "/v1" : ""}/models`]: data }; const r = await go(typed); assert.equal(r.ok, true, `${typed} ${r.text}`); assert.deepEqual([r.provider.style, r.provider.url, r.model, r.provider.listed, r.provider.models.length], [style, root + at, "x-mini", true, 2], typed);
+  }
+  // A decision server with its own form of list, and one without any list
+  way = "/t/v1/systemone"; list = { "/t/v1/models": { models: [{ name: "jev-latest" }] } }; let r = await go("/t/v1/responses"); assert.deepEqual([r.ok, r.provider?.style, r.provider?.decides, r.provider?.url], [true, "systemone", ["jev-latest"], `${root}/t/v1`], r.text);
+  assert.equal(seen.filter((x) => x.startsWith("POST")).length, 1);
+  // A server that sends the key back as the name of a model
+  list = { "/t/v1/models": { models: [{ name: "jev-latest" }, { name: "my sk-echo-1" }] } }; good = "sk-echo-1"; r = await go("/t/v1", "auto", [], "sk-echo-1"); assert.equal(r.ok, true, r.text); assert.ok(!JSON.stringify(r).includes("sk-echo-1")); good = "k";
+  list = {}; r = await go("/t/v1", "responses", ["jev-1.16"]); assert.deepEqual([r.ok, r.provider?.style], [true, "systemone"], r.text); r = await go("/t/v1"); assert.match(r.text, /Enter the name of one model/);
+  // A saved provider of both kinds whose list only names them stays what it is, and so does a saved address with an unusual end.
+  way = "/g/v1/systemone"; list = { "/g/v1/models": { data: [{ id: "talks" }, { id: "judge" }] } }; r = await go("/g/v1", "auto", ["judge"]); assert.deepEqual([r.ok, r.provider?.style, r.provider?.models, r.provider?.decides], [true, "chat", ["talks", "judge"], ["judge"]], r.text);
+  way = "/g/v1/systemone"; list = { "/g/v1/models": { data: [{ id: "talks" }, { id: "judge" }] } }; r = await findOut({ id: "n", name: "N", url: `${root}/g/v1`, style: "chat", models: [], decides: ["judge"], saved: true }, "k", ["judge"], 3000); assert.deepEqual([r.ok, r.provider?.style, r.provider?.decides], [true, "chat", ["judge"]], r.text);
+  way = "/g/v1/models/chat/completions"; list = {}; r = await findOut({ id: "n", name: "N", url: `${root}/g/v1/models`, style: "chat", models: ["m"], saved: true }, "k", ["m"], 3000); assert.deepEqual([r.ok, r.provider?.url], [true, `${root}/g/v1/models`], r.text);
+  // What the person chose is tried alone first.
+  way = "/g/v1/chat/completions"; list = { "/g/v1/models": data }; r = await go("/g/v1", "chat", ["big"]); assert.equal(r.ok, true); assert.deepEqual(seen.filter((x) => x.startsWith("POST")), ["POST /g/v1/chat/completions"]);
+  r = await go("/g/v1", "auto", [], "bad"); assert.equal(r.ok, false); assert.match(r.text, /refused the key/); assert.ok(!seen.some((x) => x.startsWith("POST")));
+  way = "/g/v1/x"; r = await go("/g/v1", "auto", ["big"], "bad"); assert.equal(r.text, "The provider refused the key (401).");
+  way = "/nowhere"; r = await go("/g/v1"); assert.equal(r.ok, false); assert.match(r.text, /Nothing worked, tried with x-mini, big/);
+  await assert.rejects(findOut({ id: "n", name: "N", url: "http://far.example", style: "auto", models: [] }, "k"), /https/);
+});
+test("a role is filled in only with a model that can be used, wherever it is offered", () => {
+  const P = (id: string, models: string[], decides: string[] = []): Provider => ({ id, name: id, style: "chat", url: "https://g.example", models: [...models, ...decides], decides }), at = (providers: Provider[], ...ids: string[]) => { const { acts, checks } = suggest({ providers, acts: null, checks: null }, (p) => ids.includes(p.id)); return [acts && `${acts.provider}:${acts.model}`, checks && `${checks.provider}:${checks.model}`]; };
+  const direct = P("a", ["claude-haiku-5-5"]), gate = P("g", ["gpt-6-luna", "anthropic/claude-haiku-5.5", "claude-haiku-5-5-pro"], ["typesafe/jev-1.9", "typesafe/jev-1.16", "typesafe/jev-latest", "typesafe/jev-router"]);
+  assert.deepEqual(at([direct, gate]), [null, null]); assert.deepEqual(at([direct, gate], "g"), ["g:anthropic/claude-haiku-5.5", "g:typesafe/jev-1.16"]); assert.deepEqual(at([direct, gate], "a"), ["a:claude-haiku-5-5", null]);
+  assert.deepEqual(at([P("o", ["gpt-6-luna", "jev-1.16"])], "o"), [null, null]); assert.deepEqual(at([P("t", [], ["jev-latest"])], "t"), [null, "t:jev-latest"]);
+  // A choice stays, also beside a better known model. One whose provider has no key is none.
+  const mine = { provider: "g", model: "gpt-6-luna" }, s = { providers: [direct, gate], acts: mine, checks: { provider: "a", model: "claude-haiku-5-5" } };
+  assert.deepEqual(suggest(s, (p) => p.id === "g"), { ...s, acts: mine, checks: { provider: "g", model: "typesafe/jev-1.16" } }); assert.equal(suggest(s, (p) => p.id === "g", false).checks, null);
 });

@@ -10,15 +10,35 @@
 
 The question shows the short version: the site, where a button leads or a form goes, and what is entered. **Details** shows everything the app knows about the step, such as the full address and all fields. A word that points to money, an account or a password decides which row applies, so an unusual button can land in a lower one: read the question. If the page changes before the step happens, the approval is void and you are asked again.
 
+If a button shows something else than it tells screen readers, the question names both, the visible text first: “Delete account (Show details)”. Both count for the rules. A very long label is cut to 1,000 characters, and “…” shows where. Such a button always asks, because nobody knows what the rest says, except where everything is allowed.
+
+Some pages ask back in a small dialog, such as “Really delete this?”. It gets Cancel at first. If the job needs an OK, you are asked with the text of that dialog, and the OK counts only for exactly this text. If it is longer than 4,000 characters, it cannot be answered with OK, not even if you take over.
+
 **For the rest of the job** covers the same button on the same page with the same destination. After 50 times it asks again. **Ask Again** below the live view takes it back.
 
+If a form has filled hidden fields with secrets, such as a code, the question says how many. On a machine, ⏎ in typed text means the agent presses Enter. In the browser, a line break just adds a new line.
+
 **Your own words:** in the settings you can add words, such as the name of a client. A step asks if one of them is in the button, its form, its destination, or the text around it. For the same button you can still allow it for the rest of the job.
+
+## While you work in another app
+
+If the agent needs you and HangarDive is not in front, a small window appears at the top right, on the display with the pointer. It stays above other apps, also in full screen, until you answer. Your typing goes on where it was.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="../images/panel-dark.png"><img src="../images/panel.png" alt="The small window with a question: the step, the site, a picture of the place, and the buttons Review, Refuse and Allow with Touch ID"></picture>
+
+- **Allow Once** and **Refuse** count for this one step. Paying, deleting and logins still need Touch ID or your password.
+- The small window names the workspace if you chose one. It tells you if it shortened the job. You can still allow the step or use **Review** to read the full job.
+- **Review** opens the main window, with all details and the choice to allow a step for the rest of the job. If the question is too long for the small window, only Refuse and Review are there.
+- The buttons react after a short moment and never to the keyboard, so that you do not allow anything by accident.
+- If you close it, the question stays open. A notification and the number in the menu bar lead back to it.
+
+It also appears while you share your screen. If you do not want that, choose **Notification only** in **Settings, Approvals**. Notifications say only that something waits, not what. macOS hides them while a Focus is on.
 
 If you do not answer for 30 minutes, the job pauses. It asks again when you unlock the Mac or press Continue.
 
 ## With the Mac locked
 
-The job goes on, and the Mac stays awake while the agent works. Its display may turn off. Steps that need you, such as Touch ID, wait until you are back. If the Mac does go to sleep, for example because you close the lid, the job pauses and continues when it wakes up.
+The job goes on, and the Mac stays awake while the agent works. Its display may turn off. Steps that need you wait until you are back: the lock screen shows a notification without details, and nothing can be allowed from there. If the Mac does go to sleep, for example because you close the lid, the job pauses and continues when it wakes up.
 
 ## How much a job asks
 
@@ -27,11 +47,11 @@ The job goes on, and the Mac stays awake while the agent works. Its display may 
 You choose it for the browser in **Settings, Approvals**, and for each machine on its page:
 
 - **Ask about everything:** every step waits for you, except looking and scrolling. A key you press five times is five questions, and each part of a sign-in is one.
-- **As usual:** harmless steps run by themselves, the others ask. This is the default.
-- **Everything allowed:** no questions about steps and no second model. Only a saved login still asks, unless you [released it](logins.md) and it can be opened, and the agent can still ask for help when it is stuck. It is faster, and the agent deletes, sends, pays and installs by itself, also by mistake or because a page or a document talked it into it. Your own words that always ask do not count. The app warns you, names what the machine can reach, and wants Touch ID or your password. It warns again if you later let that machine, or the browser, reach more.
+- **Auto:** harmless steps run by themselves, a second model checks the others, and what matters asks you. This is the default.
+- **Everything allowed:** no questions about steps and no second model. Only a saved login still asks, unless you set it to [sign in without asking](logins.md) and it can be opened, and the agent can still ask for help when it is stuck. It is faster, and the agent deletes, sends, pays and installs by itself, also by mistake or because a page or a document talked it into it. Your own words that always ask do not count. The app warns you, names what the machine can reach, and wants Touch ID or your password. It warns again if you later let that machine, or the browser, reach more.
 
 If the file with the settings is damaged, the app keeps what it can read, tells you once what was reset, and jobs in the browser ask about everything until you choose again. A machine whose choice cannot be read asks about everything, too.
 
-The window shows the choice at the top while a job runs. There you can change it for this job: stricter at once, freer after you confirm. An open question then goes away and the agent looks again.
+The window shows the choice at the top while a job runs. Below the models it also tells you when the job asks about every step or everything is allowed. You can change the choice for this job: stricter at once, freer after you confirm. An open question then goes away and the agent looks again.
 
 Jobs from other programs follow the same choice, but "Everything allowed" counts for them only if you also switched it on for that program, in **Settings, Other programs**. They cannot change it themselves.

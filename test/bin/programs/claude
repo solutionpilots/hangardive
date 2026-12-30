@@ -1,0 +1,8 @@
+#!/bin/sh
+# Stands in for Claude Code in the tests. Keeps the one connection in the file $PROGRAMS_LOG: the command, and the key in a second line.
+case "$2" in
+  get) [ -s "$PROGRAMS_LOG" ] || { echo 'No MCP server named "hangardive".'; exit 1; }; printf 'hangardive:\n  Type: stdio\n  Command: %s\n  Environment:\n' "$(sed -n 1p "$PROGRAMS_LOG")"; sed -n '2s/^/    /p' "$PROGRAMS_LOG";;
+  add) [ -e "$PROGRAMS_LOG.broken" ] && { echo "The file is locked"; exit 1; }; [ "$5" = hangardive ] || exit 0; [ -s "$PROGRAMS_LOG" ] && { echo "already exists"; exit 1; }
+    key=; [ "$6" = --env ] && { key=$7; shift 2; }; printf '%s\n%s' "$7" "$key" > "$PROGRAMS_LOG";;
+  remove) [ "$5" = hangardive ] || exit 0; rm -f "$PROGRAMS_LOG";;
+esac

@@ -15,7 +15,8 @@ export const reach = (m: Reach) => [
   m.share ? `It can ${m.share.write ? "read, change and delete" : "read"} the files in your folder “${basename(m.share.path)}”.` : "It sees no folder of your Mac.",
   m.after === "keep" ? "What a job changes stays on it." : "It is reset after each job.",
 ].join(" ");
-export const web = (b: Web) => `The browser reaches ${b.mode === "only" ? some(b.only.length) : b.mode === "all" ? "every public website and those in your internal network. Any page it opens can then send requests to devices there" : "every public website"}. It is reset after each job.`;
+/** `stay`: sign-ins are kept there. */
+export const web = (b: Web, stay = false) => `The browser reaches ${b.mode === "only" ? some(b.only.length) : b.mode === "all" ? "every public website and those in your internal network. Any page it opens can then send requests to devices there" : "every public website"}. ${stay ? "Sign-ins from earlier jobs are kept, so a job can already be signed in." : "It is reset after each job."}`;
 const further = (old: Net, next: Net) => widens({ mode: old.network, only: old.targets }, { mode: next.network, only: next.targets });
 /** Whether `next` lets a job do more to the outside than `old`. */
 export const wider = (old: Net & Partial<Reach>, next: Net & Partial<Reach>) => further(old, next) || (next.after === "keep" && old.after !== "keep") || (!!next.share && (next.share.path !== old.share?.path || next.share.write && !old.share.write));
@@ -25,7 +26,7 @@ export async function allowAll(place: Place, w: BrowserWindow | null, what: stri
   if (open) return false;
   open = true;
   const q = { type: "warning" as const, message: `Allow everything ${what}?`, buttons: ["Allow Everything…", "Cancel"], defaultId: 1, cancelId: 1,
-    detail: `The agent then deletes, sends, pays, installs and accepts without asking you, also by mistake or because something on the screen talked it into it. No second model checks the steps, and your own words that always ask do not count. ${can}\n\nSaved logins still ask, except those you release. You can stop a job or make it ask again at any time.` };
+    detail: `The agent then deletes, sends, pays, installs and accepts without asking you, also by mistake or because something on the screen talked it into it. No second model checks the steps, and your own words that always ask do not count. ${can}\n\nSaved logins still ask, except those set to sign in without asking. You can stop a job or make it ask again at any time.` };
   try { return (await (w ? dialog.showMessageBox(w, q) : dialog.showMessageBox(q))).response === 0 && await present(place, `allow everything ${what}`, AbortSignal.timeout(120000)); }
   finally { open = false; }
 }

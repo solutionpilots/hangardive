@@ -2,7 +2,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
-/** `root`: code, guest files and scripts. `bin`: the two small macOS programs. `work`: the VM image, copies for jobs, logs. */
+/** `root`: code, guest files and scripts. `bin`: the small macOS programs. `work`: the VM image, copies for jobs, logs. */
 export type Place = { root: string; bin: string; work: string };
 export function placeFor(root: string, userData: string): Place {
   const packed = existsSync(join(root, "bin/hangardive-vm"));

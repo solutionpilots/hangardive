@@ -1,16 +1,17 @@
 // The store of machines, with the stand-in instead of a virtual machine. Small files in a temporary folder.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { after, test } from "node:test";
-import { buildDesktop, buildImage, desktopState, sweepBuilds } from "../src/platform/image-mac.ts";
+import { buildDesktop, buildImage, desktopState, finishImage, imageBuilt, imageDue, imageState, renewImage, sweepBuilds } from "../src/platform/image-mac.ts";
 import { startMachine as startReal, sweepHelpers } from "../src/platform/machine-mac.ts";
 import { Machines } from "../src/platform/machines.ts";
 import { alive, inUse } from "../src/platform/owner.ts";
+import { startVm } from "../src/platform/vm-mac.ts";
 import { machines, startMachine, type Fake } from "./fake-machine.ts";
 
 const start = (o: Parameters<typeof startMachine>[1]) => startMachine(null, o);
@@ -504,6 +505,87 @@ test("the browser's machine can be set up while a desktop is being built", async
   const desktop = buildDesktop(place, () => {}), browser = buildImage(place, () => {});
   await assert.rejects(buildImage(place, () => {}), /already being set up/);
   await Promise.all([desktop, browser]);
+});
+
+/** A folder with an image that fits the guest files, and a script in the place of the one that makes it. */
+function browserImage(script: string) {
+  const root = temp("b-"), place = { root, bin: root, work: join(root, "work") }, h = createHash("sha256");
+  for (const d of ["guest", "scripts", "work"]) mkdirSync(join(root, d));
+  for (const f of ["user-data", "report.py", "executor.py", "net.py", "fixture.html", "start.html"]) { writeFileSync(join(root, "guest", f), f); h.update(f); }
+  for (const f of ["base.raw", "base.raw.efi"]) writeFileSync(join(place.work, f), "old"); writeFileSync(join(place.work, "version"), h.digest("hex")); writeFileSync(join(root, "scripts/make-image.sh"), script);
+  return { place, file: (name: string) => join(place.work, name), born: (ms: number) => writeFileSync(join(place.work, "built"), String(Math.round(ms / 1000))) };
+}
+const DAY = 24 * 3600000;
+test("the browser's image is due after 30 days, also one without a date", () => {
+  const { place, file, born } = browserImage(""), now = Date.now(), days = (n: number) => { born(now - n * DAY); return imageDue(place, now); };
+  assert.deepEqual([0, 29, 31, 900, -400].map(days), [false, false, true, true, true]); assert.equal(imageState(place), "ready");       // it can be used all the while
+  rmSync(file("built")); assert.equal(imageDue(place, now), false); utimesSync(file("version"), new Date("2024-01-01"), new Date("2024-01-01")); assert.equal(imageBuilt(place), Date.parse("2024-01-01")); assert.equal(imageDue(place, now), true);
+  for (const bad of ["nonsense", "1e20", "Infinity", "-5", ""]) { writeFileSync(file("built"), bad); assert.equal(imageBuilt(place), Date.parse("2024-01-01"), bad); assert.equal(imageDue(place, now), true); }
+  writeFileSync(file("version"), "another"); assert.equal(imageDue(place, now), false); rmSync(file("base.raw")); assert.equal(imageDue(place, now), false);      // these are set up again in another way
+});
+test("a new image that cannot be made leaves the old one as it is and is not tried again for a day", async () => {
+  const { place, file, born } = browserImage("echo no network >&2; exit 6\n"), now = Date.now(); born(now - 40 * DAY);
+  await assert.rejects(renewImage(place), /no network/);
+  assert.equal(imageState(place), "ready"); assert.equal(readFileSync(file("base.raw"), "utf8"), "old"); assert.equal(imageDue(place, now), false); assert.equal(imageDue(place, now + 23 * 3600000), false); assert.equal(imageDue(place, now + 25 * 3600000), true);
+  writeFileSync(join(place.root, "scripts/make-image.sh"), 'date +%s > "$HD_WORK/built"\n'); await renewImage(place); assert.equal(imageDue(place, now + 25 * 3600000), false);
+});
+/** The real script that changes the images, cut short before one of its steps. The step waits in a stand-in for mv, as nothing else would be fast enough. */
+test("a change of images that is cut short at any step is finished afterwards, without a new download", async () => {
+  const files = ["base.raw", "base.raw.efi", "built", "version"];
+  for (const signal of ["SIGKILL", "SIGTERM"] as const) for (const step of files) {
+    const { place, file } = browserImage(""), version = readFileSync(file("version"), "utf8"), bin = temp("s-"), here = join(bin, "here");
+    writeFileSync(join(place.root, "scripts/swap-image.sh"), readFileSync("scripts/swap-image.sh")); mkdirSync(file("next")); writeFileSync(file("built"), "1");
+    for (const f of files) writeFileSync(join(file("next"), f), f === "version" ? version : f === "built" ? "1700000000" : "new");
+    writeFileSync(join(bin, "mv"), `#!/bin/sh\ncase "$2" in ${step === "version" ? "*/version.*" : `*/next/${step}`}) touch "${here}"; sleep 0.3;; esac\nexec /bin/mv "$@"\n`, { mode: 0o755 });
+    const c = spawn("/bin/sh", ["scripts/swap-image.sh"], { cwd: place.root, env: { PATH: `${bin}:/usr/bin:/bin`, HD_WORK: place.work }, stdio: "ignore", detached: true }), gone = new Promise((r) => c.once("close", r));
+    for (let n = 0; n < 200 && !existsSync(here); n++) await new Promise((r) => setTimeout(r, 10)); assert.ok(existsSync(here)); assert.notEqual(imageState(place), "ready");
+    process.kill(-c.pid!, signal); await gone;
+    if (signal === "SIGTERM") assert.equal(existsSync(file("next")), false); else { assert.equal(imageState(place), "old", step); finishImage(place); }      // asked to stop, it first ends what takes a moment
+    assert.equal(imageState(place), "ready", step); assert.deepEqual(files.slice(0, 3).map((f) => readFileSync(file(f), "utf8")), ["new", "new", "1700000000"]); assert.equal(existsSync(file("next")), false);
+  }
+});
+test("two that change the image at once, as after a crash of the app, leave a whole one", async () => {
+  const { place, file } = browserImage(""), files = ["base.raw", "base.raw.efi", "built", "version"], version = readFileSync(file("version"), "utf8"), bin = temp("s-"), here = join(bin, "here");
+  writeFileSync(join(place.root, "scripts/swap-image.sh"), readFileSync("scripts/swap-image.sh")); mkdirSync(file("next"));
+  for (const f of files) writeFileSync(join(file("next"), f), f === "version" ? version : "new");
+  // The first one is slow just before it takes the old version away. Meanwhile the app starts again.
+  writeFileSync(join(bin, "rm"), `#!/bin/sh\ncase "$2" in */version) touch "${here}"; sleep 1;; esac\nexec /bin/rm "$@"\n`, { mode: 0o755 });
+  const c = spawn("/bin/sh", ["scripts/swap-image.sh"], { cwd: place.root, env: { PATH: `${bin}:/usr/bin:/bin`, HD_WORK: place.work }, stdio: "ignore" }), gone = new Promise((r) => c.once("close", r));
+  for (let n = 0; n < 200 && !existsSync(here); n++) await new Promise((r) => setTimeout(r, 10)); assert.ok(existsSync(here));
+  finishImage(place); await gone; assert.equal(imageState(place), "ready"); assert.equal(readFileSync(file("base.raw"), "utf8"), "new"); assert.equal(existsSync(file("next")), false);
+});
+test("a new image that is not moved into place yet comes there when the build ends, also after a failure", async () => {
+  const { place, file } = browserImage('mkdir "$HD_WORK/next"; for f in base.raw base.raw.efi built; do echo new > "$HD_WORK/next/$f"; done; mv "$HD_WORK/version" "$HD_WORK/next/version"; exit 1\n');
+  writeFileSync(join(place.root, "scripts/swap-image.sh"), readFileSync("scripts/swap-image.sh"));
+  await assert.rejects(buildImage(place, () => {}), /failed/); assert.equal(imageState(place), "ready"); assert.equal(readFileSync(file("base.raw"), "utf8"), "new\n");
+});
+test("the log of a job and the log of the image that is being made are two files", () => {
+  const made = readFileSync("scripts/make-image.sh", "utf8"), used = readFileSync("scripts/run-vm.sh", "utf8");
+  const work = (s: string) => /^"\$B\/hangardive-vm" .*--work "([^"]+)"/m.exec(s)![1]; assert.notEqual(work(made), work(used)); assert.ok(made.includes(`"${work(made)}/console.log"`));
+});
+
+/** The real script for a job, with a stand-in for the helper that writes down how it was started and lives until its line closes. */
+const started: ReturnType<typeof startVm>[] = []; after(() => { for (const vm of started) vm.end(); });
+function jobs() {
+  const bin = temp("v-"), work = temp("w-"), log = join(bin, "log"); for (const f of ["base.raw", "base.raw.efi"]) writeFileSync(join(work, f), "one"); writeFileSync(join(work, "version"), "1");
+  writeFileSync(join(bin, "hangardive-vm"), `#!/bin/sh\necho "$@" > "${log}.new"; mv "${log}.new" "${log}"; cat <&3 >/dev/null; echo ended >> "${log}"\n`, { mode: 0o755 });
+  const place = { root: resolve("."), bin, work }, read = () => { try { return readFileSync(log, "utf8"); } catch { return ""; } };
+  const until = async (what: string, f: () => boolean) => { for (let n = 0; n < 100; n++) { if (f()) return; await new Promise((r) => setTimeout(r, 50)); } throw new Error(`never: ${what}`); };
+  return { place, work, read, until, start: (seconds?: number) => { const vm = startVm(place, undefined, seconds); started.push(vm); return vm; }, copies: () => readdirSync(work).filter((f) => f.startsWith("job-")) };
+}
+test("a job has no time limit, and its VM ends with the app, also if that crashes", async () => {
+  const { place, read, until, copies, start } = jobs();
+  const vm = start(); await until("started", () => !!read()); assert.match(read(), /--channel/); assert.doesNotMatch(read(), /--seconds/); vm.end(); await vm.gone; assert.match(read(), /ended/); assert.deepEqual(copies(), []);
+  const timed = start(60); await until("started again", () => /--seconds 60 /.test(read())); timed.end(); await timed.gone;
+  writeFileSync(join(place.bin, "log"), ""); const app = spawn(process.execPath, ["--input-type=module", "-e", `const { startVm } = await import(${JSON.stringify(join(place.root, "src/platform/vm-mac.ts"))}); startVm(${JSON.stringify(place)}); setInterval(() => {}, 1000);`], { stdio: "ignore" });
+  await until("the app's VM", () => /--channel/.test(read())); assert.equal(copies().length, 1); app.kill("SIGKILL"); await until("the end after a crash", () => /ended/.test(read()) && !copies().length);
+  assert.equal(spawnSync("scripts/run-vm.sh", ["0"], { env: { ...process.env, HD_BIN: place.bin, HD_WORK: place.work } }).status, 2);       // without a line nothing would ever end it
+});
+test("a job that starts while the image is replaced gets both files from the same one", async () => {
+  const { work, read, until, copies, start } = jobs(); rmSync(join(work, "version")); writeFileSync(join(work, "base.raw"), "two");      // in the middle of the change
+  const vm = start(); await new Promise((r) => setTimeout(r, 400)); assert.equal(read(), "");
+  writeFileSync(join(work, "new"), "two"); renameSync(join(work, "new"), join(work, "base.raw.efi")); writeFileSync(join(work, "version"), "2");
+  await until("started", () => !!read()); assert.deepEqual(["disk.raw", "disk.raw.efi"].map((f) => readFileSync(join(work, copies()[0], f), "utf8")), ["two", "two"]); vm.end(); await vm.gone;
 });
 
 test("folders of macOS are never shared, a locked image can be used, and a damaged machine is named", async () => {

@@ -8,6 +8,8 @@ import { Veil } from "./logins.ts";
 import { MODES, sameAction, type Mode, type Verdict } from "./rules.ts";
 
 export const UNANSWERED = "Nobody answered for 30 minutes.";
+export const TAKEN = "the person took over";
+export const INSTRUCTION_LIMIT = 4000;
 export const ENDED: Status[] = ["done", "stopped", "failed"];
 const MOST = 50;                                           // then an approval for the job is asked for again
 
@@ -109,6 +111,18 @@ export abstract class Work extends EventEmitter {
     const park = this.parkLater();
     try { await Promise.race([taken, this.lost.then((e) => { throw e; })]); } finally { clearTimeout(park); }
   }
+  /** The answer is there. For a while everything stays as it is: the person can ask more, take over, or finish. True: go on. */
+  protected async stay(): Promise<boolean> {
+    const ms = this.extra.linger ?? 0; if (!ms || this.over) return false;
+    if (this.wanted) return true;
+    this.letGo(); let t: ReturnType<typeof setTimeout> | undefined;
+    const more = new Promise<boolean>((r) => { this.taken = () => r(true); this.close = () => r(false); t = setTimeout(() => r(false), ms); });
+    this.set({ status: "open" });
+    try { return await Promise.race([more, this.lost.then(() => false)]) && !this.over; } finally { clearTimeout(t); this.close = null; }
+  }
+  private close: (() => void) | null = null;
+  /** An answer that was given stays in the thread when the job goes on. */
+  protected turned(): Partial<State> { return this.state.answer ? { steps: [...this.state.steps, { text: this.state.answer, kind: "answer" as const }].slice(-300), answer: "" } : {}; }
   protected parkLater() { return setTimeout(() => this.pause(UNANSWERED), this.parkMs); }
 
   /** The person takes mouse and keyboard. The agent does nothing until they hand back. */
@@ -125,7 +139,7 @@ export abstract class Work extends EventEmitter {
   }
   protected hold(how: "takeover" | "paused", why: string) {
     if (this.over) return;
-    if (this.state.status === "paused" && how === "takeover") return this.set({ status: "takeover", notice: "" });
+    if (this.state.status === "paused" && how === "takeover") { this.why = TAKEN; return this.set({ status: "takeover", notice: "" }); }
     this.letGo();
     if (this.back && !this.giving) return;                 // already in control, or already paused
     if (this.acting) this.recalled = true;                 // too late only if the click has already left
@@ -134,11 +148,11 @@ export abstract class Work extends EventEmitter {
       return;
     }
     this.wanted = null;
-    this.newTurn("the person took over");
+    this.newTurn(how === "takeover" ? TAKEN : "the job was paused");
     this.handedBack = new Promise((r) => (this.back = r));
     this.quiet();
     this.missed = 0;
-    this.set({ status: how, ask: null, help: "", notice: why });
+    this.set({ ...this.turned(), status: how, ask: null, help: "", notice: why });
     this.taken();
     const answer = this.answer; this.answer = null; answer?.(false);
   }
@@ -174,11 +188,11 @@ export abstract class Work extends EventEmitter {
     void this.sendInput();
   }
   /** Never silently: the person may have typed something that matters. */
-  inputLost() {
+  inputLost(notice = "Some of your last clicks or keys did not reach the page. Please check it before you give back.") {
     if (this.over || !this.back) return;
     this.missed = Date.now();
     this.typed = [];                                       // the rest would arrive without its beginning
-    this.set({ notice: "Some of your last clicks or keys did not reach the page. Please check it before you give back." });
+    this.set({ notice });
   }
   protected sendInput(): Promise<void> {
     return this.sending ??= (async () => {
@@ -248,14 +262,15 @@ export abstract class Work extends EventEmitter {
   protected askedFor = "";
   /** A later instruction. Both models see it together with the job; nothing already approved for the job stays approved. */
   instruct(text: string) {
-    const t = text.trim().slice(0, 2000);
-    if (this.over || !t || this.state.added.length >= 20) return false;
+    const t = text.trim();
+    if (this.over || !t || text.length > INSTRUCTION_LIMIT || this.state.added.length >= 20) return false;
     this.forget(); this.letGo();
     if (this.acting) this.recalled = true;
     // An open question and a step still being planned belong to the old job. The agent looks again.
-    this.newTurn("there is a new instruction");
+    this.newTurn(this.state.status === "takeover" ? TAKEN : "there is a new instruction");
     const answer = this.answer; this.answer = null;
-    this.set({ steps: [...this.state.steps, { text: this.veil.over(t), kind: "person" as const }].slice(-300), added: [...this.state.added, t], ask: null, help: "", ...(this.state.status === "waiting" ? { status: "running" as const } : {}) });
+    const so = this.turned();
+    this.set({ ...so, steps: [...(so.steps ?? this.state.steps), { text: this.veil.over(t), kind: "person" as const }].slice(-300), added: [...this.state.added, t], ask: null, help: "", ...(["waiting", "open"].includes(this.state.status) ? { status: "running" as const } : {}) });
     answer?.(false); this.taken();
     return true;
   }
@@ -294,6 +309,7 @@ export abstract class Work extends EventEmitter {
   /** Works at any time and never waits for the guest. */
   stop() {
     if (this.over) return;
+    if (this.state.status === "open") return this.close?.();      // it has done what it should
     this.set({ status: "stopping", ask: null, help: "" });
     this.ended.abort();
     this.cut();

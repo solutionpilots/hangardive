@@ -5,9 +5,9 @@ import type { Action, Facts } from "./guest.ts";
 export type Mode = "ask" | "usual" | "all";
 /** Files from before there were modes have none. One that cannot be read asks about everything. */
 export const readMode = (x: unknown): Mode => (x === undefined ? "usual" : x === "usual" || x === "all" ? x : "ask");
-export const MODES: Record<Mode, string> = { ask: "Ask about everything", usual: "As usual", all: "Everything allowed" };
+export const MODES: Record<Mode, string> = { ask: "Ask about everything", usual: "Auto", all: "Everything allowed" };
 
-// heavy: also needs Touch ID or the password. repeat: may be approved for the rest of the job. group: then for all steps of this kind, by its name. quiet: starts an ordinary program, with "As usual" never a question, not even from the second model.
+// heavy: also needs Touch ID or the password. repeat: may be approved for the rest of the job. group: then for all steps of this kind, by its name. quiet: starts an ordinary program or declines to be remembered, with "Auto" never a question, not even from the second model.
 export type Verdict = { reasons: string[]; heavy: boolean; repeat: boolean; group?: string; quiet?: boolean };
 
 // Whole beginnings of words in English, without those that only begin alike, such as "dropdown", "wireless" or "important". Then any part of a word in German, where words are joined.
@@ -28,11 +28,13 @@ const STORES = /(?<!\p{L})(save|update|change|apply)|speicher|änder|aktualisier
 const PERSONAL = /mail|passw|kennw|iban|phone|telefon|\(tel\)|mobil|konto|account|address|adresse|bank/u;
 
 const SMALL = /(?<!\p{L})(my|your|our|the|this|mein|dein|ihr|unser|dies)(e|en|er|es|em)?(?!\p{L})|(?<!\p{L})(der|die|das|den)(?!\p{L})/gu;
+/** Without signs nobody sees, such as soft hyphens: they would hide a word. The guest does the same in `clean`. */
+export const visible = (s: string) => s.replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]|[^\P{Cc}\s]/gu, "");
 /** One spelling for all: no little words such as "my", no camelCase, no address escapes. */
 function plain(s: string) {
   let t = s;
   try { t = decodeURIComponent(s.replaceAll("+", " ")); } catch { /* not an address */ }
-  return t.normalize("NFKC").replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").toLowerCase().replace(SMALL, " ").replace(/\s+/g, " ").trim();
+  return visible(t).normalize("NFKC").replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").toLowerCase().replace(SMALL, " ").replace(/\s+/g, " ").trim();
 }
 const path = (address: string) => address.replace(/^[a-z]+:\/\/[^/]*/i, "");
 /** The address where every sign-in through OAuth begins says "authorize", and nobody agrees to anything by that. Only for the rule about accepting. */
@@ -45,13 +47,21 @@ export function promises(label: string): string[] {
 }
 export const HEAVY = KINDS.filter(([, heavy]) => heavy).map(([name]) => name);
 
-/** `own`: words the person added. A step whose texts contain one of them always asks. */
-export function judge(f: Facts, act: Action = { do: "click" }, own: string[] = []): Verdict {
+/** `own`: words the person added. A step whose texts contain one of them always asks. `stay`: the person wants to stay signed in where a website offers it. */
+export function judge(f: Facts, act: Action = { do: "click" }, own: string[] = [], stay = false): Verdict {
   // A link to "#" goes nowhere, so the address of the page in it says nothing.
   const v = check(act.do === "click" && f.href === `${f.page}${f.query.split("#")[0]}#` ? { ...f, href: "#" } : f, act);
+  if (stay && accepts(f, act)) {
+    // The offer itself, "stay signed in", sounds like signing something. What else stands there counts as ever. Ticking a box does not send the password beside it.
+    const rest = (t: string) => t.replace(/(stay|keep( me)?|remain) (signed|logged) in|angemeldet bleiben/giu, " "), form = f.type === "checkbox" ? f.form.filter(([, v]) => v !== "<secret>") : f.form;
+    const without = check({ ...f, label: rest(f.label), near: rest(f.near), dialog: rest(f.dialog), form }, act);
+    if (without.reasons.every((r) => r === "Signing in" || r.startsWith("A button "))) Object.assign(v, { reasons: [], heavy: false }, YES.test(plain(f.label)) ? {} : { quiet: true });      // of a bare "Yes" the second model still sees what it belongs to
+  }
+  // Nobody has seen the end of it, so neither the rules nor the person know what it says.
+  if (f.long && act.do !== "type" && act.do !== "login") { v.reasons.push(`A ${act.do === "choose" ? "choice" : "button"} with more text than can be shown`); v.repeat = v.quiet = false; }
   if (!own.length) return v;
   const all = [f.label, f.near, f.dialog, f.choice, path(f.href), path(f.submits_to), ...f.form.flat(), "text" in act ? act.text : ""].map(plain).join(" \n ");
-  for (const w of own) if (plain(w) && all.includes(plain(w))) v.reasons.push(`your word “${w}”`);
+  for (const w of own) if (plain(w) && all.includes(plain(w))) { v.reasons.push(`your word “${w}”`); v.quiet = false; }
   return v;
 }
 function check(f: Facts, act: Action): Verdict {
@@ -76,8 +86,8 @@ function check(f: Facts, act: Action): Verdict {
   // Refusing cookies is a way of leaving too.
   const refuses = /^(decline|reject|refuse|deny|(only|use) (necessary|essential)|(nur )?(notwendige|erforderliche|essenzielle))( all)?( (optional|non essential|other))?( cookies)?( only)?$|^(alle )?(cookies )?ablehnen$/.test(label.trim()) && ((t) => /cookie/.test(t) || /consent|einwillig|zustimm/.test(t) && /personal data|personenbezogen/.test(t))(plain(`${f.dialog} ${f.near}`));
   // Leaving a dialog sends nothing of what is in it, so its fields and words count only if they are dangerous. Where the button leads always counts.
-  const leaves = act.do === "click" && (refuses || !f.submits_to && !!f.dialog && /^(cancel|close|dismiss|abbrechen|schließen)$/.test(label.trim())), left = `${label} \n ${plain(path(f.href))} \n ${plain(path(f.submits_to))}`;
-  for (const r of RULES) if (r.test.test(leaves && !r.heavy ? left : r.name === "Accepting" ? calm : text)) { reasons.push(r.name); heavy ||= r.heavy; }
+  const no = declines(f, act), leaves = act.do === "click" && (refuses || !f.submits_to && !!f.dialog && /^(cancel|close|dismiss|abbrechen|schließen)$/.test(label.trim())), left = `${label} \n ${plain(path(f.href))} \n ${plain(path(f.submits_to))}`;
+  for (const r of RULES) if (!(no && r.name === "Signing in" && !r.test.test(left)) && r.test.test(leaves && !r.heavy ? left : r.name === "Accepting" ? calm : text)) { reasons.push(r.name); heavy ||= r.heavy; }
   if (f.type === "file" && !reasons.includes("Uploading")) reasons.push("Uploading");
   if (f.secret || f.form.some(([, v]) => v === "<secret>")) { reasons.push("Using a password"); heavy = true; }
   if (button && STORES.test(label) && f.form.some(([k]) => PERSONAL.test(plain(k))) && !reasons.includes("Changing the account")) { reasons.push("Changing the account"); heavy = true; }
@@ -87,7 +97,34 @@ function check(f: Facts, act: Action): Verdict {
   if ((vague || pages) && !turns && !reasons.length) reasons.push(label ? `A button that only says “${f.label}”` : act.do === "enter" ? "Enter in a field without a name" : "A button without a name");
   // "OK" can mean anything the next time, unless it sends the same form.
   if (act.do === "confirm" && !reasons.length) reasons.push("Answering a question of the page with OK");
-  return { reasons, heavy, repeat: !heavy && act.do === "click" && (!vague || !!f.submits_to) };
+  return { reasons, heavy, repeat: !heavy && act.do === "click" && (!vague || !!f.submits_to), ...(no && !reasons.length ? { quiet: true } : {}) };
+}
+
+/** "Skip", when a website offers to remember this device or the sign-in. Saying no to that changes nothing. */
+const NO = /^(skip( (for now|step))?|not now|(maybe )?later|no,? thanks?( you)?|(don['’]?t|do not) (trust|remember)( (device|browser|computer|me))?|überspringen|nicht jetzt|(vielleicht )?später|nein,? danke|(gerät |browser )?nicht (vertrauen|merken|speichern))$/u;
+const REMEMBERS = /(trust|remember|recogni[sz]e|save|register)[^\n.?!]{0,30}(device|browser|computer|log ?in|sign ?in|password)|trusted (device|browser)|(stay|keep me) (signed|logged) in|(gerät|browser|computer|anmeldung|anmeldedaten|passwort|kennwort)[^\n.?!]{0,30}(vertrau|merken|speicher)|vertrauenswürdig|angemeldet bleiben/u;
+const home = (address: string, page: string) => { try { return new URL(address, page).origin === new URL(page).origin; } catch { return false; } };
+function declines(f: Facts, act: Action) {
+  return act.do === "click" && NO.test(plain(f.label)) && REMEMBERS.test([f.dialog, f.near, ...f.form.map(([k]) => k)].map(plain).join(" \n ")) && (!f.href || home(f.href, f.page)) && !f.submits_to && (f.top === undefined || home(f.top, f.page));
+}
+
+/** "Yes", when a website asks whether to stay signed in, or the box that says so. */
+const STAYS = /(stay|keep( me)?|remain) (signed|logged) in|angemeldet bleiben/u;
+const BOX = /^((yes|ja),? )?((stay|keep( me)?|remain) (signed|logged) in|remember( (me|device|browser|computer))?|trust (device|browser|computer)|angemeldet bleiben|(gerät|browser) (merken|speichern)|(diesem )?(gerät|browser) vertrauen)( (for|on|für|auf) [\p{L}\d ]{1,30})?$/u;
+/** "Remember" alone says little. It counts only where somebody signs in. */
+const ENTRY = /\b(sign|log) ?-?(in|on)\b|\b(signin|login|oauth2?|passw\p{L}*|passcode|verif\p{L}*|2fa|mfa|otp|(one time |security )?code)\b|anmeld|einlogg/u;
+const YES = /^(yes|ja)[^\p{L}\d]*$/u;
+/** Whether "Yes" answers exactly this one question. Text that was cut may hide another one. */
+function onlyThat(f: Facts) {
+  const texts = [f.dialog, f.near].filter(Boolean), asks = texts.flatMap((t) => plain(t).match(/[^.!?\n]*\?/gu) ?? []).map((q) => q.replace("?", "").trim());
+  return !f.href && texts.every((t) => t.length < 290) && asks.length > 0 && asks.every((q) => /^(.{0,40}\b)?(stay|keep( me)?|remain) (signed|logged) in( (on|for|to) .{1,30})?$|^(.{0,40}\b)?angemeldet bleiben$/u.test(q)) && new Set(asks).size === 1;
+}
+function accepts(f: Facts, act: Action) {
+  if (act.do !== "click" || f.href && !home(f.href, f.page) || f.top !== undefined && !home(f.top, f.page)) return false;
+  const label = plain(f.label).replace(/[?.!]+$/u, "");
+  if (!STAYS.test(label) && !ENTRY.test([path(f.page), f.dialog, f.near, ...f.form.flat()].map(plain).join(" \n "))) return false;
+  if (f.type === "checkbox") return BOX.test(label);
+  return (!f.submits_to || home(f.submits_to, f.page)) && (BOX.test(label) || YES.test(label) && onlyThat(f));
 }
 
 /** Two steps with the same key are the same action: same page, same button in the same place, same destination, and the same choices around it

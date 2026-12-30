@@ -1,54 +1,93 @@
 // The settings window and the file behind it. Keys are encrypted with a key from the Keychain and never go back to a window.
-import { app, BrowserWindow, ipcMain, safeStorage, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell, type IpcMainInvokeEvent } from "electron";
 import { copyFileSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { readLogin, readSite, siteOf, type Login, type Part } from "../core/logins.ts";
 import type { Extra } from "../core/job.ts";
 import { readMode } from "../core/rules.ts";
+import { fitModels, granted, loginsIn, MOST_SPACES, readInstructions, readName, type Workspace } from "../core/workspaces.ts";
+import { clearSignIns, forgetSignIns, hasSignIns, signIns } from "./sessions.ts";
+import type { Caller } from "./bridge.ts";
 import { allowAll, web } from "./mode.ts";
 import { FRESH, readSaved, readWords, type More, type Stored } from "./saved.ts";
 import { forBrowser, lookTarget, MOST, readReach, readTarget, readTargets, savedReach, widens, type Reach } from "../core/reach.ts";
-import { deleteKeychain, listOnePassword, openKeychain, openOnePassword, partOf, readOnePassword, saveKeychain, type Secret } from "../platform/logins-mac.ts";
+import { OP, deleteKeychain, listOnePassword, openKeychain, openOnePassword, partOf, readOnePassword, saveKeychain, type Secret } from "../platform/logins-mac.ts";
 import { present } from "../platform/presence-mac.ts";
 import type { Place } from "../platform/place.ts";
 import type { MachineDesk } from "./machines.ts";
+import type { Updates } from "./updates.ts";
 import type { Model } from "../core/engine.ts";
 import { pathToFileURL } from "node:url";
-import { DEFAULTS, explain, isLocal, listModels, readProvider, readSettings, STYLES, tryModel, warnings, type Provider, type Role, type Settings } from "../core/models.ts";
+import { connect, goesBy, nameOf, programs } from "../platform/programs-mac.ts";
+import { DEFAULTS, explain, findOut, isLocal, listModels, readProvider, readSettings, readTyped, readUrl, sameServer, STYLES, suggest, tryModel, warnings, withNames, type Provider, type Role, type Settings } from "../core/models.ts";
 
 let more: More = FRESH, place: Place;
 const page = join(import.meta.dirname, "settings.html");
 let settings: Settings = DEFAULTS, keys: Record<string, Stored> = {}, win: BrowserWindow | null = null, notice = "";
-const file = () => join(app.getPath("userData"), "settings.json");
+const file = () => join(app.getPath("userData"), "settings.json"), copied = () => existsSync(`${file()}.broken`);
+/** Why sign-ins that nobody wants any more could not be deleted at the start. */
+let unclean = "";
 
-/** Reads the file. If something in it was damaged: a sentence for the person, once, as what is left is saved right away. The damaged file is kept beside it. */
+/** Reads the file. If something in it was damaged: a sentence for the person, once, as what is left is saved right away. The damaged file is kept beside it. Throws if the file is there and cannot be read just now; nothing is changed then. */
 export function loadSettings(): string {
-  if (!existsSync(file())) return "";
-  let text = ""; try { text = readFileSync(file(), "utf8"); } catch { /* as damaged as can be */ }
-  const got = readSaved(text); ({ settings, keys, more } = got);
-  if (!got.lost.length) return "";
-  const said = `Reset or incomplete: ${got.lost.join(", ")}. Everything else was kept. Until you choose otherwise, jobs in the browser ask about every step.${more.browser.mode === "only" ? " The browser reaches only the targets listed for it under Machines." : ""} The damaged file is kept as settings.json.broken.`;
-  try { copyFileSync(file(), `${file()}.broken`); save(settings, keys, more); } catch { /* told again at the next start */ }
+  let text: string; unclean = "";
+  try { text = readFileSync(file(), "utf8"); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; unclean = clearSignIns([]); try { renameSync(`${file()}.broken`, `${file()}.broken.${Date.now()}`); } catch { /* there is none; otherwise it would keep the next start from deleting what is left */ } return ""; }
+  const got = readSaved(text); ({ settings, keys, more } = got); settings = suggest(settings, usable, false);
+  if (!got.lost.length) {
+    // What belonged to something damaged stays as long as the damaged file.
+    if (!copied()) unclean = clearSignIns([...(more.base.stay ? [""] : []), ...more.spaces.filter((w) => w.stay).map((w) => w.id)]);
+    return "";
+  }
+  let safe = true; try { copyFileSync(file(), `${file()}.broken`); } catch { safe = false; }
+  const said = `Reset or incomplete: ${got.lost.join(", ")}. Everything else was kept. Until you choose otherwise, jobs in the browser ask about every step.${more.browser.mode === "only" ? " The browser reaches only the targets listed for it under Machines." : ""} ${safe ? "The damaged file is kept as settings.json.broken." : "The damaged file could not be copied, so it stays only until a setting is changed."}`;
+  if (safe) try { save(settings, keys, more); } catch { /* told again at the next start */ }
   notice = `The settings were damaged. ${said}`;
   return said;
 }
+/** At the start, before anything else needs the settings. Null: the person quits. */
+export function startSettings(): string | null {
+  const ask = (message: string, detail: string, ...more: string[]) => dialog.showMessageBoxSync({ type: "warning", message, detail, buttons: ["Try Again", "Quit", ...more], defaultId: 0, cancelId: 1 });
+  for (;;) {
+    let said = "", press: number;
+    try { said = loadSettings(); if (!unclean) return said; press = ask("Old sign-ins could not be deleted", `Sign-ins that should no longer be kept are still in this folder:\n${join(app.getPath("userData"), "sessions")}\n\nIf you open HangarDive anyway, no job uses them.\n\n${unclean}`, "Open Anyway"); }
+    catch (e) { press = ask("The settings cannot be read", `Nothing was changed. Try again, or quit and look at this file:\n${file()}\n\n${(e as Error).message}`); }
+    if (press === 2) return said;
+    if (press !== 0) return null;
+  }
+}
 function save(next: Settings, nextKeys: Record<string, Stored>, nextMore = more) {
+  nextMore = { ...nextMore, spaces: nextMore.spaces.map((w) => fitModels(w, next.providers)) };
   // Written next to it first, so that a crash leaves the old file whole.
   writeFileSync(`${file()}.new`, JSON.stringify({ settings: next, keys: nextKeys, more: nextMore }, null, 1), { mode: 0o600 });
   renameSync(`${file()}.new`, file());
   settings = next; keys = nextKeys; more = nextMore; notice = ""; changed();
 }
-const hasKey = (p: Provider) => keys[p.id]?.url === p.url;
+const hasKey = (p: Provider, by = keys) => !!by[p.id] && sameServer(by[p.id].url, p.url);
 /** For calls from this process only. */
 async function keyFor(p: Provider): Promise<string> {
   if (!hasKey(p)) return "";
   try { return (await safeStorage.decryptStringAsync(Buffer.from(keys[p.id].data, "base64"))).result; }
   catch { throw new Error(`The saved key of ${p.name} cannot be read any more. Enter it again in the settings.`); }
 }
-const usable = (p: Provider) => hasKey(p) || isLocal(p.url);
+const usable = (p: Provider, by = keys) => hasKey(p, by) || isLocal(p.url);
+/** Nothing can be chosen yet. */
+const NONE = "Add a provider with its API key in the settings first.", nothing = () => !settings.providers.some((p) => usable(p) && p.models.length);
+/** After a provider or its models changed. */
+const fitting = (s: Settings, by = keys) => suggest(s, (p) => usable(p, by));
+/** The workspace with this id as it is now. "" is "Default": what stands in the general settings. */
+export const spaceOf = (id: string): Workspace | undefined => (id ? more.spaces.find((w) => w.id === id) : { id: "", name: "Default", browser: more.browser, mode: more.mode, words: [], ...more.base, logins: Object.fromEntries(more.logins.map((l) => [l.id, more.released.some((r) => r.id === l.id) ? "alone" as const : "ask" as const])), models: null, others: [] });
+/** For other programs, by the name the person gave it. */
+export const spaceNamed = (name: string) => more.spaces.find((w) => w.name.toLowerCase() === name.trim().toLowerCase());
+/** The models of a job in this workspace. */
+const rolesIn = (id: string): { acts: Role; checks: Role } => spaceOf(id)?.models ?? settings;
+/** Every model that is chosen somewhere stays in the lists. */
+const chosenOf = (provider: string) => [settings, ...more.spaces.flatMap((w) => (w.models ? [w.models] : []))].flatMap((r) => [r.acts, r.checks]).filter((r) => r?.provider === provider).map((r) => r!.model);
+const NETS: Record<string, string> = { internet: "Public websites", all: "Public and internal websites" }, ASKS = { ask: ", asks about everything", usual: "", all: ", everything allowed" };
+/** For the menu of the main window. */
+export const spacesShown = () => more.spaces.map((w) => ({ id: w.id, name: w.name, mode: w.mode, about: `${NETS[w.browser.mode] ?? `Only ${w.browser.only.length} ${w.browser.only.length === 1 ? "address" : "addresses"}`}${ASKS[w.mode]}` }));
 /** What the main window needs to choose the two models. */
-export const choices = (now: { acts: Role; checks: Role } | null = null) => ({ warnings: warnings(now ? { ...settings, ...now } : settings), acts: settings.acts, checks: settings.checks, providers: settings.providers.filter(usable).map(({ id, name, models, decides }) => ({ id, name, models, decides: decides ?? [] })) });
+export const choices = (now: { acts: Role; checks: Role } | null = null, space = "") => ({ warnings: warnings({ ...settings, ...(now ?? rolesIn(space)) }), acts: rolesIn(space).acts, checks: rolesIn(space).checks, providers: settings.providers.filter((p) => usable(p)).map(({ id, name, models, decides }) => ({ id, name, models, decides: decides ?? [] })) });
 
 /** Asks one provider for its models. The answer changes only the list, and only if the provider is still the same. A chosen model stays in it. */
 async function refresh(p: Provider): Promise<string> {
@@ -57,9 +96,9 @@ async function refresh(p: Provider): Promise<string> {
   await inTurn(() => {
     const now = settings.providers.find((o) => o.id === p.id);
     if (!now || now.url !== p.url || now.style !== p.style || keys[p.id]?.data !== by) return;      // another account may have other models
-    const kept = [settings.acts, settings.checks].filter((r) => r?.provider === p.id).map((r) => r!.model), decides = [...new Set([...(got.decides ?? []), ...(now.decides ?? []).filter((m) => kept.includes(m))])];
-    const next = readProvider({ ...now, style: got.style ?? now.style, models: [...new Set([...got.models, ...kept])], decides, listed: true });
-    if (JSON.stringify(next) !== JSON.stringify(now)) save(readSettings({ ...settings, providers: settings.providers.map((o) => (o === now ? next : o)) }), keys);
+    const kept = chosenOf(p.id), decides = [...new Set([...(got.decides ?? []), ...(now.decides ?? []).filter((m) => kept.includes(m) || !got.decides?.length && got.models.includes(m))])];
+    const next = readProvider({ ...now, style: got.style ?? now.style, models: withNames(got.models, kept), decides, listed: true });
+    if (JSON.stringify(next) !== JSON.stringify(now)) save(fitting(readSettings({ ...settings, providers: settings.providers.map((o) => (o === now ? next : o)) })), keys);
   })();
   return "";
 }
@@ -79,26 +118,43 @@ let asked = 0;
 /** Local models may come and go at any time, the lists of the others are asked for now and then. */
 export async function lookForModels(all = false) {
   const due = all || Date.now() - asked > 6 * 3600000; if (due) asked = Date.now();
-  await Promise.all([findOllama(), ...(due ? settings.providers.filter(hasKey).map(refresh) : [])]).catch(() => {});
+  await Promise.all([findOllama(), ...(due ? settings.providers.filter((p) => hasKey(p)).map(refresh) : [])]).catch(() => {});
 }
-/** One role at a time: a window may not know yet what was chosen in the other one. */
-export const chooseRole = (which: unknown, role: unknown) => inTurn(() => { if (which !== "acts" && which !== "checks") throw new Error("no such role"); save(readSettings({ ...settings, [which]: role }), keys); })();
+/** One role at a time: a window may not know yet what was chosen in the other one. `own`: meant for the workspace's own models only, never for the general choice. */
+export const chooseRole = (which: unknown, role: unknown, space = "", own = false) => inTurn(() => {
+  if (which !== "acts" && which !== "checks") throw new Error("no such role");
+  const next = readSettings({ ...settings, [which]: role }), at = space ? spaceOf(space) : null; if (space && !at) throw new Error("This workspace was deleted.");
+  if (!next[which]) throw new Error("This model is not available any more. Choose another one.");      // the one before stays
+  if (own && !at?.models) throw new Error("This workspace has no models of its own any more.");
+  if (at?.models) save(settings, keys, withSpace({ ...at, models: { ...at.models, [which]: next[which] } })); else save(next, keys);
+})();
+const withSpace = (w: Workspace): More => ({ ...more, spaces: more.spaces.map((o) => (o.id === w.id ? w : o)) });
 const token = async () => (more.token ? (await safeStorage.decryptStringAsync(Buffer.from(more.token, "base64"))).result : "");
-/** What every job gets: the saved logins as they are at that moment, and the person's own words. */
-export const extra = (): Extra => ({ logins: () => more.logins, read: async (l, part, signal) => {
+/** The permissions to use a login without the person. Each time they give one it is a new entry. */
+const releasedIn = (space: string) => (space ? more.opened : more.released);
+/** What a job in this workspace gets: its logins, as far as they are still on at that moment, the person's own words, and sign-ins that were kept. */
+export const extra = (space = "", at = spaceOf(space)!, given = releasedIn(space)): Extra => ({ logins: () => loginsIn(more.logins, at, spaceOf(space)), remember: at.remember, ...(at.stay ? { kept: signIns(space, () => spaceOf(space)?.stay === true) } : {}), read: async (l, part, signal) => {
   const mine = opened?.id === l.id && Date.now() <= opened.until;
   if (l.source === "1password" && (!mine || part === "code" && !opened!.secret.code)) return readOnePassword(l, part, await token(), signal);
   if (!opened || opened.id !== l.id || Date.now() > opened.until) throw new Error("the login has to be confirmed again");
   return partOf(opened.secret, part);
-}, words: more.words, release: async (l, signal) => {
-  const r = more.released.find((o) => o.id === l.id); if (!r) return false;
+}, words: [...more.words, ...at.words], release: async (l, signal) => {
+  // The one from the start of the job. Taken away and given again, it counts from the next job on.
+  const r = given.find((o) => o.id === l.id), may = () => !!r && releasedIn(space).includes(r) && at.logins[l.id] === "alone" && spaceOf(space)?.logins[l.id] === "alone"; if (!r || !may()) return false;
   const secret: Secret = l.source === "1password" ? (await openOnePassword(l, await token(), signal)).secret : JSON.parse((await safeStorage.decryptStringAsync(Buffer.from(r.data, "base64"))).result);
-  if (signal.aborted || !more.released.includes(r)) return false;
+  if (signal.aborted || !may()) return false;
   keep(l.id, secret); return true;
 } });
-/** How much a job in the browser asks, and whether this program may use "Everything allowed". */
-export const browserMode = () => more.mode;
-export const mayAll = (client: string, agreed: string) => more.clients.some((c) => c.name === client && c.agreed === agreed && c.all === true);
+const isClient = (who: Caller) => (c: More["clients"][number]) => c.name === who.name && (c.id ?? "") === who.id;
+/** Whether this program may use "Everything allowed", in this workspace. */
+export const mayAll = (who: Caller, agreed: string, space?: Workspace) => more.clients.some((c) => isClient(who)(c) && c.all === true && (space?.id ? granted(space, who.id, agreed) : c.agreed === agreed));
+const hashed = (key: string) => createHash("sha256").update(key).digest("hex");
+/** The program that was connected with this key. */
+export function known(key: string): Caller | null { const h = Buffer.from(hashed(key)), l = more.links.find((o) => o.hash.length === h.length && timingSafeEqual(Buffer.from(o.hash), h)); return l ? { name: nameOf(l.program), id: l.id } : null; }
+/** Somebody without a key who calls itself like a connected program. */
+export const poses = (who: Caller) => !who.id && more.links.some((l) => goesBy(l.program, who.name));
+/** "Everything allowed" for this program, wherever that is set. */
+export const allOf = (who: Caller) => more.clients.some((c) => isClient(who)(c) && c.all === true);
 /** The login the person has just opened. It is kept here for one sign-in, at most three minutes. */
 let opened: { id: string; secret: Secret; until: number } | null = null, shut: ReturnType<typeof setTimeout> | undefined;
 export function lock() { opened = null; clearTimeout(shut); }
@@ -123,11 +179,12 @@ export async function unlock(name: string, page: string, reason: string, signal:
 }
 function keep(id: string, secret: Secret) { lock(); opened = { id, secret, until: Date.now() + 180000 }; shut = setTimeout(lock, 180000); }
 const held = (s: Secret): Part[] => (["user", "password", "code"] as const).filter((p) => s[p]);
-export const browserReach = (): Reach => more.browser;
 /** A program may hand over jobs with the models the person agreed to, as long as the browser reaches nothing it did not reach then. Without a note of that it was the public web. */
-export const isAllowed = (name: string, agreed: string) => more.clients.some((c) => c.name === name && c.agreed === agreed && !widens(c.reach === undefined ? savedReach({ more: {} }) : readReach(c.reach), more.browser, true));
+export const isAllowed = (who: Caller, agreed: string) => more.clients.some((c) => isClient(who)(c) && c.agreed === agreed && !widens(c.reach === undefined ? savedReach({ more: {} }) : readReach(c.reach), more.browser, true));
 /** `reach`: what the person was shown. */
-export const allowClient = (name: string, agreed: string, reach: Reach) => inTurn(() => save(settings, keys, { ...more, clients: [...more.clients.filter((c) => c.name !== name), { name, agreed, reach }] }))();
+export const allowClient = (who: Caller, agreed: string, reach: Reach) => inTurn(() => { if (!who.id || more.links.some((l) => l.id === who.id)) save(settings, keys, { ...more, clients: [...more.clients.filter((c) => !isClient(who)(c)), { name: who.name, ...(who.id ? { id: who.id } : {}), agreed, reach }] }); })();
+/** The same for a workspace the person had opened to this program. */
+export const allowIn = (space: string, who: Caller, agreed: string, reach: Reach) => inTurn(() => { const w = spaceOf(space); if (space && w?.others.some((g) => g.id === who.id)) save(settings, keys, withSpace({ ...w, others: w.others.map((g) => (g.id === who.id ? { id: g.id, agreed, reach } : g)) })); })();
 
 /** Adds a login. The secrets of a Keychain login go straight into the Keychain and never into the settings file. */
 async function addLogin(x: any) {
@@ -145,36 +202,60 @@ async function addLogin(x: any) {
   return shown();
 }
 const mcp = () => join(place.root, "scripts/hangardive-mcp");
-const shown = () => ({ logins: more.logins.map((l) => ({ ...l, released: more.released.some((r) => r.id === l.id) })), mode: more.mode, words: more.words, clients: more.clients.map((c) => ({ name: c.name, all: c.all === true })), token: !!more.token, mcp: mcp(), ...settings, styles: STYLES, warnings: warnings(settings), notice, keys: settings.providers.filter(hasKey).map((p) => p.id) });
+const ours = (program: string, key: string) => more.links.some((l) => l.program === program && l.hash === hashed(key));
+const allPrograms = () => programs(mcp(), ours);
+/** Connects a program with a key of its own, or takes it away together with everything it was allowed. */
+async function link(program: string, on: boolean) {
+  const key = randomBytes(24).toString("base64url"), old = more.links.find((l) => l.program === program);
+  if (on && old && (await allPrograms()).find((p) => p.id === program)?.state === "connected") return;
+  await connect(program, mcp(), on, key);
+  const rest = more.links.filter((l) => l !== old);
+  // What was allowed under its name alone goes, too: from now on anybody without the key could use that.
+  const clients = more.clients.filter((c) => c.id ? on || c.id !== old?.id : !goesBy(program, c.name));
+  if (on) save(settings, keys, { ...more, clients, links: [...rest, { id: old?.id ?? randomUUID(), program, hash: hashed(key) }] });
+  else save(settings, keys, { ...more, links: rest, clients, spaces: more.spaces.map((w) => ({ ...w, others: w.others.filter((g) => g.id !== old?.id) })) });
+}
+/** For the start page, once: a program on this Mac that could hand over jobs. */
+export async function offer() { if (!more.offer) return null; const all = await allPrograms(); return all.some((p) => p.state === "connected" || p.state === "plain") ? null : (all.find((p) => p.state === "none") ?? null); }
+export async function answerOffer(id: unknown) { await inTurn(async () => { if (typeof id === "string") await link(id, true); save(settings, keys, { ...more, offer: false }); })(); }
+/** The only addresses this window can open, by name. */
+const LINKS: Record<string, string> = { "op-settings": "onepassword://settings/developers", "op-download": "https://app-updates.agilebits.com/product_history/CLI2", "op-more": "https://www.1password.dev/cli/get-started/", privacy: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders" };
+const shown = () => ({ op: !!OP(), logins: more.logins.map((l) => ({ ...l, released: more.released.some((r) => r.id === l.id) })), mode: more.mode, panel: more.panel, words: more.words, clients: more.clients.map((c) => ({ name: c.name, id: c.id ?? "", all: c.all === true })), base: { ...more.base, kept: hasSignIns("") }, spaces: more.spaces.map((w) => ({ ...w, kept: hasSignIns(w.id), others: more.links.map((l) => ({ id: l.id, name: nameOf(l.program), on: w.others.some((g) => g.id === l.id) })) })), token: !!more.token, mcp: mcp(), ...settings, styles: STYLES, warnings: warnings(settings), notice, keys: settings.providers.filter((p) => hasKey(p)).map((p) => p.id) });
 
-/** Saves one provider. An empty key field keeps the saved key, as long as the address stays the same. */
+/** Saves one provider. An empty key field keeps the saved key, as long as the address stays on the same server. */
 async function saveProvider(x: unknown, key: unknown) {
-  const p = readProvider(x), old = settings.providers.find((o) => o.id === p.id), all = settings.providers, next = { ...keys };
+  let p = readProvider(x); const old = settings.providers.find((o) => o.id === p.id); if (old?.url !== p.url) p = readTyped(x);
+  const all = settings.providers, next = { ...keys };
   if (typeof key === "string" && key.trim()) {
     if (key.length > 1000) throw new Error("The key is too long.");
     if (!(await safeStorage.isAsyncEncryptionAvailable())) throw new Error("The Keychain is not available, so the key was not saved.");
     next[p.id] = { url: p.url, data: (await safeStorage.encryptStringAsync(key.trim())).toString("base64") };
   }
-  if (next[p.id] && next[p.id].url !== p.url) delete next[p.id];
+  if (next[p.id]) { if (sameServer(next[p.id].url, p.url)) next[p.id] = { ...next[p.id], url: p.url }; else delete next[p.id]; }
   // The window sends no list if the provider has one. What it can do was learned from the provider and stays with the address.
-  if (old?.url === p.url && old.listed && !p.models.length) Object.assign(p, { models: old.models, decides: old.decides, listed: true });
-  save(readSettings({ ...settings, providers: all.some((o) => o.id === p.id) ? all.map((o) => (o.id === p.id ? p : o)) : [...all, p] }), next);
+  if (old?.url === p.url && old.listed && (old.style === "systemone") === (p.style === "systemone") && !p.models.length) Object.assign(p, { models: old.models, decides: old.decides, listed: true });
+  // Without a list yet: the chosen models stay, until the provider sends one. What was known to decide only is not forgotten.
+  else if (old && sameServer(old.url, p.url)) {
+    if (!p.models.length || p.listed) p.models = withNames(p.models, chosenOf(p.id));
+    p = readProvider({ ...p, decides: [...(p.decides ?? []), ...(old.decides ?? [])] });
+  }
+  save(fitting(readSettings({ ...settings, providers: all.some((o) => o.id === p.id) ? all.map((o) => (o.id === p.id ? p : o)) : [...all, p] }), next), next);
   return shown();
 }
 
 /** The two models of a job with their keys, or a sentence why it cannot start. */
 /** One model with its key, or a sentence about what is missing. */
 export async function modelFor(role: Role): Promise<Model> {
-  const p = settings.providers.find((o) => o.id === role?.provider); if (!p || !role || !(p.models.includes(role.model) || p.decides?.includes(role.model))) throw new Error("Choose a model first.");
+  const p = settings.providers.find((o) => o.id === role?.provider); if (!p || !role || !(p.models.includes(role.model) || p.decides?.includes(role.model))) throw new Error(nothing() ? NONE : "Choose a model first.");
   const m = { provider: p, model: role.model, key: await keyFor(p) };
   if (!m.key && !isLocal(p.url)) throw new Error(`${p.name} has no API key yet. Add one in the settings, or choose another model.`);
   return m;
 }
-export async function rolesForJob(): Promise<{ acts: Model; checks: Model }> {
-  const settled = settings, find = async (r: Role) => { const p = settings.providers.find((o) => o.id === r?.provider); return p && r ? { provider: p, model: r.model, key: await keyFor(p) } : null; };
-  const acts = await find(settings.acts), checks = await find(settings.checks);
-  if (settled !== settings) return rolesForJob();          // changed while the Keychain answered
-  if (!acts || !checks) throw new Error("Choose both models first.");
+export async function rolesForJob(space = ""): Promise<{ acts: Model; checks: Model }> {
+  const settled = settings, chosen = rolesIn(space), find = async (r: Role) => { const p = settings.providers.find((o) => o.id === r?.provider); return p && r ? { provider: p, model: r.model, key: await keyFor(p) } : null; };
+  const acts = await find(chosen.acts), checks = await find(chosen.checks);
+  if (settled !== settings || rolesIn(space) !== chosen) return rolesForJob(space);          // changed while the Keychain answered
+  if (!acts || !checks) throw new Error(nothing() ? NONE : chosen === settings ? "Choose both models first." : `Choose the models of “${spaceOf(space)!.name}” again.`);
   for (const m of [acts, checks]) if (!m.key && !isLocal(m.provider.url)) throw new Error(`${m.provider.name} has no API key yet. Add one in the settings, or choose another model.`);
   return { acts, checks };
 }
@@ -199,6 +280,20 @@ export function openSettings(tab?: unknown) {
 /** One change after the other: a slow one must not bring back what a later one removed. */
 let queue: Promise<unknown> = Promise.resolve();
 const inTurn = (f: (...a: unknown[]) => unknown) => (...a: unknown[]) => { const r = queue.then(() => f(...a)); queue = r.catch(() => {}); return r; };
+type Ask = [about: string, ask: () => Promise<unknown>];
+/** The newest change of each setting. An older one that still waits for an answer no longer counts. */
+const newest = new Map<string, object>();
+/** Changes something the person may have to confirm. They are asked outside the queue, so that an open dialog holds up nothing else. `plan` then looks again at what is there now, and what it would ask differently is asked again. `about`: exactly what the person confirms. */
+export async function settle(what: string[], plan: () => { asks: Ask[]; save: (got: Map<string, unknown>) => void }) {
+  const mine = {}, got = new Map<string, unknown>(); for (const k of what) newest.set(k, mine);
+  for (;;) {
+    const open = await inTurn(() => { if (what.some((k) => newest.get(k) !== mine)) return; const p = plan(), next = p.asks.find(([about]) => !got.has(about)); if (!next) p.save(got); return next; })() as Ask | undefined;
+    if (!open) return;
+    const r = await open[1](); if (r === false || r === null) return;
+    got.set(open[0], r);
+  }
+}
+const allBrowser = (b: Reach, stay: boolean): Ask => [`all ${JSON.stringify([b, stay])}`, () => allowAll(place, win, "in the browser", web(b, stay))];
 /** Only the settings window may use these. Problems come back as text, because errors would arrive with technical words around them. */
 const handle = (name: string, f: (...a: unknown[]) => unknown) => ipcMain.handle(`settings:${name}`, async (e: IpcMainInvokeEvent, ...a) => {
   if (!win || e.sender !== win.webContents || e.senderFrame?.url !== pathToFileURL(page).href) throw new Error("not allowed");
@@ -209,47 +304,115 @@ export function machineChannels(desk: MachineDesk) {
   const view = () => ({ ...desk.view(), browser: more.browser });
   handle("machines", view);
   handle("target", (typed) => lookTarget(typed));
-  handle("browser", inTurn(async (x: any) => {
+  handle("browser", async (x: any) => { await settle(Object.keys(x ?? {}).map((k) => `browser ${k}`), () => {
     const next = { ...more.browser };
     if (x?.network !== undefined) { if (!forBrowser(x.network)) throw new Error("There is no such choice for the browser."); next.mode = x.network; }
     if (x?.targets !== undefined) { if (!Array.isArray(x.targets) || x.targets.length > MOST) throw new Error(`The browser can have at most ${MOST} targets.`); next.only = readTargets(x.targets.map(readTarget)); }
-    if (more.mode === "all" && widens(more.browser, next, true) && !(await allowAll(place, win, "in the browser", web(next)))) return view();
-    save(settings, keys, { ...more, browser: next });
-    return view();
-  }));
+    return { asks: more.mode === "all" && widens(more.browser, next, true) ? [allBrowser(next, more.base.stay)] : [], save: () => save(settings, keys, { ...more, browser: next }) };
+  }); return view(); });
   for (const name of ["add", "update", "share", "setUp", "show", "restore", "eject", "attach", "reveal", "remove"] as const)
     handle(`machine-${name}`, async (...a) => { await (desk[name] as (...a: unknown[]) => unknown)(...a); return view(); });
+}
+/** The "Updates" page. `restart` says why not, if something still runs. `browser`: how old the browser's machine is. */
+export function updateChannels(u: Updates, restart: () => void, browser: () => string) {
+  const view = () => ({ ...u.state, current: app.getVersion(), auto: more.updates, browser: browser() });
+  handle("updates", view);
+  handle("update-look", () => { void u.look(); return view(); });
+  handle("update-restart", () => { restart(); return view(); });
+  handle("update-auto", inTurn((on) => { save(settings, keys, { ...more, updates: on === true }); u.tick(); return view(); }));
+}
+export const autoUpdate = () => more.updates;
+/** Whether questions come up above other programs. Without it there is only a notification. */
+export const panelWanted = () => more.panel;
+/** Reading it once is the confirmation. What is kept then, encrypted: the parts of a Keychain login, with 1Password only the permission. Null: not confirmed. */
+async function freed(l: Login): Promise<string | null> {
+  const why = `use “${l.name}” without you on ${l.sites.map((s) => new URL(s).host).join(", ")}`, signal = AbortSignal.timeout(120000);
+  if (l.source === "1password") return (await present(place, why, signal)) ? "" : null;
+  const s = await openKeychain(place, l.ref, why, signal); return s ? (await safeStorage.encryptStringAsync(JSON.stringify(s))).toString("base64") : null;
+}
+/** The "Workspaces" page. A change counts from the next job on; switching something off counts at once. */
+function spaceChannels() {
+  const at = (id: unknown) => { const w = spaceOf(String(id)); if (typeof id !== "string" || !w) throw new Error("This workspace was deleted."); return w; };
+  const free = (name: string, but = "") => { if (more.spaces.some((w) => w.id !== but && w.name.toLowerCase() === name.toLowerCase())) throw new Error("There is already a workspace with this name."); return name; };
+  const store = (w: Workspace, opened: More["opened"]) => { const next = withSpace(w), alone = new Set(next.spaces.flatMap((o) => Object.keys(o.logins).filter((l) => o.logins[l] === "alone"))); save(settings, keys, { ...next, opened: opened.filter((o) => alone.has(o.id)) }); };
+  handle("space-add", inTurn((name) => {
+    if (more.spaces.length >= MOST_SPACES) throw new Error(`There can be at most ${MOST_SPACES} workspaces.`);
+    const w: Workspace = { id: randomUUID(), name: free(readName(name)), browser: savedReach({ more: {} }), mode: "usual", words: [], instructions: "", logins: Object.fromEntries(more.logins.map((l) => [l.id, "ask" as const])), stay: false, remember: false, models: null, others: [] };
+    save(settings, keys, { ...more, spaces: [...more.spaces, w] }); return { ...shown(), added: w.id };
+  }));
+  handle("space-remove", async (id) => { await settle([`${id} remove`], () => {
+    const w = at(id); if (!w.id) throw new Error("“Default” always stays.");
+    const q = { type: "warning" as const, message: `Delete the workspace “${w.name}”?`, detail: "Its settings and the sign-ins kept there are deleted. Saved logins stay.", buttons: ["Delete", "Cancel"], defaultId: 1, cancelId: 1 };
+    return { asks: [[`delete ${w.name}`, async () => (await (win ? dialog.showMessageBox(win, q) : dialog.showMessageBox(q))).response === 0]], save: () => { forgetSignIns(w.id); const rest = more.spaces.filter((o) => o.id !== w.id); save(settings, keys, { ...more, spaces: rest, opened: more.opened.filter((o) => rest.some((r) => r.logins[o.id] === "alone")) }); } };
+  }); return shown(); });
+  handle("space-forget", inTurn((id) => { forgetSignIns(at(id).id); return shown(); }));
+  handle("space-update", async (id, x: any) => { await settle(Object.keys(x ?? {}).map((k) => `${id} ${k} ${x.login ?? x.other ?? ""}`), () => {
+    const w = at(id), next = { ...w }, asks: Ask[] = []; let forget = false;
+    if (x?.instructions !== undefined) next.instructions = readInstructions(x.instructions);
+    if (x?.remember !== undefined) next.remember = x.remember === true;
+    if (x?.stay !== undefined) {
+      next.stay = x.stay === true;
+      // From then on jobs can be signed in without a question, like with a released login.
+      const why = `keep sign-ins in ${w.id ? `“${w.name}”` : "the browser"} for the next jobs`;
+      if (next.stay && !w.stay) asks.push([why, () => present(place, why, AbortSignal.timeout(120000))]);
+      // What is left from damaged settings counts again, what should have been deleted does not.
+      forget ||= !next.stay || !w.stay && (!!unclean || !copied());
+    }
+    if (!w.id) return { asks, save: () => { if (forget) forgetSignIns(w.id); save(settings, keys, { ...more, base: { instructions: next.instructions, stay: next.stay, remember: next.remember } }); } };
+    if (x?.name !== undefined) next.name = free(readName(x.name), w.id);
+    if (x?.words !== undefined) next.words = readWords(x.words);
+    if (x?.network !== undefined) { if (!forBrowser(x.network)) throw new Error("There is no such choice for the browser."); next.browser = { ...next.browser, mode: x.network }; }
+    if (x?.targets !== undefined) { if (!Array.isArray(x.targets) || x.targets.length > MOST) throw new Error(`A workspace can have at most ${MOST} targets.`); next.browser = { ...next.browser, only: readTargets(x.targets.map(readTarget)) }; }
+    if (x?.mode !== undefined) next.mode = readMode(x.mode);
+    if (next.mode === "all" && (w.mode !== "all" || widens(w.browser, next.browser, true))) asks.push([`all ${JSON.stringify([w.name, next.browser, next.stay])}`, () => allowAll(place, win, `in “${w.name}”`, web(next.browser, next.stay))]);
+    if (x?.own !== undefined) next.models = x.own === true ? w.models ?? { acts: settings.acts, checks: settings.checks } : null;
+    if (next.models && !w.models && !(next.models.acts && next.models.checks)) throw new Error("Choose both models under Models first.");
+    if (x?.other !== undefined) {
+      const l = more.links.find((o) => o.id === x.other); if (!l) throw new Error("This program is no longer connected.");
+      next.others = [...w.others.filter((g) => g.id !== l.id), ...(x.on === true ? [{ id: l.id, agreed: "", reach: readReach(null) }] : [])];
+    }
+    if (x?.login !== undefined) {
+      const l = more.logins.find((o) => o.id === x.login), { [String(x.login)]: _, ...rest } = w.logins; if (!l || !["off", "ask", "alone"].includes(x.use)) throw new Error("There is no such login.");
+      if (x.use === "alone") asks.push([`login ${l.id}`, () => freed(l)]);
+      forget ||= x.use === "off";
+      next.logins = x.use === "off" ? rest : { ...rest, [l.id]: x.use };
+    }
+    return { asks, save: (got) => {
+      if (forget) forgetSignIns(w.id);
+      const data = got.get(`login ${x.login}`); store(next, typeof data === "string" ? [...more.opened.filter((o) => o.id !== x.login), { id: x.login, data }] : more.opened);
+    } };
+  }); return shown(); });
 }
 let changed = () => {};
 export function settingsChannels(where: Place, onChange: () => void) {
   changed = onChange; place = where;
   handle("vault", async () => listOnePassword(await token(), AbortSignal.timeout(90000)));
+  handle("open", async (name) => { const to = Object.hasOwn(LINKS, String(name)) ? LINKS[String(name)] : ""; if (!to) throw new Error("There is no such link."); await shell.openExternal(to).catch(() => { throw new Error(name === "op-settings" ? "The 1Password app did not open. Is it installed?" : "This did not open."); }); });
   handle("login", inTurn(addLogin));
   handle("logout", inTurn(async (id) => {
     const l = more.logins.find((o) => o.id === id);
     if (l?.source === "keychain") await deleteKeychain(place, l.ref);
-    save(settings, keys, { ...more, logins: more.logins.filter((o) => o.id !== id), released: more.released.filter((r) => r.id !== id) });
+    if (l) for (const w of [spaceOf("")!, ...more.spaces]) if (Object.hasOwn(w.logins, l.id)) forgetSignIns(w.id);
+    save(settings, keys, { ...more, logins: more.logins.filter((o) => o.id !== id), released: more.released.filter((r) => r.id !== id), opened: more.opened.filter((r) => r.id !== id), spaces: more.spaces.map((w) => ({ ...w, logins: Object.fromEntries(Object.entries(w.logins).filter(([k]) => k !== id)) })) });
     return shown();
   }));
   // Reading it once is the confirmation. Then it is kept like an API key, or, with 1Password, only the permission is.
-  handle("release", async (id, on) => {
-    const l = more.logins.find((o) => o.id === id); if (!l) throw new Error("There is no such login.");
-    let data = "";
-    if (on === true) {
-      const why = `use “${l.name}” without you on ${l.sites.map((s) => new URL(s).host).join(", ")}`, signal = AbortSignal.timeout(120000);
-      if (l.source === "1password") { if (!(await present(place, why, signal))) return shown(); }
-      else { const s = await openKeychain(place, l.ref, why, signal); if (!s) return shown(); data = (await safeStorage.encryptStringAsync(JSON.stringify(s))).toString("base64"); }
-    }
-    return inTurn(() => { save(settings, keys, { ...more, released: [...more.released.filter((r) => r.id !== id), ...(on === true && more.logins.some((o) => o.id === id) ? [{ id: l.id, data }] : [])] }); return shown(); })();
-  });
+  handle("release", async (id, on) => { await settle([`release ${id}`], () => {
+    const l = more.logins.find((o) => o.id === id), about = `login ${id}`; if (!l) throw new Error("There is no such login.");
+    return { asks: on === true ? [[about, () => freed(l)]] : [], save: (got) => save(settings, keys, { ...more, released: [...more.released.filter((r) => r.id !== id), ...(on === true ? [{ id: l.id, data: String(got.get(about)) }] : [])] }) };
+  }); return shown(); });
   handle("mode", async (m) => {
-    const mode = readMode(m); if (mode === "all" && more.mode !== "all" && !(await allowAll(place, win, "in the browser", web(more.browser)))) return shown();
-    return inTurn(() => { save(settings, keys, { ...more, mode }); return shown(); })();
+    const mode = readMode(m); await settle(["mode"], () => ({ asks: mode === "all" && more.mode !== "all" ? [allBrowser(more.browser, more.base.stay)] : [], save: () => save(settings, keys, { ...more, mode }) }));
+    return shown();
   });
-  handle("client-all", async (name, on) => {
-    const at = more.clients.find((c) => c.name === name); if (!at) throw new Error("There is no such program.");
-    if (on === true && !at.all && !(await allowAll(place, win, `for jobs from “${at.name}”`, "This counts in the browser and on machines where you allowed everything."))) return shown();
-    return inTurn(() => { save(settings, keys, { ...more, clients: more.clients.map((c) => (c.name === at.name && c.agreed === at.agreed ? { ...c, all: on === true } : c)) }); return shown(); })();
+  handle("client-all", async (name, on, id) => {
+    const who = { name: String(name), id: String(id ?? "") }; let first: More["clients"][number] | undefined;
+    await settle([`all ${JSON.stringify([who.name, who.id])}`], () => {
+      const at = more.clients.find(isClient(who)); if (!at) throw new Error("There is no such program.");
+      if (at !== (first ??= at)) throw new Error("What this program may do changed meanwhile. Try again.");       // removed and let in anew, or for other models
+      const ask: Ask = ["all", () => allowAll(place, win, `for jobs from “${at.name}”`, "This counts in the browser, in workspaces and on machines, wherever you allowed everything and this program may hand over jobs.")];
+      return { asks: on === true && !at.all ? [ask] : [], save: () => save(settings, keys, { ...more, clients: more.clients.map((c) => (c === at ? { ...c, all: on === true } : c)) }) };
+    }); return shown();
   });
   handle("token", inTurn(async (t) => {
     const v = String(t ?? "").trim();
@@ -257,10 +420,28 @@ export function settingsChannels(where: Place, onChange: () => void) {
     save(settings, keys, { ...more, token: v ? (await safeStorage.encryptStringAsync(v)).toString("base64") : "" });
     return shown();
   }));
+  handle("panel", inTurn((on) => { save(settings, keys, { ...more, panel: on === true }); return shown(); }));
   handle("words", inTurn((w) => { save(settings, keys, { ...more, words: readWords(w) }); return shown(); }));
-  handle("client", inTurn((name) => { save(settings, keys, { ...more, clients: more.clients.filter((c) => c.name !== name) }); return shown(); }));
+  handle("client", inTurn((name, id) => { const gone = isClient({ name: String(name), id: String(id ?? "") }); save(settings, keys, { ...more, clients: more.clients.filter((c) => !gone(c)), spaces: more.spaces.map((w) => ({ ...w, others: w.others.filter((g) => !id || g.id !== id) })) }); return shown(); }));
+  handle("programs", allPrograms);
+  handle("connect", async (id, on) => { await inTurn(() => link(String(id), on === true))(); return allPrograms(); });
+  spaceChannels();
   handle("get", shown);
+  /** Tries what stands in the form. Nothing is saved. The saved key is used only on its own server. */
+  handle("try", async (x: any, typed) => {
+    const id = String(x?.id), url = readTyped({ id: "x", name: "x", style: "chat", url: x?.url, models: [] }).url, given = typeof typed === "string" ? typed.trim() : "";
+    if (given.length > 1000) throw new Error("The key is too long.");
+    const old = settings.providers.find((o) => o.id === id), key = given || (old && keys[id] && sameServer(keys[id].url, url) ? await keyFor(old) : "");
+    if (!key && !isLocal(url)) throw new Error("Enter the API key first.");
+    const names = (Array.isArray(x.models) ? x.models : []).filter((m: unknown): m is string => typeof m === "string"), chosen = chosenOf(id);
+    const found = await findOut({ id, name: String(x.name ?? "").trim(), url: x.url, style: Object.hasOwn(STYLES, x.style) ? x.style : "auto", models: names, ...(old && sameServer(old.url, url) ? { decides: old.decides, saved: old.url === readUrl(x.url) } : {}) }, key, names.length ? names : chosen);
+    if (!found.ok || !("provider" in found)) return { ok: false, text: found.text };
+    const { provider: p, model, text } = found, lines = [`${model}: ${text}`]; let ok = true;
+    for (const m of new Set(chosen)) if (m !== model && p.models.includes(m)) { const r = await tryModel(p, key, m); ok &&= r.ok; lines.push(`${m}: ${r.text}`); }
+    return { ok, text: lines.join(" "), style: p.style, url: p.url, models: p.models, decides: p.decides ?? [], listed: !!p.listed };
+  });
   handle("save", async (x, key) => {
+    if ((x as any)?.style === "auto") throw new Error("Test first, so that HangarDive finds the API style. Or choose one.");
     await inTurn(saveProvider)(x, key);
     const p = settings.providers.find((o) => o.id === (x as Provider).id)!, problem = await refresh(p), now = settings.providers.find((o) => o.id === p.id);
     return { ...shown(), problem: now?.models.length ? "" : `The list of models could not be loaded: ${problem} You can enter names by hand.` };
@@ -271,10 +452,5 @@ export function settingsChannels(where: Place, onChange: () => void) {
     save(readSettings({ ...settings, providers: settings.providers.filter((p) => p.id !== id) }), rest);
     return shown();
   }));
-  handle("role", async (which, role) => { await chooseRole(which, role); return shown(); });
-  handle("test", async (id, model) => {
-    const p = settings.providers.find((o) => o.id === id);
-    if (!p || !p.models.includes(String(model))) throw new Error("Save this provider first.");
-    return tryModel(p, await keyFor(p), String(model));
-  });
+  handle("role", async (which, role, space) => { const id = typeof space === "string" ? space : ""; await chooseRole(which, role, id, !!id); return shown(); });
 }

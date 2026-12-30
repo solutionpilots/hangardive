@@ -58,6 +58,7 @@ export class DesktopJob extends Work {
   private tapped = 0;                                      // when the last input went out
   private leaving = false;                                 // a step is on its way to the machine, and nobody knows yet whether it arrived
   private ran = false;                                     // the last step sent a command in a terminal
+  private mouseKeys: string[] = [];                        // modifiers sent with the mouse button
   protected readonly lost: Promise<Error>;
   protected readonly gone: Promise<string>;
 
@@ -76,7 +77,7 @@ export class DesktopJob extends Work {
   protected letGo() { this.brain.halt(); }
   /** Whatever was approved for the rest of the job was approved for the screen of that time. After a takeover, a pause or an instruction it is asked for again. */
   protected newTurn(why: string) { super.newTurn(why); this.brain.halt(); this.allowed.clear(); this.state.allowed = []; this.point = null; this.behind = null; if (!this.acting) this.letLoose(); }
-  private letLoose() { this.focus = { label: "", near: "", typed: "" }; void this.machine.release().catch(() => {}); }
+  private letLoose() { this.mouseKeys = []; this.focus = { label: "", near: "", typed: "" }; void this.machine.release().catch(() => {}); }
 
   /** Up when something is written on the screen and stands still. A machine without any text is given to the agent after a while too. */
   protected async ready() {
@@ -121,19 +122,22 @@ export class DesktopJob extends Work {
       if (this.wanted || known !== this.takes) continue;
       if (this.stuck) { await this.askForHelp(this.stuck); known = -1; continue; }
       if (end.how === "halted") { known = -1; continue; }  // paused and gone on again while a step was on its way
-      if (end.how === "done") { this.set({ answer: end.text.trim().slice(0, 4000) || "The agent says it is finished, but gave no answer." }); return { result: "done" }; }
+      if (end.how === "done") { this.set({ answer: end.text.trim().slice(0, 4000) || "The agent says it is finished, but gave no answer." }); if (await this.stay()) continue; return { result: "done" }; }
       await this.askForHelp(end.how === "asked" ? /^\W*sign[ -]?in\W*$/i.test(end.text) ? SIGN_IN : end.text.slice(0, 300) || "The agent needs you." : short(`The agent stopped: ${end.text || "it does not know how to go on"}`, 300)); known = -1;
     }
     return null;
   }
   /** What is done already, for a second start. It names what was read on the screen, so it never gets into the job. */
-  private done() { return [...this.state.steps.filter((s) => s.kind === "step").slice(-20).map((s) => s.text), "# the person may have changed something on the screen since, look at it first"]; }
+  private done() { return [...this.state.steps.filter((s) => s.kind !== "person").slice(-20).map((s) => (s.kind === "answer" ? `# you already answered: ${s.text.slice(0, 1500)}` : s.text)), "# the person may have changed something on the screen since, look at it first"]; }
 
   give() { if (this.state.status === "takeover") this.half = ""; super.give(); }
 
   /** Several steps for one line, each with a check of its own. */
-  private async each(lines: string[]) {
-    for (const [i, l] of lines.entries()) { const why = await this.step(l); if (why) return i && why.startsWith(STALE) ? `${CUT}: ${i} of its ${lines.length} keys went out${why.slice(STALE.length)}` : why; }
+  private async each(lines: string[], gone: () => boolean) {
+    for (const [i, l] of lines.entries()) {
+      if (gone()) return "stopped";
+      const why = await this.step(l); if (why) return i && why.startsWith(STALE) ? `${CUT}: ${i} of its ${lines.length} keys went out${why.slice(STALE.length)}` : why;
+    }
     return "";
   }
   /** One line of the engine. The next one comes only after this one has an answer. `on`: the picture its place is meant for, if that may be an older one. */
@@ -141,7 +145,7 @@ export class DesktopJob extends Work {
     const takes = this.takes, gone = () => this.over || takes !== this.takes || !!this.wanted || this.state.status !== "running";
     if (gone()) return "stopped";
     this.recalled = this.leaving = false;
-    const several = presses(line); if (several) return this.each(several);
+    const several = presses(line); if (several) return this.each(several, gone);
     let s = readStep(line);
     if (typeof s === "string") return this.miss(s);
     if (s.ms) await this.rest(s.ms, gone);
@@ -161,7 +165,7 @@ export class DesktopJob extends Work {
     // Right after a key the picture may still show how it was before: a check needs to see where the text goes.
     // Right after a command its program may ask for a password: what comes next waits until the terminal shows what it is for.
     const before = this.ran && writing ? await this.rest(1500, gone, 60, idle) : performance.now() - this.tapped < 250 && !SHOWS.test(s.keys ?? "") ? await this.rest(250, gone, 60) : await this.machine.frame(), seen = await this.text(before); let byPlace = !!s.at; this.size = before;
-    const way = s.name && s.count === 1 && s.button === "left" ? cell(seen, s.name) : null; if (way) return this.each(way);
+    const way = s.name && s.count === 1 && s.button === "left" ? cell(seen, s.name) : null; if (way) return this.each(way, gone);
     if (s.name) { const at = find(seen, s.name, s.at), place = typeof at === "string" ? s.at : at; if (!place) return `${STALE}: ${at}`; byPlace = typeof at === "string"; s = placed(s, place); }      // with both, the words come first and the place helps out
     if (on && byPlace && s.at && on.seq !== before.seq && (await this.reader.changed(on.jpeg, before.jpeg, { x: s.at[0] - 60, y: s.at[1] - 18, w: 120, h: 36 })).columns > 4) return `${STALE}: this place looks different by now`;
     const l = look(s, seen, this.focus, this.behind); if (!l.facts.dialog) this.behind = seen; l.busy = this.ran && writing && !await idle(before); const t1 = performance.now();
@@ -197,6 +201,7 @@ export class DesktopJob extends Work {
           if (!await this.out([events[0]], before)) return unsent(); events = events.slice(1);
           const other = await this.other(before, seen, await this.machine.frame(), s);
           if (gone()) return "stopped"; if (other) return this.miss(`The screen changed before the click: ${other}.`);
+          if (this.recalled) return this.miss("The approvals keep changing.");
         }
         if (!await this.out(events, before)) return unsent();
         this.echo = s.act!.do === "enter" && this.focus.typed ? written(seen, this.focus.typed) : [];
@@ -221,10 +226,11 @@ export class DesktopJob extends Work {
         await wait(i === parts.length - 1 ? 150 : 60);
         const fresh = async (p: Picture) => { const t = terminal(await this.text(p)); return !!t && (t.secret || t.line === ""); }, now = term && part !== "\n" ? await this.rest(1500, gone, 60, fresh) : await this.machine.frame(), much = now.seq !== last.seq && (await this.reader.changed(last.jpeg, now.jpeg, { x: 0, y: 0, w: 1, h: 1 })).all > 0.002;       // less than any window
         const other = term && part !== "\n" ? await fresh(now) ? "" : "the command is still running" : much || term || i === parts.length - 1 ? await this.other(before, seen, now, { ...s, at: undefined, to: undefined }, sent) : ""; last = now;
-        if (gone()) return stop("stopped"); if (term && terminal(await this.text(now))?.secret) { this.stuck = SIGN_IN; this.brain.halt(); return stop("stopped"); }
+        const enter = part === "\n" && i === parts.length - 1, words = term || enter ? await this.text(now) : null;
+        if (gone()) return stop("stopped"); if (term && words && terminal(words)?.secret) { this.stuck = SIGN_IN; this.brain.halt(); return stop("stopped"); }
         if (this.recalled) return cut("The approvals keep changing.");
         if (other) return cut(`The screen changed: ${other}.`);
-        if (part === "\n" && i === parts.length - 1) this.echo = written(await this.text(now), parts[i - 1].trim());
+        if (enter && words) this.echo = written(words, parts[i - 1].trim());
       }
       if (!await this.out(part === "\n" ? [{ t: "key", down: true, key: "enter" }, { t: "key", down: false, key: "enter" }] : [{ t: "text", text: part }], before)) return sent && !this.partly ? cut(RESIZED) : unsent();
       sent += part; i++;
@@ -286,7 +292,7 @@ export class DesktopJob extends Work {
     let after: number | undefined, shown = 0;
     while (!this.over) {
       try {
-        if (this.state.status !== "running" && this.state.status !== "takeover") {
+        if (!["running", "takeover", "open"].includes(this.state.status)) {
           await wait(100, this.ended.signal);
           continue;
         }
@@ -312,9 +318,22 @@ export class DesktopJob extends Work {
       const x = Math.min(width - 1, Math.floor(e.x * width)), y = Math.min(height - 1, Math.floor(e.y * height));
       if (e.t === "wheel") out.push({ t: "wheel", x, y, dx: e.dx / 100, dy: e.dy / 100 });
       else if (e.t === "move") out.push({ t: "move", x, y });
-      else { if (e.t === "down") hold(true); out.push({ t: e.t, x, y, button: (["left", "middle", "right"] as const)[e.button] ?? "left" }); if (e.t === "up") hold(false); }
+      else {
+        if (e.t === "down") { hold(true); this.mouseKeys = [...new Set([...this.mouseKeys, ...held])]; }
+        out.push({ t: e.t, x, y, button: (["left", "middle", "right"] as const)[e.button] ?? "left" });
+        if (e.t === "up" && !e.buttons) {
+          for (const key of this.mouseKeys) out.push({ t: "key", down: false, key });
+          this.mouseKeys = [];
+        }
+      }
     }
-    if (out.length) await this.machine.input(out, { width, height });
+    if (out.length) try { await this.machine.input(out, { width, height }); }
+    catch (e) {
+      this.held = null;
+      this.letLoose();                                    // a rejected batch may include the mouse up
+      if (!(e instanceof Error) || e.message !== "Text needs a US keyboard character.") throw e;
+      this.inputLost("You can only type characters on a US keyboard here. Please check what arrived before you give back.");
+    }
   }
 }
 const PERSON: Record<string, string> = { Enter: "enter", Backspace: "backspace", Tab: "tab", Escape: "escape", Delete: "delete", Home: "home", End: "end", PageUp: "pageup", PageDown: "pagedown", ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down", " ": "space" };

@@ -38,13 +38,14 @@ The agent itself runs outside the machine. It has no access to your clipboard or
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/approval-dark.png"><img src="docs/images/approval.png" alt="HangarDive asks before the agent submits a form"></picture>
 
-- **How much it asks.** About everything, only when it matters, or not at all. For the browser and for each machine. As usual, harmless steps run by themselves, steps that matter need a click, and steps recognised as paying, deleting or account changes need Touch ID or your password.
+- **How much it asks.** About everything, only when it matters, or not at all. For the browser and for each machine. With Auto, the default, harmless steps run by themselves, steps that matter need a click, and steps recognised as paying, deleting or account changes need Touch ID or your password.
+- **Workspaces.** One for each kind of job in the browser: which sites, which logins, how much it asks, what it is told first, and whether it stays signed in. See [Workspaces](docs/guide/workspaces.md).
 - **What a machine reaches.** Nothing, only the names and addresses you list, the internet, or your internal network too. This is enforced outside the machine.
 - **Which models.** One acts, a second one checks its steps. From Anthropic, OpenAI, OpenRouter, Ollama on your Mac, or any service with a compatible interface.
 - **Your logins.** In the browser the agent can sign in with a login from 1Password or the Apple Keychain. The models get the name of the login, not its values. If a page shows a value again, HangarDive masks it, but not in every form: see [Security](docs/security.md).
 - **Take over at any time.** Click into the live view, do a step yourself, give it back.
 
-Claude Code and other programs that speak MCP can hand over jobs, but never approve a step.
+Claude Code and other programs that speak MCP can hand over jobs, but never approve a step. One press in the settings connects Claude Code or Codex.
 
 ## What to expect
 
@@ -55,7 +56,7 @@ The desktop is young. Small jobs in a text editor go well, long ones in a spread
 You need a Mac with Apple silicon, macOS 15 or later, 16 GB of memory and 8 GB of free space, 12 GB more while the Linux desktop is built.
 
 1. Download [HangarDive.dmg](https://github.com/solutionpilots/hangardive/releases/latest/download/HangarDive.dmg) and drag HangarDive to Applications.
-2. Open it. This release is not notarised by Apple yet, so macOS blocks the first start. Go to **System Settings, Privacy & Security** and click **Open Anyway**. Once is enough.
+2. Open it. The app is signed by SOLUTION PILOTS OU and notarised by Apple, so there is nothing to unlock. macOS may ask once whether you want to open it.
 
 Or build it yourself, with [Node.js](https://nodejs.org) 22.18 or later and Xcode or its command line tools:
 
@@ -65,7 +66,7 @@ npm install
 scripts/make-app.sh          # builds /Applications/HangarDive.app
 ```
 
-Open HangarDive and press **Set Up**. It downloads Debian and Chromium once and builds the machine for the browser. The Linux desktop is a second download, when you first choose it. Then choose the two models in the settings, each with the API key of its provider, or start [Ollama](https://ollama.com): HangarDive finds it by itself. For the desktop the agent needs a model that can see pictures.
+Open HangarDive and press **Set Up**. It downloads Debian and Chromium and builds the machine for the browser. HangarDive makes that machine again by itself after 30 days, and when an update needs it. The Linux desktop is a second download, when you first choose it. Then choose the two models in the settings, each with the API key of its provider, or start [Ollama](https://ollama.com): HangarDive finds it by itself. For the desktop the agent needs a model that can see pictures.
 
 ## Documentation
 
@@ -76,6 +77,10 @@ Open HangarDive and press **Set Up**. It downloads Debian and Chromium once and 
 - [Changes](CHANGELOG.md)
 
 Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md). Found a security problem? Please read [SECURITY.md](SECURITY.md) first.
+
+## No warranty
+
+HangarDive is free and comes "as is", without warranty of any kind, and as far as the law allows nobody is liable for damage from using it; sections 7 and 8 of the [licence](LICENSE) say this in full. An AI agent makes mistakes. What it does in your accounts, with your approval or where you allowed everything, is your responsibility, so start with something harmless.
 
 ## Licence
 

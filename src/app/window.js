@@ -1,47 +1,10 @@
 // Shows what the main process sends. Everything from the VM is text, never markup.
 const $ = (id) => document.getElementById(id);
-const WORDS = { starting: "Starting the VM", running: "Running", waiting: "Waiting for approval", takeover: "You are in control", paused: "Paused", stopping: "Ending", done: "Done", stopped: "Stopped", failed: "Failed" };
+let offered = null;      // a program that could be connected
+const WORDS = { starting: "Starting the VM", running: "Running", open: "Done, still open", waiting: "Waiting for approval", takeover: "You are in control", paused: "Paused", stopping: "Ending", done: "Done", stopped: "Stopped", failed: "Failed" };
 const ENDED = ["done", "stopped", "failed"];
 let shownAnswer = "", ask = null, point = null, mine = false, agreed = "", ready = false, vm = "missing";
 
-const PART = { user: "User name", password: "Password", code: "One-time code" };
-/** An approved sign-in uses the whole login, not only the first field. */
-const uses = (has) => { const p = has?.length ? has : ["user", "password", "code"], all = p.map((x) => (x === "code" ? "one-time code if the site asks for it" : PART[x].toLowerCase())).join(", "); return all[0].toUpperCase() + all.slice(1); };
-function rows(f, act, has) {
-  if (act.do === "login" && f.signin) return [["Login", act.text], ["Uses", uses(has)], ["Site", f.page + f.query], ["Embedded in", f.top], ["Sends to", f.submits_to], ["Valid", "For this one sign-in, at most 3 minutes"], ["Begins with", f.label], ["Form", f.form.map(([k, v]) => (v ? `${k}: ${v}` : k)).join("\n")], ["Dialog", f.dialog], ["Nearby", f.near]].filter(([, v]) => v);
-  const here = f.screen === undefined ? [["Site", f.page + f.query]] : [], out = act.do === "open" ? [["Address", f.href], ["From", f.page + f.query]] : act.do === "login" ? [["Login", act.text], ["Fills in", PART[f.choice]], ["Field", f.label], ["Site", f.page + f.query], ...(f.submits_to ? [] : [["Sends to", "The page decides, it is not visible"]])] : act.do === "enter" ? [...here, [here.length ? "Field" : "Typed", f.label]] : act.do === "confirm" ? [["Question", act.text], ["Site", f.page + f.query], ["Button", f.label]] : act.do === "click" ? [...here, ["Button", f.label]] : act.do === "press" || act.do === "drag" ? [[act.do === "press" ? "Does" : "From", f.label]] : [[act.do === "choose" ? "Choice" : "Text", act.text || "(empties the field)"], ...here, ["Field", f.label], ...(f.choice && f.choice !== act.text ? [["Value", f.choice]] : [])];
-  if (act.do === "enter" && f.choice) out.push(["Presses", f.choice]);
-  if (act.do === "press" || act.do === "drag") out.push([act.do === "press" ? "Keys" : "To", act.text]);
-  if (f.top) out.push(["Embedded in", f.top]);
-  if (f.href && act.do !== "open") out.push(["Opens", f.href]);
-  if (f.submits_to) out.push(["Sends to", f.submits_to]);
-  for (const [k, v] of f.form) if (v) out.push([k, v]);
-  if (f.dialog) out.push(["Dialog", f.dialog]);
-  if (f.near) out.push(["Nearby", f.near]);
-  return here.length ? out : out.filter(([, v]) => v);
-}
-const brief = (t, n) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
-const host = (a) => { try { return new URL(a).host || a; } catch { return a; } };
-const site = (a) => { try { return new URL(a).origin; } catch { return a; } };
-/** What decides at a glance. Everything, in full, is under Details. */
-function glance(f, act, reasons, has) {
-  const spot = (a) => { try { const u = new URL(a); return brief(u.host + (u.pathname === "/" ? "" : u.pathname) + (u.search ? " with details in the address" : ""), 120); } catch { return brief(a, 90); } }, away = f.submits_to && f.submits_to.split(/[?#]/)[0] !== f.page;
-  if (act.do === "login") return [["Login", act.text], ...(f.signin ? [["Uses", uses(has)]] : [["Fills in", PART[f.choice]], ["Field", brief(f.label, 60)]]), ...(f.submits_to && site(f.submits_to) !== site(f.page) ? [["Sends to", spot(f.submits_to)]] : [])];
-  const out = f.screen !== undefined ? [] : [["Site", f.top && site(f.top) !== site(f.page) ? `${host(f.page)}, embedded in ${host(f.top)}` : host(f.page)]], filled = f.form.filter(([, v]) => v && v !== "<hidden>");
-  if (act.do === "open") out[0] = ["Address", brief(f.href, 120)];
-  if (act.do === "type") out.push(["Text", brief(act.text || "(empties the field)", 200)]);
-  if (act.do === "choose") out.push(["Choice", brief(act.text, 120)], ...(f.choice && f.choice !== act.text ? [["Value", brief(f.choice, 80)]] : []));
-  if (act.do === "confirm") out.push(["Question", brief(act.text, 200)]);
-  if (act.do === "enter" && f.choice) out.push(["Presses", brief(f.choice, 60)]);
-  if (act.do === "press" || act.do === "drag") out.push([act.do === "press" ? "Keys" : "To", brief(act.text, 60)]);
-  for (const [k, v] of filled.slice(0, 6)) out.push([brief(k, 40), brief(v, 80)]);
-  if (filled.length > 6) out.push(["And", `${filled.length - 6} more fields, see Details`]);
-  if (f.dialog) out.push(["Dialog", brief(f.dialog, 160)]);
-  if (f.href && act.do !== "open" && f.href.split("#")[0] !== (f.page + f.query).split("#")[0]) out.push(["Opens", spot(f.href)]);
-  if (away) out.push(["Sends to", spot(f.submits_to)]);
-  if (f.near && !f.dialog && reasons.some((r) => /^(A button|Enter in)/.test(r))) out.push(["Nearby", brief(f.near, 160)]);
-  return out;
-}
 /** An answer with its lists, headings and bold words. Everything stays text: no markup and no links from a page. */
 function rich(text) {
   const out = [], make = (tag, words) => {
@@ -63,54 +26,72 @@ function rich(text) {
 const item = (t, name = "") => { const li = document.createElement("li"); li.textContent = t; li.className = name; return li; };
 const over = (s) => !s || ENDED.includes(s.status);
 /** `cur`: the job of the moment. `past`: the ones before it, as long as the app is open. `chosen`: the one on show, or "" for the page that starts a new one. */
-let cur = null, past = [], chosen = "", drawn = "";
+let cur = null, past = [], chosen = "", drawn = "", shownModels = "";      // shownModels: the job whose models are on show, or "" for the next one
 function state(s) {
   if (s && s.id !== cur?.id || s?.ask && s.ask.id !== cur?.ask?.id || s?.help && !cur?.help) chosen = s.id;      // a new job, or one that needs the person, comes to the front
-  const ended = cur && !over(cur) && over(s);
-  cur = s && { ...s }; draw(); if (ended) void models();                  // a running job may have had other models
+  const ended = cur && !over(cur) && over(s), before = shownModels, mode = cur?.mode;
+  cur = s && { ...s }; draw(); if (ended || before !== (running() ? cur.id : "")) void models();      // a running job may have other models than the next one
+  if (running() && mode !== cur.mode) tellAbout();
 }
 function jobs(list) { past = list; draw(); }
 function draw() {
   const all = [...(cur ? [cur] : []), ...past.filter((p) => p.id !== cur?.id)];
-  $("jobs-title").hidden = !all.length; $("fresh").disabled = !over(cur); $("fresh").title = over(cur) ? "" : "One job runs at a time";
+  const room = over(cur) || cur.status === "open"; $("jobs-title").hidden = !all.length; $("fresh").disabled = !room; $("fresh").title = room ? "" : "One job runs at a time";
   $("jobs").replaceChildren(...all.map((j) => {
     const b = document.createElement("button"), t = document.createElement("span"); t.textContent = j.title; b.title = j.title.slice(0, 300); b.append(t); b.setAttribute("aria-current", String(j.id === chosen));
-    if (!over(j)) { const i = document.createElement("i"); i.className = j.ask || j.help ? "waiting" : ""; i.title = word(j); b.append(i); }
-    b.onclick = () => { chosen = j.id; draw(); }; return b;
+    if (!over(j) && j.status !== "open") { const i = document.createElement("i"); i.className = j.ask || j.help ? "waiting" : ""; i.title = word(j); b.append(i); }
+    b.onclick = () => { chosen = j.id; draw(); void models(); }; return b;
   }));
   show(all.find((j) => j.id === chosen) ?? null);
+}
+/** The thread in parts: a question after an answer begins a new one. */
+function turns(s) {
+  let turn = { asked: s?.title ?? "", steps: [], answer: "" }; const before = [];
+  for (const x of s?.steps ?? []) {
+    if (x.kind === "answer") { if (turn.answer) { before.push(turn); turn = { asked: "", steps: [], answer: "" }; } turn.answer = x.text; }
+    else if (turn.answer) { before.push(turn); turn = x.kind === "person" ? { asked: x.text, steps: [], answer: "" } : { asked: "", steps: [x], answer: "" }; }
+    else turn.steps.push(x);
+  }
+  if (turn.answer) { before.push(turn); turn = { asked: "", steps: [], answer: "" }; }
+  return { before, turn };
+}
+function earlier(t) {
+  const d = document.createElement("div"), a = document.createElement("p"), r = document.createElement("div"); d.className = "turn"; a.className = "asked"; a.textContent = t.asked; r.className = "result"; r.append(...rich(t.answer)); if (t.asked) d.append(a);
+  if (t.steps.length) { const f = document.createElement("details"), h = document.createElement("summary"), l = document.createElement("ol"), n = t.steps.filter((x) => x.kind !== "person").length; h.textContent = `${n} ${n === 1 ? "step" : "steps"}`; l.className = "steps"; l.append(...t.steps.map((x) => item(x.text, x.kind === "person" ? "person" : ""))); f.append(h, l); d.append(f); }
+  d.append(r); return d;
 }
 const word = (s) => (s.help ? "Needs you" : WORDS[s.status]);
 /** What is left of a job that has ended: the browser's machine, a copy, or the machine itself. */
 const after = (m) => (!m ? "The VM and its data are deleted." : m.trouble === "unclean" ? `“${m.name}” was not shut down cleanly. Review its restore points.` : m.keep ? `Everything stays on “${m.name}”.` : m.trouble ? `The copy of “${m.name}” could not be deleted yet. HangarDive tries again.` : `The copy of “${m.name}” and its data are deleted.`);
 function show(s) {
-  const live = !!s && !over(s), body = document.body.classList, thread = $("thread"), low = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 60, other = drawn !== (s?.id ?? "");
+  const live = !!s && !over(s), open = s?.status === "open", body = document.body.classList, thread = $("thread"), low = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 60, other = drawn !== (s?.id ?? "");
   drawn = s?.id ?? "";
-  body.toggle("live", live); body.toggle("idle", !live); body.toggle("ended", !!s && !live); $("hello").hidden = !!s; $("live").hidden = !live;
-  $("stop").hidden = !live; $("stop").disabled = s?.status === "stopping"; $("machine").hidden = live; go();     // a running job cannot move
-  $("what").placeholder = live ? "Add an instruction" : s ? "Describe another job" : chosenMachine === null ? "Describe a job" : `Describe a job for ${machine()?.name ?? "the browser"}`; $("go").title = live ? "Send" : "Start"; $("go").setAttribute("aria-label", $("go").title);
-  $("take").hidden = !["running", "waiting", "paused"].includes(s?.status); $("give").hidden = s?.status !== "takeover";
+  body.toggle("live", live); body.toggle("idle", !live); body.toggle("ended", !!s && !live); $("hello").hidden = !!s; offer(); $("live").hidden = !live;
+  $("stop").hidden = !live || open; $("stop").disabled = s?.status === "stopping"; $("machine").hidden = live; go();     // a running job cannot move
+  if (live) $("what").removeAttribute("maxlength"); else $("what").maxLength = 4000;
+  $("what").placeholder = open ? "Ask more about this" : live ? "Add an instruction" : s ? "Describe another job" : chosenMachine === null ? "Describe a job" : `Describe a job for ${machine()?.name ?? space()?.name ?? "the browser"}`; $("go").title = live ? "Send" : "Start"; $("go").setAttribute("aria-label", $("go").title);
+  $("take").hidden = !["running", "waiting", "paused", "open"].includes(s?.status); $("give").hidden = s?.status !== "takeover";
   $("allowed").hidden = !live || !s.allowed.length; $("sites").hidden = !live || !s.hosts.length;
   const no = s?.hosts.filter((h) => h.endsWith(" (blocked)")).length ?? 0, cut = s?.unlisted ?? {}, plus = (on) => (on ? "+" : "");
   $("sites").querySelector("summary").textContent = !s ? "" : s.machine ? [`${s.hosts.length - no}${plus(cut.reached)} contacted`, no && `${no}${plus(cut.refused)} refused`].filter(Boolean).join(", ") : `${s.hosts.length}${plus(cut.reached || cut.refused)} ${s.hosts.length === 1 ? "site" : "sites"} contacted`;
   $("sites").querySelector("ul").replaceChildren(...(s?.hosts ?? []).map((h) => item(h)), ...(cut.reached ? [item("and more that were contacted")] : []), ...(cut.refused ? [item("and more that were refused")] : []));
   $("allowed").querySelector("ul").replaceChildren(...(s?.allowed ?? []).map((t) => item(t || "Button without a name")));
-  $("title").textContent = s?.title ?? "HangarDive"; $("asked").textContent = s?.title ?? "";
+  $("title").textContent = s?.title ?? "HangarDive"; const { before, turn } = turns(s);
   const text = s ? word(s) + (s.why ? `: ${s.why}` : "") : "No job yet";
   if ($("status").textContent !== text) $("status").textContent = text;
-  $("status").className = s?.ask || s?.help ? "waiting" : ""; $("from").textContent = [s?.machine && `On ${s.machine.name}`, s?.client && `From ${s.client}`].filter(Boolean).join(" · ");
+  $("status").className = s?.ask || s?.help ? "waiting" : ""; $("from").textContent = [s?.machine && `On ${s.machine.name}`, s?.space && `In ${s.space}`, s?.client && `From ${s.client}`].filter(Boolean).join(" · ");
   $("mode").hidden = !live; $("mode").value = s?.mode ?? "usual"; $("mode").className = s?.mode === "all" ? "all" : ""; $("mode").disabled = s?.status === "stopping";
   $("screen").alt = s?.machine ? "Screen of the machine" : "Browser in the VM";
   $("goes").textContent = `Mouse and keyboard go to the ${s?.machine ? "machine" : "browser"} while you are in the live view. The agent waits.`;
-  const list = $("steps"), steps = s?.steps ?? []; if (other || steps.length < list.children.length || steps.length >= 300) list.replaceChildren();
+  const list = $("steps"), steps = turn.steps; if ($("earlier").children.length !== before.length || other) { $("earlier").replaceChildren(...before.map(earlier)); list.replaceChildren(); } $("asked").textContent = turn.asked; if (other || steps.length < list.children.length || steps.length >= 300) list.replaceChildren();
   steps.slice(list.children.length).forEach((x) => list.append(item(x.text, x.kind === "person" ? "person" : "")));
-  const n = steps.filter((x) => x.kind !== "person").length, end = s && !live ? s.answer : "", fold = !!end && s.status === "done";
+  const n = steps.filter((x) => x.kind !== "person").length, end = s && (!live || open) ? s.answer : "", fold = !!end && (open || s.status === "done");
   $("trail").classList.toggle("none", !steps.length); $("trail").querySelector("summary").textContent = `${n} ${n === 1 ? "step" : "steps"}`;
   if (other || $("trail").dataset.fold !== String(fold)) { $("trail").open = !fold; $("trail").dataset.fold = String(fold); }        // folded once, then as the person leaves it
   $("busy").hidden = !live || !["starting", "running", "stopping"].includes(s.status); $("busy-text").textContent = s?.status === "starting" ? "Starting the virtual machine" : s?.status === "stopping" ? "Ending" : "Working";
   $("page").textContent = s?.page || (s?.machine?.name ?? "");
   if (!live || s.status === "starting") { $("screen").hidden = true; $("screen").removeAttribute("src"); }
-  $("ended").textContent = s && !live ? `${text}. ${after(s.machine)}` : ""; $("back").hidden = live || s?.machine?.trouble !== "unclean"; if (other || shownAnswer !== end) { shownAnswer = end; $("result").replaceChildren(...rich(end)); $("copy").textContent = "Copy"; } $("copy").hidden = !end;
+  $("ended").textContent = open ? `The ${s.machine ? "machine" : "page"} stays open for 15 minutes, so you can ask more.` : s && !live ? `${text}. ${after(s.machine)}` : ""; $("finish").hidden = !open; body.toggle("open", open); $("back").hidden = live || s?.machine?.trouble !== "unclean"; if (other || shownAnswer !== end) { shownAnswer = end; $("result").replaceChildren(...rich(end)); $("copy").textContent = "Copy"; } $("copy").hidden = !end;
   if (s?.ask?.id !== (ask ?? undefined)) question(s?.ask ?? null);
   $("ask").hidden = !s?.ask;
   $("paused").querySelector(".end p").textContent = `The agent then looks at the ${s?.machine ? "screen" : "page"} again.`;
@@ -130,14 +111,10 @@ function question(a) {
   ask = a?.id ?? null;
   $("facts").replaceChildren(); $("all").replaceChildren(); $("rest").open = false; $("question").textContent = $("yes").textContent = "";     // nothing stays behind
   if (!a) return;
-  const { do: what } = a.act, name = a.facts.label;
-  $("question").textContent = what === "login" ? `Sign in to ${host(a.facts.page)}?` : what === "enter" ? `Press Enter in “${name}”?` : what === "confirm" ? `Answer the page’s question with OK?` : what === "click" ? `Click “${name}”?` : what === "open" ? `Open “${brief(name, 120)}”?` : what === "type" ? `Type into “${name}”?` : `Choose in “${name}”?`;
-  if (a.facts.screen !== undefined && (what === "press" || what === "drag" || !name)) $("question").textContent = what === "press" ? `Press ${a.act.text}?` : what === "drag" ? `Drag ${name ? `“${name}”` : "from the marked place"}?` : what === "type" ? "Type this text?" : what === "enter" ? "Press Enter?" : "Click the marked place?";
-  // As usual on a Mac, three dots mean that one more dialog follows.
-  $("yes").textContent = (what === "login" ? "Sign In" : what === "enter" ? "Press Enter" : what === "confirm" ? "OK" : what === "open" ? "Open" : what === "type" ? "Type" : what === "choose" ? "Choose" : name || "Click") + (a.heavy ? "…" : ""); $("yes").disabled = false;
-  if (what === "press" || what === "drag") $("yes").textContent = (what === "press" ? "Press" : "Drag") + (a.heavy ? "…" : "");
+  const { do: what } = a.act;
+  $("question").textContent = headline(a); $("yes").textContent = consent(a); $("yes").disabled = false;
   $("second").textContent = a.second && `Second model: ${brief(a.second, 140)}`;
-  $("reasons").textContent = what === "login" ? (a.facts.signin ? "Fills in the saved login and signs in. The models never see it." : "Fills in only this field. The models never see it.") : a.reasons.length ? `Asks because of: ${a.reasons.join(", ").toLowerCase()}.` : "The agent wants to do this.";
+  $("reasons").textContent = because(a);
   $("repeat").hidden = !a.repeat; $("repeat").lastChild.textContent = ` Allow ${a.group ?? "this"} for the rest of the job`; $("for-job").checked = false; $("for-job").onchange();
   if (a.heavy) $("counts").textContent = "Needs Touch ID or your password.";
   const list = (x) => x.map(([k, v]) => {
@@ -219,44 +196,47 @@ addEventListener("resize", place);
 
 const running = () => !over(cur) && chosen === cur.id;
 /** Can the chosen place take a job now? */
-const free = () => { const m = machine(); return m ? !m.installing && !m.blank && m.used !== "setup" && !(m.used === "job" && m.after === "keep") : chosenMachine === "" && vm === "ready"; };
-const go = () => { $("go").disabled = !$("what").value.trim() || (running() ? cur.status === "stopping" : !over(cur) || !ready || !free()); };
-const pick = (which) => (r) => window.hangardive.role(which, r).then(() => models(), async (e) => { await models(); said(e); });
+const free = () => { const m = machine(); return m ? !m.installing && !m.blank && m.used !== "setup" && !(m.used === "job" && m.after === "keep" && cur?.status !== "open") : inBrowser() && vm === "ready"; };
+const go = () => { $("go").disabled = !$("what").value.trim() || (running() ? cur.status === "stopping" : !over(cur) && cur.status !== "open" || !ready || !free()); };
+const pick = (which) => (r) => window.hangardive.role(which, r, !running(), chosenMachine ?? "").then(() => models(), async (e) => { await models(); said(e); });
 const acts = picker($("acts"), pick("acts")), checks = picker($("checks"), pick("checks"));
 let about = "", browserMode = "usual";
-/** Who gets what the agent sees, and what the next job asks if that is not as usual. */
-const tellAbout = () => { const mode = running() ? "usual" : machine()?.mode ?? browserMode; $("models").textContent = `${about}${mode === "all" ? " Everything is allowed: the job does not ask you." : mode === "ask" ? " The job asks about every step." : ""}${lasts()}`; };
+/** Who gets what the agent sees, and what the job asks if that is not as usual. */
+const tellAbout = () => { const mode = running() ? cur.mode : machine()?.mode ?? browserMode, on = running() ? cur.machine : machine(); $("models").textContent = `${about}${mode === "all" ? ` Everything is allowed.${on ? "" : " Saved logins may still ask."}` : mode === "ask" ? " The job asks about every step." : ""}${lasts()}`; };
 /** A first job can start without the settings having been seen. */
 const lasts = () => { const m = machine(); return !running() && m?.after === "reset" ? ` Files saved inside “${m.name}” are gone after the job.` : ""; };
+let asking = 0;                                           // only the last answer counts
 const models = async () => {
-  const m = await window.hangardive.models();
+  shownModels = running() ? cur.id : ""; const turn = ++asking, m = await window.hangardive.models(!running(), chosenMachine ?? ""); if (turn !== asking) return;
   acts(m.providers, m.acts, false); checks(m.providers, m.checks, true);
   about = m.text; browserMode = m.mode; agreed = m.agreed; ready = !m.missing; tellAbout(); go();
 };
 let browser = { state: "ready", text: "" };
-const image = (s) => { browser = s; vm = s.state; setup(); };
+const image = (s) => { browser = s; vm = s.state; setup(); offer(); };
 /** What is missing before the next job can run where it is meant to. */
 function setup() {
   // The browser's own setup comes first: it can run while a desktop is being built.
-  const s = browser, gone = chosenMachine === null, missing = chosenMachine === "" && vm !== "ready", working = missing ? "" : places.working;
+  const s = browser, gone = chosenMachine === null, missing = inBrowser() && vm !== "ready", working = missing ? "" : places.working;
   $("setup").hidden = !missing && !working && !gone; $("new").classList.toggle("off", missing); $("build").hidden = !!working || gone || vm === "building"; $("setup-busy").hidden = !working && (gone || vm !== "building");
-  $("setup-text").textContent = working ? `${working}.` : gone ? `“${chosenName}” ${places.damaged?.includes(goneId) ? "cannot be read right now. Its files are still there" : "was deleted"}. Choose where this job runs.` : vm === "building" ? `${s.text}. This takes a few minutes, you can keep using your Mac.` : s.text || (vm === "old" ? "This version needs a fresh virtual machine. Your settings and logins stay." : "Every job runs in its own virtual machine. It is set up once: a download of about 350 MB and a few minutes.");
+  $("setup-text").textContent = working ? `${working}.` : gone ? `“${chosenName}” ${places.damaged?.includes(goneId) ? "cannot be read right now. Its files are still there" : "was deleted"}. Choose where this job runs.` : vm === "building" ? `${s.text}. This takes a few minutes, you can keep using your Mac.` : s.text || (vm === "old" ? "This version needs a fresh virtual machine. Your settings and logins stay." : "Every job runs in its own virtual machine. Setting it up loads about 350 MB and takes a few minutes. HangarDive renews it by itself about once a month.");
   go();
 }
-/** Where the next job runs: "" is the browser, else the id of a saved machine. null: that one was deleted and the person has not chosen again. */
-let places = { machines: [], working: "" }, chosenMachine = "", chosenName = "", goneId = "";
+/** Where the next job runs: "" is the browser, "space:…" the browser with the settings of a workspace, else the id of a saved machine. null: that one was deleted and the person has not chosen again. */
+let places = { machines: [], spaces: [], working: "" }, chosenMachine = "", chosenName = "", goneId = "";
 const machine = () => places.machines.find((m) => m.id === chosenMachine);
+/** A workspace other than "Default". It runs in the browser, too. */
+const space = () => places.spaces.find((w) => `space:${w.id}` === chosenMachine), inBrowser = () => chosenMachine === "" || !!space();
 const menu = document.createElement("div"); menu.className = "picker places"; menu.popover = "auto"; menu.role = "menu"; menu.setAttribute("aria-label", "Where the job runs"); document.body.append(menu);
-function choosePlace(id) { chosenMachine = id; draw(); drawPlaces(); tellAbout(); $("what").focus(); }
+function choosePlace(id) { chosenMachine = id; draw(); drawPlaces(); tellAbout(); void models(); $("what").focus(); }
 async function get() {
   try { await window.hangardive.getDesktop(); await loadPlaces(); choosePlace(places.machines.find((m) => m.ready)?.id ?? ""); }
   catch (e) { await loadPlaces(); said(e); }
 }
 function drawPlaces() {
-  if (chosenMachine && !machine()) { goneId = chosenMachine; chosenMachine = null; }   // never the browser instead: the job was written for that machine
-  else if (chosenMachine) chosenName = machine().name;
+  if (chosenMachine && !machine() && !space()) { goneId = chosenMachine; chosenMachine = null; }   // never the browser instead: the job was written for that machine
+  else if (chosenMachine) chosenName = (machine() ?? space()).name;
   $("machine").querySelector("span").hidden = chosenMachine === null;
-  $("machine").querySelector("b").textContent = chosenMachine === null ? "Choose where" : machine()?.name ?? "Browser";
+  $("machine").querySelector("b").textContent = chosenMachine === null ? "Choose where" : machine()?.name ?? space()?.name ?? "Browser";
   const row = (name, about, chosen, click, badge) => {
     const b = document.createElement("button"), t = document.createElement("span"), s = document.createElement("small");
     b.type = "button"; b.role = "menuitemradio"; b.setAttribute("aria-checked", String(chosen)); t.textContent = name; s.textContent = about; t.append(s); b.append(t);
@@ -268,7 +248,8 @@ function drawPlaces() {
   const ready = places.machines.find((m) => m.ready), offer = row("Linux desktop", places.working || "A whole computer, ready to use", false, get, "Get"), line = document.createElement("hr");
   offer.disabled = !!places.working;
   const manage = row("Manage Machines…", "", false, () => window.hangardive.settings("machines")); manage.role = "menuitem"; manage.removeAttribute("aria-checked");
-  menu.replaceChildren(row("Browser", "For websites, built in", chosenMachine === "", () => choosePlace("")), ready ? own(ready) : offer, ...places.machines.filter((m) => m !== ready).map(own), line, manage);
+  const spaces = row("Manage Workspaces…", "", false, () => window.hangardive.settings("spaces")); spaces.role = "menuitem"; spaces.removeAttribute("aria-checked");
+  menu.replaceChildren(row("Browser", "For websites, built in", chosenMachine === "", () => choosePlace("")), ...places.spaces.map((w) => row(w.name, w.about, chosenMachine === `space:${w.id}`, () => choosePlace(`space:${w.id}`))), ...(places.spaces.length ? [document.createElement("hr")] : []), ready ? own(ready) : offer, ...places.machines.filter((m) => m !== ready).map(own), line, ...(places.spaces.length ? [spaces] : []), manage);
   setup();
 }
 const loadPlaces = async () => { const said = lasts(); places = await window.hangardive.machines(); drawPlaces(); if (lasts() !== said) tellAbout(); };
@@ -290,14 +271,15 @@ window.hangardive.onMachines(loadPlaces);
 window.hangardive.onImage(image); void window.hangardive.image().then(image); void loadPlaces();
 $("build").onclick = () => window.hangardive.build();
 $("back").onclick = () => window.hangardive.settings("machines");
-$("fresh").onclick = () => { chosen = ""; draw(); $("what").focus(); };
+$("fresh").onclick = () => { chosen = ""; draw(); void models(); $("what").focus(); };
 $("what").oninput = go;
 $("what").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!$("go").disabled) $("new").requestSubmit(); } };
 const said = (x) => { $("models").textContent = x.message.replace(/^.*?Error: /, ""); };
 $("new").onsubmit = async (e) => {
   e.preventDefault(); const t = $("what").value, id = running() ? cur.id : "";
   if (!id && chosenMachine === null) return;
-  try { if (id ? await window.hangardive.instruct(t, id) : (await window.hangardive.job(t, agreed, chosenMachine), true)) { $("what").value = ""; go(); } else said(new Error("The job takes no more instructions.")); }
+  if (id && t.length > 4000) return said(new Error("An instruction can be at most 4,000 characters long."));
+  try { if (id ? await window.hangardive.instruct(t, id) : (await window.hangardive.job(t, agreed, chosenMachine), true)) { $("what").value = ""; tellAbout(); go(); } else said(new Error("The job takes no more instructions.")); }
   catch (x) { await models(); if (!/models changed/.test(x.message)) said(x); }
 };
 window.hangardive.onModels(models);
@@ -307,6 +289,7 @@ void models();
 $("mode").onchange = async () => { try { await window.hangardive.mode($("mode").value, cur.id); } finally { draw(); } };   // back to what counts, if the person did not confirm
 $("forget").onclick = () => window.hangardive.forget();
 $("for-job").onchange = () => { $("counts").textContent = $("for-job").checked ? `The same step${cur?.machine ? "" : " on the same page"} then works without asking, also with other files, texts or recipients.` : "Counts for this one time only."; };
+$("finish").onclick = () => window.hangardive.stop();
 $("stop").onclick = () => window.hangardive.stop();
 $("no").onclick = () => window.hangardive.reply(ask, false);
 $("yes").onclick = async () => {
@@ -317,3 +300,18 @@ $("yes").onclick = async () => {
 };
 window.hangardive.onPast(jobs);
 window.hangardive.past().then(jobs); window.hangardive.state().then(state);
+/** A new version is loaded. It comes by itself at the next start; the button is for those who do not want to wait. */
+const update = (u) => { $("update").hidden = !u.version; $("update").querySelector("p").textContent = u.waits ? `Version ${u.version} is ready and is installed when you quit` : `Version ${u.version} is ready`; $("update").querySelector("button").hidden = u.waits; };
+$("update").querySelector("button").onclick = () => window.hangardive.restart();
+window.hangardive.onUpdate(update); void window.hangardive.update().then(update);
+
+/** Offered once on the start page, after the browser is set up. The settings have it too. */
+function offer() { $("offer").hidden = !offered || vm !== "ready" || !$("hello") || $("hello").hidden; }
+const answer = async (id) => {
+  $("offer-yes").disabled = $("offer-no").disabled = true; const name = offered.name, r = await window.hangardive.answerOffer(id); $("offer-yes").disabled = $("offer-no").disabled = false;
+  if (r) { $("offer").querySelector("p").textContent = r; return; }
+  if (!id) { offered = null; return offer(); }
+  $("offer").querySelector("p").textContent = `Connected. New sessions of ${name} can hand over jobs.`; $("offer-yes").hidden = $("offer-no").hidden = true; setTimeout(() => { offered = null; offer(); }, 8000);
+};
+$("offer-yes").onclick = () => answer(offered.id); $("offer-no").onclick = () => answer(null);
+window.hangardive.offer().then((p) => { offered = p; if (p) $("offer").querySelector("p").textContent = `${p.name} is on this Mac. Connect it, and it can hand over jobs to HangarDive.`; offer(); });
