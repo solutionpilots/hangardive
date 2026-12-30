@@ -8,6 +8,7 @@
 - Paste, beside Give Back, types the text from the clipboard of your Mac into the page or the machine while you are in control
 - A link that is only a picture no longer asks just because it has no name, if it leads to another page of the same website and the second model finds it harmless. Questions about steps without a name say so
 - If no login is saved for a website, you can enter one right in the job. It goes into your Keychain, and the agent goes on with it at once
+- Logins from Apple’s Passwords app can be imported from the file it exports. You choose which ones
 - Saved logins can be edited: name, websites and, for those in the Keychain, user name, password and setup key
 
 ## 0.3.1 (2026-12-30)

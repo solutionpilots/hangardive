@@ -38,18 +38,26 @@ function rest(s) {
   if (document.activeElement !== $("words")) $("words").value = s.words.join(", ");
   $("mcp").textContent = s.mcp; $("op-token").placeholder = s.token ? "Saved" : "None";
 }
-let vault = [];
+/** The list to choose from: logins in 1Password, or those of an exported file. */
+let vault = [], fromFile = "";
+const addFound = async (e) => {
+  if (!fromFile) { if (done(await window.settings.login({ source: "1password", name: e.name, sites: e.sites, ref: e.ref, vault: e.vault }), "Added.")) closeList(); return; }
+  const from = fromFile; if (done(await window.settings.importAdd(from, e.at), `“${e.name}” is in the Keychain now.`) && from === fromFile) { vault = vault.filter((o) => o !== e); found(); }
+};
+/** Nothing of a list stays behind when it is closed. */
+const closeList = () => { vault = []; $("found").replaceChildren(); $("vault").hidden = true; if (fromFile) void window.settings.importEnd(fromFile, false); fromFile = ""; };
+const list = (entries, file) => { fromFile = file; vault = entries; $("import-end").hidden = !file; $("find").placeholder = file ? "Search the exported logins" : "Search your 1Password logins"; $("find").setAttribute("aria-label", $("find").placeholder); $("vault").hidden = false; $("find").value = ""; found(); $("find").focus(); };
 const found = () => {
   const q = $("find").value.toLowerCase().split(/\s+/), hits = vault.filter((e) => q.every((w) => `${e.name} ${e.user} ${e.sites.join(" ")}`.toLowerCase().includes(w)));
-  $("found").replaceChildren(...(hits.length ? hits.slice(0, 50).map((e) => line(e.name, [e.user, e.sites[0], e.vaultName].filter(Boolean).join(", "), "Add", async () => { if (done(await window.settings.login({ source: "1password", name: e.name, sites: e.sites, ref: e.ref, vault: e.vault }), "Added.")) $("vault").hidden = true; })) : [none("Nothing found")]));
+  $("found").replaceChildren(...(hits.length ? hits.slice(0, 50).map((e) => line(e.name, (fromFile ? [e.sites[0], e.user] : [e.user, e.sites[0], e.vaultName]).filter(Boolean).join(", "), "Add", () => addFound(e))) : [none("Nothing found")]));
 };
 $("find").oninput = found;
 $("from-op").onclick = async () => {
-  clear(); $("from-op").disabled = true; tell("Waiting for 1Password. It may ask for your permission.");
+  clear(); closeList(); $("from-op").disabled = true; tell("Waiting for 1Password. It may ask for your permission.");
   const r = await window.settings.vault(); $("from-op").disabled = false;
   $("op-help").hidden = true;
   if (r.error) { const s = (await window.settings.get()).ok; if (s) head(s); return opHelp(r.error); }
-  tell(""); vault = r.ok; $("vault").hidden = false; $("find").value = ""; found(); $("find").focus();
+  tell(""); list(r.ok, "");
 };
 /** What is missing for 1Password, step by step. Other problems, such as a refused request, are told in its own words only. */
 function opHelp(problem) {
@@ -65,7 +73,7 @@ $("op-copy").onclick = async () => { await navigator.clipboard.writeText("brew i
 let editing = null;
 const fields = ["name", "site", "user", "password", "code"], clear = () => { for (const f of fields) $(`k-${f}`).value = ""; $("k-drop").checked = false; editing = null; $("fresh").hidden = true; };
 const form = (l) => {
-  clear(); editing = l; $("vault").hidden = true; $("op-help").hidden = true; $("fresh").hidden = false; tell("");
+  clear(); editing = l; closeList(); $("op-help").hidden = true; $("fresh").hidden = false; tell("");
   for (const f of ["user", "password", "code"]) { $(`k-${f}`).closest("label").hidden = l?.source === "1password"; $(`k-${f}`).placeholder = l?.has?.includes(f) ? "Saved. Leave empty to keep it" : ""; }
   $("k-drop").closest("label").hidden = !l || l.source === "1password" || !l.has?.includes("code"); $("k-there").hidden = l?.source !== "1password";
   if (l) { $("k-name").value = l.name; $("k-site").value = l.sites.join(", "); }
@@ -73,6 +81,12 @@ const form = (l) => {
 };
 const editButton = (l) => { const b = document.createElement("button"); b.textContent = "Edit…"; b.setAttribute("aria-label", `Edit ${l.name}`); b.onclick = () => form(l); return b; };
 $("from-key").onclick = () => form(null);
+$("from-file").onclick = async () => {
+  clear(); closeList(); $("op-help").hidden = true; const r = await window.settings.import(); if (r.error) return tell(r.error, true); if (!r.ok) return;
+  const { left, codes } = r.ok, some = (n) => `${n} ${n === 1 ? "entry" : "entries"}`;
+  tell([left && `${some(left)} cannot be used here, for example without a website.`, codes && `The one-time code of ${some(codes)} cannot be read and is left out.`].filter(Boolean).join(" ")); $("import-file").textContent = `“${r.ok.file}” holds all your passwords in plain text.`; list(r.ok.entries, r.ok.id);
+};
+for (const [id, trash] of [["import-keep", false], ["import-trash", true]]) $(id).onclick = async () => { const id = fromFile; fromFile = ""; closeList(); done(await window.settings.importEnd(id, trash), trash ? "The file is in the Trash. Empty it to delete the file for good." : ""); };
 $("k-cancel").onclick = clear;
 $("k-save").onclick = async () => {
   const [name, site, user, password, code] = fields.map((f) => $(`k-${f}`).value), sites = site.split(/[\s,]+/).filter(Boolean), was = editing; $("k-save").disabled = true;

@@ -1,8 +1,9 @@
 // The settings window and the file behind it. Keys are encrypted with a key from the Keychain and never go back to a window.
 import { openReport } from "./report.ts";
+import { freeName, readExport, type Exported } from "../core/passwords.ts";
 import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell, type IpcMainInvokeEvent } from "electron";
-import { copyFileSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { copyFileSync, existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { edited, oneTimeCode, PARTS, readLogin, readSite, siteOf, type Login, type Part } from "../core/logins.ts";
 import type { Extra } from "../core/job.ts";
@@ -226,6 +227,34 @@ async function addLogin(x: any) {
   save(settings, keys, { ...more, logins: [...more.logins, l] });
   return shown();
 }
+/** The file with exported passwords that the person chose. Its secrets stay here, the window gets names only, and after ten minutes or when they are done they are gone.
+ *  Every answer of the window names the file it means by `id`. */
+type Import = { id: string; file: string; mark: string; entries: (Exported | null)[]; end: NodeJS.Timeout };
+let exported: Import | null = null;
+const markOf = (file: string) => { const s = statSync(file); return [s.dev, s.ino, s.size, s.mtimeMs].join(" "); };
+function endImport() { if (exported) { clearTimeout(exported.end); exported.entries.length = 0; } exported = null; }
+const importOf = (id: unknown) => { if (!exported || exported.id !== id) throw new Error("Open the exported file again."); return exported; };
+async function openExport() {
+  const at = win, o = { title: "Choose the exported passwords", buttonLabel: "Open", properties: ["openFile" as const], filters: [{ name: "Exported passwords", extensions: ["csv"] }] };
+  const r = await (at ? dialog.showOpenDialog(at, o) : dialog.showOpenDialog(o)), file = r.filePaths[0]; if (r.canceled || !file || at !== win) return null;
+  if (statSync(file).size > 20e6) throw new Error("This file is too large for exported passwords.");
+  const mark = markOf(file), { entries, left, codes } = readExport(readFileSync(file, "utf8")); endImport();
+  const id = randomUUID(); exported = { id, file, mark, entries, end: setTimeout(() => { if (exported?.id === id) endImport(); }, 600000) };
+  return { id, file: basename(file), left, codes, entries: entries.map((e, at) => ({ at, name: e.name, user: e.user, sites: [e.site] })) };
+}
+async function addExported(id: unknown, at: unknown) {
+  const from = importOf(id), e = from.entries[Number(at)]; if (!e) throw new Error("Open the exported file again.");
+  const { login } = await newKeychain({ ...e, name: freeName(e.name, more.logins.map((l) => l.name)), sites: [e.site] });
+  try { importOf(id); save(settings, keys, { ...more, logins: [...more.logins, login] }); } catch (e) { await deleteKeychain(place, login.ref).catch(() => {}); throw e; }
+  from.entries[Number(at)] = null; return shown();
+}
+/** The file holds every password in plain text, so the person is asked about it. Another file that has taken its place stays. */
+async function finishImport(id: unknown, trash: unknown) {
+  if (trash !== true) { if (exported?.id === id) endImport(); return shown(); }
+  const still = "The file was not moved. Delete it yourself, it holds your passwords in plain text."; if (exported?.id !== id) throw new Error(still);
+  const { file, mark } = exported!; endImport(); let same = false; try { same = markOf(file) === mark; } catch { /* gone or moved */ }
+  if (!same) throw new Error(still); await shell.trashItem(file); return shown();
+}
 /** A website in a dialog of the Mac: complete, only the usual https:// is left out. */
 const named = (site: string) => site.replace("https://", "");
 /** Changes a login that is saved. Reading the old secrets is the confirmation for new ones; another website needs one, too, as the login then goes there. */
@@ -327,7 +356,7 @@ export function openSettings(tab?: unknown) {
     webPreferences: { preload: join(import.meta.dirname, "settings-preload.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false } });
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.on("will-navigate", (e) => e.preventDefault());
-  win.on("closed", () => { win = null; });
+  win.on("closed", () => { win = null; endImport(); });
   win.once("ready-to-show", () => win?.show());
   if (at) win.webContents.once("did-finish-load", () => win?.webContents.send("tab", at));
   void win.loadFile(page);
@@ -449,6 +478,7 @@ export function settingsChannels(where: Place, onChange: () => void) {
   handle("report", (text) => openReport(String(text ?? "").slice(0, 5000)));
   handle("open", async (name) => { const to = Object.hasOwn(LINKS, String(name)) ? LINKS[String(name)] : ""; if (!to) throw new Error("There is no such link."); await shell.openExternal(to).catch(() => { throw new Error(name === "op-settings" ? "The 1Password app did not open. Is it installed?" : "This did not open."); }); });
   handle("login", inTurn(addLogin));
+  handle("import", openExport); handle("import-add", inTurn(addExported)); handle("import-end", finishImport);      // not in turn: an entry that is being added right now no longer counts
   handle("login-edit", (id, x) => editLogin(String(id), x));
   handle("logout", inTurn(async (id) => {
     const l = more.logins.find((o) => o.id === id);
