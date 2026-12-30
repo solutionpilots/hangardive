@@ -429,3 +429,9 @@ test("stopped while a scrolled list settles: no question afterwards", async () =
   let n = 0; const seen: string[] = [], t = setup({}, async () => (n++, { scroll: "down" })); t.job.on("state", (s: any) => { if (seen.at(-1) !== s.status) seen.push(s.status); if (n === 30 && s.status === "running") setTimeout(() => t.job.stop(), 1); });
   const timer = setInterval(() => { if (t.seen.filter((x) => x === "scroll").length >= 30) t.job.stop(); }, 1); await t.job.finished; clearInterval(timer); assert.ok(!seen.slice(seen.indexOf("stopping")).includes("waiting"), seen.join()); assert.equal(t.job.state.status, "stopped");
 });
+
+test("what goes to disk is without what a login filled in, also if the answer repeats it", async () => {
+  const t = setup({}, async () => ({ done: "Signed in as p4ssw0rd-x" })); (t.job as any).veil.add("p4ssw0rd-x", "password"); (t.job as any).note("Typed p4ssw0rd-x");
+  await t.job.finished; assert.equal(t.job.state.answer, "Signed in as p4ssw0rd-x"); const l = t.job.listed();
+  assert.equal(l.answer, "Signed in as <password>"); assert.doesNotMatch(JSON.stringify(l), /p4ssw0rd/); assert.equal(l.id, t.job.state.id); assert.equal(l.status, "done");
+});

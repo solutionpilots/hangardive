@@ -104,8 +104,14 @@ export abstract class Work extends EventEmitter {
     await this.gone;
     this.allowed.clear(); this.letGo();
     this.set({ status, why, allowed: [] });
+    this.kept = this.hidden();
     this.veil.clear();                                     // others may keep a finished job for its result, but not what it filled in
   }
+
+  /** For the list of earlier jobs, which is written to disk: without what a saved login filled in, also if a page or a model repeated it. */
+  listed(): State { return this.kept ?? this.hidden(); }
+  private kept: State | null = null;
+  private hidden(): State { const s = this.state, v = (t: string) => this.veil.over(t); return structuredClone({ ...s, title: v(s.title), why: v(s.why), answer: v(s.answer), steps: s.steps.map((x) => ({ ...x, text: v(x.text) })) }); }
 
   /** A model may take long. A lost VM or Stop does not wait for it. */
   protected orLost<T>(p: Promise<T>): Promise<T> { return Promise.race([p, this.lost.then((e) => { throw e; })]); }

@@ -19,7 +19,7 @@ import { Bridge, mayAdd, type Caller } from "./bridge.ts";
 import { granted, jobText, type Workspace } from "../core/workspaces.ts";
 import { allOf, allowClient, allowIn, answerOffer, autoUpdate, choices, chooseRole, extra, isAllowed, known, lock, lookForModels, machineChannels, mayAll, offer, openSettings, panelWanted, poses, spaceNamed, spaceOf, spacesShown, settingsWindow, tellSettings, unlock, modelFor, rolesForJob, settingsChannels, startSettings, updateChannels } from "./settings.ts";
 import { Updates } from "./updates.ts";
-import { loadJobs, saveJobs } from "./history.ts";
+import { dropJobs, loadJobs, saveJobs, type Listed } from "./history.ts";
 import { openReport, startReport } from "./report.ts";
 import { machineDesk, type MachineDesk } from "./machines.ts";
 import { allowAll, reach, web } from "./mode.ts";
@@ -132,7 +132,7 @@ async function reply(ask: string, yes: boolean, forJob: boolean, from: "window" 
 }
 
 /** What the list needs of a job. The words of the person are in the title and the steps already. */
-const listed = (j: Work): State => structuredClone({ ...j.state, ask: null, added: [], hosts: [], page: "", machine: where(j), space: spaceName(j) });
+const listed = (j: Work): Listed => ({ ...j.listed(), ask: null, added: [], hosts: [], page: "", machine: where(j), space: spaceName(j) });
 /** The list outlives the app: written when a job gives an answer or ends, and when one is deleted. */
 let loading: Promise<unknown> = Promise.resolve(), saving: Promise<unknown> | null = null, written = "";
 function keepList() {
@@ -239,8 +239,8 @@ async function next() {
 
 /** Takes a job that has ended out of the list, with its steps and its answer. */
 function remove(id: unknown) {
-  if (job?.state.id === id) { if (busy()) throw new Error("This job still runs. Stop it first."); job = null; last = null; changed(); }
-  else { const rest = past.filter((p) => p.id !== id); if (rest.length === past.length) return; past = rest; send("past", past); }
+  if (job?.state.id === id) { if (busy()) throw new Error("This job still runs. Stop it first."); dropJobs(); job = null; last = null; changed(); }
+  else { const rest = past.filter((p) => p.id !== id); if (rest.length === past.length) return; dropJobs(); past = rest; send("past", past); }
   keepList();
 }
 let preparing = false;      // the one job slot is taken while the machine of a job is still being prepared

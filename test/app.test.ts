@@ -459,7 +459,10 @@ test("quitting the app during a job leaves nothing behind", async () => {
   assert.deepEqual(copies(), []);
 });
 test("the list of jobs is there again after a restart, encrypted, and what is deleted stays away", async () => {
-  const kept = join(data, "jobs"); assert.doesNotMatch(readFileSync(kept, "latin1"), /invoice|Upload/); await launch();
+  const kept = join(data, "jobs"); assert.doesNotMatch(readFileSync(kept, "latin1"), /invoice|Upload/);
+  const saved = () => JSON.parse(readFileSync(join(data, "settings.json"), "utf8")).settings, { acts, checks } = saved(); assert.ok(acts && checks); await launch();
+  // The chosen models are there again, too.
+  const m = await win.evaluate(() => (window as any).hangardive.models()); assert.deepEqual([m.acts, m.checks], [acts, checks], JSON.stringify(Object.keys(m))); assert.deepEqual([saved().acts, saved().checks], [acts, checks]);
   const list = win.locator("#jobs > div"); await win.waitForFunction(() => document.querySelectorAll("#jobs > div").length > 1); const n = await list.count();
   assert.equal(await win.isVisible("#hello"), true); await list.first().locator("button").first().click(); await status(/^Stopped$/); assert.match((await win.textContent("#title"))!, /Pay the invoice/);
   const past = () => win.evaluate(async () => (await (window as any).hangardive.past()).map((p: any) => p.id)), [gone, ...rest] = await past();
