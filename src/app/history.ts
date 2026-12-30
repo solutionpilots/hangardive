@@ -19,12 +19,10 @@ export async function loadJobs(): Promise<Listed[]> {
   try { const all = JSON.parse((await safeStorage.decryptStringAsync(readFileSync(file()))).result); return Array.isArray(all) ? all.flatMap(read).slice(0, 30) : []; }
   catch { try { renameSync(file(), `${file()}.unreadable`); } catch { /* the next save takes its place */ } return []; }
 }
-/** Only the newest list is written: a Keychain that answers late must not bring back what was deleted. */
-let newest = 0;
-/** Before something is deleted from the list: the file goes at once and is written again without it. If that fails, the list is lost, but nothing deleted is left. */
-export function dropJobs() { newest++; for (const f of ["", ".new", ".unreadable"]) rmSync(file() + f, { force: true }); }
-export async function saveJobs(all: State[]) {
-  const mine = ++newest; if (!all.length || !(await safeStorage.isAsyncEncryptionAvailable())) return;
-  const data = await safeStorage.encryptStringAsync(JSON.stringify(all)); if (mine !== newest) return;
-  writeFileSync(`${file()}.new`, data, { mode: 0o600 }); renameSync(`${file()}.new`, file());
+/** The new file takes the place of the old one in one step, so that a failure leaves the old list whole. `deleted`: nothing of an older, unreadable list stays either. */
+export async function saveJobs(all: State[], deleted = false) {
+  if (!all.length) rmSync(file(), { force: true });
+  else if (await safeStorage.isAsyncEncryptionAvailable()) { writeFileSync(`${file()}.new`, await safeStorage.encryptStringAsync(JSON.stringify(all)), { mode: 0o600 }); renameSync(`${file()}.new`, file()); }
+  else if (existsSync(file())) throw new Error("the Keychain is not available.");
+  if (deleted) for (const f of [".new", ".unreadable"]) rmSync(file() + f, { force: true });
 }

@@ -19,7 +19,7 @@ import { Bridge, mayAdd, type Caller } from "./bridge.ts";
 import { granted, jobText, type Workspace } from "../core/workspaces.ts";
 import { allOf, allowClient, allowIn, answerOffer, autoUpdate, choices, chooseRole, extra, isAllowed, known, lock, lookForModels, machineChannels, mayAll, offer, openSettings, panelWanted, poses, spaceNamed, spaceOf, spacesShown, settingsWindow, tellSettings, unlock, modelFor, rolesForJob, settingsChannels, startSettings, updateChannels } from "./settings.ts";
 import { Updates } from "./updates.ts";
-import { dropJobs, loadJobs, saveJobs, type Listed } from "./history.ts";
+import { loadJobs, saveJobs, type Listed } from "./history.ts";
 import { openReport, startReport } from "./report.ts";
 import { machineDesk, type MachineDesk } from "./machines.ts";
 import { allowAll, reach, web } from "./mode.ts";
@@ -133,14 +133,11 @@ async function reply(ask: string, yes: boolean, forJob: boolean, from: "window" 
 
 /** What the list needs of a job. The words of the person are in the title and the steps already. */
 const listed = (j: Work): Listed => ({ ...j.listed(), ask: null, added: [], hosts: [], page: "", machine: where(j), space: spaceName(j) });
-/** The list outlives the app: written when a job gives an answer or ends, and when one is deleted. */
-let loading: Promise<unknown> = Promise.resolve(), saving: Promise<unknown> | null = null, written = "";
-function keepList() {
-  const now = saving = loading.then(() => {
-    const s = job?.state, here = job && s && (!busy() || s.status === "open") ? [{ ...listed(job), status: s.status === "open" ? "done" as const : s.status }] : [];
-    return saveJobs([...here, ...past].slice(0, 30));
-  }).catch(() => { /* the list stays in memory */ }).finally(() => { if (saving === now) saving = null; });
-}
+/** The list outlives the app: written when a job gives an answer or ends, and when one is deleted. One write after the other, each with the list as it is by then. */
+let disk: Promise<unknown> = Promise.resolve(), saving: Promise<unknown> | null = null, written = "";
+function inLine<T>(f: () => Promise<T>): Promise<T> { const p = disk.then(f), now: Promise<unknown> = p.catch(() => {}).then(() => { if (saving === now) saving = null; }); disk = saving = now; return p; }
+const toKeep = (without: unknown = "") => { const s = job?.state; return [...(job && s && (!busy() || s.status === "open") ? [{ ...listed(job), status: s.status === "open" ? "done" as const : s.status }] : []), ...past].filter((j) => j.id !== without).slice(0, 30); };
+const keepList = () => { void inLine(() => saveJobs(toKeep())).catch(() => { /* the list stays in memory */ }); };
 function changed() {
   const s = job?.state, at = s && (!busy() || s.status === "open") ? `${s.id} ${s.status} ${s.steps.length}` : ""; if (at && at !== written) { written = at; keepList(); }
   if (checking && job?.state.ask?.id !== checking.ask) checking.end.abort();              // the question is gone
@@ -238,10 +235,14 @@ async function next() {
 }
 
 /** Takes a job that has ended out of the list, with its steps and its answer. */
-function remove(id: unknown) {
-  if (job?.state.id === id) { if (busy()) throw new Error("This job still runs. Stop it first."); dropJobs(); job = null; last = null; changed(); }
-  else { const rest = past.filter((p) => p.id !== id); if (rest.length === past.length) return; dropJobs(); past = rest; send("past", past); }
-  keepList();
+async function remove(id: unknown) {
+  if (job?.state.id === id && busy()) throw new Error("This job still runs. Stop it first.");
+  // First on disk, then in the list: what is no longer shown is really gone, also if the app is closed at once.
+  await inLine(async () => {
+    try { await saveJobs(toKeep(id), true); } catch (e) { throw new Error(`The job was not deleted, as the list could not be saved: ${(e as Error).message}`); }
+    if (job?.state.id === id) { job = null; last = null; } past = past.filter((p) => p.id !== id);
+  });
+  send("past", past); changed();
 }
 let preparing = false;      // the one job slot is taken while the machine of a job is still being prepared
 const free = () => { if (closing) throw new Error("HangarDive is closing."); if (busy() || preparing) throw new Error("Another job is still running."); };
@@ -432,7 +433,7 @@ else {
     tray = new Tray(drawn); tray.setToolTip("HangarDive");
     app.dock?.setIcon(join(root, "assets/icon.png"));
     const damaged = startSettings(); if (damaged === null) return app.quit();
-    loading = loadJobs().then((l) => { past = [...past, ...l.filter((j) => !past.some((p) => p.id === j.id))].slice(0, 30); send("past", past); });
+    void inLine(loadJobs).then((l) => { past = [...past, ...l.filter((j) => !past.some((p) => p.id === j.id))].slice(0, 30); send("past", past); });
     panel = new Panel(place.bin, { drawn: (id) => attention.drawn(id), click: clicked, lost: (id) => { attention.close(id); look(); } }); locked = powerMonitor.getSystemIdleState(3600) === "locked";
     settingsChannels(place, () => { send("models", null); send("machines", null); look(); });
     desk = machineDesk(place, app.getPath("userData"), { driver, window: () => settingsWindow() ?? win, changed: () => { send("machines", null); send("update", update()); tellSettings("machines"); }, progress: (now) => { send("far", now); tellSettings("far", now); } });
