@@ -10,6 +10,8 @@
 
 The question shows the short version: the site, where a button leads or a form goes, and what is entered. **Details** shows everything the app knows about the step, such as the full address and all fields. A word that points to money, an account or a password decides which row applies, so an unusual button can land in a lower one: read the question. If the page changes before the step happens, the approval is void and you are asked again.
 
+A button without a name always asks. A link without a name, often just a picture, runs by itself if it leads to another page of the same website, no rule objects to its address or to the text beside it, and the second model finds it harmless and part of the job, or harmless and only showing something.
+
 If a button shows something else than it tells screen readers, the question names both, the visible text first: “Delete account (Show details)”. Both count for the rules. A very long label is cut to 1,000 characters, and “…” shows where. Such a button always asks, because nobody knows what the rest says, except where everything is allowed.
 
 Some pages ask back in a small dialog, such as “Really delete this?”. It gets Cancel at first. If the job needs an OK, you are asked with the text of that dialog, and the OK counts only for exactly this text. If it is longer than 4,000 characters, it cannot be answered with OK, not even if you take over.

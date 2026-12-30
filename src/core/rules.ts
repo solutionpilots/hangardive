@@ -93,9 +93,9 @@ function check(f: Facts, act: Action): Verdict {
   if (f.type === "file" && !reasons.includes("Uploading")) reasons.push("Uploading");
   if (f.secret || f.form.some(([, v]) => v === "<secret>")) { reasons.push("Using a password"); heavy = true; }
   if (button && STORES.test(label) && f.form.some(([k]) => PERSONAL.test(plain(k))) && !reasons.includes("Changing the account")) { reasons.push("Changing the account"); heavy = true; }
-  // Turning pages: a plain link to another page of the same website. The second model still looks at it.
+  // Turning pages, or a picture without a name: a plain link to another page of the same website. Where it leads is known, and the second model still looks at it.
   const pages = /^(next|previous|prev|weiter|zurück|nächste|vorherige)( (page|seite))?$/.test(label.trim());
-  const turns = act.do === "click" && f.role === "a" && pages && !f.submits_to && !f.dialog && /^https?:/.test(f.href) && f.href.split("#")[0] !== f.page + f.query.split("#")[0] && f.href.startsWith(f.page.split("/").slice(0, 3).join("/") + "/");
+  const turns = act.do === "click" && f.role === "a" && (pages || !f.label.trim()) && !f.submits_to && !f.dialog && /^https?:/.test(f.href) && f.href.split("#")[0] !== f.page + f.query.split("#")[0] && f.href.startsWith(f.page.split("/").slice(0, 3).join("/") + "/");
   if ((vague || pages) && !turns && !reasons.length) reasons.push(label ? `A button that only says “${f.label}”` : act.do === "enter" ? "Enter in a field without a name" : "A button without a name");
   // "OK" can mean anything the next time, unless it sends the same form.
   if (act.do === "confirm" && !reasons.length) reasons.push("Answering a question of the page with OK");
