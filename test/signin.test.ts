@@ -144,7 +144,9 @@ test("a second form beside the approved one, in an embedded page, is a new quest
 test("a text field with formatting: replaces its content, and the question about sending shows the text", async () => {
   hits.length = 0; let n = 0, form: unknown;
   const r = await run("/chat", async (v) => { if (n === 1) assert.equal(v.elements.find((e) => e.label === "Message")!.value, "Hello Bob"); return n++ === 0 ? { id: id(v, "Message"), act: { do: "type", text: "Hello Bob" } } : n === 2 ? { id: id(v, "Send") } : null; }, undefined, true, async (f: any, _: any, a: any) => { if (a.do === "click") form = f.form; return { level: "harmless", covered: true, why: "" }; });
-  assert.equal(r.job.state.status, "done", r.job.state.why); assert.deepEqual(form, [["Message", "Hello Bob"]]); assert.deepEqual(r.asked, ["click Send"]); assert.ok(hits.includes("GET /sent?Hello%20Bob"));
+  assert.equal(r.job.state.status, "done", r.job.state.why); assert.deepEqual(form, [["Message", "Hello Bob"]]); assert.deepEqual(r.asked, ["click Send"]);
+  for (let i = 0; i < 80 && !hits.includes("GET /sent?Hello%20Bob"); i++) await new Promise((ok) => setTimeout(ok, 25));      // the page sends it after the click
+  assert.ok(hits.includes("GET /sent?Hello%20Bob"), JSON.stringify(hits));
 });
 test("Enter: sends the form, or goes to a page that listens to the key", async () => {
   hits.length = 0; let n = 0;
