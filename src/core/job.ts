@@ -78,6 +78,7 @@ export class Job extends Work {
   private signIn: SignIn | null = null;
   private within = false;                                  // the current step chooses something on the sign-in pages, such as how to verify
   private offered = "";                                    // the page where skipping "stay signed in" was refused once
+  private beside = false;                                  // the current step only shows something on the page of the sign-in, such as closing a notice
   private leaning: SignIn | null = null;                   // the current step has no other permission than this sign-in
 
   constructor(title: string, start: StartVm, planner: Planner, everyMs = 250, parkMs = 30 * 60000, second: Judge | null = null, blank = false, extra: Extra = {}) {
@@ -146,6 +147,7 @@ export class Job extends Work {
       if (this.over) return last;
       if (takes !== this.takes) continue;
       this.set({ page: this.veil.over(view.page) });
+      if (this.signIn && !this.signIn.sent && view.doc !== this.signIn.top) this.endSignIn();      // another page came before the form was sent
       const names = this.extra.read ? loginsAt(this.extra.logins?.() ?? [], view.page) : [];
       let next: Awaited<ReturnType<Planner>>;
       try { next = await this.thisTurn((signal) => this.planner(this.veil.over(names.length ? { ...view, logins: names } : view), this.veil.over(last), signal, picture)); }
@@ -190,7 +192,7 @@ export class Job extends Work {
       if (last.result === "done") { tried.set(again, times + 1); this.note(told(this.veil.over(act), this.veil.over(view.elements.find((e) => e.id === next.id)?.label ?? "")) + (last.why ? `, but ${this.veil.over(last.why)}` : "")); }              // one that did not happen counts as a miss below
       const s = this.signIn;
       if (s && last.result === "done") {
-        if (this.leaning !== s) { if (s.sent && !this.within) this.endSignIn(); }              // the agent went on to something else
+        if (this.leaning !== s) { if (!this.within && (s.sent || !this.beside)) this.endSignIn(); }              // the agent went on to something else
         else if (act.do === "login") s.filled = true;
         else s.sent = true;
       }
@@ -304,7 +306,7 @@ export class Job extends Work {
   }
   private async decide(facts: Facts, act: Action, takes: number): Promise<boolean | string> {
     if (this.over || takes !== this.takes) return false;
-    this.recalled = false; this.leaning = null; const top = this.target!.doc;
+    this.recalled = this.beside = false; this.leaning = null; const top = this.target!.doc;
     const verdict = judge(facts, act, this.extra.words, this.extra.remember);
     this.within = !!this.extra.remember && !!verdict.quiet && siteOf(facts.page) === this.signIn?.site || act.do === "click" && !!facts.entry && VERIFY.test(facts.label) && siteOf(facts.page) === this.signIn?.site && !verdict.reasons.length;
     // The person wants to stay signed in where a website offers it. Said once for each page: if there is no way to accept, the agent may skip it.
@@ -334,6 +336,7 @@ export class Job extends Work {
     if (this.over || takes !== this.takes) return false;
     const yes = alone ? (this.acting = free() && !this.recalled) : await this.approve(facts, act, takes, verdict, { here, ...(login ? { has: login.has ?? null } : {}) });
     if (yes && login) { this.endSignIn(); this.leaning = this.signIn = { login, site: siteOf(facts.page), until: now ? entered!.until : Date.now() + LOGIN_MS, used: new Set(), form: facts.signin ?? "", to: facts.submits_to, top, sent: false, filled: false, alone: alone && !now, end: new AbortController() }; }
+    this.beside = yes && !login && !this.needed && act.do !== "open" && top === this.signIn?.top && !facts.submits_to && (!facts.href || facts.href.split("#")[0] === `${facts.page}${facts.query}`.split("#")[0]);
     return yes;
   }
 
