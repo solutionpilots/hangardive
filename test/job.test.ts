@@ -286,6 +286,9 @@ test("paste types the clipboard only while the person is in control, and asks be
   await t.job.paste("\n", how("keep")); assert.match(notice(), /no text/); await t.job.paste("x".repeat(4001), how("keep")); assert.match(notice(), /too long/);
   // A long one goes in whole, and what is typed right after it comes behind it.
   const long = t.job.paste("x".repeat(4000), how("keep")); t.job.input([{ t: "key", down: true, key: "y", code: "", vk: 0, text: "y", repeat: false, mods: 0 }]); await long; await quiet(); assert.equal(typed(), `${"x".repeat(4000)}y`); assert.equal(notice(), "");
+  // Only one at a time, and a flood of keys after it is still refused.
+  await t.job.paste("😀".repeat(4000), how("keep")); await t.job.paste("again", how("keep")); assert.match(notice(), /still being typed/);
+  while ((t.job as any).pasting) await quiet(); await quiet(); assert.equal(typed(), "😀".repeat(4000)); t.job.input(Array(2001).fill(move(0.1))); assert.match(notice(), /did not reach/); t.job.give(); await quiet(); got.length = 0;
   // Given back while the question about the lines is open: nothing arrives.
   await t.job.paste("a\nb", async () => { t.job.give(); return "keep"; }); await quiet(); assert.equal(typed(), ""); t.job.stop(); await t.job.finished;
 });

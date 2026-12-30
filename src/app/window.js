@@ -191,7 +191,7 @@ $("stage").addEventListener("keyup", key(false));
 $("take").onclick = $("help-take").onclick = () => window.hangardive.take();
 $("resume").onclick = () => window.hangardive.resume();
 $("give").onclick = give;
-$("paste").onclick = async () => { flush(); $("paste").disabled = true; await window.hangardive.paste().catch(() => {}); $("paste").disabled = false; if (mine) $("stage").focus(); };
+$("paste").onclick = async () => { flush(); $("stage").focus(); $("paste").disabled = true; await window.hangardive.paste().catch(() => {}); $("paste").disabled = false; };      // keys typed meanwhile still count
 $("copy").onclick = async () => { await navigator.clipboard.writeText(shownAnswer); $("copy").textContent = "Copied"; };
 window.hangardive.onState(state);
 window.hangardive.onScreen((s) => { if (over(cur) || cur.status === "starting" || chosen !== cur.id) return; point = s.point; $("screen").src = `data:image/jpeg;base64,${s.jpeg}`; $("screen").hidden = false; });

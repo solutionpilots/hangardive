@@ -209,12 +209,12 @@ export abstract class Work extends EventEmitter {
     const mine = this.back, may = () => !this.over && !!this.back && this.back === mine && this.state.status === "takeover" && !this.giving;
     if (!may()) return;
     let text = typable(clipboard);
-    const no = !text ? "There is no text on the clipboard of your Mac." : text.length > PASTE_LIMIT ? `This text is too long to paste. ${PASTE_LIMIT} characters are possible at once.` : this.unpastable(text);
+    const no = this.pasting ? "The text before is still being typed. Wait a moment, then paste again." : !text ? "There is no text on the clipboard of your Mac." : [...text].length > PASTE_LIMIT ? `This text is too long to paste. ${PASTE_LIMIT} characters are possible at once.` : this.unpastable(text);
     if (no) return this.set({ notice: no });
-    if (text.includes("\n")) { const how = await lines(); if (!how || !may()) return; if (how === "join") text = text.replace(/\s*\n\s*/g, " "); }
+    if (text.includes("\n")) { const how = await lines(); if (!how || !may() || this.pasting) return; if (how === "join") text = text.replace(/\s*\n\s*/g, " "); }
     if (!this.missed) this.set({ notice: "" });
     const all = [...text].flatMap((c) => (c === "\n" ? key("Enter", "Enter", 13, "\r", this.breaks) : key(c, "", 0, c)));
-    this.pasting += all.length; this.typed.push(...all);
+    this.pasting = all.length; this.typed.push(...all);
     void this.sendInput();
   }
   /** Why this text cannot be typed here, or "". */
@@ -227,14 +227,14 @@ export abstract class Work extends EventEmitter {
   inputLost(notice = "Some of your last clicks or keys did not reach the page. Please check it before you give back.") {
     if (this.over || !this.back) return;
     this.missed = Date.now();
-    this.typed = [];                                       // the rest would arrive without its beginning
+    this.typed = []; this.pasting = 0;                     // the rest would arrive without its beginning
     this.set({ notice });
   }
   protected sendInput(): Promise<void> {
     return this.sending ??= (async () => {
       while (!this.over && this.typed.length) {
         // The browser takes a whole frame for each event, and a trackpad sends more than that. So what came in meanwhile goes out as one.
-        const all = together(this.typed.splice(0, 200));
+        const next = this.typed.splice(0, 200), all = together(next); this.pasting = Math.max(0, this.pasting - next.length);
         try { await this.pass(all); }
         catch {                                              // a lost channel ends the job elsewhere
           this.inputLost();
