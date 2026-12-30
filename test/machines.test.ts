@@ -591,6 +591,8 @@ test("a setup that fails leaves its own log, never the one of an earlier try", a
   const { place, file } = browserImage('echo broken > "$HD_WORK/setup-failed.log"; exit 1\n');
   assert.equal(setupLog(place), ""); await assert.rejects(buildImage(place, () => {}), /failed/); assert.equal(setupLog(place), file("setup-failed.log"));
   writeFileSync(join(place.root, "scripts/make-image.sh"), "echo no network >&2; exit 6\n"); await assert.rejects(buildImage(place, () => {}), /no network/); assert.equal(setupLog(place), "");
+  // One that cannot be deleted stops nothing and is not offered.
+  mkdirSync(join(file("setup-failed.log"), "x"), { recursive: true }); utimesSync(file("setup-failed.log"), 1, 1); await assert.rejects(buildImage(place, () => {}), /no network/); assert.equal(setupLog(place), "");
 });
 test("the log of a job and the log of the image that is being made are two files", () => {
   const made = readFileSync("scripts/make-image.sh", "utf8"), used = readFileSync("scripts/run-vm.sh", "utf8");
