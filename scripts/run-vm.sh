@@ -9,7 +9,8 @@ case " $* " in *" --provision"*) echo "this script never gives the VM a network 
 if [ "$S" != 0 ]; then set -- --seconds "$S" "$@"; else case " $* " in *" --channel "*) ;; *) echo "without a limit it needs --channel" >&2; exit 2;; esac; fi
 J=$(mktemp -d "$W/job-XXXXXX")
 trap 'rm -rf "$J"' EXIT
-trap 'kill $P 2>/dev/null; wait $P || true; exit 130' INT TERM
+# One that no longer listens is ended by force, otherwise its job would never end.
+trap 'kill $P 2>/dev/null; { sleep 3; kill -9 $P 2>/dev/null; } & K=$!; wait $P || true; kill $K 2>/dev/null; exit 130' INT TERM
 # A newer image can take the place of this one at any moment, see swap-image.sh. "version" is missing meanwhile, and both files have to be from the same image.
 at() { [ -f "$W/version" ] && stat -f %i "$W/base.raw" "$W/base.raw.efi"; }
 N=0

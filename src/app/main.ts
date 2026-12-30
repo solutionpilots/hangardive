@@ -225,6 +225,11 @@ async function next() {
   finally { moving = false; going = null; tellQueue(); send("state", shown()); setImmediate(() => void next()); }
 }
 
+/** Takes a job that has ended out of the list, with its steps and its answer. */
+function remove(id: unknown) {
+  if (job?.state.id === id) { if (busy()) throw new Error("This job still runs. Stop it first."); job = null; last = null; changed(); }
+  else { const rest = past.filter((p) => p.id !== id); if (rest.length === past.length) return; past = rest; send("past", past); }
+}
 let preparing = false;      // the one job slot is taken while the machine of a job is still being prepared
 const free = () => { if (closing) throw new Error("HangarDive is closing."); if (busy() || preparing) throw new Error("Another job is still running."); };
 /** The one job of the moment takes its place; `make` creates it. */
@@ -440,7 +445,7 @@ else {
       { role: "help", submenu: [{ label: "Report a Problem…", click: () => openReport() }, { type: "separator" }, { label: "Solution Pilots Website", click: () => void shell.openExternal(HOME) }] },
     ]));
     handle("state", shown); handle("queue", queueShown); handle("unqueue", unqueue);
-    handle("past", () => past);
+    handle("past", () => past); handle("remove", remove);
     // Jobs without a model, for the app's own tests.
     if (process.env.HANGARDIVE_TEST_PAGE) handle("start", (kind: unknown) => { kind === "upload" ? start("Upload three invoices on the test page", uploads) : start("Pay the invoice on the test page", planner); });
     finishImage(place); setup.state = imageState(place);

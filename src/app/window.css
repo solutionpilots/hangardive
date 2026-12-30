@@ -23,6 +23,8 @@ nav button:hover:not(:disabled) { background: var(--hover); filter: none; }
 #next small { display: block; overflow: hidden; text-overflow: ellipsis; color: var(--soft); font-size: 12px; } #next small.bad { white-space: normal; color: var(--warn); } #next .remove { flex: none; width: 30px; padding: 5px 0; text-align: center; color: var(--soft); }
 #jobs { flex: 1; min-height: 0; overflow-y: auto; -webkit-app-region: no-drag; }
 #jobs button[aria-current=true] { background: var(--chosen); }
+#jobs > div { display: flex; border-radius: 9px; } #jobs > div > button:first-child { flex: 1; min-width: 0; } #jobs .end { flex: none; width: auto; padding: 0 9px; font-size: 12px; color: var(--soft); }
+#jobs .remove { flex: none; width: 30px; padding: 0; justify-content: center; color: var(--soft); opacity: 0; } #jobs > div:hover .remove, #jobs .remove:focus-visible { opacity: 1; }
 #jobs span { flex: 1; overflow: hidden; text-overflow: ellipsis; line-height: 1.4; }
 #jobs i { flex: none; width: 8px; height: 8px; border-radius: 4px; background: var(--go); }
 #jobs i.waiting { background: var(--warn); }
@@ -91,8 +93,8 @@ summary { font-size: 12px; color: var(--soft); cursor: default; }
 #new textarea::placeholder { color: var(--soft); }
 #new > div { display: flex; align-items: center; gap: 2px; margin: 6px 0 0 -10px; }
 .round { flex: 0 0 32px; padding: 0; border-radius: 16px; display: grid; place-items: center; margin-left: 6px; }
-#new .pick { flex: 0 1 auto; } #new .pick + .round, #new .pick + [hidden] + .round { margin-left: auto; }
-#stop { background: var(--ink); border-color: var(--ink); color: var(--page); }
+#new .pick { flex: 0 1 auto; min-width: 0; } #new .round { margin-left: auto; }
+.end-job { flex: none; display: flex; align-items: center; gap: 7px; height: 32px; padding: 0 13px; border-radius: 16px; margin-left: auto; background: var(--ink); border-color: var(--ink); color: var(--page); } #new .end-job:not([hidden]) ~ .round { margin-left: 6px; }
 #models { min-height: 18px; font-size: 12px; color: var(--soft); text-align: center; max-width: 720px; }
 #new.off > textarea, #new.off #go { opacity: .5; }
 #setup { display: grid; justify-items: center; gap: 12px; max-width: 460px; margin-bottom: 8px; text-align: center; color: var(--soft); }

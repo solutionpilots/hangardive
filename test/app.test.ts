@@ -220,7 +220,7 @@ test("after the answer the page stays open: ask more in the same thread, start a
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok)); const url = `http://127.0.0.1:${(server.address() as any).port}/v1`, s = await openSettings();
   await s.evaluate(async (url) => { const w = (window as any).settings, r = { provider: "local", model: "fake" }; await w.save({ id: "local", name: "Local", style: "chat", url, models: ["fake"] }, ""); await w.role("acts", r); await w.role("checks", r); }, url); await s.close();
   await app.evaluate(() => { process.env.HANGARDIVE_LINGER = "600000"; }); const send = async (t: string) => { await win.fill("#what", t); await win.waitForFunction(() => !(document.getElementById("go") as HTMLButtonElement).disabled); await win.click("#go"); };
-  await win.click("#fresh"); await send("List my tasks"); await status(/still open/); assert.equal((await win.textContent("#result"))!.trim(), "Nine tasks"); assert.ok(await win.isVisible("#live")); assert.ok(await win.isVisible("#finish")); assert.ok(await win.isHidden("#stop")); await shot("open"); const id = (await win.evaluate(() => (window as any).hangardive.state())).id;
+  await win.click("#fresh"); await send("List my tasks"); await status(/still open/); assert.equal((await win.textContent("#result"))!.trim(), "Nine tasks"); assert.ok(await win.isVisible("#live")); assert.ok(await win.isVisible("#finish")); assert.ok(await win.isHidden("#stop")); assert.equal(await win.textContent("#jobs .end"), "Finish"); assert.match((await win.textContent("#ended"))!, /Finish deletes the VM now/); await shot("open"); const id = (await win.evaluate(() => (window as any).hangardive.state())).id;
   await send("And the rest?"); await win.waitForFunction(() => /All of them, after 1 answer/.test(document.getElementById("result")!.textContent!)); assert.equal(await win.textContent("#asked"), "And the rest?"); assert.match((await win.textContent("#earlier"))!, /List my tasks.*Nine tasks/s); await shot("open-more");
   // Two answers in a row, as after a takeover without a step, both stay in the thread.
   await win.click("#take"); await status(/You are in control/); await win.evaluate(() => (window as any).hangardive.give()); await status(/still open/); await send("Third"); await win.waitForFunction(() => /Third/.test(document.getElementById("asked")!.textContent!) && !!document.getElementById("result")!.textContent); assert.equal(((await win.textContent("#earlier"))!.match(/All of them/g) ?? []).length, 2);
@@ -392,6 +392,19 @@ test("Stop ends the job, removes the VM and the last picture", async () => {
   console.log(`stopped after ${Date.now() - t} ms`);
   assert.equal(await win.isVisible("#ask"), false); assert.equal(await win.textContent("#facts"), ""); assert.equal(await win.textContent("#all"), ""); assert.equal(await win.getAttribute("#screen", "src"), null);
   assert.deepEqual(copies(), []);
+});
+test("a job can be stopped from the list, also while another one is shown, and Stop says what it does", async () => {
+  await start("pay"); await status(/Waiting for approval/); assert.equal((await win.textContent("#stop"))!.trim(), "Stop");
+  await win.click("#fresh"); await win.waitForSelector("#hello", { state: "visible" }); assert.equal(await win.isVisible("#stop"), false);
+  const end = win.locator("#jobs .end"); assert.equal(await end.count(), 1); assert.equal(await end.textContent(), "Stop"); await shot("stop"); await end.click();
+  await win.waitForFunction(async () => (await (window as any).hangardive.state()).status === "stopped"); await end.waitFor({ state: "detached" }); assert.deepEqual(copies(), []);
+  // What has ended can be deleted: the last job, also while it is shown, and an earlier one.
+  const list = win.locator("#jobs > div"), n = await list.count(), id = (await win.evaluate(() => (window as any).hangardive.state())).id; assert.ok(n > 1);
+  await assert.rejects(async () => { await start("pay"); await status(/Waiting for approval/); await win.evaluate(async () => { const h = (window as any).hangardive; await h.remove((await h.state()).id); }); }, /still runs/);
+  await win.click("#stop"); await status(/^Stopped/); assert.equal(await list.count(), n + 1); await win.waitForTimeout(800);
+  await list.first().hover(); await shot("delete"); await list.first().locator(".remove").click(); await win.waitForSelector("#hello", { state: "visible" }); assert.equal(await list.count(), n); assert.equal(await win.evaluate(() => (window as any).hangardive.state()), null);
+  await win.waitForTimeout(800); await list.first().hover(); await list.first().locator(".remove").click(); await win.waitForFunction((n) => document.querySelectorAll("#jobs > div").length === n, n - 1);
+  assert.ok(!(await win.evaluate(async () => (await (window as any).hangardive.past()).map((p: any) => p.id))).includes(id));
 });
 test("takeover: type in the live view, then hand back", async () => {
   await start("pay"); await status(/Waiting for approval/); await win.waitForSelector("#pointer", { state: "visible" });
