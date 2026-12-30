@@ -96,7 +96,7 @@ test("the window follows the running job’s mode even when the job stays the sa
     await win.addInitScript(() => {
       (window as any).hangardive = {
         onState: (f: unknown) => { (window as any).sendState = f; },
-        onScreen() {}, onMachines() {}, onImage() {}, onModels() {}, onPast() {}, onUpdate() {},
+        onScreen() {}, onMachines() {}, onImage() {}, onFar() {}, onModels() {}, onPast() {}, onUpdate() {},
         image: async () => ({ state: "ready" }), machines: async () => ({ machines: [], spaces: [] }),
         models: async () => ({ providers: [], text: "Local.", mode: "all" }),
         past: async () => [], state: async () => null, update: async () => ({}), offer: async () => null,

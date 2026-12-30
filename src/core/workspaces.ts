@@ -5,7 +5,7 @@ import { decidesOnly, type Provider, type Role } from "./models.ts";
 import { readReach, widens, type Reach } from "./reach.ts";
 import type { Mode } from "./rules.ts";
 
-/** How a job may use a login: after asking the person, or without them where everything is allowed. A login that is not listed is switched off. */
+/** How a job may use a login: after asking the person, or without them, unless the job asks about everything. A login that is not listed is switched off. */
 export type Use = "ask" | "alone";
 /** A connected program that may hand over jobs here, with the models and the reach the person agreed to. `agreed` is empty until they were asked. */
 export type Grant = { id: string; agreed: string; reach: Reach };
@@ -55,6 +55,6 @@ export const granted = (w: Workspace, id: string, agreed: string) => w.others.so
 export const jobText = (what: string, w: Pick<Workspace, "instructions" | "remember"> | null, added: string[]) => [
   what,
   ...(w?.instructions ? [`From the person, for every job here: ${w.instructions}`] : []),
-  ...(w?.remember ? ["From the person, for every job here: if a website offers to stay signed in when you sign in, accept that."] : []),
+  ...(w?.remember ? ["From the person, for every job here: if a website offers to stay signed in, or to trust or remember this browser or device, accept that and do not skip it. Tick such a box before you sign in, too."] : []),
   ...added.map((t) => `Added later: ${t}`),
 ].join("\n");

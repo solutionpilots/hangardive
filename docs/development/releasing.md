@@ -46,3 +46,7 @@ node test/update.mjs OLD/dist/test NEW/dist/test
 `scripts/make-dmg.sh` makes the same DMG without a developer signature. Other Macs open that app only after **Open Anyway** in **System Settings, Privacy & Security**. With a Developer ID certificate in your keychain, pass it as `SIGN="Developer ID Application: …"`.
 
 Keychain entries belong to the program that made them, by its signature. With a build signed for one Mac only, macOS may ask again for access after every new build.
+
+## The window of the DMG
+
+`scripts/dmg.sh` packs the app for both scripts. The picture is `scripts/dmg/background.svg`, drawn at 640 × 400 points in two sizes and put together as `background.tiff` with `tiffutil -cathidpicheck`. `scripts/dmg/window.dmg` is the finished window without the app: 640 × 428, the app at 172, 214 and Applications at 468, 214, each 112 points large. The app is copied into this volume, because Finder does not find the picture on another one. To change it, make a DMG with the Python tool `dmgbuild` and these numbers in the format UDRW, take the app out, and convert it to ULFO. Look at the window afterwards: a missing picture gives no error.

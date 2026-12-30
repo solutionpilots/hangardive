@@ -10,6 +10,7 @@ export type Facts = {
   entry?: boolean;                                         // the address or title says that this page is for signing in
   top?: string;                                            // set for an element of an embedded page: the address of the page around it. `page` is then the embedded one
   long?: boolean;                                          // the text that decides about this step goes on after what is shown here
+  ticks?: number;                                          // how many real boxes around it are ticked. A hidden field can also say "true"
   alone?: boolean;                                         // no other sign-in form can be seen
   screen?: string; window?: string; cut?: string;                           // only for a machine known as a picture: all text on it, and a JPEG of the place if nothing is written there
   signin?: string;                                         // names the form if it only signs in and this step fills it in or sends it
@@ -22,6 +23,8 @@ export type View = { title: string; page: string; query: string; doc: string; te
  *  Enter presses the key in a field. Login fills in the part of the saved login named in `text` that belongs there; what it is, only the Mac knows.
  *  Confirm is a click whose question on the page, exactly `text`, gets an OK. Only on a machine: press is the shortcut in `text`, drag goes to the place in `text`. */
 export type Action = { do: "click" | "enter" } | { do: "type" | "choose" | "open" | "login" | "confirm" | "press" | "drag"; text: string };
+/** In `same` the guest gives a box as a value and a yes or no, and any other field as a text. */
+export const ticks = (same: string) => { try { return (JSON.parse(same) as unknown[]).filter((x) => Array.isArray(x) && Array.isArray(x[1]) && x[1].length === 2 && x[1][1] === true).length; } catch { return 0; } };
 /** A picture of the page, and where the wanted element sits in it, as fractions of width and height. */
 export type Screen = { jpeg: string; point: [number, number] | null };
 /** What the person does in the live view during a takeover. x and y are fractions of the picture. */
@@ -161,7 +164,7 @@ export class Guest {
     if (!isFacts(first.facts)) return { result: "changed", why: "the element could not be read" };
     if ((act.do === "type" || act.do === "choose") && first.facts.secret) return { result: "changed", why: "the agent does not fill in passwords, codes or cards" };
     // Behind `same` are raw values of hidden fields. Nobody but the comparison below needs them.
-    const facts: Facts = { ...first.facts, same: createHash("sha256").update(first.facts.same).digest("hex") }, yes = await decide(facts);
+    const facts: Facts = { ...first.facts, ticks: ticks(first.facts.same), same: createHash("sha256").update(first.facts.same).digest("hex") }, yes = await decide(facts);
     if (typeof yes === "string") return { result: "changed", why: yes };
     if (yes !== true) return { result: "refused" };
     let text: string | undefined;

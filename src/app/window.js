@@ -88,7 +88,7 @@ function show(s) {
   const n = steps.filter((x) => x.kind !== "person").length, end = s && (!live || open) ? s.answer : "", fold = !!end && (open || s.status === "done");
   $("trail").classList.toggle("none", !steps.length); $("trail").querySelector("summary").textContent = `${n} ${n === 1 ? "step" : "steps"}`;
   if (other || $("trail").dataset.fold !== String(fold)) { $("trail").open = !fold; $("trail").dataset.fold = String(fold); }        // folded once, then as the person leaves it
-  $("busy").hidden = !live || !["starting", "running", "stopping"].includes(s.status); $("busy-text").textContent = s?.status === "starting" ? "Starting the virtual machine" : s?.status === "stopping" ? "Ending" : "Working";
+  $("busy").hidden = !live || !["starting", "running", "stopping"].includes(s.status); $("busy-text").textContent = s?.status === "starting" ? "Starting the virtual machine" : s?.status === "stopping" ? "Ending" : `Working${working()}`;
   $("page").textContent = s?.page || (s?.machine?.name ?? "");
   if (!live || s.status === "starting") { $("screen").hidden = true; $("screen").removeAttribute("src"); }
   $("ended").textContent = open ? `The ${s.machine ? "machine" : "page"} stays open for 15 minutes, so you can ask more.` : s && !live ? `${text}. ${after(s.machine)}` : ""; $("finish").hidden = !open; body.toggle("open", open); $("back").hidden = live || s?.machine?.trouble !== "unclean"; if (other || shownAnswer !== end) { shownAnswer = end; $("result").replaceChildren(...rich(end)); $("copy").textContent = "Copy"; } $("copy").hidden = !end;
@@ -107,6 +107,10 @@ function show(s) {
   if (low || other || s?.ask || s?.help) thread.scrollTop = thread.scrollHeight;
   place();
 }
+/** How long the step takes that runs now, so that a long answer of the model does not look like a standstill. */
+let stepAt = 0, stepOf = "";
+const working = () => { const now = cur ? `${cur.id} ${cur.status} ${cur.steps.length} ${cur.steps.at(-1)?.text} ${cur.page}` : ""; if (now !== stepOf) { stepOf = now; stepAt = Date.now(); } const s = Math.floor((Date.now() - stepAt) / 1000); return s < 5 ? "" : `, ${s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`} on this step`; };
+setInterval(() => { if (cur?.status === "running" && drawn === cur.id) $("busy-text").textContent = `Working${working()}`; }, 1000);
 function question(a) {
   ask = a?.id ?? null;
   $("facts").replaceChildren(); $("all").replaceChildren(); $("rest").open = false; $("question").textContent = $("yes").textContent = "";     // nothing stays behind
@@ -218,9 +222,14 @@ function setup() {
   // The browser's own setup comes first: it can run while a desktop is being built.
   const s = browser, gone = chosenMachine === null, missing = inBrowser() && vm !== "ready", working = missing ? "" : places.working;
   $("setup").hidden = !missing && !working && !gone; $("new").classList.toggle("off", missing); $("build").hidden = !!working || gone || vm === "building"; $("setup-busy").hidden = !working && (gone || vm !== "building");
+  $("build").textContent = missing && s.text && vm !== "building" ? "Try Again" : "Set Up";
   $("setup-text").textContent = working ? `${working}.` : gone ? `“${chosenName}” ${places.damaged?.includes(goneId) ? "cannot be read right now. Its files are still there" : "was deleted"}. Choose where this job runs.` : vm === "building" ? `${s.text}. This takes a few minutes, you can keep using your Mac.` : s.text || (vm === "old" ? "This version needs a fresh virtual machine. Your settings and logins stay." : "Every job runs in its own virtual machine. Setting it up loads about 350 MB and takes a few minutes. HangarDive renews it by itself about once a month.");
+  far(working ? places.far : vm === "building" && !gone ? s.far : null);
   go();
 }
+const far = (now) => drawFar($("setup-busy"), $("setup-far"), now);
+/** The desktop and the browser can be set up at the same time. Only the one that is shown counts. */
+window.hangardive.onFar((now) => { const mine = now?.step === browser.text; if (mine) browser.far = now; else places.far = now; setup(); });
 /** Where the next job runs: "" is the browser, "space:…" the browser with the settings of a workspace, else the id of a saved machine. null: that one was deleted and the person has not chosen again. */
 let places = { machines: [], spaces: [], working: "" }, chosenMachine = "", chosenName = "", goneId = "";
 const machine = () => places.machines.find((m) => m.id === chosenMachine);

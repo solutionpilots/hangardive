@@ -19,10 +19,22 @@ cleanup() {
     if [ -n "$vm" ]; then kill "$vm" 2>/dev/null || true; wait "$vm" 2>/dev/null || true; fi
     rm -rf "$D"
 }
+disk() {
+    rm -f "$D/disk.raw" "$D/disk.raw.efi"
+    tar -xJf "$D/$N.tar.xz" -C "$D"
+    truncate -s 16G "$D/disk.raw"
+}
+# provision.sh ends its VM when it is ended itself.
+install() {
+    HD_BIN=$B scripts/provision.sh "$D" DESKTOP-READY "$W/desktop-failed.log" --disk "$D/disk.raw" --seed "$D/seed.iso" --memory-mb 4096 --seconds 5400 &
+    vm=$!
+    code=0; wait "$vm" || code=$?
+    vm=
+}
 trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
 download() {
-    curl -fsSL --connect-timeout 20 -o "$D/$1" "$U/$1" || {
+    curl -fL --progress-bar --connect-timeout 20 --speed-limit 1000 --speed-time 60 -o "$D/$1" "$U/$1" || {
         echo "Could not download Debian. Check the Mac's internet connection and free space." >&2
         exit 1
     }
@@ -34,8 +46,7 @@ echo "Checking the download"
 grep " $N.tar.xz\$" "$D/SHA512SUMS" > "$D/sum"
 (cd "$D" && shasum -a 512 -c sum)
 echo "Preparing the disk"
-tar -xJf "$D/$N.tar.xz" -C "$D"
-truncate -s 16G "$D/disk.raw"
+disk
 mkdir "$D/seed"
 echo "instance-id: desktop-$(date +%s)" > "$D/seed/meta-data"
 # Linux checks the owner's ID on a shared folder.
@@ -124,11 +135,15 @@ power_state: {mode: poweroff, condition: true}
 CLOUD
 hdiutil makehybrid -quiet -iso -joliet -default-volume-name cidata -o "$D/seed.iso" "$D/seed"
 echo "Installing Xfce and applications"
-"$B/hangardive-vm" --provision --work "$D" --disk "$D/disk.raw" --seed "$D/seed.iso" --memory-mb 4096 --seconds 1800 &
-vm=$!
-wait "$vm"
-vm=
-grep -q DESKTOP-READY "$D/console.log" || { echo "The desktop did not finish installing. Check the internet connection and free space." >&2; exit 1; }
+install
+# Once more by itself, with a fresh disk from the same download.
+if [ "$code" = 75 ]; then
+    echo "Preparing the disk again"
+    disk
+    echo "Installing Xfce and applications again"
+    install
+fi
+[ "$code" = 0 ] || exit "$code"
 echo "Saving the desktop"
 # Tells the app which version of this script built the desktop. Another one means: there is a newer desktop.
 shasum -a 256 scripts/make-desktop.sh | cut -c1-64 > "$D/version"
@@ -136,4 +151,5 @@ rm -f "$W/desktop.version"
 mv -f "$D/disk.raw.efi" "$W/desktop.raw.efi"
 mv -f "$D/disk.raw" "$W/desktop.raw"
 mv -f "$D/version" "$W/desktop.version"
+rm -f "$W/desktop-failed.log"
 echo "desktop ready"

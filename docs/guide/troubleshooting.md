@@ -1,6 +1,7 @@
 # Problems
 
 - **“The VM is not set up yet”:** press Set Up. It needs a connection and 8 GB of free space while it works.
+- **The setup failed:** the app tries a second time by itself where that can help, then it shows the reason. Press **Try Again**, or **Get** for the Linux desktop. What the virtual machine printed is in `~/Library/Application Support/hangardive/vm/setup-failed.log`, for the Linux desktop in `desktop-failed.log`.
 - **“The VM did not answer”:** rare. The job ends, nothing is repeated. The last step may have happened or not. Look at the website before you start the job again. A log without page content is kept in `~/Library/Application Support/HangarDive/vm`.
 - **A page does not react to typing or clicking:** lists with several choices and some closed page components are not supported yet. Take over for that step.
 - **The sign-in is embedded from another website:** the agent does not fill logins in there. Take over for that step.

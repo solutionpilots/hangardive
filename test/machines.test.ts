@@ -7,7 +7,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { after, test } from "node:test";
-import { buildDesktop, buildImage, desktopState, finishImage, imageBuilt, imageDue, imageState, renewImage, sweepBuilds } from "../src/platform/image-mac.ts";
+import { buildDesktop, buildImage, desktopState, finishImage, imageBuilt, imageDue, imageState, installed, left, loaded, renewImage, sweepBuilds, type Progress } from "../src/platform/image-mac.ts";
 import { startMachine as startReal, sweepHelpers } from "../src/platform/machine-mac.ts";
 import { Machines } from "../src/platform/machines.ts";
 import { alive, inUse } from "../src/platform/owner.ts";
@@ -507,6 +507,34 @@ test("the browser's machine can be set up while a desktop is being built", async
   await Promise.all([desktop, browser]);
 });
 
+test("how far a setup is: the percentage of the download, the packages in the VM, and the reason if it fails", async () => {
+  assert.equal(loaded("###   12.3%\r#####  45.6%"), 0.456); assert.equal(loaded("nothing yet"), null);
+  assert.equal(left(0.5, 60000), "less than a minute left"); assert.equal(left(0.1, 60000), "about 9 minutes left"); assert.equal(left(0.5, 1000), "");
+  const log = `2 upgraded, 1 newly installed, 0 to remove\nGet:1 http://a\nUnpacking a\nSetting up a\n0 upgraded, 30 newly installed, 0 to remove\n${"Get:1 http://a\n".repeat(30)}${"Unpacking x\n".repeat(15)}`;
+  assert.deepEqual(installed(log), { part: 0.5, more: "15 of 30 packages unpacked" }); assert.equal(installed("2 upgraded, 1 newly installed"), null); assert.equal(installed(""), null); assert.equal(installed(log + "HANGARDIVE-PROVISIONED-OK\n")!.part, 1);
+  const root = temp("p-"), place = { root, bin: root, work: join(root, "work") }, heard: Progress[] = []; mkdirSync(join(root, "scripts"));
+  writeFileSync(join(root, "scripts/make-image.sh"), `echo "Downloading Debian"; printf '####  40.0%%\r' >&2; sleep 0.8; echo "Checking the download"; mkdir -p "$HD_WORK/setup"; echo "Installing the browser"; printf '%s\n' '0 upgraded, 30 newly installed' 'Get:1 http://a' > "$HD_WORK/setup/console.log"; sleep 0.8; printf '\n####  80.0%%\rcurl: (28) too slow\n' >&2; exit 28\n`);
+  await assert.rejects(buildImage(place, (p) => heard.push(p)), /The setup failed: .*curl: \(28\) too slow$/);
+  assert.deepEqual(heard[0], { step: "Step 1 of 3: Downloading Debian", part: null, more: "" }); assert.ok(heard.some((p) => p.part === 0.4 && p.more === "40 %")); assert.ok(heard.some((p) => /^Step 2/.test(p.step) && p.part === null)); assert.ok(heard.some((p) => /^Step 3/.test(p.step) && p.more === "1 of 30 packages loaded"));
+});
+
+test("a setup that goes wrong says why, ends its VM at once, and only then is a second try worth it", async () => {
+  const root = temp("v-"), dir = join(root, "setup"), kept = join(root, "failed.log"); mkdirSync(dir);
+  const run = (vm: string) => { writeFileSync(join(root, "hangardive-vm"), `#!/bin/sh\nL=${dir}/console.log\n${vm}\n`, { mode: 0o755 }); rmSync(kept, { force: true }); const at = Date.now(), r = spawnSync("scripts/provision.sh", [dir, "ALL-WELL", kept, "--seconds", "9"], { encoding: "utf8", env: { ...process.env, HD_BIN: root, HD_LOOK: "0.1" } }); return { code: r.status, text: r.stderr.trim(), ms: Date.now() - at }; };
+  assert.equal(run('echo ALL-WELL > "$L"').code, 0);
+  // As on a real Mac: the disk fails, and the system can no longer shut down.
+  const disk = run(`echo "dpkg: unrecoverable fatal error, aborting:" > "$L"; echo " cannot open /var/lib/dpkg/diversions file: Input/output error" >> "$L"; exec sleep 30`);
+  assert.equal(disk.code, 75); assert.match(disk.text, /^The disk of the virtual machine had an error/); assert.ok(disk.ms < 5000); assert.match(readFileSync(kept, "utf8"), /Input\/output/);
+  // One error on the way to a good end is no failure.
+  assert.equal(run('echo "Input/output error" > "$L"; sleep 0.6; echo ALL-WELL >> "$L"; sleep 0.3').code, 0);
+  // A VM that does not listen is ended by force.
+  const deaf = run(`trap "" TERM; echo "Input/output error" > "$L"; echo $$ > ${root}/pid; while :; do sleep 0.2; done`); assert.equal(deaf.code, 75); assert.throws(() => process.kill(Number(readFileSync(join(root, "pid"), "utf8")), 0));
+  const net = run('echo "E: Failed to fetch http://a" > "$L"'); assert.equal(net.code, 75); assert.match(net.text, /Check the internet connection/);
+  const part = run('echo something > "$L"'); assert.equal(part.code, 75); assert.match(part.text, /not installed completely/);
+  const late = run('echo something > "$L"; exit 2'); assert.equal(late.code, 1); assert.match(late.text, /took too long/);
+  const start = run('echo "error start: no more machines"; exit 1'); assert.equal(start.code, 75); assert.match(start.text, /ended early\. error start: no more machines/);
+});
+
 /** A folder with an image that fits the guest files, and a script in the place of the one that makes it. */
 function browserImage(script: string) {
   const root = temp("b-"), place = { root, bin: root, work: join(root, "work") }, h = createHash("sha256");
@@ -561,7 +589,7 @@ test("a new image that is not moved into place yet comes there when the build en
 });
 test("the log of a job and the log of the image that is being made are two files", () => {
   const made = readFileSync("scripts/make-image.sh", "utf8"), used = readFileSync("scripts/run-vm.sh", "utf8");
-  const work = (s: string) => /^"\$B\/hangardive-vm" .*--work "([^"]+)"/m.exec(s)![1]; assert.notEqual(work(made), work(used)); assert.ok(made.includes(`"${work(made)}/console.log"`));
+  const work = (s: string) => /^(?:"\$B\/hangardive-vm" .*--work|install\(\) \{ .*scripts\/provision\.sh) "([^"]+)"/m.exec(s)![1]; assert.notEqual(work(made), work(used)); assert.equal(work(made), "$W/setup");
 });
 
 /** The real script for a job, with a stand-in for the helper that writes down how it was started and lives until its line closes. */

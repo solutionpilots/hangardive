@@ -35,12 +35,35 @@ export async function renewImage(p: Place): Promise<void> {
   writeFileSync(join(p.work, "tried"), "");
   await buildImage(p, () => {});
 }
+/** Where a setup is, for the person. `step`: a short sentence. `part`: how much of this step is done, from 0 to 1, or null if nobody can tell. `more`: the same in words. */
+export type Progress = { step: string; part: number | null; more: string };
+export type Tell = (now: Progress) => void;
+/** What the script prints, and the step for the person. */
+const IMAGE: Record<string, string> = { "Downloading Debian": "Step 1 of 3: Downloading Debian", "Checking the download": "Step 2 of 3: Checking and unpacking", "Preparing the disk": "Step 2 of 3: Checking and unpacking", "Installing the browser": "Step 3 of 3: Installing the browser",
+  "Preparing the disk again": "The first try did not work. Second try, step 2 of 3: Unpacking", "Installing the browser again": "Second try, step 3 of 3: Installing the browser" };
+const DESKTOP: Record<string, string> = { "Downloading Debian": "Step 1 of 4: Downloading Debian", "Checking the download": "Step 2 of 4: Checking and unpacking", "Preparing the disk": "Step 2 of 4: Checking and unpacking", "Installing Xfce and applications": "Step 3 of 4: Installing the desktop and its programs", "Saving the desktop": "Step 4 of 4: Saving the desktop",
+  "Preparing the disk again": "The first try did not work. Second try, step 2 of 4: Unpacking", "Installing Xfce and applications again": "Second try, step 3 of 4: Installing the desktop and its programs" };
+/** The last percentage curl printed. */
+export function loaded(out: string): number | null { const all = [...out.matchAll(/(\d{1,3}(?:\.\d)?)%/g)], n = Number(all.at(-1)?.[1]); return all.length && n <= 100 ? n / 100 : null; }
+/** How far the package manager in the VM is, from its log. Each package is loaded, unpacked and set up. A first small round only brings the system up to date. */
+export function installed(log: string): { part: number; more: string } | null {
+  if (/^(HANGARDIVE-PROVISIONED-OK|DESKTOP-READY)/m.test(log)) return { part: 1, more: "Installed, the virtual machine is shutting down" };
+  const rounds = [...log.matchAll(/^(\d+) upgraded, (\d+) newly installed/gm)], last = rounds.at(-1); if (!last) return null;
+  const all = Number(last[1]) + Number(last[2]), rest = log.slice(last.index), count = (r: RegExp) => Math.min(all, rest.match(r)?.length ?? 0); if (all < 20) return null;
+  const got = count(/^Get:\d+ /gm), out = count(/^Unpacking /gm), set = count(/^Setting up /gm);
+  return { part: (got + out + set) / (3 * all), more: set ? `${set} of ${all} packages set up` : out ? `${out} of ${all} packages unpacked` : `${got} of ${all} packages loaded` };
+}
+/** From how fast it went so far. Nothing while that says little. */
+export function left(part: number, ms: number): string {
+  if (ms < 5000 || part < 0.02 || part >= 1) return "";
+  const min = Math.ceil(ms / part * (1 - part) / 60000); return min <= 1 ? "less than a minute left" : `about ${min} minutes left`;
+}
 /** What is being built right now. The browser's machine and the desktop do not wait for each other. */
 const building = new Map<string, ChildProcess>();
-/** Downloads Debian and sets it up, some minutes with a normal connection. `tell` gets a short sentence for the person. */
-export function buildImage(p: Place, tell: (step: string) => void): Promise<void> {
+/** Downloads Debian and sets it up, some minutes with a normal connection. `tell` hears how far it is. */
+export function buildImage(p: Place, tell: Tell): Promise<void> {
   // Measured: up to 2.7 GB at the first setup, 2.1 GB afterwards. A later one keeps the old image until the new one works.
-  return build(p, "scripts/make-image.sh", 8e9, "The VM needs 8 GB of free space while it is set up, and about 3 GB afterwards.", tell, "Downloading Debian", (out) => { if (/: OK/.test(out)) tell("Installing the browser in the VM"); }).finally(() => finishImage(p));
+  return build(p, "scripts/make-image.sh", 8e9, "The VM needs 8 GB of free space while it is set up, and about 3 GB afterwards.", tell, IMAGE, () => join(p.work, "setup/console.log")).finally(() => finishImage(p));
 }
 /** The ready Linux desktop, which new machines are copied from. */
 export const desktopImage = (p: Place) => join(p.work, "desktop.raw");
@@ -67,30 +90,40 @@ export function sweepBuilds(p: Place): boolean {
   }
   return left;
 }
-export function buildDesktop(p: Place, tell: (step: string) => void): Promise<void> {
-  let step = "Downloading Debian";
-  return build(p, "scripts/make-desktop.sh", 12e9, "The Linux desktop needs 12 GB of free space while it is built.", tell, step, (out) => {
-    const next = out.split("\n").filter((line) => /^(Checking the download|Preparing the disk|Installing Xfce and applications|Saving the desktop)$/.test(line)).at(-1);
-    if (next && next !== step) { step = next; tell(step); }
-  });
+export function buildDesktop(p: Place, tell: Tell): Promise<void> {
+  const newest = () => readdirSync(p.work).filter((n) => /^tmp-desktop\.\w{6}$/.test(n)).map((n) => join(p.work, n, "console.log")).sort((a, b) => at(b) - at(a))[0] ?? "";
+  return build(p, "scripts/make-desktop.sh", 12e9, "The Linux desktop needs 12 GB of free space while it is built.", tell, DESKTOP, newest);
 }
-function build(p: Place, script: string, room: number, tooFull: string, tell: (step: string) => void, first: string, seen: (out: string) => void): Promise<void> {
+function build(p: Place, script: string, room: number, tooFull: string, tell: Tell, steps: Record<string, string>, log: () => string): Promise<void> {
   if (building.has(script)) return Promise.reject(new Error("The VM is already being set up."));
   if (!existsSync(join(p.root, script))) return Promise.reject(new Error("This version cannot build it yet."));
   mkdirSync(p.work, { recursive: true });
   const disk = statfsSync(p.work);
   if (disk.bavail * disk.bsize < room) return Promise.reject(new Error(tooFull));
-  tell(first);
+  let step = Object.keys(steps)[0], since = Date.now(), began = since, shown = "", out = "", tail = "";
+  const look = () => {
+    let part: number | null = null, more = "";
+    if (step.startsWith("Downloading")) { part = loaded(out); if (part !== null) more = [`${Math.floor(part * 100)} %`, left(part, Date.now() - since)].filter(Boolean).join(", "); }
+    // Only the log of this build: one from a try before is older.
+    else if (step.startsWith("Installing")) try { const file = log(); if (file && at(file) >= began) { const i = installed(readFileSync(file, "utf8")); if (i) ({ part, more } = i); else more = "Starting the virtual machine and looking for updates"; } } catch { /* not there yet */ }
+    const now = { step: steps[step], part, more }, text = JSON.stringify(now); if (text !== shown) { shown = text; tell(now); }
+  };
+  look();
   return new Promise((resolve, reject) => {
-    const c = spawn("/bin/sh", [script], { cwd: p.root, env: { ...scriptEnv(p), HD_WORK: p.work }, stdio: ["ignore", "pipe", "pipe"], detached: true }); let last = ""; building.set(script, c);
-    const read = (d: Buffer) => { last = (last + d).slice(-2000); seen(last); };
+    const c = spawn("/bin/sh", [script], { cwd: p.root, env: { ...scriptEnv(p), HD_WORK: p.work }, stdio: ["ignore", "pipe", "pipe"], detached: true }); building.set(script, c);
+    const timer = setInterval(look, 500);
+    const read = (d: Buffer) => {
+      const text = tail + d, lines = text.split(/[\r\n]+/); tail = lines.at(-1)!.slice(-300); out = (out + d).slice(-2000);
+      const next = lines.slice(0, -1).filter((l) => Object.hasOwn(steps, l)).at(-1); if (next && next !== step) { step = next; since = Date.now(); out = ""; look(); }
+    };
     c.stdout!.on("data", read); c.stderr!.on("data", read);
-    c.on("error", (e) => { building.delete(script); reject(e); });
+    c.on("error", (e) => { clearInterval(timer); building.delete(script); reject(e); });
     c.on("close", (code) => {
+      clearInterval(timer);
       building.delete(script);
       if (code === 0) resolve();
       else if (code === null || code === 130) reject(new Error("The setup was stopped."));
-      else reject(new Error(`The setup failed: ${last.trim().split("\n").at(-1)?.slice(0, 200) || "no reason given"}`));
+      else reject(new Error(`The setup failed: ${out.split(/[\r\n]+/).map((l) => l.trim()).filter((l) => l && !/^[#=O\- ]*(\d{1,3}\.\d%)?$/.test(l)).at(-1)?.slice(0, 200) || "no reason given"}`));
     });
   });
 }

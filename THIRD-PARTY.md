@@ -11,7 +11,7 @@ HangarDive.app contains:
 
 On its first start the app downloads Debian and Chromium from debian.org to build its virtual machine. They are not part of the app. Their licences are in `/usr/share/doc` inside the virtual machine.
 
-The ready desktop uses Debian, Xfce, Mousepad, LibreOffice Calc, Firefox ESR, Xarchiver, Synaptic and the SPICE guest agent. Their licences are in the same folder inside the desktop.
+The ready desktop uses Debian, Xfce, Mousepad, LibreOffice Calc and Writer, Firefox ESR, Xarchiver, Synaptic and the SPICE guest agent. Their licences are in the same folder inside the desktop.
 
 ## OSMates
 

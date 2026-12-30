@@ -56,3 +56,5 @@ function picker(button, choose) {
     if (box.matches(":popover-open")) draw();
   };
 }
+/** How far a setup is: a bar that fills if somebody can tell, else one that only moves. */
+const drawFar = (bar, text, now) => { if (typeof now?.part === "number") { bar.max = 1; bar.value = now.part; } else bar.removeAttribute("value"); text.textContent = now?.more ?? ""; text.hidden = !now?.more; };

@@ -5,6 +5,7 @@ import { duplexPair, type Duplex } from "node:stream";
 import { createInterface } from "node:readline";
 import { once } from "node:events";
 import { test } from "node:test";
+import { together } from "../src/core/work.ts";
 import { Job, type Extra, type Judge, type Opinion, type Planner, type Status } from "../src/core/job.ts";
 import { planWith } from "../src/core/engine.ts";
 
@@ -198,6 +199,61 @@ test("the agent can ask for help, and goes on after the person handed back", asy
   const t = setup({}, async (_, last) => (last ? null : { help: "Please solve the captcha" })); await t.until("waiting");
   assert.equal(t.job.state.help, "Please solve the captcha"); assert.equal(t.job.state.ask, null);
   t.job.take(); assert.equal(t.job.state.help, ""); t.job.give(); await t.job.finished; assert.equal(t.job.state.status, "done");
+});
+const pageNow = (doc: string, text = "") => ({ title: "", page: `https://a.example/${doc}`, doc, text, elements: [{ id: 1, label: "Pay" }] });
+test("mouse and wheel from the person: what came in meanwhile goes out as one, and clicks and keys keep their place", () => {
+  const move = (x: number) => ({ t: "move", x, y: 0, button: -1, buttons: 0, clicks: 0, mods: 0 }) as const, wheel = (dy: number, mods = 0, x = 0.5) => ({ t: "wheel", x, y: 0, dx: 1, dy, mods }) as const, down = { t: "down", x: 0, y: 0, button: 0, buttons: 1, clicks: 1, mods: 0 } as const;
+  assert.deepEqual(together([move(1), move(2), down, move(3), wheel(5), wheel(6), wheel(7, 2), move(4)]), [move(2), down, move(3), { ...wheel(6), dx: 2, dy: 11 }, wheel(7, 2), move(4)]);
+  // Another direction or another place is another thing: the first list goes down, the second one up.
+  const two = [wheel(120), wheel(-120), wheel(-120, 0, 0.9)]; assert.deepEqual(together(two), two);
+});
+/** A list of `all` entries: `have` of them are on the page, five more come with each move, and the window shows four. */
+function listOf(all: number, have: number, part = false) {
+  let top = 0, n = have, done = 0, said: object = {}; const calls: number[] = [], answers: Record<string, object> = {};
+  const v = () => ({ title: "", page: "p", doc: "d", text: Array.from({ length: n }, (_, i) => `Entry ${i}`).join(" "), elements: [{ id: 1, label: "Pay" }] });
+  Object.defineProperty(answers, "view", { get: v, enumerable: true });
+  Object.defineProperty(answers, "scroll", { get: () => { const now = t.seen.filter((x) => x === "scroll").length; if (now === done) return said; done = now; return (said = move()); }, enumerable: true });
+  const move = () => { if (top + 4 >= n) return { ok: false, why: "there is nothing more in this direction" }; top += 4; if (top + 8 >= n) n = Math.min(all, n + 5); return {}; };
+  const t = setup(answers, async (_, last) => { calls.push(n); return last?.result === "changed" ? null : { scroll: "down", ...(part ? { part } : {}) }; });
+  return { t, calls, n: () => n };
+}
+test("scrolling through a list asks the model only when something new shows up, and misses nothing", async () => {
+  const whole = listOf(40, 40); await whole.t.job.finished; assert.equal(whole.calls.length, 2); assert.equal(whole.t.job.state.status, "done"); assert.equal(whole.t.job.state.steps.filter((s) => /Scrolled/.test(s.text)).length, 1);
+  const grows = listOf(40, 20); await grows.t.job.finished; assert.equal(grows.n(), 40); assert.deepEqual(grows.calls, [20, 25, 30, 35, 40, 40]);
+  // A model that gets only a part of the text looks at every view.
+  const part = listOf(40, 40, true); await part.t.job.finished; assert.ok(part.calls.length >= 9);
+});
+test("while scrolling, a new choice in a list and a cut embedded page go to the model at once, and the end of the list that was meant ends it", async () => {
+  const go = async (change: (n: number) => object, id?: number, scroll = "down") => { let n = 0, asked = 0; const answers: Record<string, object> = { scroll: {} }; Object.defineProperty(answers, "view", { get: () => ({ title: "", page: "p", doc: "d", text: "same", elements: [], ...change(n = t?.seen.filter((x) => x === "scroll").length ?? 0) }), enumerable: true }); let t: ReturnType<typeof setup> | undefined; t = setup(answers, async () => (asked++ ? null : { scroll: scroll as "down", ...(id ? { id } : {}) })); await t.job.finished; return t.seen.filter((x) => x === "scroll").length; };
+  assert.equal(await go((n) => ({ elements: [{ id: 1, label: "Country", options: n ? ["A", "B"] : ["A"] }] })), 1);
+  assert.equal(await go(() => ({ frames: [{ page: "f", text: "x".repeat(1500) }] })), 1);
+  assert.equal(await go((n) => ({ elements: [{ id: 1, label: "Row", more: n < 3 }] }), 1), 3);
+  assert.equal(await go(() => ({ elements: [{ id: 1, label: "Row", more: true }] }), 1, "up"), 1);
+});
+test("a page between two others: the agent waits, sees the next one and asks nobody", async () => {
+  const answers: Record<string, object> = { view: pageNow("callback", "Connecting to Sign in") }, saw: string[] = []; let asked = false;
+  const t = setup(answers, async (v) => { saw.push(v.doc); if (v.doc === "home") return null; setTimeout(() => { answers.view = pageNow("home"); }, 40); return { wait: true }; });
+  t.job.on("state", (s) => { asked ||= s.status === "waiting" || !!s.help; });
+  await t.job.finished; assert.equal(t.job.state.status, "done"); assert.deepEqual(saw, ["callback", "home"]); assert.equal(asked, false);
+});
+test("a page that never gets ready: after some waiting the person is asked, and only then", async () => {
+  let n = 0; const t = setup({ view: pageNow("callback") }, async () => { n++; return { wait: true }; });
+  await t.until("waiting"); assert.match(t.job.state.help, /does not get ready/); assert.equal(n, 9); t.job.stop(); await t.job.finished;
+});
+test("waiting ends at once when the person takes over", async () => {
+  const t = setup({ view: pageNow("callback") }, async (_, last) => (last?.takeover ? null : { wait: true })); await t.until("running"); await new Promise((r) => setTimeout(r, 30));
+  t.job.take(); await t.until("takeover"); t.job.give(); await t.job.finished; assert.equal(t.job.state.status, "done");
+});
+test("a call for help goes away when another page opens by itself, but not because a text changed, and not without end", async () => {
+  const answers: Record<string, object> = { view: pageNow("callback", "Connecting") }; let last: any, n = 0;
+  const t = setup(answers, async (v, l) => { last = l; n++; return v.doc === "home" ? null : { help: "The sign-in is stuck" }; });
+  await t.until("waiting"); answers.view = pageNow("callback", "Still connecting"); await new Promise((r) => setTimeout(r, 120)); assert.equal(t.job.state.help, "The sign-in is stuck"); assert.equal(n, 1);
+  answers.view = pageNow("home"); await t.job.finished; assert.equal(t.job.state.status, "done"); assert.equal(t.job.state.help, ""); assert.match(last.why, /changed by itself/);
+  // Also after the person chose other questions meanwhile.
+  const again: Record<string, object> = { view: pageNow("callback", "Connecting") }, c = setup(again, async (v) => (v.doc === "home" ? null : { help: "Stuck" })); await c.until("waiting"); c.job.setMode("ask"); again.view = pageNow("home"); await c.job.finished; assert.equal(c.job.state.status, "done");
+  // A page that opens anew all the time does not call the model for ever.
+  let d = 0, calls = 0; const always: Record<string, object> = {}; Object.defineProperty(always, "view", { get: () => pageNow(`p${d++}`), enumerable: true });
+  const b = setup(always, async () => { calls++; return { help: "x" }; }); while (calls < 6) await new Promise((r) => setTimeout(r, 5)); await new Promise((r) => setTimeout(r, 200)); assert.equal(calls, 6); assert.equal(b.job.state.status, "waiting"); b.job.stop(); await b.job.finished;
 });
 test("stop works while the person is in control and while the agent waits for help", async () => {
   const a = setup(); await a.until("waiting"); a.job.take(); a.job.stop(); await a.job.finished; assert.equal(a.job.state.status, "stopped");

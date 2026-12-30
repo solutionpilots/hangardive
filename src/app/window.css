@@ -93,7 +93,8 @@ summary { font-size: 12px; color: var(--soft); cursor: default; }
 #models { min-height: 18px; font-size: 12px; color: var(--soft); text-align: center; max-width: 720px; }
 #new.off > textarea, #new.off #go { opacity: .5; }
 #setup { display: grid; justify-items: center; gap: 12px; max-width: 460px; margin-bottom: 8px; text-align: center; color: var(--soft); }
-#setup progress { width: 220px; accent-color: var(--go); }
+#setup progress { width: 280px; accent-color: var(--go); }
+#setup-far { font-size: 12px; font-variant-numeric: tabular-nums; }
 
 #live { flex: 1.25 1 480px; align-self: flex-start; max-height: calc(100% - 14px); margin: 0 14px 14px 0; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: light-dark(#f6f6f7, #1a1a1c); }
 #bar { flex: none; height: 46px; display: flex; align-items: center; gap: 10px; padding: 0 8px 0 14px; border-bottom: 1px solid var(--line); background: var(--card); }
@@ -105,6 +106,10 @@ summary { font-size: 12px; color: var(--soft); cursor: default; }
 #screen:not([hidden]) ~ #starting { display: none; }
 #pointer { position: absolute; pointer-events: none; }
 #pointer path { fill: #1d1d1f; stroke: #fff; stroke-width: 1.8; stroke-linejoin: round; }
+/* In control: the page gets the room. What stays at the side is the notice, the instructions and Stop. */
+.mine nav { display: none; } .mine header { padding-left: 92px; }
+.mine #chat { flex: 0 0 270px; } .mine #thread { padding: 8px 14px 20px; } .mine #foot { padding: 0 14px 12px; }
+.mine #live { flex: 1 1 0; }
 .mine #live { border-color: var(--go); box-shadow: 0 0 0 1px var(--go); }
 #under { flex: none; padding: 0 14px; font-size: 12px; color: var(--soft); max-height: 40%; overflow-y: auto; }
 #under:not(:has(> :not([hidden]))) { display: none; } #under { border-top: 1px solid var(--line); } #under > * { padding: 9px 0; } #under > * + :not([hidden]) { border-top: 1px solid var(--line); }
