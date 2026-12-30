@@ -30,6 +30,12 @@ body:
       placeholder: HangarDive 0.3.1, macOS 26.1, Mac mini M4
     validations:
       required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Report from the app
+      description: In HangarDive, Help, Report a Problem fills this in. A saved report can be dragged into the first field.
+      render: text
   - type: input
     id: models
     attributes:

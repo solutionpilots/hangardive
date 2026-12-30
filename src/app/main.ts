@@ -19,6 +19,7 @@ import { Bridge, mayAdd, type Caller } from "./bridge.ts";
 import { granted, jobText, type Workspace } from "../core/workspaces.ts";
 import { allOf, allowClient, allowIn, answerOffer, autoUpdate, choices, chooseRole, extra, isAllowed, known, lock, lookForModels, machineChannels, mayAll, offer, openSettings, panelWanted, poses, spaceNamed, spaceOf, spacesShown, settingsWindow, tellSettings, unlock, modelFor, rolesForJob, settingsChannels, startSettings, updateChannels } from "./settings.ts";
 import { Updates } from "./updates.ts";
+import { openReport, startReport } from "./report.ts";
 import { machineDesk, type MachineDesk } from "./machines.ts";
 import { allowAll, reach, web } from "./mode.ts";
 import { readMode, type Mode } from "../core/rules.ts";
@@ -404,7 +405,7 @@ else {
         ? { role: "appMenu", label: "HangarDive", submenu: [{ label: "About HangarDive", click: about }, { label: "Check for Updates…", click: () => { openSettings("updates"); void updates.look(); } }, { type: "separator" }, settings, { type: "separator" }, { role: "hide", label: "Hide HangarDive" }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" }, { role: "quit", label: "Quit HangarDive" }] }
         : { label: "File", submenu: [settings, { label: "About HangarDive", click: about }, { role: "quit" }] },
       { role: "editMenu" }, { role: "windowMenu" },
-      { role: "help", submenu: [{ label: "Solution Pilots Website", click: () => void shell.openExternal(HOME) }] },
+      { role: "help", submenu: [{ label: "Report a Problem…", click: () => openReport() }, { type: "separator" }, { label: "Solution Pilots Website", click: () => void shell.openExternal(HOME) }] },
     ]));
     handle("state", shown);
     handle("past", () => past);
@@ -415,6 +416,8 @@ else {
     if (setup.state === "old" && feed() && app.isPackaged) setUp();
     handle("image", () => setup);
     handle("build", setUp);
+    startReport(place, async () => (setup.state === "building" ? "" : setup.text) || (await desk.view()).problem || failed.trim(), async () => (await desk.view()).machines.map((m) => m.name));
+    handle("report", () => openReport(setup.state === "building" ? "" : setup.text));
     /** Who will receive the content of the pages, or what is missing. Shown before a job starts. */
     handle("models", async (fresh: unknown, place: unknown) => {                // fresh: for the next job, also while the last one is still open
       const space = spaceIn(place), at = spaceOf(space) ?? spaceOf("")!;
