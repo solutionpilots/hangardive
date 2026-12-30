@@ -73,7 +73,7 @@ function show(s) {
   $("stop").hidden = !live || open; $("stop").disabled = s?.status === "stopping"; $("machine").hidden = live; go();     // a running job cannot move
   if (live) $("what").removeAttribute("maxlength"); else $("what").maxLength = 4000;
   $("what").placeholder = open ? "Ask more about this" : live ? "Add an instruction" : s ? "Describe another job" : chosenMachine === null ? "Describe a job" : `Describe a job for ${machine()?.name ?? space()?.name ?? "the browser"}`; $("go").title = live ? "Send" : "Start"; $("go").setAttribute("aria-label", $("go").title);
-  $("take").hidden = !["running", "waiting", "paused", "open"].includes(s?.status); $("give").hidden = s?.status !== "takeover";
+  $("take").hidden = !["running", "waiting", "paused", "open"].includes(s?.status); $("give").hidden = $("paste").hidden = s?.status !== "takeover";
   $("allowed").hidden = !live || !s.allowed.length; $("sites").hidden = !live || !s.hosts.length;
   const no = s?.hosts.filter((h) => h.endsWith(" (blocked)")).length ?? 0, cut = s?.unlisted ?? {}, plus = (on) => (on ? "+" : "");
   $("sites").querySelector("summary").textContent = !s ? "" : s.machine ? [`${s.hosts.length - no}${plus(cut.reached)} contacted`, no && `${no}${plus(cut.refused)} refused`].filter(Boolean).join(", ") : `${s.hosts.length}${plus(cut.reached || cut.refused)} ${s.hosts.length === 1 ? "site" : "sites"} contacted`;
@@ -195,6 +195,7 @@ $("stage").addEventListener("keyup", key(false));
 $("take").onclick = $("help-take").onclick = () => window.hangardive.take();
 $("resume").onclick = () => window.hangardive.resume();
 $("give").onclick = give;
+$("paste").onclick = async () => { flush(); $("stage").focus(); $("paste").disabled = true; await window.hangardive.paste().catch(() => {}); $("paste").disabled = false; };      // keys typed meanwhile still count
 $("login").onsubmit = async (e) => {
   e.preventDefault(); const { id, login } = cur, [user, password, code] = LOGIN.map((f) => $(`login-${f}`).value), was = loginFor;
   $("login-save").disabled = true; $("login-problem").textContent = "";

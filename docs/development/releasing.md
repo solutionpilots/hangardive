@@ -1,15 +1,36 @@
 # Release
 
+`main` takes changes only through pull requests, and the test has to pass. A release is made on GitHub:
+
+1. A pull request raises `version` in `package.json` and `package-lock.json` and gives the changelog a part `## VERSION (DATE)`.
+2. After the merge, start **Actions, Release, Run workflow** on `main` and agree to the run. GitHub builds the app, signs it, has Apple notarise it, checks it and puts the four files into a draft release with the text from the changelog. Without the tick there is no draft, to try the workflow out. The files are signed and notarised all the same, and anybody signed in to GitHub can load them from the run for three days, and the app before signing for one.
+3. Look at the draft, change the text if you like, and publish it. That makes the tag.
+
+`npm run test:vm` and `npm run test:app` need real virtual machines and run on a Mac before the merge, not on GitHub.
+
+The workflow, `.github/workflows/release.yml`, uses the environment `release`, which only `main` gets and only after a person agreed. Code from npm runs only in the job before, which has no secrets, and for the last check, after the keys are gone. The environment holds five:
+
+| Secret | What it is |
+|---|---|
+| `SIGNING_P12` | The Developer ID Application certificate with its key, as a `.p12` file in base64 |
+| `SIGNING_P12_PASSWORD` | The password of that file |
+| `NOTARY_KEY` | The text of a team key (`.p8`) of the App Store Connect API, with the role Developer |
+| `NOTARY_KEY_ID`, `NOTARY_ISSUER` | The two IDs shown beside that key |
+
+Apple’s cloud does not sign with Developer ID for such an API key, so the certificate has to be there. Only the Account Holder can make one. A fork puts its own team and certificate name into the workflow.
+
+## On your own Mac
+
 `scripts/make-release.sh` builds the app, has it signed with Developer ID and notarised by Apple, and puts it into `dist/HangarDive.dmg`, with everything the app needs to update itself beside it:
 
 ```sh
 TEAM=ABCDE12345 NOTARY="--keychain-profile PROFILE" scripts/make-release.sh
 ```
 
-- **Signing** happens in Apple's cloud, so the key for the certificate stays with Apple and not on the Mac. Xcode has to be signed in with an account that may use cloud-managed Developer ID certificates: the Account Holder, or an Admin with that extra permission in App Store Connect.
+- **Signing** happens in Apple's cloud, unless `SIGN` names a certificate in your keychain, such as `SIGN="Developer ID Application: …"`. In the cloud the key for the certificate stays with Apple and not on the Mac. Xcode has to be signed in with an account that may use cloud-managed Developer ID certificates: the Account Holder, or an Admin with that extra permission in App Store Connect.
 - **Notarising** needs its own sign-in. `PROFILE` is stored once with `xcrun notarytool store-credentials PROFILE`. An App Store Connect API key works too: `NOTARY="--key FILE --key-id ID --issuer ID"`.
 
-The script stops if a program inside the app is not signed by the team or lacks the hardened runtime, or if the app would take code from `NODE_OPTIONS` or `--inspect`. `scripts/fuses.ts` switches both off in Electron before signing. `ELECTRON_RUN_AS_NODE` stays on: `hangardive-mcp` needs it. The app and the DMG both carry Apple's ticket, so macOS can check them without asking Apple. The disk image itself has no signature, only the ticket: the cloud signs apps, not images.
+The script stops if a program inside the app is not signed by the team or lacks the hardened runtime, or if the app would take code from `NODE_OPTIONS` or `--inspect`. `scripts/fuses.ts` switches both off in Electron before signing. `ELECTRON_RUN_AS_NODE` stays on: `hangardive-mcp` needs it. The app and the DMG both carry Apple's ticket, so macOS can check them without asking Apple. The disk image is signed only with a certificate of your own: the cloud signs apps, not images.
 
 The signed app stays in `dist/release`. Test it before you publish:
 
