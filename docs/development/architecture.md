@@ -34,7 +34,7 @@ A job sets no time limit for its VM. The VM ends when the line to the app closes
 
 1. `readStep` in `screen.ts` reads the line. Moving, scrolling, waiting and a few keys that have no effect in any program go out at once: arrows, Home, End, Page Up and Down, Tab, Escape, the menu of programs, select all, copy, find. In a dialog only Tab does.
 2. `look` finds the facts in the recognised text: the name at the target, what is written around it, the title of the window, an open dialog, the command line of a terminal, what was typed since the last click.
-3. `judgeStep` applies the rules and `approve` in `work.ts` decides, with the second model, as in the browser. What no rule knows, the second model decides. It gets the text of the whole screen, and for a place without words a small picture.
+3. `judgeStep` applies the rules and `approve` in `work.ts` decides, with the second model, as in the browser. What no rule knows, the second model decides. It gets the text of the whole screen, up to 12,000 characters, and for a place without words a small picture. With more text on the screen the step always asks.
 4. Right before the step goes out, a new picture is compared with the judged one: the area around the target, an open dialog, the titles of the windows, the command line. If one of them says something else, the engine gets `stale_target` with the reason and plans again. A step that went out only partly is `cut_short`: the engine must not repeat it, and one that needed an approval waits until the person has looked. A clock or a caret elsewhere does not count. After five such steps in a row the person is asked for help.
 
 How the rules stay short:
