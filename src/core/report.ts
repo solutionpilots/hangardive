@@ -32,7 +32,7 @@ export function telling(log: string, lines = 25): string {
 }
 /** `machines`: the names the person gave to machines. Only messages have them, and as they can be any word, only messages lose them. What a message puts in quotes is a name, too, also of a machine that does not exist yet. */
 export function makeReport(a: About, names: string[] = [], machines: string[] = []): Report {
-  const problem = cut(clean(a.problem.slice(0, 5000), [...names, ...machines]).replace(/“[^”]*”/g, "“…”").trim(), 300), log = clean(a.log, names).trim(), versions = `HangarDive ${a.app}, macOS ${a.system}, ${a.model}`;
+  const problem = cut(clean(a.problem.slice(0, 5000), [...names, ...machines]).replace(/“.*”/g, "“…”").trim(), 300), log = clean(a.log, names).trim(), versions = `HangarDive ${a.app}, macOS ${a.system}, ${a.model}`;
   const facts = [versions, `Free space: ${a.space}`, `The browser's machine: ${a.vm}`, `Linux desktop: ${a.desktop}`, ...(problem ? [`Message: ${problem}`] : [])].join("\n");
   const title = problem ? cut(problem, 100) : "";
   const to = (short: string) => `${ISSUES}?${new URLSearchParams({ template: "bug.yml", ...(title ? { title } : {}), versions, report: short })}`;
