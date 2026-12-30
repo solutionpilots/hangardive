@@ -223,6 +223,8 @@ async function addLogin(x: any) {
   save(settings, keys, { ...more, logins: [...more.logins, l] });
   return shown();
 }
+/** A website in a dialog of the Mac: complete, only the usual https:// is left out. */
+const named = (site: string) => site.replace("https://", "");
 /** Changes a login that is saved. Reading the old secrets is the confirmation for new ones; another website needs one, too, as the login then goes there. */
 async function editLogin(id: string, x: any) {
   const drop = x?.dropCode === true; let did = false;
@@ -233,7 +235,7 @@ async function editLogin(id: string, x: any) {
     const fresh = next.sites.filter((s) => !l.sites.includes(s)), alone = [...more.released, ...more.opened].some((r) => r.id === id);
     // The dialog of the Mac shows 200 characters. Every new website has to be among them.
     const parts = [typed.user && "user name", typed.password && "password", (typed.code || drop) && "setup key"].filter(Boolean);
-    const why = `change ${secrets ? `the ${parts.join(", ")} of ` : ""}“${l.name}”${fresh.length ? ` and use it ${alone ? "without you " : ""}on ${fresh.map((s) => s.replace("https://", "")).join(", ")}` : ""}`; if (why.length > 200) throw new Error("These are too many new websites at once. Add them one after the other.");
+    const why = `change ${secrets ? `the ${parts.join(", ")} of ` : ""}“${l.name}”${fresh.length ? ` and use it ${alone ? "without you " : ""}on ${fresh.map(named).join(", ")}` : ""}`; if (why.length > 200) throw new Error("These are too many new websites at once. Add them one after the other.");
     const about = `${why} ${JSON.stringify([l, next])}`, signal = () => AbortSignal.timeout(120000);
     return { asks: secrets ? [[about, () => openKeychain(place, l.ref, why, signal())]] : fresh.length ? [[about, () => present(place, why, signal())]] : [], save: async (got) => {
       const secret = secrets ? edited(got.get(about) as Secret, typed, drop) : null;
@@ -379,7 +381,8 @@ export const panelWanted = () => more.panel;
 const asLogin = ({ id, name, sites, ref }: Login) => `login ${JSON.stringify([id, name, sites, ref])}`;
 /** Reading it once is the confirmation. What is kept then, encrypted: the parts of a Keychain login, with 1Password only the permission. Null: not confirmed. */
 async function freed(l: Login): Promise<string | null> {
-  const why = `use “${l.name}” without you on ${l.sites.map((s) => new URL(s).host).join(", ")}`, signal = AbortSignal.timeout(120000);
+  const why = `use “${l.name}” without you on ${l.sites.map(named).join(", ")}`, signal = AbortSignal.timeout(120000);
+  if (why.length > 200) throw new Error("This login has too many websites to show them all in the question. Split it into two logins.");
   if (l.source === "1password") return (await present(place, why, signal)) ? "" : null;
   const s = await openKeychain(place, l.ref, why, signal); return s ? (await safeStorage.encryptStringAsync(JSON.stringify(s))).toString("base64") : null;
 }
