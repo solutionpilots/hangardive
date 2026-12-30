@@ -75,7 +75,7 @@ jobs:
         run: NOTARY="--key $RUNNER_TEMP/notary.p8 --key-id $KEY_ID --issuer $ISSUER" scripts/make-release.sh
       - name: Remove the keys
         if: always()
-        run: rm -f "$RUNNER_TEMP/notary.p8"; security delete-keychain "$RUNNER_TEMP/release.keychain-db" || true
+        run: rm -f "$RUNNER_TEMP/notary.p8"; security delete-keychain "$RUNNER_TEMP/release.keychain-db"
       # Before the app is started for the first time, so that it cannot change them.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -116,7 +116,8 @@ jobs:
           (cd dist && sha256sum -c SHA256SUMS)
           [ "$(jq -r .currentRelease dist/update.json)" = "$V" ]
           [ "$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$V" --jq "[.[] | select(.ref == \"refs/tags/v$V\")] | length")" = 0 ] || { echo "the tag v$V is there already" >&2; exit 1; }
-          [ "$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"v$V\") | .id" | wc -l)" -eq 0 ] || { echo "a release v$V is there already" >&2; exit 1; }
+          ids=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"v$V\") | .id")
+          [ -z "$ids" ] || { echo "a release v$V is there already" >&2; exit 1; }
           awk -v h="## $V " 'index($0, h) == 1 {on=1; next} /^## /{on=0} on' CHANGELOG.md > notes.md
           grep -q . notes.md || { echo "the changelog has nothing about $V" >&2; exit 1; }
           gh release create "v$V" --draft --target "$GITHUB_SHA" --title "HangarDive $V" --notes-file notes.md dist/HangarDive.dmg dist/HangarDive.zip dist/update.json dist/SHA256SUMS
