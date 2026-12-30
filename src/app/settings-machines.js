@@ -81,7 +81,7 @@
     b.querySelector("summary small").textContent = { internet: "Reaches public websites", only: "Reaches only chosen targets", all: "Reaches public and internal websites" }[mode];
     reach(b, now, "", (x) => act("browser", x), { internet: "Public websites, but nothing in your internal network. A change counts from the next job on.", only: "The targets below and nothing else. A change counts from the next job on.", all: "Any page the browser opens can then send requests to the devices in your internal network, not only the pages you had in mind. Not to your Mac itself. A change counts from the next job on." }, mode === "all");
     const status = $("machine-status"), text = v.working || failed || v.problem;
-    status.hidden = !text; status.querySelector("p").textContent = text; status.querySelector("p").classList.toggle("bad", !v.working); status.querySelector("progress").hidden = !v.working; drawFar(status.querySelector("progress"), $("machine-far"), v.working ? v.far : null); $("machine-report").hidden = !!v.working || !v.problem;
+    status.hidden = !text; status.querySelector("p").textContent = text; status.querySelector("p").classList.toggle("bad", !v.working); status.querySelector("progress").hidden = !v.working; drawFar(status.querySelector("progress"), $("machine-far"), v.working ? v.far : null); $("machine-report").hidden = !!v.working || !text;
     $("ready").hidden = v.machines.some((m) => m.ready);
     $("renew").hidden = v.desktop !== "old" || !v.machines.some((m) => m.ready);
     const found = [...v.damaged.map((id) => [id, "A machine cannot be read", "Its files are still there."]),
@@ -98,7 +98,7 @@
   window.settings.onFar((now) => { if (view?.working) { view.far = now; drawFar($("machine-status").querySelector("progress"), $("machine-far"), now); } });
   let shown = false;                                        // the first drawing opens nothing
   wireHere($("browser"), () => ({ targets: view.browser.only }), (x) => act("browser", x));
-  $("machine-report").onclick = () => window.settings.report();
+  $("machine-report").onclick = () => window.settings.report(failed || view.problem);
   $("get").onclick = $("newer").onclick = () => act("add", "ready");
   for (const b of page.querySelectorAll("[data-add]")) b.onclick = () => act("add", b.dataset.add);
   window.settings.onMachines(load);

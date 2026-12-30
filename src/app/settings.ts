@@ -388,7 +388,7 @@ let changed = () => {};
 export function settingsChannels(where: Place, onChange: () => void) {
   changed = onChange; place = where;
   handle("vault", async () => listOnePassword(await token(), AbortSignal.timeout(90000)));
-  handle("report", openReport);
+  handle("report", (text) => openReport(String(text ?? "").slice(0, 5000)));
   handle("open", async (name) => { const to = Object.hasOwn(LINKS, String(name)) ? LINKS[String(name)] : ""; if (!to) throw new Error("There is no such link."); await shell.openExternal(to).catch(() => { throw new Error(name === "op-settings" ? "The 1Password app did not open. Is it installed?" : "This did not open."); }); });
   handle("login", inTurn(addLogin));
   handle("logout", inTurn(async (id) => {

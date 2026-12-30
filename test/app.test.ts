@@ -364,7 +364,7 @@ test("Report a Problem: from the Help menu, shows what goes out, and only the bu
   await app.evaluate(({ Menu, shell }) => { const g = globalThis as any; g.went = []; shell.openExternal = async (u: string) => { g.went.push(u); }; Menu.getApplicationMenu()!.items.flatMap((i) => i.submenu?.items ?? []).find((i) => i.label === "Report a Problem…")!.click(); });
   const r = await opened; await r.waitForSelector("#open:enabled"); const text = (await r.textContent("#text"))!; if (pictures) await r.screenshot({ path: `${pictures}/report.png` });
   assert.match(text, /^HangarDive \d+\.\d+\.\d+, macOS [\d.]+, \S+\nFree space: \d+ GB\n/); assert.ok(!text.includes(userInfo().username)); assert.deepEqual(await app.evaluate(() => (globalThis as any).went), []);
-  await r.click("#open"); await r.waitForFunction(() => /Nothing is sent/.test(document.getElementById("result")!.textContent!));
+  await r.click("#open"); await r.waitForFunction(() => /public once you submit/.test(document.getElementById("result")!.textContent!));
   const [url] = await app.evaluate(() => (globalThis as any).went); assert.equal(new URL(url).searchParams.get("report"), text); await r.close();
 });
 test("approved for the rest of the job: three uploads, one question", async () => {
