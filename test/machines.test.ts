@@ -616,6 +616,11 @@ test("a job has no time limit, and its VM ends with the app, also if that crashe
   await until("the app's VM", () => /--channel/.test(read())); assert.equal(copies().length, 1); app.kill("SIGKILL"); await until("the end after a crash", () => /ended/.test(read()) && !copies().length);
   assert.equal(spawnSync("scripts/run-vm.sh", ["0"], { env: { ...process.env, HD_BIN: place.bin, HD_WORK: place.work } }).status, 2);       // without a line nothing would ever end it
 });
+test("a VM that hears neither its line nor a friendly end is ended by force", async () => {
+  const { place, work, until, copies, start } = jobs(), pid = join(work, "pid"); writeFileSync(join(place.bin, "hangardive-vm"), `#!/bin/sh\ntrap "" TERM INT HUP PIPE\necho $$ > "${pid}.new"; mv "${pid}.new" "${pid}"\nwhile :; do sleep 0.2; done\n`, { mode: 0o755 });
+  const vm = start(); await until("started", () => existsSync(pid)); vm.end(); await vm.gone;
+  assert.throws(() => process.kill(Number(readFileSync(pid, "utf8")), 0)); assert.deepEqual(copies(), []);
+});
 test("a job that starts while the image is replaced gets both files from the same one", async () => {
   const { work, read, until, copies, start } = jobs(); rmSync(join(work, "version")); writeFileSync(join(work, "base.raw"), "two");      // in the middle of the change
   const vm = start(); await new Promise((r) => setTimeout(r, 400)); assert.equal(read(), "");

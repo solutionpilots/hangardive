@@ -71,6 +71,8 @@ test("a program loses the right to add to a job on a machine but can still read 
     await ask("start_job", { task: "x", machine: "Work" }); assert.ok((await ask("send_instruction", more)).ok);
     machine.others = false; assert.match((await ask("send_instruction", more)).error, /machine/);
     job.state.status = "done"; assert.equal((await ask("get_result", { job: "j" })).ok.result_from_the_machine, "ready");
+    bridge.forget("other"); assert.equal((await ask("list_jobs", {})).ok.length, 1);
+    bridge.forget("j"); assert.deepEqual((await ask("list_jobs", {})).ok, []); assert.ok((await ask("get_result", { job: "j" })).error);
   } finally { bridge.close(); rmSync(folder, { recursive: true, force: true }); }
 });
 test("a long program name ends in an ellipsis at the server and at the app", async () => {

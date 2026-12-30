@@ -137,13 +137,14 @@ function changed() {
   send("state", shown()); send("update", update());
   tray.setTitle(program || job?.state.ask || job?.state.help ? " 1" : "");
   void next();
+  const mine = job;                                        // an open menu stays with the job it was made for
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: "Open HangarDive", click: show },
     { label: "Settings…", click: openSettings },
     ...(update().version && !update().waits ? [{ label: `Restart for Version ${update().version}`, click: () => { try { restart(); } catch { /* a job began meanwhile */ } } }] : []),
-    { label: "Take Over", enabled: ["running", "waiting", "paused", "open"].includes(job?.state.status ?? ""), click: () => { job?.take(); show(); } },
-    { label: "Continue", enabled: job?.state.status === "paused", click: () => job?.resume() },
-    { label: job?.state.status === "open" ? "Finish Job" : "Stop Job", enabled: busy(), click: () => job?.stop() },
+    { label: "Take Over", enabled: ["running", "waiting", "paused", "open"].includes(job?.state.status ?? ""), click: () => { if (job === mine) mine?.take(); show(); } },
+    { label: "Continue", enabled: job?.state.status === "paused", click: () => { if (job === mine) mine?.resume(); } },
+    { label: job?.state.status === "open" ? "Finish Job" : "Stop Job", enabled: busy(), click: () => { if (job === mine) mine?.stop(); } },
     { type: "separator" },
     { label: "Quit HangarDive", role: "quit" },
   ]));
@@ -225,6 +226,13 @@ async function next() {
   finally { moving = false; going = null; tellQueue(); send("state", shown()); setImmediate(() => void next()); }
 }
 
+let bridge: Bridge | null = null;
+/** Takes a job that has ended out of the list, with its steps and its answer. */
+function remove(id: unknown) {
+  if (job?.state.id === id) { if (busy()) throw new Error("This job still runs. Stop it first."); job = null; last = null; changed(); }
+  else { const rest = past.filter((p) => p.id !== id); if (rest.length === past.length) return; past = rest; send("past", past); }
+  bridge?.forget(String(id));
+}
 let preparing = false;      // the one job slot is taken while the machine of a job is still being prepared
 const free = () => { if (closing) throw new Error("HangarDive is closing."); if (busy() || preparing) throw new Error("Another job is still running."); };
 /** The one job of the moment takes its place; `make` creates it. */
@@ -398,7 +406,6 @@ else {
   // The person can call off a logout. If the app is then still here, Quit stops and waits for things again.
   const stayed = () => { leaving = false; if (loggingOut) { loggingOut = false; void next(); } };
   app.on("browser-window-focus", stayed);
-  let bridge: Bridge | null = null;
   app.on("will-quit", () => { void stopBuilding(); bridge?.close(); });
   app.on("before-quit", (e) => {
     if (!leaving) closing = true;
@@ -440,7 +447,7 @@ else {
       { role: "help", submenu: [{ label: "Report a Problem…", click: () => openReport() }, { type: "separator" }, { label: "Solution Pilots Website", click: () => void shell.openExternal(HOME) }] },
     ]));
     handle("state", shown); handle("queue", queueShown); handle("unqueue", unqueue);
-    handle("past", () => past);
+    handle("past", () => past); handle("remove", remove);
     // Jobs without a model, for the app's own tests.
     if (process.env.HANGARDIVE_TEST_PAGE) handle("start", (kind: unknown) => { kind === "upload" ? start("Upload three invoices on the test page", uploads) : start("Pay the invoice on the test page", planner); });
     finishImage(place); setup.state = imageState(place);
@@ -490,7 +497,7 @@ else {
     handle("settings", openSettings);
     handle("offer", offer);
     handle("answer-offer", async (id: unknown) => { try { await answerOffer(id); return ""; } catch (e) { return (e as Error).message; } });
-    handle("stop", () => job?.stop());
+    handle("stop", (id: unknown) => { if (id === undefined || job?.state.id === id) job?.stop(); });      // a late press never ends the job after it
     powerMonitor.on("suspend", leave); powerMonitor.on("resume", comeBack);
     powerMonitor.on("shutdown", () => { leaving = loggingOut = true; job?.stop(); setTimeout(stayed, 60000); });      // logging out: a machine that keeps its disk is shut down by its own program, macOS waits for that
     powerMonitor.on("lock-screen", () => { locked = true; checking?.end.abort(); if (program?.box) { program.box.abort(); program.box = null; } look(); });
