@@ -19,6 +19,7 @@ export function readCsv(text: string): string[][] {
   if (field || row.length) { row.push(field); rows.push(row); }
   return rows.filter((r) => r.some(Boolean));
 }
+const plain = (t: string) => t.normalize("NFKC").replace(/[\p{Cc}\p{Cf}]/gu, "");
 /** The entries that can work here: with a website on https and something to fill in. `left`: how many could not. `codes`: how many have a setup key that cannot be read. */
 export function readExport(text: string): { entries: Exported[]; left: number; codes: number } {
   const [head = [], ...rows] = readCsv(text), at = (...names: string[]) => head.findIndex((h) => names.includes(h.trim().toLowerCase()));
@@ -30,7 +31,7 @@ export function readExport(text: string): { entries: Exported[]; left: number; c
     if (!get(user).trim() && !get(password)) return [];
     let setup = get(code).trim(); try { if (setup) oneTimeCode(setup); } catch { setup = ""; codes++; }
     // The name is seen by the models. One that holds the password is not used.
-    const name = (get(password) && get(title).includes(get(password)) ? "" : get(title)).normalize("NFKC").replace(/[\p{Cc}\p{Cf}]/gu, " ").trim().slice(0, 60).trim() || new URL(site).host.slice(0, 60);
+    const name = (get(password) && plain(get(title)).includes(plain(get(password))) ? "" : get(title)).normalize("NFKC").replace(/[\p{Cc}\p{Cf}]/gu, " ").trim().slice(0, 60).trim() || new URL(site).host.slice(0, 60);
     return [{ name, site, user: get(user).trim(), password: get(password), code: setup }];
   });
   return { entries, left: rows.length - entries.length, codes };

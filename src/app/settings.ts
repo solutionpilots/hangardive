@@ -476,7 +476,7 @@ export function settingsChannels(where: Place, onChange: () => void) {
   handle("report", (text) => openReport(String(text ?? "").slice(0, 5000)));
   handle("open", async (name) => { const to = Object.hasOwn(LINKS, String(name)) ? LINKS[String(name)] : ""; if (!to) throw new Error("There is no such link."); await shell.openExternal(to).catch(() => { throw new Error(name === "op-settings" ? "The 1Password app did not open. Is it installed?" : "This did not open."); }); });
   handle("login", inTurn(addLogin));
-  handle("import", openExport); handle("import-add", inTurn(addExported)); handle("import-end", inTurn(finishImport));
+  handle("import", openExport); handle("import-add", inTurn(addExported)); handle("import-end", finishImport);      // not in turn: an entry that is being added right now no longer counts
   handle("login-edit", (id, x) => editLogin(String(id), x));
   handle("logout", inTurn(async (id) => {
     const l = more.logins.find((o) => o.id === id);
