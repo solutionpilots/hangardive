@@ -9,6 +9,7 @@
 - The agent waits by itself while a page is still loading or signing in, and takes back a call for help if the page moves on without you
 - With Stay signed in, the agent also accepts “Trust this browser” and the like, and presses Skip only if that does not work
 - Long lists are faster: the agent scrolls on without asking the model until something new shows up. While a step takes long the window says for how many seconds
+- Paste, beside Give Back, types the text from the clipboard of your Mac into the page or the machine while you are in control
 - When you take over, the page gets most of the window, and mouse and scrolling no longer lag behind
 - The DMG shows where to drag the app
 
