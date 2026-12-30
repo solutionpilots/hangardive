@@ -79,6 +79,11 @@ try {
         await look(s, `settings-${name}`);
       }
     }
+    await s.click("[data-tab=spaces]"); await s.fill("#space-new input", "Accounting"); await s.click("#space-new button");
+    const card = s.locator("#spaces .space:not([data-id=''])").last(), put = async (name, text) => { await card.locator(`[name=${name}]`).fill(text); await card.locator(`[name=${name}]`).blur(); await wait(300); };
+    await put("instructions", "Begin at portal.example.com. Amounts are in euros."); await put("words", "invoice, release");
+    await card.locator("[name=network]").selectOption("only"); await card.locator("[name=target]").fill("*.example.com"); await card.locator("[name=allow]").click(); await wait(800);
+    await card.evaluate((c) => c.scrollIntoView({ block: "start" })); await wait(300); await look(s, "settings-workspace");
     await s.close();
   }
   if (wants("approval")) {
