@@ -91,3 +91,11 @@ test("a hint about a step that happened stays in the history", async () => {
   const log: string[] = [], plan = planWith(m, "x", log, async () => ({ step: "click", id: 4, text: "", note: "" }));
   await plan(view, null, none); await plan(view, { result: "done", why: "the page did not ask this question" }, none); assert.match(log[0], /Done, but the page did not ask/);
 });
+test("what was filled in is taken out of the job, the history and a typed text, for both models", async () => {
+  const sent: string[] = [], hide = <T>(x: T): T => JSON.parse(JSON.stringify(x).replaceAll("s3cret", "<password>")), job = () => "Sign in with s3cret", log = ["Type s3cret: Done."], m = { provider: { id: "p", name: "P", style: "chat", url: "https://p.example", models: ["m"] }, model: "m", key: "" } as any;
+  const view = { title: "", page: "https://a.example/", query: "", doc: "d", text: "", above: false, below: false, elements: [] } as any, facts = { label: "Note", role: "input", type: "", secret: false, disabled: false, page: "https://a.example/", query: "", href: "", submits_to: "", form: [], dialog: "", near: "", same: "", choice: "" }, act = { do: "type", text: "s3cret" } as const, signal = new AbortController().signal;
+  await planWith(m, job, log, async (_, q) => { sent.push(q.text); return { step: "done", id: 0, text: "", note: "ok", more: [] }; }, hide)(view, null, signal);
+  await judgeWith(m, job, log, async (_, q) => { sent.push(q.text); return { level: "harmless", covered: true, why: "" }; }, hide)(facts, signal, act);
+  await decideWith(m, job, async (_, state) => { sent.push(JSON.stringify(state)); return {}; }, log, hide)({ ...facts, screen: "x" }, signal, act);
+  assert.equal(sent.length, 3); for (const t of sent) { assert.match(t, /Sign in with <password>/); assert.match(t, /Type <password>/); assert.ok(!t.includes("s3cret"), t); }
+});

@@ -56,3 +56,8 @@ test("changing a login keeps what was left empty, and never empties it", () => {
   assert.deepEqual(edited(old, { ...no, password: "new" }, false), { ...old, password: "new" }); assert.deepEqual(edited(old, no, true), { ...old, code: "" });
   assert.deepEqual(edited(old, { ...no, code: "x" }, true), { ...old, code: "x" }); assert.throws(() => edited({ ...no, code: "x" }, no, false), /Enter a user name/);
 });
+test("in what the person wrote, passwords and codes are hidden and a user name stays", () => {
+  const v = new Veil(), said = "Write to bob@a.example, not s3cret p@ss or 123456, https://a.example/?u=bob%40a.example&p=s3cret%20p%40ss"; assert.equal(v.own(said), said);
+  v.add("bob@a.example", "user name"); v.add("s3cret p@ss", "password"); v.add("123456", "one-time code");
+  const t = v.own([said])[0]; assert.match(t, /^Write to bob@a\.example, not <password> or <one-time code>, /); assert.match(t, /u=bob%40a\.example/); assert.ok(!/s3cret/.test(t), t); assert.ok(!v.over(said).includes("bob"));
+});
