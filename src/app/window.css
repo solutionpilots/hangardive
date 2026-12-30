@@ -64,6 +64,9 @@ main { flex: 1; min-height: 0; display: flex; }
 .card { padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); box-shadow: 0 2px 14px light-dark(#0000000d, #0000002e); display: grid; gap: 10px; }
 .card h2 { font-size: 16px; line-height: 1.35; font-weight: 600; overflow-wrap: anywhere; }
 .card p { color: var(--soft); font-size: 13px; overflow-wrap: anywhere; }
+#login { display: grid; gap: 10px; padding: 12px 0; border-block: 1px solid var(--line); } #login b { color: var(--ink); }
+#login label { display: grid; grid-template-columns: 110px 1fr; align-items: center; gap: 10px; font-size: 13px; } #login details label { margin-top: 10px; } #login summary { font-size: 13px; color: var(--soft); }
+#login input { height: 30px; min-width: 0; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--ink); font: inherit; } #login #login-problem { color: var(--red); } #login-problem:empty { display: none; }
 .card #notice { color: var(--red); }
 .end { display: flex; align-items: center; gap: 8px; } .end p { flex: 1; font-size: 12px !important; } .end button { flex: 0 1 auto; max-width: 45%; }
 dl { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); max-height: 34vh; overflow-y: auto; user-select: text; font-size: 13px; }

@@ -14,7 +14,7 @@ Add one in **Settings, Workspaces**, and choose it next to the job, under **On**
 | **Network** | As for [the browser](network.md): public websites, only your targets, or your internal network too. Whole websites, not single pages of them |
 | **Questions** | Ask about everything, Auto, or Everything allowed, see [Approvals](approvals.md) |
 | **Words that always ask** | In addition to those under Approvals |
-| **Logins** | For each one: off, asks each time, or signs in without asking. The last needs Touch ID. With “Ask about everything”, and with Auto in jobs from other programs, it asks all the same. A login you add later is off here until you switch it on |
+| **Logins** | For each one: off, asks each time, or signs in without asking. The last needs Touch ID. With “Ask about everything”, and with Auto in jobs from other programs, it asks all the same. A login you add later is off here until you switch it on. One you enter in a job of this workspace is on here at once, and in Default |
 | **Models** | The same as everywhere, or two of its own. If one of its own is no longer available, no job starts here until you choose again |
 | **Other programs** | Which connected programs may hand over jobs here, see [Other programs](other-programs.md) |
 

@@ -122,9 +122,9 @@ export abstract class Work extends EventEmitter {
   protected newTurn(why: string) { this.takes++; this.why = why; this.turn.abort(); this.turn = new AbortController(); }
   protected untilBack() { return Promise.race([this.handedBack, this.lost.then((e) => { throw e; })]); }
 
-  protected async askForHelp(help: string) {
+  protected async askForHelp(help: string, login = "") {
     const taken = new Promise<void>((r) => (this.taken = r));
-    this.set({ status: "waiting", help });
+    this.set({ status: "waiting", help, login });
     const park = this.parkLater();
     try { await Promise.race([taken, this.lost.then((e) => { throw e; })]); } finally { clearTimeout(park); }
   }
