@@ -9,6 +9,7 @@ There is one store for jobs, `src/app/history.ts`. Features that keep jobs or po
 | Protection | encrypted, the key is in the Keychain. Without it nothing is written as plain text: the app says that new jobs are only in memory, and tries again with the next change |
 | How long | the last 30 jobs across all workspaces, with no time limit. Archived jobs do not count and stay until they are deleted |
 | Deleting | the content is only with the job and goes with it. Backups the person makes, such as Time Machine, are not changed |
+| Log | each job has its own, in the same record: `log` in `src/core/log.ts`. See below |
 | Secrets | values that a saved login filled in and common forms of keys and tokens are replaced. Not every secret is found |
 | Other programs | after a restart the app shows them no earlier jobs. Until then, their access to a job ends when it is deleted or is no longer among the jobs that are kept. Keys and tokens are replaced in their results, too |
 
@@ -29,6 +30,8 @@ A job that was cut off has no `ended`, and nobody has checked its machine.
 | `jobs` | the list, written when a job gives an answer or ends, and when one is deleted |
 | `jobs.running-ID` | the job that runs, as it is to be read if the app ends now |
 | `jobs.unreadable-N` | a list that could not be read, tried again at every start |
+| `activity` | what belongs to no job: calls of other programs, and that a job went |
+| `activity.unreadable-N` | such a file that could not be read, tried again at every start and removed after 90 days |
 | `files/ID` | a download that is not saved yet, see below |
 | `files.notes` | copies into a folder that are not finished, and files that could not be deleted. Dealt with at the next start |
 | `jobs.deleted-ID` | an empty file for a job deleted while such a list or its running entry is there, so that it does not come back with them. The name is all there is to read. Gone with the last such list |
@@ -47,7 +50,17 @@ What the machine says about a download is not trusted: names, types and addresse
 
 A program that runs with your own rights on this Mac could swap the folder or the file while a file is being saved. During a job, a download lies on the disk of its machine like everything else the browser keeps, and goes with it.
 
-Versions before 0.4.0 kept no list. Lists of 0.4.0 have no times and no models and are read as they are.
+Versions before 0.4.0 kept no list. Lists of 0.4.0 have no times, no models and no log and are read as they are. **Activity** says so in place of what is missing.
+
+## The log
+
+`Work.jot` in `work.ts` adds a line with its time. It passes the veil first, and when a saved login fills something in, the lines before are gone through again. If one had it, the entry on the disk is written anew before the login goes out, for which the step waits at most two seconds. If that write fails or takes longer, the login goes out all the same, and the app says that it cannot save: until the next write works, the old entry stays as it was. `by` says what let a step run. A job keeps its newest 2,000 lines and counts what it lost. Sites are counted apart, 500 contacted and 500 refused, so that a page that calls hundreds of them pushes nothing out.
+
+The log is not in `Work.state`, which goes to the window with every change, but only in `listed()`, which is what is written. It is written with the job. Lines that are no step, such as a question, its answer, a takeover or other models, now also write the entry of the running job. A write that has not begun yet serves every later one, so at most one is ahead of a step.
+
+`src/app/activity.ts` keeps the rest in the file `activity`: 90 days, at most 5,000 lines. A program has its answer before its call is noted, and the file is written about a second later, or as soon as the Keychain answers. A crash before that loses what was not written. If writing fails, **Activity** says so, and the next line tries again. That a job was deleted is written at once, after the job is gone. Old lines leave the file at the next start or the next write, or when somebody looks. Looking calls and refused ones that repeat within ten minutes become one line with a number, for at most a day. A line about a job that went has the id of the job, so that none is noted twice, and not its title. `look` puts both together by time when the window asks, 500 lines at first and up to 20,000 with **Show More**.
+
+There is no record that outlives the jobs, on purpose: deleting a job must delete what it was about.
 
 Templates and schedules are settings, not jobs. Each has an encrypted file of its own, and a schedule only names a job here. If that job is gone, it cannot compare with it.
 

@@ -23,7 +23,7 @@ test("held files follow the list of jobs: gone ones are shown as gone, saving wr
   const long = new Date(Date.now() - 31 * 24 * 3600000); utimesSync(held(ids.old), long, long);
   const file = (id: string, name: string) => ({ id, name, size: 3, site: "a.example", until: Date.now() + 3600000 });
   const job = (id: string, files: object[]) => ({ id, title: id, status: "done", page: "", ask: null, help: "", notice: "", why: "", allowed: [], hosts: [], answer: "ok", client: "", added: [], mode: "usual", steps: [], space: "", machine: "", files }) as any;
-  await jobList(data, crypt).save([job("one", [file(ids.kept, "report.pdf"), file(ids.lost, "gone.pdf"), file(ids.odd, "x.command\u2800")]), job("two", [file(ids.other, "b.pdf")]), job("three", [file(ids.stuck, "c.pdf")])]);
+  await jobList(data, crypt).save([{ ...job("one", [file(ids.kept, "report.pdf"), file(ids.lost, "gone.pdf"), file(ids.odd, "x.command\u2800")]), log: [] }, job("two", [file(ids.other, "b.pdf")]), job("three", [file(ids.stuck, "c.pdf")])]);
   writeFileSync(join(data, "jobs.unreadable-1"), "nonsense");                    // a part of the list cannot be read, so nothing is swept by the list
 
   const image = pathToFileURL(resolve("src/platform/image-mac.ts")).href + "?real";
@@ -59,6 +59,7 @@ test("held files follow the list of jobs: gone ones are shown as gone, saving wr
   assert.match(await call("save-files", "one", ids.kept), /Saved to/);
   assert.equal(thereWhenWritten, true, "first the entry, then the file");
   assert.ok(!existsSync(held(ids.kept))); assert.deepEqual(readdirSync(mine), ["report.pdf"]);
+  assert.deepEqual((await jobList(data, crypt).load()).jobs.find((j) => j.id === "one")!.log!.map((l) => l.text), ["You saved “report.pdf”"]);      // in the log, too, without the folder
 
   await call("remove", "two");
   assert.ok(!existsSync(held(ids.other)), "also with a list that is not whole");

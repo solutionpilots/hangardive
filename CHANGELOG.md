@@ -1,5 +1,9 @@
 # Changes
 
+## Unreleased
+
+- **Activity** shows what happened, with times: for one job or for all jobs that are kept. The steps with who or what let each one run, your approvals and refusals, saved logins by name, contacted sites, models, takeovers and how a job ended. It also shows which other program called which tool, and whether that was allowed. It can be filtered and searched, and the log of one job can be saved as text. What you type while you are in control is not recorded, though the agent can repeat what a page shows. The log is encrypted like the jobs and goes with its job; of a deleted job only when and why it went and who had started it stay, for 90 days. Contacted sites are now kept with a job
+
 ## 0.5.0 (2026-12-31)
 
 - Schedules: a template can start once a week, while HangarDive is open and your Mac is awake. You confirm once what it may do without asking; nothing is approved because you are away, a missed time is skipped and shown, and a run without your answer ends after 24 hours. See [Schedules](docs/guide/jobs.md#schedules)

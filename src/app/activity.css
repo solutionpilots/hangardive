@@ -1,0 +1,12 @@
+:root { color-scheme: light dark; --soft: light-dark(#66666c, #a3a3aa); --line: light-dark(#e6e6e9, #38383b); }
+* { box-sizing: border-box; min-width: 0; } [hidden] { display: none !important; }
+body { margin: 0; height: 100vh; padding: 16px 20px 12px; display: flex; flex-direction: column; gap: 10px; font: 13px/1.45 -apple-system, "Segoe UI", system-ui, sans-serif; color: light-dark(#1d1d1f, #f0f0f2); background: light-dark(#fff, #242426); }
+p { margin: 0; } #hint, #result, #none { color: var(--soft); font-size: 12px; } #result:empty { display: none; }
+header { display: flex; gap: 8px; } #job { flex: 1 1 200px; } #find { flex: 1 1 140px; }
+select, input, button { height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid light-dark(#d9d9de, #4b4b50); background: light-dark(#fff, #333336); color: inherit; font: inherit; } button { flex: none; padding: 0 14px; font-weight: 500; }
+:is(select, input, button, main):focus-visible { outline: 3px solid light-dark(#7fb4f5, #4a90e2); outline-offset: 1px; }
+main { flex: 1; min-height: 0; overflow-y: auto; border-block: 1px solid var(--line); } #none { padding: 14px 0; } #more { margin: 10px 0; }
+#rows { list-style: none; margin: 0; padding: 0; }
+#rows li { display: grid; grid-template-columns: 138px 1fr; gap: 2px 14px; padding: 7px 0; } #rows li + li { border-top: 1px solid var(--line); }
+#rows time { color: var(--soft); font-variant-numeric: tabular-nums; } #rows p { overflow-wrap: anywhere; white-space: pre-wrap; user-select: text; } #rows small { grid-column: 2; color: var(--soft); font-size: 12px; overflow-wrap: anywhere; }
+#rows .gap p { color: light-dark(#8a4b00, #ffb454); }

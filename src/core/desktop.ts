@@ -5,7 +5,7 @@ import type { Extra, Judge } from "./job.ts";
 import { CUT, STALE, type Brain, type StartBrain } from "./loop.ts";
 import type { HostInput, Link, Machine, Picture, ScreenSize } from "./machine.ts";
 import { cell, COMPOSED, composes, differs, find, hasPassword, judgeStep, keepsPassword, look, MODIFIERS, nearly, numbered, placed, presses, readStep, settles, shows, SHOWS, switched, terminal, TYPES, written, type Box, type Focus, type Looked, type Reader, type Seen, type Step } from "./screen.ts";
-import { typable, Work } from "./work.ts";
+import { RULE, typable, Work } from "./work.ts";
 import { CONTINUE } from "./models.ts";
 
 const MISSES = 5;                                          // steps in a row that could not happen. After that the person is asked for help
@@ -112,7 +112,7 @@ export class DesktopJob extends Work {
   private dropped(why: string) {
     if (this.over) return; this.cuts++;
     if (this.offline) { this.offline = why; return; }      // while it was coming back
-    this.offline = why; this.round++; if (this.state.status === "open") return this.stop();
+    this.offline = why; this.round++; if (this.state.status === "open") return this.stop("", "HangarDive, because the connection was lost");
     if (this.state.status === "starting") return;          // the next picture fails, and the job with it
     const { flying } = this, open = [...this.open().filter((u) => !flying || u.step !== this.nth).map((u) => u.did), ...(flying ? [flying] : [])], more = open.length - 5;
     if (open.length && !this.half) {
@@ -122,7 +122,7 @@ export class DesktopJob extends Work {
     const notice = `${why} The computer keeps running. Continue connects again.`;
     if (this.back) {
       if (this.waits) this.newTurn("the job was paused");    // a step that waits at a limit was planned for the screen of before
-      this.typed = []; this.held = null; this.letGo(); return this.set({ status: "paused", ask: null, help: "", notice, pause: ++this.pauses });
+      this.typed = []; this.held = null; this.letGo(); this.jot("control", `Paused: ${notice}`); return this.set({ status: "paused", ask: null, help: "", notice, pause: ++this.pauses });
     }
     if (this.wanted === "takeover") this.wanted = null;    // there is nothing to take over any more
     this.pause(notice);
@@ -136,7 +136,7 @@ export class DesktopJob extends Work {
     try {
       await this.machine.link!.again(); const { cuts } = this, p = await this.machine.frame(); if (this.over) return false;
       if (cuts !== this.cuts) throw new Error(this.offline);
-      this.offline = ""; this.unseen = []; this.backAt = performance.now(); this.size = p; this.show(p, null); this.set({ notice: LOOK, pause: ++this.pauses }); return true;
+      this.offline = ""; this.unseen = []; this.backAt = performance.now(); this.size = p; this.show(p, null); this.jot("control", "Connected again"); this.set({ notice: LOOK, pause: ++this.pauses }); return true;
     } catch (e) { this.offline = (e as Error).message; if (!this.over) this.set({ notice: `${this.offline} Continue tries again.` }); return false; }
     finally { this.linking = false; }
   }
@@ -229,7 +229,7 @@ export class DesktopJob extends Work {
   private async step(line: string, on?: Picture): Promise<string> {
     const takes = this.takes, gone = () => this.over || takes !== this.takes || !!this.wanted || this.state.status !== "running";
     if (gone()) return "stopped";
-    this.recalled = this.leaving = false; this.going = "";
+    this.recalled = this.leaving = false; this.going = this.by = "";
     this.nth++; const several = presses(line); if (several) return this.each(several, gone);
     let s = readStep(line);
     if (typeof s === "string") return this.miss(s);
@@ -256,15 +256,15 @@ export class DesktopJob extends Work {
     // Right after a command its program may ask for a password: what comes next waits until the terminal shows what it is for.
     const before = this.ran && writing ? await this.rest(1500, gone, 60, idle) : performance.now() - this.tapped < 250 && !SHOWS.test(s.keys ?? "") ? await this.rest(250, gone, 60) : await this.machine.frame(), seen = await this.text(before); let byPlace = !!s.at; this.size = before;
     const way = s.name && s.count === 1 && s.button === "left" ? cell(seen, s.name) : null; if (way) return this.each(way, gone);
-    if (s.name) { const at = find(seen, s.name, s.at), place = typeof at === "string" ? s.at : at; if (!place) return `${STALE}: ${at}`; byPlace = typeof at === "string"; s = placed(s, place); }      // with both, the words come first and the place helps out
-    if (on && byPlace && s.at && on.seq !== before.seq && (await this.reader.changed(on.jpeg, before.jpeg, { x: s.at[0] - 60, y: s.at[1] - 18, w: 120, h: 36 })).columns > 4) return `${STALE}: this place looks different by now`;
+    if (s.name) { const at = find(seen, s.name, s.at), place = typeof at === "string" ? s.at : at; if (!place) return this.stale(String(at)); byPlace = typeof at === "string"; s = placed(s, place); }      // with both, the words come first and the place helps out
+    if (on && byPlace && s.at && on.seq !== before.seq && (await this.reader.changed(on.jpeg, before.jpeg, { x: s.at[0] - 60, y: s.at[1] - 18, w: 120, h: 36 })).columns > 4) return this.stale("this place looks different by now");
     const l = look(s, seen, this.focus, this.behind); if (!l.facts.dialog) this.behind = seen; l.busy = this.ran && writing && !await idle(before); const t1 = performance.now();
     if (gone()) return "stopped";
     if (![s.at, s.to].every((p) => !p || this.inside(p))) return this.miss(OUTSIDE);
     if (l.writes && l.facts.secret) { this.stuck = SIGN_IN; this.brain.halt(); return "stopped"; }
     const missing = s.act?.do === "type" ? COMPOSED.exec(s.act.text) : null, refuses = missing && (this.real ? ONLY_US : composes(seen)); if (refuses) return this.miss(`“${missing[0]}” cannot be typed here: ${refuses}.`);
     const free = l.free && !this.real && (this.state.mode !== "ask" || /^page(up|down)$/.test(s.keys!));
-    let onDisk = false;                                      // the step is written down as on its way
+    this.by = free ? RULE : ""; let onDisk = false;          // the step is written down as on its way
     try {
       if (!free) {
         // While a question waits there are no new pictures: this one shows the place it is about.
@@ -302,7 +302,7 @@ export class DesktopJob extends Work {
         this.going = told(s, l); if (!await this.out(events, before)) return unsent();
         this.echo = s.act!.do === "enter" && this.focus.typed ? written(seen, this.focus.typed) : [];
       }
-      this.misses = 0; this.focus = l.focus; this.ran = !!l.term && (s.act!.do === "enter" || s.act!.do === "type" && s.act!.text.endsWith("\n")); onDisk = false; this.settle(); this.note(told(s, l));
+      this.misses = 0; this.focus = l.focus; this.ran = !!l.term && (s.act!.do === "enter" || s.act!.do === "type" && s.act!.text.endsWith("\n")); onDisk = false; this.settle(); this.note(told(s, l), { by: this.by });
       this.emit("time", { step: line, read: t1 - t0, check: t2 - t1, again: t3 - t2, input: performance.now() - t3 } satisfies Times);
       return "";
     } finally {
@@ -315,7 +315,7 @@ export class DesktopJob extends Work {
   /** A line end is the Enter key, and a program can answer it, or the text before it, with a window. So the screen is looked at again before every Enter, and before the text after it. */
   private async write(text: string, before: Picture, seen: Seen, s: Step, gone: () => boolean, term: boolean, unsent: () => string, risky: boolean): Promise<string> {
     let sent = "", last = before, i = 0;
-    const stop = (why: string) => { if (!this.over) this.leaving = false; if (sent) { const n = sent.split("\n").length - 1; this.note(`Typed “${short(sent, 60)}”${n ? `, with Enter${n > 1 ? ` ${n} times` : ""}` : ""}, and not the rest`); this.focus = { ...this.focus, typed: sent.slice(sent.lastIndexOf("\n") + 1) }; } return why; };
+    const stop = (why: string) => { if (!this.over) this.leaving = false; if (sent) { const n = sent.split("\n").length - 1; this.note(`Typed “${short(sent, 60)}”${n ? `, with Enter${n > 1 ? ` ${n} times` : ""}` : ""}, and not the rest`, { by: this.by }); this.focus = { ...this.focus, typed: sent.slice(sent.lastIndexOf("\n") + 1) }; } return why; };
     const cut = (why: string) => stop(this.miss(`“${short(sent, 60)}” was typed, and not the rest. ${why}`, CUT));
     const parts = text.split(/(\n)/).filter(Boolean);
     for (const part of parts) {
@@ -334,7 +334,7 @@ export class DesktopJob extends Work {
         if (COMPOSED.test(run)) {
           const { why, sent: some } = await this.compose(run, async (e) => { const ok = await this.out(e, before); if (ok) this.leaving = true; return ok; }, () => gone() || this.recalled, gone, before), says = `“${run}” cannot be typed here: ${why}.`; if (!this.over) this.leaving = false;
           if (why && some && !this.over) {                 // the letter is known to be out only in part
-            this.note(`Began to type “${run}”, and did not finish it`);
+            this.note(`Began to type “${run}”, and did not finish it`, { by: this.by });
             if (risky) { this.half = `Only a part of a step went out: ${this.going}. It stopped in the middle of “${run}”, and a marked u or its number may stand there: Escape removes it. Please take over, check what the step did, and give back.`; this.brain.halt(); return stop("stopped"); }
           }
           if (why && (gone() || this.over)) return stop("stopped"); if (why === "stopped") return sent ? cut("The approvals keep changing.") : this.miss("The approvals keep changing.");
@@ -448,13 +448,16 @@ export class DesktopJob extends Work {
   /** After `out` said no. A part that went out may have sent, bought or deleted something, so with a `risky` step the person looks first. */
   private unsent(did: string, risky: boolean) {
     if (!this.partly) return this.miss(RESIZED);
-    this.partly = false; this.note(`Only partly: ${did}. The screen size changed in the middle of it`);
+    this.partly = false; this.note(`Only partly: ${did}. The screen size changed in the middle of it`, { by: this.by });
     if (!risky) return this.miss(PARTLY, CUT);
     this.half = `The screen size changed in the middle of a step, and only a part of it went out: ${did}. Please take over, check what it did, and give back.`;
     this.brain.halt(); return "stopped";
   }
+  /** The same as `miss`, but the engine may go on without it, so it does not count. */
+  private stale(why: string) { this.jot("step", `A step was not carried out: ${why}`); return `${STALE}: ${why}`; }
   /** It did not happen, or with `CUT` only partly, and the engine should look again. The reason follows after a colon, for an engine that can use it. */
   private miss(why: string, word = STALE) {
+    if (word !== CUT) this.jot("step", `A step was not carried out: ${why}`);
     // Its answer goes out first: the engine only counts a picture that is newer.
     if (++this.misses < MISSES) { setTimeout(() => void this.machine.frame().then((p) => this.brain.look(p)).catch(() => {}), 30); return `${word}: ${why}`; }
     this.stuck = why; this.brain.halt(); return "stopped";

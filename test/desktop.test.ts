@@ -1358,6 +1358,14 @@ describe("a connected computer", { concurrency: true }, () => {
     t.job.resume(); await sleep(50); assert.equal(t.job.state.status, "paused", "a second click right after the first does not count"); await sleep(1000);
     t.job.resume(); await t.until("waiting"); assert.equal(t.job.state.ask!.facts.label, "Edit"); say(t); await t.job.finished; assert.equal(t.job.state.status, "done"); assert.equal(t.sent.length, 1);
   });
+  test("the log says where the wheel was turned and who allowed it, and when the connection was lost and came back, also while the person is in control", async () => {
+    const t = real([["scroll 640 400 0 240", 'click "File"'], ['done "ok"']]), log = () => t.job.listed().log!.map((l) => l.text + (l.by ? ` [${l.by}]` : ""));
+    await t.until("waiting"); say(t); await once(t.job, "state"); await t.until("waiting"); const l = log(), at = l.findIndex((x) => x.startsWith("Asked: Turn the wheel at the marked place: “down 2”. Reasons: ") || x.startsWith("Asked: Turn the wheel at “")); assert.ok(at >= 0, l.join("\n")); assert.match(l[at], /real computer/);
+    assert.ok(l.slice(at).some((x) => /^Scrolled down 2 at .* \[You/.test(x)), l.join("\n"));
+    t.job.take(); await t.until("takeover"); t.drop(); assert.equal(t.job.state.status, "paused"); assert.match(log().at(-1)!, /^Paused: The connection was lost\. The computer keeps running/);
+    t.job.resume(); while (!/connection is back/.test(t.job.state.notice)) await once(t.job, "state"); assert.equal(log().at(-1), "Connected again"); t.job.stop(); await t.job.finished;
+    const u = real([['done "ok"']], { linger: 60000 }); await u.until("open"); u.drop(); await u.job.finished; assert.ok(u.job.listed().log!.some((l) => l.text === "Told to finish by HangarDive, because the connection was lost"));
+  });
   test("a step on its way when the connection goes is unclear and never sent again: the person has to look", async () => {
     const t = real([['click "File"', 'click "Edit"'], ['done "ok"']], { onInput: () => { setTimeout(() => t.drop()); return new Promise(() => {}); } });
     await t.until("waiting"); say(t); await t.until("paused"); assert.equal(t.sent.length, 1);
