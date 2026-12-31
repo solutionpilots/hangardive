@@ -3,6 +3,7 @@
 ## Unreleased
 
 - The jobs under Next can be moved up and down, and the list can be paused. You choose whether the next job starts right after an answer or the page stays open until you press Finish. If the outcome of a job is unclear, no other job starts by itself until you have checked it, and the program that handed it over cannot start another one either. HangarDive asks before you quit while jobs are waiting
+- A workspace can ask before text goes to a new website. The question shows the website and the whole text; allow it once, for the job, or for good in the list “May receive text”. It is off at first, under Settings, Workspaces. The app cannot see where scripts or redirects send a text
 
 ## 0.4.0 (2026-12-31)
 
