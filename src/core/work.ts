@@ -47,7 +47,7 @@ export const typable = (text: string) => text.replace(/\r\n?|[\u2028\u2029]/g, "
 const key = (key: string, code: string, vk: number, text: string, mods = 0): Input[] => [true, false].map((down) => ({ t: "key", down, key, code, vk, text: down ? text : "", repeat: false, mods }));
 
 export const RULE = "A rule of the app allows it without a question";
-const ASKS: Record<Action["do"], string> = { click: "Click", type: "Type into", choose: "Choose in", enter: "Press Enter in", confirm: "Answer with OK:", open: "Open", login: "Fill in", press: "Press keys in", drag: "Drag", scroll: "Turn the wheel at", move: "Move the pointer to" };
+const ASKS: Record<Action["do"], string> = { click: "Click", type: "Type into", choose: "Choose in", enter: "Press Enter in", confirm: "Answer with OK:", open: "Open", login: "Fill in", attach: "Attach in", press: "Press keys in", drag: "Drag", scroll: "Turn the wheel at", move: "Move the pointer to" };
 const cutTo = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
 /** Which buttons a step presses besides what it names: the one that Enter sends a form with, and what else is set off. Nothing of it is cut. */
 export function presses(act: Action, f: Partial<Pick<Facts, "choice" | "also">>): string {
@@ -56,9 +56,9 @@ export function presses(act: Action, f: Partial<Pick<Facts, "choice" | "also">>)
   return sends + (more && `${sends ? " and" : ", which"} also ${sends ? "" : "presses "}${more}`);
 }
 /** A question to the person, for the log. */
-function asks({ act, facts: f, to, reasons, second }: Omit<Ask, "id">): string {
-  const host = (() => { try { return new URL(f.page).host; } catch { return ""; } })(), text = "text" in act && act.do !== "login" && !f.secret ? cutTo(act.text, 200) : "";
-  const what = `${ASKS[act.do]} ${f.label ? `“${cutTo(f.label, 80)}”` : "the marked place"}${text && act.do !== "open" ? `: “${text}”` : ""}${act.do === "login" ? ` from the saved login “${act.text}”` : ""}${presses(act, f)}${host && act.do !== "open" ? ` on ${host}` : ""}`;
+function asks({ act, facts: f, to, reasons, second, file }: Omit<Ask, "id">): string {
+  const host = (() => { try { return new URL(f.page).host; } catch { return ""; } })(), text = "text" in act && act.do !== "login" && act.do !== "attach" && !f.secret ? cutTo(act.text, 200) : "";
+  const what = file ? `Give “${file.name}” to ${file.site}${file.top ? `, inside ${file.top}` : ""}${file.to ? `, with a form that can send to ${file.to.join(" and ")}` : ""}?` : `${ASKS[act.do]} ${f.label ? `“${cutTo(f.label, 80)}”` : "the marked place"}${text && act.do !== "open" ? `: “${text}”` : ""}${act.do === "login" ? ` from the saved login “${act.text}”` : ""}${presses(act, f)}${host && act.do !== "open" ? ` on ${host}` : ""}`;
   return `Asked: ${to ? `May ${to.join(" and ")} receive text? ` : ""}${what}${reasons.length ? `. Reasons: ${reasons.join(", ")}` : ""}${second ? `. The second model said: ${cutTo(second, 300)}` : ""}`;
 }
 
@@ -253,7 +253,7 @@ export abstract class Work extends EventEmitter {
   filesForPrograms() {
     return (this.state.files ?? []).filter((f) => !f.why).map((f) => { const name = this.kept ? this.outsideNames.get(f.id) ?? "" : this.forModels(f.name); return { name, type: /\.([^. <>]{1,16})$/.exec(name)?.[1]?.toLowerCase() ?? "", bytes: f.size, saved: !!f.saved }; });     // the type is read from the name as it goes out
   }
-  private hidden(): State & Logged { const s = this.state, v = (t: string) => this.veil.over(t); return Object.assign(this.journal.read(), structuredClone({ ...s, title: v(s.title), client: v(s.client), why: v(s.why), answer: v(s.answer), ...(s.unclear === undefined ? {} : { unclear: v(s.unclear) }), ...(s.proof ? { proof: this.veil.over(s.proof) } : {}), ...(s.files ? { files: s.files.map((f) => ({ ...f, name: v(f.name), site: v(f.site) })) } : {}), steps: s.steps.map((x) => ({ ...x, text: v(x.text), ...(x.proof ? { proof: this.veil.over(x.proof) } : {}) })) })); }
+  private hidden(): State & Logged { const s = this.state, v = (t: string) => this.veil.over(t); return Object.assign(this.journal.read(), structuredClone({ ...s, ...(s.attached ? { attached: s.attached.map((f) => ({ ...f, name: v(f.name) })) } : {}), title: v(s.title), client: v(s.client), why: v(s.why), answer: v(s.answer), ...(s.unclear === undefined ? {} : { unclear: v(s.unclear) }), ...(s.proof ? { proof: this.veil.over(s.proof) } : {}), ...(s.files ? { files: s.files.map((f) => ({ ...f, name: v(f.name), site: v(f.site) })) } : {}), steps: s.steps.map((x) => ({ ...x, text: v(x.text), ...(x.proof ? { proof: this.veil.over(x.proof) } : {}) })) })); }
 
   /** A model may take long. A lost VM or Stop does not wait for it. */
   protected orLost<T>(p: Promise<T>): Promise<T> { return Promise.race([p, this.lost.then((e) => { throw e; })]); }
@@ -406,10 +406,11 @@ export abstract class Work extends EventEmitter {
   }
 
   /** The one place that lets a step happen: approved for the job, harmless, or the person says yes. `here`: it stays where it is and sends nothing. `has`: a saved login, which always asks. `plain`: nothing a second model could say more about. */
-  protected async approve(facts: Facts, act: Action, takes: number, verdict: Verdict, { here, plain, ...login }: { here: boolean; plain?: boolean; has?: Ask["has"] }): Promise<boolean> {
-    this.needed = this.state.mode !== "all" || "has" in login; this.level = null;
+  /** `file`: the step gives a website a file of the person, and this is what the question shows of it. The person is asked every time, whatever else is allowed. */
+  protected async approve(facts: Facts, act: Action, takes: number, verdict: Verdict, { here, plain, file, ...login }: { here: boolean; plain?: boolean; has?: Ask["has"]; file?: Ask["file"] }): Promise<boolean> {
+    this.needed = this.state.mode !== "all" || "has" in login || !!file; this.level = null;
     this.by = ""; const go = (by: string) => { this.by = by; return (this.acting = true); };
-    if (this.state.mode === "all" && !("has" in login)) return go("Everything was allowed");
+    if (this.state.mode === "all" && !("has" in login) && !file) return go("Everything was allowed");
     if (this.state.mode === "ask" && !verdict.reasons.length) verdict.reasons.push("You want to be asked about every step");
     if (verdict.quiet && this.state.mode === "usual" && !("has" in login)) { this.needed = false; return go(RULE); }
     const same = verdict.group ?? sameAction(facts, act), known = verdict.repeat ? this.allowed.get(same) : undefined;
@@ -441,7 +442,8 @@ export abstract class Work extends EventEmitter {
     if (tired) verdict.reasons.push(`${MOST} steps in a row without a question`);
     this.free = 0;
     this.askedFor = same;
-    if (!await this.question({ facts: this.veil.over(facts), act, second: second?.why ?? "", ...login, ...verdict }, takes)) return (this.acting = false);
+    // A question about a file is shown as it is: the words for saved logins in place of a name or a website would mislead. It goes to no model. The log has the name and the website, through the veil like every line.
+    if (!await this.question({ facts: file ? facts : this.veil.over(facts), act, second: second?.why ?? "", ...login, ...(file ? { file } : {}), ...verdict }, takes)) return (this.acting = false);
     return go("You allowed it");
   }
   /** Asks the person and waits for the answer. No, if the job went on without it. */

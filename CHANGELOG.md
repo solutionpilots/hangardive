@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- You can give a new job in the browser files with **+** or by dropping them onto the field, up to 10 and 100 MB. Before a website gets one, the app asks with the file name and the website. The browser machine is built again after this update
 - **Activity** shows what happened, with times: for one job or for all jobs that are kept. The steps with who or what let each one run, your approvals and refusals, saved logins by name, contacted sites, models, takeovers and how a job ended. It also shows which other program called which tool, and whether that was allowed. It can be filtered and searched, and the log of one job can be saved as text. What you type while you are in control is not recorded, though the agent can repeat what a page shows. The log is encrypted like the jobs and goes with its job; of a deleted job only when and why it went and who had started it stay, for 90 days. Contacted sites are now kept with a job
 - On a connected computer the agent no longer takes a text for still being there while the next picture is on its way
 - If a machine sends no picture any more, or the text recognition gives no answer, the job pauses after a while and says so. Before, it waited until you pressed Stop

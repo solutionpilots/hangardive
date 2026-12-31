@@ -33,6 +33,13 @@ export function safeName(raw: string): string {
   while (Buffer.byteLength(front + end) > 200) front = [...front].slice(0, -1).join("");
   return clean(front + end) || "download";
 }
+/** What a person can attach to one job, for the file fields of websites. */
+export const MOST_ATTACHED = 10, ATTACHED_BYTES = 100 * 1000 * 1000;
+export type Attached = { id: string; name: string; size: number };
+/** The copies a job holds: `read` gives the content of one, part by part. `drop` removes them all. */
+export type Attachments = { list: Attached[]; read: (id: string, each: (part: Buffer) => Promise<void>) => Promise<unknown>; drop: () => void };
+export const typeOf = (name: string) => /\.([^. <>]{1,16})$/.exec(name)?.[1]?.toLowerCase() ?? "";
+export const sized = (n: number) => (n < 1000 ? `${n} B` : n < 1e6 ? `${Math.round(n / 1000)} KB` : `${(n / 1e6).toFixed(1)} MB`);
 /** Programs, scripts and what starts one when opened. The person is warned before such a file gets to their folder. */
 const RISKY = /\.(app|appex|command|sh|bash|zsh|csh|tool|scpt|scptd|applescript|terminal|workflow|action|shortcut|pkg|mpkg|dmg|iso|jar|ksh|fish|run|desktop|py|pyw|pyz|pyc|rb|pl|php|js|mjs|cjs|jse|wsf|hta|reg|lnk|jnlp|vbe|psm1|html?|xhtml|svg|webloc|inetloc|fileloc|url|mobileconfig|provisionprofile|prefpane|saver|qlgenerator|kext|plugin|crx|exe|msi|bat|cmd|ps1|vbs|scr|com|docm|dotm|xlsm|xltm|pptm)$/i;
 export const risky = (name: string) => RISKY.test(name);

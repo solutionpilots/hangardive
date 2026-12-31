@@ -88,7 +88,7 @@ function once(f: Facts, act: Action, own: string[], stay: boolean): Verdict {
     if (without.reasons.every((r) => r === "Signing in" || r.startsWith("A button "))) Object.assign(v, { reasons: [], heavy: false }, f.type === "checkbox" || BOX.test(bare(f.label)) ? { quiet: true } : {});      // of a bare "Yes" or "Submit" the second model still sees what it belongs to
   }
   // Nobody has seen the end of it, so neither the rules nor the person know what it says.
-  if (f.long && act.do !== "type" && act.do !== "login") { v.reasons.push(`A ${act.do === "choose" ? "choice" : "button"} with more text than can be shown`); v.repeat = v.quiet = false; }
+  if (f.long && act.do !== "type" && act.do !== "login" && act.do !== "attach") { v.reasons.push(`A ${act.do === "choose" ? "choice" : "button"} with more text than can be shown`); v.repeat = v.quiet = false; }
   if (!own.length) return v;
   const all = [f.label, f.near, f.dialog, f.choice, path(f.href), path(f.submits_to), ...f.form.flat(), ...(f.also ?? []).map(([, label]) => label), "text" in act ? act.text : ""].map(plain).join(" \n ");
   for (const w of own) if (plain(w) && all.includes(plain(w))) { v.reasons.push(`your word “${w}”`); v.quiet = false; }
@@ -96,6 +96,8 @@ function once(f: Facts, act: Action, own: string[], stay: boolean): Verdict {
 }
 function check(f: Facts, act: Action): Verdict {
   if (act.do === "login") return { reasons: [`Using the saved login “${act.text}”`], heavy: true, repeat: false };
+  // Whether the person was asked about this file for this website is the job's to know, see `hand`.
+  if (act.do === "attach") return { reasons: ["Uploading"], heavy: false, repeat: false };
   // Enter does what the main button of the form does. The OK in a dialog does what the dialog says.
   if (act.do === "enter") f = { ...f, label: f.choice || f.label, href: "", type: "" };
   if (act.do === "confirm") f = { ...f, dialog: `${f.dialog} ${act.text}` };

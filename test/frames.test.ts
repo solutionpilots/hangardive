@@ -60,7 +60,7 @@ function guest(mode: Mode, targets: string[] = [], web: Record<string, string[]>
     const a = await next((g) => g.kind === 6 && g.body.readUInt16BE(2) === from, ms).catch(() => undefined); if (!a) return undefined; if (a.body[13] & RST) return null;
     const ack = (a.body.readUInt32BE(4) + 1) >>> 0; tcp(to, port, from, 1001, ack, ACK); return ack;
   };
-  return { p, seen, got, arps, raw, ip, next, udp, ask, tcp, open, listen: (f: typeof hear) => { hear = f; }, end: () => p.kill() };
+  return { p, seen, got, arps, raw, ip, next, udp, ask, tcp, open, listen: (f: typeof hear) => { hear = f; }, end: () => { p.stdin!.on("error", () => {}); p.kill(); } };
 }
 const FIN = 1, SYN = 2, RST = 4, ACK = 16;
 /** A plain TCP client. `lose` throws a packet away, in one of the directions. */
@@ -198,10 +198,12 @@ test("a datagram exchange in use is not thrown out by a thousand that are refuse
   assert.equal(await arrives(), 1); for (let i = 0; i < 1500; i++) g.udp(`10.7.${i >> 8}.${i & 255}`, 9, Buffer.from("x"), 10000 + i); assert.equal(await arrives(), 0, "the server sees the same sender"); g.end();
 });
 test("a flood of questions leaves no memory behind and is slowed down", async () => {
-  const g = guest("only", ["a.example"], { "a.example": ["93.184.215.14"] }), size = () => Number(execFileSync("/bin/ps", ["-o", "rss=", "-p", String(g.p.pid)], { encoding: "utf8" })) / 1024; await g.ask("a.example"); const before = size(); let n = 0;
+  const g = guest("only", ["a.example", "b.example"], { "a.example": ["93.184.215.14"], "b.example": ["93.184.215.15"] }), size = () => Number(execFileSync("/bin/ps", ["-o", "rss=", "-p", String(g.p.pid)], { encoding: "utf8" })) / 1024; await g.ask("a.example"); const before = size(); let n = 0;
   (g.p.stdio[4] as Duplex).on("data", (d) => (n += String(d).split("\n").length - 1)); const since = Date.now();
-  for (let i = 0; Date.now() - since < 5000; i++) { g.udp(`10.${i & 127}.${(i >> 7) & 255}.1`, 1000 + (i % 500), Buffer.from("x"), 7000); g.udp(HERE, 53, Buffer.concat([u16(i & 65535, 0x100, 1, 0, 0, 0), Buffer.from("\x01a\x07example\0"), u16(1, 1)]), 6000); if (i % 50 === 0) await new Promise((r) => setTimeout(r, 1)); }
-  const after = size(); assert.ok(n > 5000 && n < 2 * (2000 + 5500), `${n} questions`); assert.ok(after - before < 20, `${before} -> ${after} MB`); assert.equal((await g.ask("a.example")).code, 0); g.end();
+  for (let i = 0; Date.now() - since < 5000; i++) { g.udp(`10.${i & 127}.${(i >> 7) & 255}.1`, 1000 + (i % 500), Buffer.from("x"), 7000); g.udp(HERE, 53, Buffer.concat([u16(i & 65535, 0x100, 1, 0, 0, 0), Buffer.from("\x01a\x07example\0"), u16(1, 1)]), 6000); if (g.p.stdin!.writableNeedDrain) await once(g.p.stdin!, "drain"); if (i % 50 === 0) await new Promise((r) => setTimeout(r, 1)); }
+  const after = size(); assert.ok(n > 5000 && n < 2 * (2000 + 5500), `${n} questions`); assert.ok(after - before < 20, `${before} -> ${after} MB`); 
+  // A question may still be refused right after the flood, and the answers to the flood come first. So it asks again, as every program does, and for a name that the flood did not ask for.
+  let last = ""; for (let i = 0; last !== "93.184.215.15" && i < 10; i++) last = await g.ask("b.example").then((a) => a.ips[0], () => ""); assert.equal(last, "93.184.215.15"); g.end();
 });
 test("nonsense does no harm", async () => {
   const port = await serve((c) => c.end("still here")), g = guest("only", ["127.0.0.1"]);

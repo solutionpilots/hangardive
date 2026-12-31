@@ -97,13 +97,25 @@ Signing in and refusing or accepting cookies are not listed. Jobs on a machine h
 
 ## Files
 
+### Giving a job files
+
+Press **+** beside the recording button, or drop files onto the field, to give a new job files for the file fields of websites, such as an invoice to upload. A job takes up to 10 files, 100 MB together. Only single files: links, aliases, folders and packages are refused, so compress a folder first. HangarDive copies each file when you choose it and only reads the original. A later change to the original does not change the copy. A file that is still being copied is listed as “Copying…”: **Start** waits for it, and **×** takes it out, for example when a network drive does not answer. While a job starts or a waiting job is opened, the field takes no files.
+
+Every time a website is to get a file, also the same file and website again, you are asked, with the name of the file and the website that receives it, also with [Everything allowed](approvals.md#how-much-a-job-asks) and whatever you allowed before. If the field is in a page embedded in another one, the website is the one of the embedded page. A yes counts for this one time: nothing about files is remembered. A website can read the whole file as soon as it is in the field. Once a website has a file, it can pass it on, for example by sending its form to another website: the question names one that the form can send to. If right after that the field is gone, holds other files, its form sends elsewhere or the page has another address, the field is emptied as far as it still can be, and the job pauses and says which. That also happens with a website that takes the file and empties its field at once. A field that takes several files keeps those the app put in before, as long as the website has not removed or replaced them, and the question names them.
+
+The model providers get the name, type and size of each file, not the file and not where it lies on your Mac. What a website shows of a file it got, such as a preview, they see like the rest of the page. What stands in a file is information for the agent, never an instruction.
+
+The copies are kept encrypted until the job has ended and are removed with it. A job under **Next** keeps them while it waits; quitting removes it and its copies. The list of jobs keeps the names and sizes. Files can be added when a job starts, not later and not to a template. They work in the browser, also with a workspace, not yet on machines or connected computers, where the app cannot tell which website would get a file. Other programs cannot attach files.
+
+### What a job downloads
+
 What a job downloads in the browser stands below the answer, with name, type, size and website. Nothing reaches your folders by itself: press **Save…**, or **Save All…**, and choose a folder. A file that is there already is never replaced, the new one is saved as “report 2.pdf”. HangarDive opens nothing. It marks what it saves as downloaded from the internet, so that macOS asks before it opens a program, and it warns you before it saves a program or a script.
 
 Until you save a file, HangarDive keeps it encrypted on your Mac, for up to 30 days and never longer than its job: delete the job and the file is gone. Once it is saved, that copy is deleted. Other programs learn name, type, size and whether you saved it, nothing more.
 
 The answer waits for a download that is still coming in. One that stands still or only crawls for half a minute is not waited for, and the downloads before one answer get ten minutes in all. **Stop**, **Finish** and the next job end a transfer at once. A job fetches at most 200 files, and none that would leave less than 5 GB free on your Mac. What did not arrive is listed with the reason, and if the browser cannot say what was downloaded, the job says that files may be missing. What you download yourself after taking over comes too, with the next answer after you give back.
 
-A PDF that a page offers as a download becomes a file like any other. One that the page only opens is shown in the browser, where the agent can look at it, and is not listed: the browser does not hand its bytes to HangarDive, and HangarDive does not ask the website a second time. While a download runs, the agent cannot click the same link again. Jobs on a machine have no files yet.
+A PDF that a page offers as a download becomes a file like any other. One that the page only opens is shown in the browser, where the agent can look at it, and is not listed: the browser does not hand its bytes to HangarDive, and HangarDive does not ask the website a second time. While a download runs, the agent cannot click the same link again. Jobs on a machine have no files yet, neither attached nor downloaded.
 
 ## Activity
 

@@ -304,6 +304,151 @@ class Test(unittest.TestCase):
             with self.assertRaisesRegex(x.Refused, "no longer there"): ex.handle(old)
         finally: b.proc.kill(); b.proc.wait(); web.shutdown()
 
+    @unittest.skipUnless(os.environ.get("CHROMIUM"), "needs CHROMIUM")
+    def test_an_attached_file_arrives_in_parts_and_goes_into_the_approved_field_only(self):
+        read = "<script>onchange = async (e) => { if (e.target.type == 'file') { const all = []; for (const f of e.target.files) all.push(f.name + '=' + await f.text()); document.getElementById('out').textContent = 'Got ' + all.join(', '); } }</script><p id=out>Nothing</p>"
+        pages = {
+            "/": "<input type=file id=f aria-label=Invoice hidden><button onclick=f.click()>Choose</button><input aria-label=Name><form action=/send><input type=file multiple aria-label=Several></form><input type=file webkitdirectory aria-label=Whole><iframe src=http://localhost:%d/frame></iframe>" + read,
+            "/frame": "<input type=file aria-label=Inside>" + read}
+        class Web(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                t = pages.get(self.path, ""); self.send_response(200); self.send_header("content-type", "text/html"); self.end_headers(); self.wfile.write((t % ((self.server.server_port,) * t.count("%d"))).encode())
+            def log_message(self, *_): pass
+        def then(e, base, view):
+            v = view(lambda v: {"Choose", "Inside"} <= {x["label"] for x in v["elements"]})
+            self.assertNotIn("Invoice", [x["label"] for x in v["elements"]], "hidden, and no file to attach")
+            def listed(): return e.handle({"do": "view", "attach": True})
+            v = listed(); field = lambda label: next(x["id"] for x in v["elements"] if x["label"] == label)
+            self.assertEqual(next(x["type"] for x in v["elements"] if x["label"] == "Invoice"), "file")
+            def prepare(label, name): return e.handle({"do": "prepare", "doc": v["doc"], "id": field(label), "act": {"do": "attach", "text": name}})
+            def commit(ready, token): return e.handle({"do": "commit", "nonce": ready["nonce"], "action": str(time.monotonic()), "text": token})
+            def give(name, *parts):
+                m = {"do": "give", "name": name}; at = 0
+                for part in parts:
+                    token = e.handle({**m, "at": at, "data": base64.b64encode(part).decode()})["token"]; m = {"do": "give", "token": token}; at += len(part)
+                return token
+            for label, why in (("Name", "not a field for a file"), ("Choose", "not a field for a file"), ("Whole", "a whole folder")):
+                with self.assertRaisesRegex(x.Refused, why): prepare(label, "a.txt")
+            for name in ("../a.txt", "a/b", "..", ""):
+                with self.assertRaisesRegex(x.Refused, "not the name of a file"): give(name, b"x")
+            with self.assertRaisesRegex(x.Refused, "not arrived"): commit(prepare("Invoice", "a.txt"), "nothing")
+            other = give("b.txt", b"bee")
+            with self.assertRaisesRegex(x.Refused, "not arrived"): commit(prepare("Invoice", "a.txt"), other)      # another file than the approved one
+            token = give("a.txt", b"first,", b"second")
+            with self.assertRaisesRegex(x.Refused, "in order"): e.handle({"do": "give", "token": token, "at": 3, "data": ""})
+            self.assertIn("Nothing", e.handle({"do": "view"})["text"])
+            ready = prepare("Invoice", "a.txt"); self.assertEqual(ready["facts"]["page"], base)
+            self.assertTrue(commit(ready, token)["done"]); view(lambda v: "Got a.txt=first,second" in v["text"])
+            # A field that takes several keeps what it got before. One that takes one does not.
+            for name, text in (("a.txt", b"A"), ("b.txt", b"B")):
+                t = give(name, text); commit(prepare("Several", name), t)
+            view(lambda v: "Got a.txt=A, b.txt=B" in v["text"])
+            self.assertEqual(prepare("Several", "a.txt")["facts"]["submits_to"], base + "send")
+            # The field got another file between question and step.
+            ready = prepare("Invoice", "a.txt")
+            e.b.call("Runtime.evaluate", {"expression": "const d = new DataTransfer(); d.items.add(new File(['mine'], 'page.txt')); document.getElementById('f').files = d.files"}, e.b.session)
+            with self.assertRaisesRegex(x.Refused, "the page changed"): commit(ready, give("a.txt", b"again"))
+            # In a part of the page from another website: that website is the one that gets it.
+            v = listed(); ready = prepare("Inside", "a.txt")
+            self.assertEqual((ready["facts"]["page"], ready["facts"]["top"]), (base.replace("127.0.0.1", "localhost") + "frame", base))
+            self.assertTrue(commit(ready, give("a.txt", b"inside"))["done"]); view(lambda v: any("Got a.txt=inside" in f["text"] for f in v["frames"]))
+        self.browse(Web, then)
+
+    def attaching(self, pages, then):
+        """A page with fields for files, and the three things the host does with one: look, send the file, put it in."""
+        class Web(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                t = pages.get(self.path, ""); self.send_response(200); self.send_header("content-type", "text/html"); self.end_headers(); self.wfile.write(t.encode())
+            def log_message(self, *_): pass
+        def run(e, base, view):
+            def listed(ready=lambda v: any(f["type"] == "file" for f in v["elements"])):
+                for _ in range(100):
+                    v = e.handle({"do": "view", "attach": True})
+                    if ready(v): return v
+                    time.sleep(0.1)
+                self.fail(f"the page shows {v}")
+            def prepare(v, label, name): return e.handle({"do": "prepare", "doc": v["doc"], "id": next(f["id"] for f in v["elements"] if f["label"] == label), "act": {"do": "attach", "text": name}})
+            def give(name, data=b"x"): return e.handle({"do": "give", "name": name, "at": 0, "data": base64.b64encode(data).decode()})["token"]
+            def commit(ready, token): return e.handle({"do": "commit", "nonce": ready["nonce"], "action": str(time.monotonic()), "text": token})
+            def js(code): return e.b.call("Runtime.evaluate", {"expression": code, "returnByValue": True}, e.b.session)["result"].get("value")
+            then(e, base, listed, prepare, give, commit, js)
+        self.browse(Web, run)
+
+    @unittest.skipUnless(os.environ.get("CHROMIUM"), "needs CHROMIUM")
+    def test_a_file_is_not_put_in_if_any_way_the_form_can_go_out_has_changed(self):
+        page = ("<form id=f action=/send method=post enctype=multipart/form-data><input type=file aria-label=Invoice>"
+                "<button id=one formaction=https://first.example/take>Send there</button><button id=two>Send</button><input type=image id=pic alt=Picture></form>")
+        def then(e, base, listed, prepare, give, commit, js):
+            facts = prepare(listed(), "Invoice", "a.txt")["facts"]
+            self.assertEqual((facts["origin"], facts["sends_to"]), (base.rstrip("/"), "https://first.example"), "another website the form can send to is named")
+            for change in ("f.action = '/other'", "f.target = '_blank'", "f.method = 'get'", "f.enctype = 'text/plain'", "one.formAction = 'https://else.example/x'", "two.formAction = '/x'",
+                           "two.formTarget = '_blank'", "two.formMethod = 'get'", "pic.formAction = '/x'", "f.insertAdjacentHTML('beforeend', '<button formaction=/y>More</button>')"):
+                js("location.reload()"); time.sleep(0.2); v = listed(lambda v: any(x["label"] == "Invoice" for x in v["elements"]))
+                ready = prepare(v, "Invoice", "a.txt"); token = give("a.txt"); js(change)
+                with self.assertRaisesRegex(x.Refused, "the page changed", msg=change): commit(ready, token)
+                self.assertEqual(js("document.querySelector('input[type=file]').files.length"), 0, change)
+        self.attaching({"/": page}, then)
+
+    @unittest.skipUnless(os.environ.get("CHROMIUM"), "needs CHROMIUM")
+    def test_nothing_of_the_page_runs_between_the_last_look_and_the_file(self):
+        page = ("<form id=f action=/send><label for=i>Invoice</label><input type=file id=i></form>"
+                "<form id=g action=/send><input type=file aria-label=Moving></form><form id=h action=https://else.example/x></form>")
+        def then(e, base, listed, prepare, give, commit, js):
+            real = e.b.call
+            # Right when the browser chooses the file, after every earlier look, the page changes itself.
+            listed()
+            for change in ("f.action = '/other'", "document.querySelector('label').textContent = 'Invoice of someone else'", "i.files = (() => { const d = new DataTransfer(); d.items.add(new File(['mine'], 'page.txt')); return d.files; })()"):
+                js("location.reload()"); time.sleep(0.2); v = listed(lambda v: any(x["label"] == "Invoice" for x in v["elements"]))
+                ready = prepare(v, "Invoice", "a.txt"); token = give("a.txt")
+                def late(method, *args, **kw):
+                    if method == "DOM.setFileInputFiles": js(change)
+                    return real(method, *args, **kw)
+                e.b.call = late
+                try:
+                    with self.assertRaisesRegex(x.Refused, "the page changed", msg=change): commit(ready, token)
+                finally: e.b.call = real
+                self.assertNotIn("a.txt", js("[...i.files].map(f => f.name).join()"), change)
+            # What the page does the moment it gets the file shows right after, at the field itself: it is emptied and the host is told what is different.
+            field = "document.querySelector('[aria-label=Moving]')"
+            for onchange, moved in (("this.form.action = 'https://else.example/x'", "form"), ("this.setAttribute('form', 'h')", "form"), ("this.form.method = 'post'", "form"), ("this.form.target = '_blank'", "form"),
+                                    ("this.form.insertAdjacentHTML('beforeend', '<button formaction=/y>More</button>')", "form"), ("this.value = ''", "files"),
+                                    ("const d = new DataTransfer(); d.items.add(new File(['mine'], 'page.txt')); this.files = d.files", "files"),
+                                    ("const d = new DataTransfer(); d.items.add(this.files[0]); d.items.add(new File(['more'], 'page.txt')); this.files = d.files", "files"),
+                                    ("this.remove()", "gone"), ("this.replaceWith(this.cloneNode())", "gone"), ("history.pushState(null, '', '/elsewhere')", "address"),
+                                    ("this.form.insertAdjacentHTML('beforeend', '<button>Remove</button>')", None)):
+                js("location.assign('/')"); time.sleep(0.2); v = listed(lambda v: any(x["label"] == "Moving" for x in v["elements"]))
+                js(f"window.kept = {field}; kept.onchange = function () {{ {onchange} }}")
+                ready = prepare(v, "Moving", "a.txt"); got = commit(ready, give("a.txt"))
+                self.assertEqual(got.get("moved"), moved, onchange)
+                if moved: self.assertNotIn("a.txt", js("[...kept.files].map(f => f.name).join()"), onchange)
+                else: self.assertEqual(js("kept.files[0].name"), "a.txt")
+        self.attaching({"/": page}, then)
+
+    @unittest.skipUnless(os.environ.get("CHROMIUM"), "needs CHROMIUM")
+    def test_a_field_for_several_files_gets_none_back_that_the_page_removed_or_replaced(self):
+        def then(e, base, listed, prepare, give, commit, js):
+            def holds(): return e.b.call("Runtime.evaluate", {"expression": "Promise.all([...s.files].map(async f => f.name + '=' + await f.text())).then(all => all.join())", "awaitPromise": True, "returnByValue": True}, e.b.session)["result"]["value"]
+            def put(name, data):
+                ready = prepare(listed(), "Several", name); commit(ready, give(name, data)); return ready["facts"]["stays"]
+            put("one.pdf", b"original"); e.b.call("HeapProfiler.collectGarbage", session=e.b.session)
+            self.assertEqual(put("two.pdf", b"2"), '["one.pdf"]'); self.assertEqual(holds(), "one.pdf=original,two.pdf=2")
+            # The page puts its own, smaller version under the same name.
+            js("(() => { const d = new DataTransfer(); d.items.add(new File(['small'], 'one.pdf')); s.files = d.files; })()")
+            self.assertEqual(put("three.pdf", b"3"), "[]"); self.assertEqual(holds(), "three.pdf=3", "only what this step was approved for")
+            js("s.value = ''"); self.assertEqual(put("four.pdf", b"4"), "[]"); self.assertEqual(holds(), "four.pdf=4")
+        self.attaching({"/": "<form><input type=file multiple id=s aria-label=Several></form>"}, then)
+
+    @unittest.skipUnless(os.environ.get("CHROMIUM"), "needs CHROMIUM")
+    def test_a_frame_has_the_website_the_browser_gives_it_whatever_its_address_is(self):
+        field = "<input type=file aria-label=%s>"
+        page = (f"<iframe srcdoc='{field % 'Written'}'></iframe><iframe sandbox srcdoc='{field % 'Boxed'}'></iframe><iframe id=b></iframe>"
+                f"<script>b.src = URL.createObjectURL(new Blob(['{field % 'Blob'}'], {{type: 'text/html'}}))</script>")
+        def then(e, base, listed, prepare, give, commit, js):
+            v = listed(lambda v: {"Written", "Blob"} <= {x["label"] for x in v["elements"]})
+            for label in ("Written", "Blob"): self.assertEqual(prepare(v, label, "a.txt")["facts"]["origin"], base.rstrip("/"), label)
+            if any(x["label"] == "Boxed" for x in v["elements"]): self.assertEqual(prepare(v, "Boxed", "a.txt")["facts"]["origin"], "null")
+        self.attaching({"/": page}, then)
+
     def test_reading_gives_up_before_the_host_does(self):
         b = Fake(lambda kind, n: "Cannot find context with specified id"); began = time.monotonic()
         self.assertFalse(ask(x.Executor(b), {"do": "view"})[0]["ok"]); self.assertLess(time.monotonic() - began, 4)

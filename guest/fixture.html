@@ -9,12 +9,14 @@
 <p><button id="report">Download report</button> <button id="pdf">Open PDF</button> <a download="slip.pdf" href="data:application/pdf,%25PDF-1.4%0A%25%25EOF%0A">Download PDF</a></p>
 <p><select id="kind" aria-label="Kind"><option>Travel</option><option>Office</option></select> <button id="chosen" disabled>Kind: Travel</button></p>
 <p><button id="restless">Total 0</button></p>
+<p><input type="file" id="bill" aria-label="Bill file" hidden><button id="got" disabled>File: none</button></p>
 <table id="rows"></table>
 <script>
 let paid = 0, up = 0, n = 0;
 upload.onclick = () => { uploaded.textContent = "Uploaded " + ++up; };
 report.onclick = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["a;b\n".repeat(750000)])); a.download = "test-report.csv"; a.click(); };
 pdf.onclick = () => window.open(URL.createObjectURL(new Blob(["%PDF-1.4\n%%EOF\n"], { type: "application/pdf" })));
+bill.onchange = async () => { got.textContent = "File: " + bill.files[0].name + " " + await bill.files[0].text(); };
 pay.onclick = () => { count.textContent = "Paid " + ++paid; };
 note.oninput = () => { echo.textContent = "Note: " + note.value; };
 kind.onchange = () => { chosen.textContent = "Kind: " + kind.value; };

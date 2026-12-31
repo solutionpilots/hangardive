@@ -9,6 +9,7 @@ export type Facts = {
   href: string; submits_to: string; form: [string, string][]; dialog: string; near: string; same: string;
   choice: string;                                          // the value behind the entry that is to be chosen from a list; for a login the part that belongs here; for Enter the button
   entry?: boolean;                                         // the address or title says that this page is for signing in
+  origin?: string; sends_to?: string; stays?: string;      // for a file field: the website of its frame as the browser counts it, other websites its form can send to, and the names of attached files that stay in the field (as a list in JSON)
   top?: string;                                            // set for an element of an embedded page: the address of the page around it. `page` is then the embedded one
   long?: boolean;                                          // the text that decides about this step goes on after what is shown here
   ticks?: number;                                          // how many real boxes around it are ticked. A hidden field can also say "true"
@@ -19,14 +20,14 @@ export type Facts = {
   also?: [kind: string, label: string][];                  // what else the click sets off: buttons around the element or that it is the label of ("button", "file"), and links around it ("link")
   signin?: string;                                         // names the form if it only signs in and this step fills it in or sends it
 };
-export type View = { title: string; page: string; query: string; doc: string; text: string; cut?: boolean; sight?: string; loading?: boolean; frames?: { page: string; text: string }[]; asked?: { kind: string; text: string; answer: string; cut?: boolean }[]; logins?: { name: string; has?: string[] }[]; actions?: { n: number; step: string }[]; downloads?: Download[]; more?: number; files?: string[]; above: boolean; below: boolean;   // above, below: there is more to scroll to. cut: the text goes on. sight: of a long page, the text the window shows right now. actions: what the agent did in this job that has an effect
+export type View = { title: string; page: string; query: string; doc: string; text: string; cut?: boolean; sight?: string; loading?: boolean; frames?: { page: string; text: string }[]; asked?: { kind: string; text: string; answer: string; cut?: boolean }[]; logins?: { name: string; has?: string[] }[]; actions?: { n: number; step: string }[]; downloads?: Download[]; more?: number; files?: string[]; attached?: { name: string; type: string; size: string }[]; above: boolean; below: boolean;   // above, below: there is more to scroll to. cut: the text goes on. sight: of a long page, the text the window shows right now. actions: what the agent did in this job that has an effect
   elements: { id: number; label: string; role: string; type: string; href: string; frame?: string; away?: boolean; more?: boolean;   // frame: the embedded page it is in. away: that one is covered or outside the window right now. more: it stands in a part of the page, such as a list, that goes on below
     disabled?: boolean; secret?: boolean; checked?: boolean; value?: string; options?: string[] }[] };
 /** What to do with an element. Typing replaces what the field holds; choosing takes one entry of a list by its name;
  *  opening goes to the address in `text` and needs no element.
  *  Enter presses the key in a field. Login fills in the part of the saved login named in `text` that belongs there; what it is, only the Mac knows.
- *  Confirm is a click whose question on the page, exactly `text`, gets an OK. Only on a machine: press is the shortcut in `text`, drag goes to the place in `text`. */
-export type Action = { do: "click" | "enter" } | { do: "type" | "choose" | "open" | "login" | "confirm" | "press" | "drag" | "scroll" | "move"; text: string };
+ *  Confirm is a click whose question on the page, exactly `text`, gets an OK. Attach puts the file named `text`, which the person attached to the job, into a file field. Only on a machine: press is the shortcut in `text`, drag goes to the place in `text`. */
+export type Action = { do: "click" | "enter" } | { do: "type" | "choose" | "open" | "login" | "confirm" | "attach" | "press" | "drag" | "scroll" | "move"; text: string };
 /** In `same` the guest gives a box as a value and a yes or no, and any other field as a text. */
 export const ticks = (same: string) => { try { return (JSON.parse(same) as unknown[]).filter((x) => Array.isArray(x) && Array.isArray(x[1]) && x[1].length === 2 && x[1][1] === true).length; } catch { return 0; } };
 /** A picture of the page, and where the wanted element sits in it, as fractions of width and height. */
@@ -39,9 +40,9 @@ export type Input =
 /** Decides about one action. `true` means yes, a text says why it is not possible, anything else means no. */
 export type Decide = (facts: Facts) => Promise<boolean | string>;
 /** `step`: with "unknown", what may have happened, in words for the person. */
-export type Outcome = { result: "done" | "refused" | "changed" | "unknown"; why?: string; takeover?: boolean; unsure?: boolean; step?: string };
+export type Outcome = { result: "done" | "refused" | "changed" | "unknown"; why?: string; takeover?: boolean; unsure?: boolean; step?: string; moved?: string };   // moved: what was different right after a field got a file. The field was emptied as far as it could be
 
-const TEXTS = ["label", "role", "type", "page", "query", "href", "submits_to", "dialog", "near", "same", "choice"] as const, FLAGS = ["secret", "disabled"] as const, MAYBE = { signin: "string", top: "string", entry: "boolean", alone: "boolean", long: "boolean", more: "boolean", goes: "string" } as const;
+const TEXTS = ["label", "role", "type", "page", "query", "href", "submits_to", "dialog", "near", "same", "choice"] as const, FLAGS = ["secret", "disabled"] as const, MAYBE = { signin: "string", top: "string", entry: "boolean", alone: "boolean", long: "boolean", more: "boolean", goes: "string", origin: "string", sends_to: "string", stays: "string" } as const;
 /** The VM is not trusted: what it says about an element is only used in exactly the expected shape. Anything else it adds is left out, such as the parts that only a machine known as a picture has. */
 function readFacts(f: any): Facts | null {
   if (!f || !TEXTS.every((k) => typeof f[k] === "string") || !FLAGS.every((k) => typeof f[k] === "boolean") || !Object.entries(MAYBE).every(([k, t]) => f[k] === undefined || typeof f[k] === t)) return null;
@@ -59,6 +60,9 @@ export function readCookies(text: string): string {
   return text;
 }
 
+/** What the guest found different after a file went into a field. */
+const MOVED: Record<string, string> = { gone: "the website replaced or removed the field", files: "the field does not hold exactly the files that were put in", form: "the field’s form now sends elsewhere or in another way", address: "the page has another address" };
+
 /** A line from the VM is never longer. A picture, or what a website keeps in cookies, is a few megabytes at most. */
 const LINE = 16 * 1024 * 1024, TOO_MUCH = "the VM sent more than it may";
 
@@ -74,6 +78,7 @@ export class Guest {
   /** Resolves once the channel is closed, for whatever reason. */
   readonly lost = new Promise<Error>((r) => (this.tellLost = r));
   sites = false;                                           // the facts say who gets text by a step, and which
+  fileFields = false;                                      // the job has files to attach: file fields are listed also where the page hides them
   private out: Writable;
   private timeoutMs: number;
 
@@ -141,7 +146,7 @@ export class Guest {
   }
 
   async view(): Promise<View> {
-    const v = await this.ask({ do: "view" });
+    const v = await this.ask({ do: "view", ...(this.fileFields ? { attach: true } : {}) });
     if (!v.ok) throw new Error(v.why);
     this.at = { doc: String(v.doc), page: String(v.page), query: String(v.query ?? "") };
     const { downloads, more, files, ...page } = v;          // `files` is for the models, and only the job says it
@@ -165,6 +170,13 @@ export class Guest {
     const r = await this.ask({ do: "fetch", id, at });
     if (typeof r.data === "string" && r.data.length > Math.ceil(PART / 3) * 4) { this.close(TOO_MUCH); throw this.closed!; }
     return r.ok && typeof r.data === "string" && r.data.length % 4 === 0 && /^[A-Za-z0-9+/]*={0,2}$/.test(r.data) ? Buffer.from(r.data, "base64") : null;
+  }
+
+  /** A part of an attached file on its way into the VM, only after the person's yes. `token`: "" for the first part, which names the file. Returns what stands for this upload. */
+  async give(token: string, name: string, at: number, data: Buffer): Promise<string> {
+    const r = await this.ask({ do: "give", ...(token ? { token } : { name }), at, data: data.toString("base64") });
+    if (!r.ok || typeof r.token !== "string" || !/^[\w-]{1,64}$/.test(r.token)) throw new Error(`the file did not reach the VM: ${String(r.why ?? "no answer").slice(0, 200)}`);
+    return r.token;
   }
 
   async screen(target: { doc: string; id: number } | null = null): Promise<Screen> {
@@ -218,8 +230,8 @@ export class Guest {
     if (typeof yes === "string") return { result: "changed", why: yes };
     if (yes !== true) return { result: "refused" };
     let text: string | undefined;
-    if (act.do === "login") {
-      if (!fill) return { result: "changed", why: "there are no saved logins" };
+    if (act.do === "login" || act.do === "attach") {
+      if (!fill) return { result: "changed", why: act.do === "login" ? "there are no saved logins" : "no files are attached" };
       try { text = await fill(facts); } catch (e) { return { result: "changed", why: (e as Error).message }; }
     }
     const now = await this.ask({ do: "prepare", doc, id, act: sent });
@@ -227,6 +239,8 @@ export class Guest {
     if (JSON.stringify(now.facts) !== JSON.stringify(first.facts)) return { result: "changed", why: "the page changed" };
     if (!still()) return { result: "changed", why: "the approval was taken back before the step" };
     const r = await this.once({ do: "commit", nonce: now.nonce, action: randomUUID(), ...(text === undefined ? {} : { text }), ...(left ? { within: Math.max(0, left()) } : {}) }, still);
+    const moved = r.ok && typeof r.moved === "string" ? MOVED[r.moved] ?? MOVED.files : "";
+    if (moved) return { result: "done", why: moved, moved };
     if (r.ok) return r.note ? { result: "done", why: String(r.note).slice(0, 200) } : { result: "done" };
     return { result: r.unsure ? "unknown" : "changed", why: r.why };      // unknown: it may have happened, never try again by itself
   }

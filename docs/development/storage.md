@@ -33,6 +33,7 @@ A job that was cut off has no `ended`, and nobody has checked its machine.
 | `activity` | what belongs to no job: calls of other programs, and that a job went |
 | `activity.unreadable-N` | such a file that could not be read, tried again at every start and removed after 90 days |
 | `files/ID` | a download that is not saved yet, see below |
+| `attached/ID` | the copy of a file the person attached to a job, see below. The whole folder is removed at a start and at quitting |
 | `files.notes` | copies into a folder that are not finished, and files that could not be deleted. Dealt with at the next start |
 | `jobs.deleted-ID` | an empty file for a job deleted while such a list or its running entry is there, so that it does not come back with them. The name is all there is to read. Gone with the last such list |
 
@@ -49,6 +50,8 @@ Order: the entry is written first, then the file is removed, when saving and whe
 What the machine says about a download is not trusted: names, types and addresses have a longest length, and what was announced under an id stays. Each file has to come at 256 KB a second or faster, and all that is fetched before one answer shares ten minutes.
 
 A program that runs with your own rights on this Mac could swap the folder or the file while a file is being saved. During a job, a download lies on the disk of its machine like everything else the browser keeps, and goes with it.
+
+An attached file (`src/app/attach.ts`) is held the same way, in a folder of its own. It is copied when it is chosen: looked at with `lstat` before it is opened, opened without following a link, and refused if it is not an ordinary file, if the file that was opened is not the one that was looked at, or if it changes or is saved anew while it is read. A copy belongs to the field, to a waiting job or to a running job, never to two, and goes when it is removed from the field or its job ends. No job outlives the app, so no copy does. The list of jobs keeps only names and sizes.
 
 Versions before 0.4.0 kept no list. Lists of 0.4.0 have no times, no models and no log and are read as they are. **Activity** says so in place of what is missing.
 

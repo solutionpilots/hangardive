@@ -74,6 +74,16 @@ test("the person's mouse and keys arrive, special characters too", async () => {
   await guest.input([...key("a", "KeyA", 65, "", 2), ...key("x", "KeyX", 88, "x")]);         // Control-A replaces everything
   assert.equal((await find(/^Note:/)).label, "Note: x");
 });
+test("a file goes into the field the yes was for, over the channel into the VM", async (t_) => {
+  const began = Date.now(); let token = ""; for (let n = 0; n < 40; n++) token = await guest.give(token, "big.bin", n * 262144, Buffer.alloc(262144, 1));
+  t_.diagnostic(`10 MB into the VM in ${Date.now() - began} ms`);
+  guest.fileFields = true;                                  // the field is hidden, as on most websites
+  const t = await find(/^Bill file$/);
+  const out = await guest.act(t.doc, t.id, { do: "attach", text: "bill.txt" }, async (f) => f.type === "file", undefined, async () => guest.give("", "bill.txt", 0, Buffer.from("42 euro")));
+  guest.fileFields = false;
+  assert.deepEqual(out, { result: "done" });
+  await wait(500); assert.equal((await find(/^File:/)).label, "File: bill.txt 42 euro");
+});
 test("typing, choosing and scrolling work in the VM", async () => {
   const n = await find(/^Note$/), k = await find(/^Kind$/);
   assert.deepEqual(await guest.act(n.doc, n.id, { do: "type", text: "Grüße 😀" }, async () => true), { result: "done" }); await find(/^Note: Grüße 😀$/);

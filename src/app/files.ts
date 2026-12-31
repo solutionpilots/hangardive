@@ -68,8 +68,8 @@ export function fileStore(dir: string, crypt: Crypt, mark: (path: string) => Pro
   };
   /** Deleting a job takes its files away, also while one of them is being saved. */
   const still = (id: string) => { if (ended.has(id) || !existsSync(path(id))) throw new Error(GONE); };
-  /** Writes what is held into `out`, part by part. */
-  async function unpack(id: string, out: FileHandle): Promise<number> {
+  /** Gives what is held to `each`, part by part. */
+  async function unpack(id: string, each: (plain: Buffer) => Promise<unknown>): Promise<number> {
     const from = await open(path(id), "r");
     try {
       const all = (await from.stat()).size; let at = 0, total = 0;
@@ -82,7 +82,7 @@ export function fileStore(dir: string, crypt: Crypt, mark: (path: string) => Pro
         last = long === 0;
         let plain: Buffer;
         try { const d = createDecipheriv("aes-256-gcm", key, nonce).setAAD(place(n, last)).setAuthTag(tag); plain = Buffer.concat([d.update(body), d.final()]); } catch { throw new Error(DAMAGED); }
-        await out.writeFile(plain); total += plain.length;
+        await each(plain); total += plain.length;
       }
       if (at !== all) throw new Error(DAMAGED);
       return total;
@@ -122,7 +122,7 @@ export function fileStore(dir: string, crypt: Crypt, mark: (path: string) => Pro
       try {
         const { ino, birthtimeMs: born } = await out.stat();
         note((n) => { n.half = n.half.map((h) => (h.path === temp ? { path: temp, ino, born } : h)); });
-        if ((await unpack(id, out)) !== size) throw new Error(DAMAGED);
+        if ((await unpack(id, (part) => out.writeFile(part))) !== size) throw new Error(DAMAGED);
         await marked(temp);
       } finally { await out.close(); }
       as = await give(id, temp, folder, safeName(name));
@@ -169,5 +169,5 @@ export function fileStore(dir: string, crypt: Crypt, mark: (path: string) => Pro
     for (const id of notes().remove) void drop(id);
     sweep(null);
   }
-  return { room, open: into, save, drop, sweep, recover, has: (id: string) => held(id) && existsSync(join(dir, id)) };
+  return { room, open: into, read: unpack, save, drop, sweep, recover, has: (id: string) => held(id) && existsSync(join(dir, id)) };
 }

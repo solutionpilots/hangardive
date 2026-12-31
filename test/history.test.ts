@@ -298,6 +298,18 @@ test("the mark of a deleted job stays while the list that holds the job cannot b
     } finally { if (existsSync(list)) lock(list, false); p.end(); }
   }
 });
+test("the mark of a deleted job stays when the list can be neither read nor put aside", { skip: process.platform !== "darwin" }, async () => {
+  const lock = (f: string, on = true) => execFileSync("chflags", [on ? "uchg" : "nouchg", f]);
+  // The app ended after the mark, before the list was written without the job. The entry was settled already, so the first start takes it away.
+  const p = place(), entry = join(p.dir, "jobs.running-u"), list = join(p.dir, "jobs"); try {
+    const on = p.start(); await on.running(job("u"), "Pay invoice"); const left = readFileSync(entry);
+    await on.save([job("u")]); writeFileSync(entry, left); writeFileSync(join(p.dir, "jobs.deleted-u"), ""); lock(list);
+    assert.deepEqual(ids(await p.start().load()), []);
+    p.key.there = false; assert.deepEqual(await p.start().load(), { jobs: [], lost: true });
+    lock(list, false); p.key.there = true; assert.deepEqual(ids(await p.start().load()), [], "the deleted job is back");
+    assert.deepEqual(p.files(), []);
+  } finally { if (existsSync(list)) lock(list, false); p.end(); }
+});
 test("the files of a job stay with it in the list, each part with the type it must have", async () => {
   const p = place(); try {
     const held = { id: "f1", name: "a.pdf", size: 3, site: "shop.example", until: 5 }, saved = { id: "f2", name: "b", size: 0, site: "", saved: true }, gone = { id: "f3", name: "c", size: 9, site: "", why: "the download failed" };

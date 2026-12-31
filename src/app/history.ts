@@ -29,6 +29,11 @@ function files(x: unknown) {
   const all = (Array.isArray(x) ? x : []).filter((f: any) => typeof f?.id === "string" && /^[\w-]+$/.test(f.id) && typeof f.name === "string" && Number.isSafeInteger(f.size) && f.size >= 0).slice(0, 300).map((f: any) => ({ id: f.id, name: f.name, size: f.size, site: typeof f.site === "string" ? f.site : "", ...(Number.isFinite(f.until) ? { until: f.until } : {}), ...(typeof f.why === "string" ? { why: f.why } : {}), ...(f.saved === true ? { saved: true } : {}), ...(risky(safeName(f.name)) ? { risky: true } : {}) }));
   return all.length ? { files: all } : {};
 }
+/** The files the person gave a job, by name and size. Their copies went with the job. */
+function attached(x: unknown) {
+  const all = (Array.isArray(x) ? x : []).filter((f: any) => typeof f?.id === "string" && /^[\w-]+$/.test(f.id) && typeof f.name === "string" && Number.isSafeInteger(f.size) && f.size >= 0).slice(0, 10).map((f: any) => ({ id: f.id, name: f.name, size: f.size }));
+  return all.length ? { attached: all } : {};
+}
 /** How much a record says of its job: more if the job had ended, less if it was cut off, the least if it was written while the job was open. */
 const weight = (j: Listed) => (j.cut ? 1 : !j.times?.started || j.times.ended ? 2 : 0);
 /** One record for each job, from all that could be read, at this start or a later one: the one that says most, and of equal ones the first, which is the newest. A cut-off one that a list names does not count at all. A job that was deleted stays deleted, one that was archived stays archived. */
@@ -46,7 +51,7 @@ function read(j: any): Listed[] {
   const steps = (Array.isArray(j.steps) ? j.steps : []).filter((s: any) => typeof s?.text === "string" && kinds.includes(s.kind)).slice(-300).map((s: any) => ({ text: s.text, kind: s.kind, ...(s.kind === "answer" ? proof(s.proof) : {}) }));
   const role = (r: any) => (typeof r?.provider === "string" && typeof r.model === "string" ? { provider: r.provider, model: r.model } : null), from = role(j.origin?.acts), by = role(j.origin?.checks);
   const times = Object.fromEntries(["started", "answered", "ended"].flatMap((k) => (Number.isFinite(j.times?.[k]) ? [[k, j.times[k]]] : []))) as NonNullable<State["times"]>, { acts, checks } = j.models ?? {};
-  return [{ ...(typeof j.origin?.place === "string" && from && by ? { origin: { place: j.origin.place, acts: from, checks: by, templated: j.origin.templated === true } } : {}), ...(j.archived === true ? { archived: true } : {}), ...(j.status === "unclear" && j.checked === true ? { checked: true } : {}), ...(typeof j.cut === "string" && j.cut ? { cut: j.cut } : {}), ...(times.started ? { times } : {}), ...(typeof acts === "string" && typeof checks === "string" ? { models: { acts, checks } } : {}), id: j.id, title: text(j.title), status: j.status, page: "", ask: null, help: "", notice: "", why: text(j.why), allowed: [], hosts: [], answer: text(j.answer), ...(j.status === "unclear" ? { unclear: text(j.unclear) } : {}), ...proof(j.proof), ...used, ...files(j.files), ...(j.filesUnsure === true ? { filesUnsure: true } : {}), client: text(j.client), ...(j.noAll === true ? { noAll: true } : {}), added: [], mode: ["ask", "usual", "all"].includes(j.mode) ? j.mode : "usual", steps, ...readLog(j), space: text(j.space), ...(j.machine ? { machine: { name: text(j.machine.name), keep: j.machine.keep === true, trouble: text(j.machine.trouble), ...(["local", "open"].includes(j.machine.real) ? { real: j.machine.real } : {}) } } : {}) }];
+  return [{ ...(typeof j.origin?.place === "string" && from && by ? { origin: { place: j.origin.place, acts: from, checks: by, templated: j.origin.templated === true } } : {}), ...(j.archived === true ? { archived: true } : {}), ...(j.status === "unclear" && j.checked === true ? { checked: true } : {}), ...(typeof j.cut === "string" && j.cut ? { cut: j.cut } : {}), ...(times.started ? { times } : {}), ...(typeof acts === "string" && typeof checks === "string" ? { models: { acts, checks } } : {}), id: j.id, title: text(j.title), status: j.status, page: "", ask: null, help: "", notice: "", why: text(j.why), allowed: [], hosts: [], answer: text(j.answer), ...(j.status === "unclear" ? { unclear: text(j.unclear) } : {}), ...proof(j.proof), ...used, ...files(j.files), ...attached(j.attached), ...(j.filesUnsure === true ? { filesUnsure: true } : {}), client: text(j.client), ...(j.noAll === true ? { noAll: true } : {}), added: [], mode: ["ask", "usual", "all"].includes(j.mode) ? j.mode : "usual", steps, ...readLog(j), space: text(j.space), ...(j.machine ? { machine: { name: text(j.machine.name), keep: j.machine.keep === true, trouble: text(j.machine.trouble), ...(["local", "open"].includes(j.machine.real) ? { real: j.machine.real } : {}) } } : {}) }];
 }
 /** What cannot be read is never taken as empty and never removed: the Keychain may only be out of reach for a moment. A list is put aside, an entry stays, and both are tried again at every start. */
 export function jobList(dir: string, crypt: Crypt, pause = 2000) {
@@ -66,11 +71,11 @@ export function jobList(dir: string, crypt: Crypt, pause = 2000) {
     try { const x = JSON.parse(await crypt.open(readFileSync(path))), all = Array.isArray(x) ? x : x?.jobs; return Array.isArray(all) ? { jobs: all.flatMap(read), holds: texts(x?.holds).filter((n) => ASIDE.test(n)), settled: texts(x?.settled), nr: typeof x?.nr === "string" ? x.nr : "" } : null; } catch { return null; }
   }
   /** What the written list holds goes, and then the marks of deleted jobs, except where an entry is still there. What cannot be removed is tried again.
-   *  `list`: an empty list is removed first, as a mark goes only once no list holds its job. */
+   *  `list`: an empty list is removed first, as a mark goes only once no list holds its job. So no mark goes while there is a list that could not be read. */
   const clean = (list = () => {}) => {
     back = back.filter((p) => { try { rmSync(p, { force: true }); return false; } catch { return true; } });
     list();
-    if (!older()) for (const n of readdirSync(dir)) if (n.startsWith(MARK) && !existsSync(entry(n.slice(MARK.length)))) try { rmSync(join(dir, n), { force: true }); } catch { /* next time */ }
+    if (!block && !older()) for (const n of readdirSync(dir)) if (n.startsWith(MARK) && !existsSync(entry(n.slice(MARK.length)))) try { rmSync(join(dir, n), { force: true }); } catch { /* next time */ }
   };
   /** The entry of a job that runs. Only an id as the app makes them becomes a part of a file name. */
   const entry = (id: string) => (/^[\w-]+$/.test(id) ? `${file}.running-${id}` : "");
