@@ -98,11 +98,16 @@ export class Veil {
       if (!numbers) { take(known); return s as T; }
       // A secret that begins or ends inside of a number is hidden with it in one piece, or a part of either would stay. For as long as the rest is looked through, a sign no page uses stands for each: the names have words and digits, too.
       const cuts: { from: number; to: number; out: string }[] = [];
+      const secrets = known.flatMap(([v, name]) => [...s.matchAll(this.find(v, name === `<${PART_NAMES.user}>` ? "gu" : "giu"))].map((m) => ({ a: m.index, b: m.index + m[0].length, name })));
       for (const f of numbersIn(s)) {
         const was = s.slice(f.from, f.to), is = numbers.over(was), c = { from: f.from, to: f.to, out: is }; if (is === was) continue;      // one the person gave themselves
-        for (const [v, name] of known) for (const m of s.matchAll(this.find(v, name === `<${PART_NAMES.user}>` ? "gu" : "giu"))) {
-          const a = m.index, b = a + m[0].length; if (b <= c.from || a >= c.to || a >= c.from && b <= c.to) continue;
-          c.out = a <= c.from && b >= c.to ? name : a < c.from ? name + c.out : c.out + name; c.from = Math.min(a, c.from); c.to = Math.max(b, c.to);
+        // Until nothing reaches over its edges any more: with one secret it gets longer, and another may only touch it then.
+        for (let more = true; more; ) {
+          more = false;
+          for (const { a, b, name } of secrets) {
+            if (b <= c.from || a >= c.to || a >= c.from && b <= c.to) continue;
+            c.out = a <= c.from && b >= c.to ? name : a < c.from ? name + c.out : c.out + name; c.from = Math.min(a, c.from); c.to = Math.max(b, c.to); more = true;
+          }
         }
         const last = cuts.at(-1); if (last && c.from < last.to) { last.to = Math.max(last.to, c.to); last.out += c.out; } else cuts.push(c);
       }
