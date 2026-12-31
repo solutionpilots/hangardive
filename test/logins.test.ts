@@ -80,4 +80,7 @@ test("a user name or code that is a part of a bank number leaves nothing of the 
   assert.doesNotMatch(all("https://a.example/pay?to=DE89%203704%200044%200532%200130%2000&u=3704"), /0532|3704/);
   // The other way round: of a password with such a number in it nothing stays either.
   v.add("abc4111111111111111xyz", "password"); assert.equal(all("abc4111111111111111xyz 4111111111111111"), "<password> <card number 1>");
+  // Nor of a password that ends or begins inside of one.
+  const w = new Veil(); w.add("mySecret 4111", "password"); w.add("1111 zY", "one-time code"); assert.equal(w.over("mySecret 4111 1111 1111 1111 and mySecret 4111", "", new Numbers(() => [])), "<password><card number 1> and <password>");
+  assert.equal(w.over("4111 1111 1111 1111 zY", "", new Numbers(() => [])), "<card number 1><one-time code>"); assert.equal(w.over("mySecret 4111 1111 1111 1111", "", new Numbers(() => ["4111111111111111"])), "<password> 1111 1111 1111");
 });
