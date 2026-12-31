@@ -20,13 +20,14 @@ export class DesktopJob extends EventEmitter {
     super();
     const extra = (rest[5] ?? {}) as Extra;
     this.state = { id: randomUUID(), title, status: "starting", page: "", ask: null, help: "", notice: "", why: "", allowed: [], hosts: [], answer: "", client: extra.client ?? "", added: [], mode: extra.mode ?? "usual", steps: [] };
-    this.machine = start();
+    this.machine = start(); if (this.machine.link) Object.assign(this.state, { real: true, mode: "ask" });
     if (title.includes("no reader")) throw new Error("The text recognition did not start.");     // as a part may, after the machine
     this.finished = this.main(new Promise((ok) => (this.end = ok)));
   }
   private set(change: Partial<State>) { Object.assign(this.state, change); this.emit("state", this.state); }
   private async main(ended: Promise<State["status"]>) {
     await Promise.resolve();                                // whoever made the job listens first
+    await this.machine.link?.checked;
     const picture = await this.machine.frame();
     await this.machine.input([{ t: "text", text: this.state.title }]);
     this.set({ status: "running", steps: [{ text: "Typed the job into the machine", kind: "step" }] });
@@ -52,6 +53,6 @@ export class DesktopJob extends EventEmitter {
   inputLost() {}
   reply() { return false; }
   forget() {}
-  setMode(mode: State["mode"]) { this.set({ mode }); }
+  setMode(mode: State["mode"]) { if (!this.state.real) this.set({ mode }); }
   contacted(what: string, ok: boolean) { this.set({ hosts: [...this.state.hosts, ok ? what : `${what} (blocked)`] }); }
 }

@@ -19,6 +19,13 @@ export interface Machine {
   shutdown(): Promise<void>;       // clean; needed for "keep" and "Set up"
   end(): void;                     // at once
   readonly gone: Promise<string>;  // why it ended
+  readonly link?: Link;            // only for a connected computer: a real one, or a machine that somebody else runs
+}
+/** A computer that runs on without us, reached over the network. `end` only disconnects. A lost connection does not end the job, so `gone` stays open and everything else fails until `again` has worked. */
+export interface Link {
+  dropped(then: (why: string) => void): void;      // told before anything on its way fails
+  again(): Promise<void>;                          // connects once more, with the same checks
+  readonly checked: Promise<void>;                 // it is not the Mac this app runs on, as far as that can be told. No model gets a picture before
 }
 
 /** `net`: what it may reach, false for no network card at all. `seen` hears each target and whether it was allowed. */

@@ -115,7 +115,7 @@ export const time = (at: number) => { if (!at) return "no time kept       "; con
 const NAMES: Record<Row["what"], string> = { instruction: "Instruction", step: "Step", approval: "Approval", login: "Login", site: "Site", model: "Models", control: "Job", answer: "Answer", program: "Program", gone: "Gone", gap: "Gap" };
 /** The whole log of one job as text, the oldest line first. */
 export function asText(j: Listed): string {
-  const m = masked(j), about = [["Job", m.title], ["Id", m.id], ["Place", m.machine ? m.machine.name : m.space ? `Browser, workspace ${m.space}` : "Browser"], ["Handed over by", m.client], ["Models", m.models ? `${m.models.acts} acts, ${m.models.checks} checks` : ""], ["Outcome", m.status + (m.why ? `, ${m.why}` : "")]].filter(([, v]) => v);
+  const m = masked(j), about = [["Job", m.title], ["Id", m.id], ["Place", m.machine ? m.machine.name + (m.machine.real ? ", a real computer" : "") : m.space ? `Browser, workspace ${m.space}` : "Browser"], ["Handed over by", m.client], ["Models", m.models ? `${m.models.acts} acts, ${m.models.checks} checks` : ""], ["Outcome", m.status + (m.why ? `, ${m.why}` : "")]].filter(([, v]) => v);
   const lines = rowsOf(m).map((r) => `${time(r.at)}  ${NAMES[r.what].padEnd(11)}  ${r.text.replace(/\r?\n/g, `\n${" ".repeat(34)}`)}${r.by ? `  [${r.by}]` : ""}`);
   return `HangarDive, activity of one job\n\n${about.map(([k, v]) => `${k}: ${v!.replace(/\s*\n\s*/g, " ")}`).join("\n")}\n\n${lines.join("\n")}\n`;
 }
