@@ -13,7 +13,7 @@ Download [HangarDive.dmg](https://github.com/solutionpilots/hangardive/releases/
 
 To check the download first, compare `shasum -a 256 HangarDive.dmg` with `SHA256SUMS` on the [release page](https://github.com/solutionpilots/hangardive/releases).
 
-HangarDive then keeps itself up to date: it looks for a new version once a day and installs it when you quit. You can switch that off under **Settings, Updates**. Some updates bring a new browser machine: HangarDive then makes it again by itself, which loads about 350 MB and takes some minutes. Until it is ready, no job can start in the browser. The machine is also made again when it is older than 30 days, so that its browser stays current. That begins while no job runs, and you can go on starting jobs meanwhile.
+HangarDive looks for a new version once a day and tells you in the window. **Download & Install** loads it, then you can restart at once; otherwise it is installed when you quit. **Skip** leaves this version out until there is a newer one. Under **Settings, Updates** you can switch the daily look off, and **Check Now** looks at once and also offers a version you skipped. Some updates bring a new browser machine: HangarDive then makes it again by itself, which loads about 350 MB and takes some minutes. Until it is ready, no job can start in the browser. The machine is also made again when it is older than 30 days, so that its browser stays current. That begins while no job runs, and you can go on starting jobs meanwhile.
 
 Or build it yourself, in a copy of this repository:
 

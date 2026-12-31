@@ -29,6 +29,9 @@ const start = (timeout?: number, tap?: (c: ChildProcess) => [any, any]) => {
   const [i, o] = tap ? tap(child) : [child.stdout!, child.stdin!];
   guest = new Guest(i, o, timeout ?? 15000);
 };
+/** Changes the page and waits until it has really run this, however busy the Mac is. */
+let ran = 0, runs = 0, other = false;
+const change = async (js: string) => { const n = ++runs; script = `${js};fetch('/ran?${n}')`; for (let i = 0; i < 400 && ran < n; i++) await wait(25); assert.ok(ran >= n, "the page did not run the change"); };
 const find = async (label: string) => {
   for (let n = 0; n < 50; n++) {
     const v = await guest.view(), e = v.elements.find((x) => x.label === label);
@@ -38,11 +41,11 @@ const find = async (label: string) => {
   throw new Error("not found: " + label);
 };
 before(async () => {
-  server = createServer((q, r) => { if (q.url!.startsWith("/hit")) hits.push(q.url!.slice(5)); r.setHeader("content-type", "text/html; charset=utf-8"); r.end(q.url === "/script" ? script : q.url === "/" ? PAGE : "ok"); });
+  server = createServer((q, r) => { if (q.url!.startsWith("/hit")) hits.push(q.url!.slice(5)); if (q.url === "/other") other = true; if (q.url!.startsWith("/ran")) ran = Math.max(ran, Number(q.url!.slice(5))); r.setHeader("content-type", "text/html; charset=utf-8"); r.end(q.url === "/script" ? script : q.url === "/" ? PAGE : "ok"); });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   base = `http://127.0.0.1:${(server.address() as any).port}/`;
 });
-beforeEach(() => { child?.kill(); hits = []; script = ""; });
+beforeEach(() => { child?.kill(); hits = []; other = false; script = ""; });
 after(() => { child?.kill(); server.close(); });
 
 test("an approved click fires exactly once, and the decision sees the real facts", async () => {
@@ -174,13 +177,13 @@ test("what cannot be filled in stays as it is: passwords, read-only, too long, w
   await no(id("Number"), { do: "type", text: "abc" }, /does not take/); await no(id("Text"), { do: "type", text: "a\nb" }, /does not take/);
   assert.equal((await guest.view()).elements.find((e) => e.label === "Text")!.value, "old"); await wait(200); assert.deepEqual(hits, []);
   // What the page does while the person decides counts: the approval was for another content.
-  await no(id("Text"), { do: "type", text: "new" }, /changed/, async () => { script = "document.getElementById('t').value='page'"; await wait(300); return true; });
+  await no(id("Text"), { do: "type", text: "new" }, /changed/, async () => { await change("document.getElementById('t').value='page'"); return true; });
 });
 test("passwords, codes and cards are known by kind, name, label and hidden characters, and stay secret when shown", async () => {
   const bad = ["<input name=userPassword>", "<input placeholder='6-digit code'>", "<input aria-label=Kartennummer>", "<input name=cvc>", "<input id=sms_code>", "<input aria-label=PIN>", "<input autocomplete='section-a CC-NUMBER'>", "<input style='-webkit-text-security:disc'>", "<textarea aria-label='Recovery code'></textarea>", "<label>Code <input></label>", "<input class=shown type=password>"];
   const good = ["<input name=shipping_name>", "<input aria-label='Postal code'>", "<input aria-label=Standort>", "<input name=opinion>"];
   script = `if(!window.once){once=1;document.body.insertAdjacentHTML('beforeend',${JSON.stringify([...bad, ...good].join(""))}+'<button>Ready</button>');document.querySelectorAll('input,textarea').forEach(e=>e.value='s3cr3t')}`;
-  start(); await find("Ready"); script = "document.querySelector('.shown').type='text'"; await wait(300);
+  start(); await find("Ready"); await change("document.querySelector('.shown').type='text'");
   const v = await guest.view(), f = v.elements.filter((e) => ["input", "textarea"].includes(e.role)).slice(-bad.length - good.length);
   assert.deepEqual(f.map((e) => !!e.secret), [...bad.map(() => true), ...good.map(() => false)]); assert.equal(JSON.stringify(v).split("s3cr3t").length - 1, good.length + 1);
   for (const e of f.slice(0, bad.length)) assert.match((await guest.act(v.doc, e.id, { do: "type", text: "x" }, async () => true)).why!, /passwords/);
@@ -188,13 +191,13 @@ test("passwords, codes and cards are known by kind, name, label and hidden chara
 test("a hidden field with a code is masked, and a change of it still counts", async () => {
   script = `if(!window.once){once=1;document.body.insertAdjacentHTML('beforeend','<form action="/x"><input type=hidden name=otp value=739154><input type=hidden name=kind value=draft><button>Store</button></form>')}`;
   start(); const t = await find("Store"); let seen!: Facts;
-  const r = await guest.click(t.doc, t.id, async (f) => { seen = f; script = "document.querySelector('[name=otp]').value='1'"; await wait(300); return true; });
+  const r = await guest.click(t.doc, t.id, async (f) => { seen = f; await change("document.querySelector('[name=otp]').value='1'"); return true; });
   assert.deepEqual(seen.form, [["otp", "<hidden>"], ["kind", "draft"]]); assert.equal(judge(seen).heavy, false); assert.equal(r.result, "changed");
 });
 test("a list entry counts with its value, and nothing reaches the page before the text is in", async () => {
   script = `if(!window.once){once=1;document.body.insertAdjacentHTML('beforeend','<select id=l aria-label=List><option value=1>One<option value=2>Two</select><input id=t aria-label=Text>');document.getElementById('t').onfocus=()=>fetch('/hit?focus')}`;
   start(); const l = await find("List"), t = await find("Text"); let seen!: Facts;
-  const r = await guest.act(l.doc, l.id, { do: "choose", text: "Two" }, async (f) => { seen = f; script = "document.querySelector('#l').options[1].value='delete'"; await wait(300); return true; });
+  const r = await guest.act(l.doc, l.id, { do: "choose", text: "Two" }, async (f) => { seen = f; await change("document.querySelector('#l').options[1].value='delete'"); return true; });
   assert.equal(seen.choice, "2"); assert.equal(r.result, "changed");
   assert.equal((await guest.act(t.doc, t.id, { do: "type", text: "x" }, async () => true)).result, "done"); await wait(200); assert.deepEqual(hits, []);
 });
@@ -232,7 +235,7 @@ test("the same action: typed text may change; another button, a choice, a list o
   start(); await find("Store");
   const key = async (n: number, label: string) => { const v = await guest.view(), e = v.elements.filter((x) => x.label === label)[n]; let k = ""; await guest.click(v.doc, e.id, async (f) => { k = sameAction(f); return false; }); return k; };
   assert.notEqual(await key(0, "Send"), await key(1, "Send")); assert.equal(await key(0, "Send"), await key(0, "Send"));
-  const run = async (js: string) => { script = js; await wait(250); };
+  const run = change;
   let before = await key(0, "Store");
   await run("f.title.value='other';f.csrf.value=2"); assert.equal(await key(0, "Store"), before);
   for (const js of ["f.elements.action.value='publish'", "f.who[1].checked=true", "f.list.value='b'", "f.elements.count.value=20"]) { await run(js); const k = await key(0, "Store"); assert.notEqual(k, before, js); before = k; }
@@ -260,7 +263,7 @@ for (const [name, code] of [
   start();
   const t = await find("Pay invoice");
   let asked = false;
-  const r = await guest.click(t.doc, t.id, async () => { asked = true; script = code; await wait(600); return true; });
+  const r = await guest.click(t.doc, t.id, async () => { asked = true; if (code.startsWith("location")) { script = code; for (let i = 0; i < 400 && !other; i++) await wait(25); await wait(300); } else await change(code); return true; });
   await wait(200); assert.ok(asked, "never got to the decision: " + r.why); assert.equal(r.result, "changed", r.why); assert.deepEqual(hits, []);
 });
 test("a lost answer is reported as unknown and never repeated", async () => {

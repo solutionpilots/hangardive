@@ -36,7 +36,7 @@ h1 { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsi
 #status, #from { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--soft); }
 #status.waiting { color: var(--warn); }
 #from { margin-left: auto; font-size: 12px; }
-#mode { flex: none; height: 24px; border: 0; border-radius: 6px; background: none; color: var(--soft); font: inherit; font-size: 12px; -webkit-app-region: no-drag; } #mode:hover { background: var(--hover); } #mode.all { color: var(--warn); }
+#mode { flex: none; height: 24px; border: 0; border-radius: 6px; appearance: none; padding: 0 24px 0 8px; background-color: transparent; background-image: linear-gradient(45deg, transparent 50%, var(--soft) 50%), linear-gradient(135deg, var(--soft) 50%, transparent 50%); background-position: right 13px center, right 8px center; background-size: 5px 5px; background-repeat: no-repeat; color: var(--soft); font: inherit; font-size: 12px; -webkit-app-region: no-drag; } #mode:hover { background-color: var(--hover); } #mode.all { color: var(--warn); }
 .idle:not(.ended) header > * { visibility: hidden; }
 main { flex: 1; min-height: 0; display: flex; }
 
@@ -128,7 +128,7 @@ summary { font-size: 12px; color: var(--soft); cursor: default; }
 #allowed button { grid-row: 1 / 3; grid-column: 2; }
 #update { flex: none; margin: 4px 2px 8px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); display: grid; gap: 8px; font-size: 13px; -webkit-app-region: no-drag; }
 #update[hidden] { display: none; }
-#update p { margin: 0; }
+#update p { margin: 0; } #update > div { display: flex; justify-content: flex-end; gap: 6px; flex-wrap: wrap; } #update > div:not(:has(button:not([hidden]))) { display: none; }
 
 #calls { display: flex; align-items: center; gap: 8px; max-width: 620px; margin: 0 auto 10px; padding: 8px 10px 8px 16px; border: 1px solid var(--warn); border-radius: 12px; background: var(--card); font-size: 13px; } #calls[hidden] { display: none; } #calls p { flex: 1; min-width: 0; margin: 0; }
 #offer { display: flex; align-items: center; gap: 8px; max-width: 620px; margin: 14px auto 0; padding: 10px 12px 10px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); font-size: 13px; }
