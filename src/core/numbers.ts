@@ -65,10 +65,11 @@ export class Numbers {
   private names = new Map<string, string>(); private count = { IBAN: 0, "card number": 0 }; private given: () => string[];
   constructor(given: () => string[]) { this.given = given; }
   clear() { this.names.clear(); this.count = { IBAN: 0, "card number": 0 }; }
-  over<T>(x: T): T {
+  /** `mark`: writes something else in place of the name. */
+  over<T>(x: T, mark = (name: string) => name): T {
     const open = new Set(this.given().flatMap(numbersIn).map((f) => f.id));
     const name = ({ id, kind }: Found) => { let n = this.names.get(id); if (!n) this.names.set(id, (n = `<${kind} ${++this.count[kind]}>`)); return n; };
-    const text = (s: string) => { let out = "", at = 0; for (const f of numbersIn(s)) if (!open.has(f.id)) { out += s.slice(at, f.from) + name(f); at = f.to; } return at ? out + s.slice(at) : s; };
+    const text = (s: string) => { let out = "", at = 0; for (const f of numbersIn(s)) if (!open.has(f.id)) { out += s.slice(at, f.from) + mark(name(f)); at = f.to; } return at ? out + s.slice(at) : s; };
     const all = (y: unknown): unknown => (typeof y === "string" ? text(y) : Array.isArray(y) ? y.map(all) : y && typeof y === "object" ? Object.fromEntries(Object.entries(y).map(([k, v]) => [k, all(v)])) : y);
     return all(x) as T;
   }

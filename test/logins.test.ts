@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { Numbers } from "../src/core/numbers.ts";
 import { test } from "node:test";
 import { readSaved } from "../src/app/saved.ts";
 import { DEFAULTS } from "../src/core/models.ts";
@@ -27,6 +28,8 @@ test("one-time codes: the examples of RFC 6238", () => {
 test("the veil hides a password in capitals, too, also one that is the user name as well; a user name only as it is", () => {
   const v = new Veil(); v.add("straße-7", "password"); v.add("maximal", "user name"); assert.equal(v.over("STRASSE-7 Straße-7 straße-7 maximal Maximal"), "<password> <password> <password> <user name> Maximal");
   for (const names of [["user name", "password"], ["password", "user name"]]) { const w = new Veil(); for (const n of names) w.add("same-one", n); assert.equal(w.over("same-one SAME-ONE"), "<password> <password>", names.join()); }
+  // Also in an address that is encoded twice, and in the words of the person, where a user name may stay.
+  for (const names of [["user name", "password"], ["password", "user name"]]) { const w = new Veil(); for (const n of names) w.add("my pass&word", n); const t = "https://a.example/?p=my%2520pass%2526word"; assert.equal(w.over(t), "https://a.example/?p=<password>", names.join()); assert.equal(w.own(t), "https://a.example/?p=<password>", names.join()); }
 });
 test("the veil hides secrets everywhere, also inside addresses", () => {
   const v = new Veil(), x = { a: ["my p@ss word!", 1], b: { c: "https://a.example/?q=my%20p%40ss%20word!&r=my+p%40ss+word!" } }; assert.equal(v.over(x), x);
@@ -69,4 +72,12 @@ test("a newer file without how much jobs ask or without the words that ask is da
   const more = { browser: { mode: "internet", only: [] }, logins: [], words: ["falcon"], clients: [], token: "", mode: "ask", released: [], base: { instructions: "", stay: false, remember: false }, spaces: [], links: [], opened: [] };
   const read = (change: object) => { const r = readSaved(JSON.stringify({ settings: DEFAULTS, keys: {}, more: { ...more, ...change } })); return [r.more.mode, r.lost]; };
   assert.deepEqual(read({}), ["ask", []]); assert.deepEqual(read({ mode: undefined }), ["ask", ["how much jobs ask"]]); assert.deepEqual(read({ mode: "usual", words: undefined }), ["ask", ["your own words that always ask"]]);
+});
+test("a user name or code that is a part of a bank number leaves nothing of the number behind", () => {
+  const v = new Veil(), numbers = new Numbers(() => []), all = <T>(x: T) => v.over(x, "", numbers), iban = "DE89 3704 0044 0532 0130 00"; assert.equal(all(iban), "<IBAN 1>");      // also before any login is used
+  v.add("3704", "user name"); v.add("1", "one-time code"); v.add("IBAN", "password");
+  assert.equal(all(`To ${iban}, for 3704`), "To <IBAN 1>, for <user name>"); assert.deepEqual(all({ a: [`${iban} 1`] }), { a: ["<IBAN 1> <one-time code>"] }); assert.equal(v.over(iban), "DE89 <user name> 0044 0532 0130 00");
+  assert.doesNotMatch(all("https://a.example/pay?to=DE89%203704%200044%200532%200130%2000&u=3704"), /0532|3704/);
+  // The other way round: of a password with such a number in it nothing stays either.
+  v.add("abc4111111111111111xyz", "password"); assert.equal(all("abc4111111111111111xyz 4111111111111111"), "<password> <card number 1>");
 });
