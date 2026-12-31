@@ -13,7 +13,7 @@ import { clearSignIns, forgetSignIns, hasSignIns, signIns } from "./sessions.ts"
 import type { Caller } from "./bridge.ts";
 import { allowAll, web } from "./mode.ts";
 import { FRESH, readSaved, readWords, type More, type Stored } from "./saved.ts";
-import { forBrowser, lookTarget, MOST, readReach, readTarget, readTargets, savedReach, widens, type Reach } from "../core/reach.ts";
+import { changedList, forBrowser, lists, lookTarget, MOST, mustBePublic, readReach, readTarget, readTargets, ruleFor, savedReach, widens, type Find, type Reach } from "../core/reach.ts";
 import { OP, deleteKeychain, listOnePassword, openKeychain, openOnePassword, partOf, readOnePassword, saveKeychain, type Secret } from "../platform/logins-mac.ts";
 import { present } from "../platform/presence-mac.ts";
 import type { Place } from "../platform/place.ts";
@@ -391,6 +391,35 @@ export async function settle(what: string[], plan: () => { asks: Ask[]; save: (g
   }
 }
 const allBrowser = (b: Reach, stay: boolean): Ask => [`all ${JSON.stringify([b, stay])}`, () => allowAll(place, win, "in the browser", web(b, stay))];
+/** What a job in the browser was refused, as far as the person can add it to the workspace of the job, and whether it is there by now. `start`: the workspace as the job got it. */
+export function offers(start: Workspace, refused: string[]): { what: string; added: boolean }[] {
+  const now = spaceOf(start.id)?.browser; if (now?.mode !== "only") return [];
+  return refused.flatMap((what) => { const t = ruleFor(what, start.browser); return t ? [{ what, added: lists(now.only, t.to, +t.ports) }] : []; });
+}
+/** What such a rule means for the programs that may hand over jobs there. The person is asked about them again, unless they allowed them as much before. */
+function programsWith(w: Workspace, next: Reach): string {
+  const all = w.id ? w.others.flatMap((g) => { const l = more.links.find((o) => o.id === g.id); return l ? [{ name: nameOf(l.program), again: !g.agreed || widens(g.reach, next, true) }] : []; })
+    : more.clients.map((c) => ({ name: poses({ name: c.name, id: c.id ?? "" }) ? `${c.name} (not the connected one)` : c.name, again: widens(c.reach === undefined ? savedReach({ more: {} }) : readReach(c.reach), next, true) }));
+  const names = (again: boolean) => all.filter((p) => p.again === again).map((p) => `“${p.name}”`).join(", "), free = names(false), asked = names(true);
+  return [free && `These programs could reach it too: ${free}. You allowed them as much before, so HangarDive does not ask you again because of this.`, asked && `These programs could reach it too, but HangarDive asks for your approval first: ${asked}.`].filter(Boolean).join("\n") || "No other program may hand over jobs here.";
+}
+/** The person wants to add something a job was refused. They see the exact rule first. Only then is the name looked up: a page made it up, and it could carry something out. That comes last, and again after every other question, so that the answer is fresh. */
+export async function addRefused(start: Workspace, what: string, over: BrowserWindow | null, find?: Find): Promise<void> {
+  const rule = ruleFor(what, start.browser), id = start.id; let questions = 0; if (!rule) throw new Error("This address can only be entered in the settings.");
+  await settle([`${id} add ${what}`], () => {
+    const w = spaceOf(id); if (!w) throw new Error("This workspace was deleted. Nothing was added.");
+    if (w.browser.mode !== "only") throw new Error(`The network of “${w.name}” is no longer set to Only these. Nothing was added.`);
+    if (lists(w.browser.only, rule.to, +rule.ports)) return { asks: [], save: () => {} };
+    if (w.browser.only.length >= MOST) throw new Error(`There can be at most ${MOST} targets. Nothing was added.`);
+    const next: Reach = { ...w.browser, only: [...w.browser.only, rule] };
+    const q = { type: "question" as const, message: `Add ${rule.to}:${rule.ports} to “${w.name}”?`, buttons: ["Add", "Cancel"], defaultId: 1, cancelId: 1,
+      detail: `Jobs in this workspace can then reach ${rule.to} on port ${rule.ports}. This counts from the next job on.\n\n${programsWith(w, next)}\n\nWebsites often call addresses that nobody needs, for example for advertising or tracking. Add this one only if you know what it is for.` };
+    const asks: Ask[] = [[`add ${JSON.stringify([q.message, q.detail])}`, async () => { questions++; return (await (over ? dialog.showMessageBox(over, q) : dialog.showMessageBox(q))).response === 0; }]];
+    if (w.mode === "all") asks.push([`all ${JSON.stringify([w.name, next, w.stay])}`, () => { questions++; return allowAll(place, over, id ? `in “${w.name}”` : "in the browser", web(next, w.stay)); }]);
+    asks.push([`public ${questions}`, async () => { await mustBePublic(rule, find); return true; }]);
+    return { asks, save: () => { save(settings, keys, id ? withSpace({ ...w, browser: next }) : { ...more, browser: next }); tellSettings(id ? "spaces" : "machines"); } };
+  });
+}
 /** Only the settings window may use these. Problems come back as text, because errors would arrive with technical words around them. */
 const handle = (name: string, f: (...a: unknown[]) => unknown) => ipcMain.handle(`settings:${name}`, async (e: IpcMainInvokeEvent, ...a) => {
   if (!win || e.sender !== win.webContents || e.senderFrame?.url !== pathToFileURL(page).href) throw new Error("not allowed");
@@ -404,7 +433,7 @@ export function machineChannels(desk: MachineDesk) {
   handle("browser", async (x: any) => { await settle(Object.keys(x ?? {}).map((k) => `browser ${k}`), () => {
     const next = { ...more.browser };
     if (x?.network !== undefined) { if (!forBrowser(x.network)) throw new Error("There is no such choice for the browser."); next.mode = x.network; }
-    if (x?.targets !== undefined) { if (!Array.isArray(x.targets) || x.targets.length > MOST) throw new Error(`The browser can have at most ${MOST} targets.`); next.only = readTargets(x.targets.map(readTarget)); }
+    if (x?.targets !== undefined) { if (!Array.isArray(x.targets) || x.targets.length > MOST) throw new Error(`The browser can have at most ${MOST} targets.`); next.only = changedList(next.only, x.seen, readTargets(x.targets.map(readTarget))); }
     return { asks: more.mode === "all" && widens(more.browser, next, true) ? [allBrowser(next, more.base.stay)] : [], save: () => save(settings, keys, { ...more, browser: next }) };
   }); return view(); });
   for (const name of ["add", "update", "share", "setUp", "show", "restore", "eject", "attach", "reveal", "log", "remove"] as const)
@@ -464,7 +493,7 @@ function spaceChannels() {
     if (x?.name !== undefined) next.name = free(readName(x.name), w.id);
     if (x?.words !== undefined) next.words = readWords(x.words);
     if (x?.network !== undefined) { if (!forBrowser(x.network)) throw new Error("There is no such choice for the browser."); next.browser = { ...next.browser, mode: x.network }; }
-    if (x?.targets !== undefined) { if (!Array.isArray(x.targets) || x.targets.length > MOST) throw new Error(`A workspace can have at most ${MOST} targets.`); next.browser = { ...next.browser, only: readTargets(x.targets.map(readTarget)) }; }
+    if (x?.targets !== undefined) { if (!Array.isArray(x.targets) || x.targets.length > MOST) throw new Error(`A workspace can have at most ${MOST} targets.`); next.browser = { ...next.browser, only: changedList(next.browser.only, x.seen, readTargets(x.targets.map(readTarget))) }; }
     if (x?.mode !== undefined) next.mode = readMode(x.mode);
     if (next.mode === "all" && (w.mode !== "all" || widens(w.browser, next.browser, true))) asks.push([`all ${JSON.stringify([w.name, next.browser, next.stay])}`, () => allowAll(place, win, `in “${w.name}”`, web(next.browser, next.stay))]);
     if (x?.own !== undefined) next.models = x.own === true ? w.models ?? { acts: settings.acts, checks: settings.checks } : null;

@@ -345,6 +345,43 @@ test("models that changed while the last job makes room: the next one does not s
   assert.match((await hand("Third")).error, /deleted the job/); assert.equal(jobs().length, 4);
   jobs()[3].leave();
 });
+test("a refused address is added to the workspace of the job: the exact rule and the programs first, only then is the name looked up", async () => {
+  const only = (...t: string[]) => ({ mode: "only" as const, only: t.map(readTarget) }), shop = only("shop.example:443"), what = "login.example:443", rule = readTarget(what), links = [{ id: "c", program: "claude", hash: "x" }, { id: "d", program: "codex", hash: "y" }];
+  let looked: string[] = [], ip = "93.184.215.14"; const find = async (h: string) => { looked.push(h); return ip ? [{ address: ip, family: 4 }] : []; }, first = async () => { await until(() => dialogs.length > 0); return dialogs[0]; };
+  // One program was allowed exactly this list, the other one the whole web before.
+  const others = [{ id: "c", agreed: "x", reach: shop }, { id: "d", agreed: "x", reach: { mode: "internet", only: [] } }];
+  plant({ links }, { browser: shop, others }); let s = await launch(); s.loadSettings(); s.open(); touch(true); let start = s.spaceOf("a")!; const now = () => onDisk().spaces[0].browser;
+  assert.deepEqual(s.offers(start, [what, "shop.example:443", "10.1.2.3:443", "*.example:443", "intranet:80"]), [{ what, added: false }]);
+  let done = s.addRefused(start, what, null, find); let q = await first(); assert.equal(q.message, "Add login.example:443 to “Accounting”?"); assert.match(q.detail, /reach login\.example on port 443\. This counts from the next job on/); assert.match(q.detail, /advertising or tracking/);
+  assert.match(q.detail, /could reach it too: “Codex”\. You allowed them as much before/); assert.match(q.detail, /asks for your approval first: “Claude Code”\./); assert.deepEqual(looked, [], "nobody hears of the name before the person agreed");
+  q.press(1); await soon(done); assert.deepEqual([now(), looked], [shop, []]);
+  dialogs.length = 0; done = s.addRefused(start, what, null, find); (await first()).press(0); await soon(done); assert.deepEqual(now(), { mode: "only", only: [...shop.only, rule] }); assert.deepEqual(looked, ["login.example"]); assert.equal(dialogs.length, 1);
+  assert.equal(granted(s.spaceOf("a")!, "c", "x"), false); assert.equal(granted(s.spaceOf("a")!, "d", "x"), true); assert.deepEqual(start.browser, shop, "the running job keeps what it began with");
+  assert.deepEqual(s.offers(start, [what]), [{ what, added: true }]); await soon(s.addRefused(start, what, null, find)); assert.equal(now().only.length, 2);
+  // Internal by now, or not to be found: nothing is added.
+  for (const [to, why] of [["10.1.2.3", /does not lead only to public addresses/], ["", /could not be found/]] as const) { ip = to; dialogs.length = 0; const no = assert.rejects(s.addRefused(start, "other.example:80", null, find), why); (await first()).press(0); await soon(no); assert.equal(now().only.length, 2); }
+  for (const bad of ["*.example:443", "192.168.1.1:80", "shop.example:443", "x.example"]) await assert.rejects(s.addRefused(start, bad, null, find), /only be entered in the settings/); ip = "93.184.215.14";
+  // What changed while the question was open: a wider list is kept, a program that came along is named, another network or a deleted workspace gets nothing.
+  dialogs.length = 0; done = s.addRefused(start, "third.example:443", null, find); q = await first(); await s.call("space-update", "a", { other: "c", on: false }); q.press(0); await until(() => dialogs.length === 2); assert.doesNotMatch(dialogs[1].detail, /Claude Code/); dialogs[1].press(0); await soon(done); assert.equal(now().only.length, 3);
+  // The settings show an older list and change it meanwhile or afterwards: neither change takes the other one back.
+  const seen = now().only, last = readTarget("late.example:443"); dialogs.length = 0; done = s.addRefused(start, "late.example:443", null, find); q = await first(); await s.call("space-update", "a", { targets: seen.slice(1), seen }); q.press(0); await until(() => dialogs.length === 2 || now().only.length === 3); dialogs[1]?.press(0); await soon(done); assert.deepEqual(now().only, [...seen.slice(1), last]);
+  await s.call("space-update", "a", { targets: seen, seen: seen.slice(1) }); assert.deepEqual(now().only, [...seen, last]); await s.call("space-update", "a", { targets: seen, seen: now().only });
+  dialogs.length = 0; let no = assert.rejects(s.addRefused(start, "fourth.example:443", null, find), /no longer set to Only these/); q = await first(); await s.call("space-update", "a", { network: "internet" }); q.press(0); await soon(no); assert.equal(now().only.length, 3); assert.deepEqual(s.offers(start, [what]), []);
+  dialogs.length = 0; await s.call("space-update", "a", { network: "only" }); no = assert.rejects(s.addRefused(start, "fourth.example:443", null, find), /was deleted/); q = await first(); const gone = s.call("space-remove", "a"); await until(() => dialogs.length === 2); dialogs[1].press(0); await soon(gone); q.press(0); await soon(no); assert.deepEqual(s.offers(start, [what]), []);
+  // Where everything is allowed, the warning comes as well. A full list says so.
+  plant({}, { browser: shop, mode: "all" }); s = await launch(); s.loadSettings(); s.open(); touch(true); start = s.spaceOf("a")!; done = s.addRefused(start, what, null, find); (await first()).press(0); await until(() => dialogs.length === 2); assert.match(dialogs[1].message, /Allow everything in “Accounting”/); assert.match(dialogs[1].detail, /only the 2 targets/); dialogs[1].press(1); await soon(done); assert.equal(now().only.length, 1);
+  // The programs change and change back while the question is open: it is asked again, and so is the name server.
+  plant({ links }, { browser: shop, others: [others[0]] }); s = await launch(); s.loadSettings(); s.open(); touch(true); start = s.spaceOf("a")!; ip = "93.184.215.14"; let turns = 0, go = () => {};
+  no = assert.rejects(s.addRefused(start, what, null, async (h) => { if (++turns === 1) await new Promise<void>((ok) => { go = ok; }); return find(h); }), /does not lead only/); (await first()).press(0); await until(() => turns === 1);
+  await s.call("space-update", "a", { other: "c", on: false }); go(); await until(() => dialogs.length === 2); const back = JSON.parse(JSON.stringify(others[0])); await s.call("space-update", "a", { other: "c", on: true }); await s.allowIn("a", { name: "Claude Code", id: "c" }, back.agreed, back.reach); ip = "10.1.2.3"; dialogs[1].press(0); await soon(no); assert.equal(turns, 2); assert.equal(now().only.length, 1);
+  plant({}, { browser: shop, mode: "all" }); s = await launch(); s.loadSettings(); s.open(); touch(true); start = s.spaceOf("a")!; ip = "93.184.215.14";
+  // It leads elsewhere by the time the last question is answered.
+  dialogs.length = 0; no = assert.rejects(s.addRefused(start, what, null, find), /does not lead only/); (await first()).press(0); await until(() => dialogs.length === 2); ip = "10.1.2.3"; dialogs[1].press(0); await soon(no); assert.equal(now().only.length, 1); ip = "93.184.215.14";
+  plant({}, { browser: only(...Array.from({ length: 200 }, (_, n) => `h${n}.example`)) }); s = await launch(); s.loadSettings(); s.open(); await assert.rejects(s.addRefused(s.spaceOf("a")!, what, null, find), /at most 200/); assert.equal(now().only.length, 200);
+  // Default has its list with the machines, and its own programs.
+  plant({ browser: shop, clients: [{ name: "Tester", agreed: "x", reach: shop }] }); s = await launch(); s.loadSettings(); s.open(); done = s.addRefused(s.spaceOf("")!, what, null, find); q = await first(); assert.match(q.message, /to “Default”\?/); assert.match(q.detail, /asks for your approval first: “Tester”/); q.press(0); await soon(done);
+  assert.deepEqual(onDisk().browser.only, [...shop.only, rule]); assert.deepEqual(now(), whole.browser); await s.call("browser", { targets: [], seen: shop.only }); assert.deepEqual(onDisk().browser.only, [rule]); assert.equal(s.isAllowed({ name: "Tester", id: "" }, "x"), false);
+});
 test("a running job in Default gets no login that was added or released after its start, and loses a removed one at once", async (t) => {
   const login = { id: "1", name: "Old", sites: ["https://old.example"], source: "1password", ref: "abc" }; plant({ logins: [login] }); touch(true);
   const s = await launch(); t.after(s.lock); s.loadSettings(); s.open(); const job = s.extra(), names = (e = job) => e.logins!().map((l) => l.name), free = (e = job) => e.release!(e.logins!()[0], AbortSignal.timeout(5000));

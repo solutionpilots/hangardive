@@ -11,7 +11,7 @@ Add one in **Settings, Workspaces**, and choose it next to the job, under **On**
 | Setting | What it does |
 |---|---|
 | **Instructions** | What the agent gets first with every job here, for example "Begin at login.example.com". They allow nothing: the rules, the second model and you decide as before |
-| **Network** | As for [the browser](network.md): public websites, only your targets, or your internal network too. Whole websites, not single pages of them |
+| **Network** | As for [the browser](network.md): public websites, only your targets, or your internal network too. Whole websites, not single pages of them. With **Only these** you can also add [an address a job was refused](network.md#a-refused-address) |
 | **Questions** | Ask about everything, Auto, or Everything allowed, see [Approvals](approvals.md) |
 | **Words that always ask** | In addition to those under Approvals |
 | **Logins** | For each one: off, asks each time, or signs in without asking. The last needs Touch ID. With “Ask about everything”, and with Auto in jobs from other programs, it asks all the same. A login you add later is off here until you switch it on. One you enter in a job of this workspace is on here at once, and in Default |
