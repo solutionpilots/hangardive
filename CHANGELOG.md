@@ -9,6 +9,7 @@
 - If a job ends while a step is on its way, such as an order or a payment, nobody knows whether it happened. The job now ends as Outcome unclear and no longer as Failed or Stopped. The app shows that step and asks you to check it. Programs that hand over jobs get `unclear` as a status of its own, with the advice not to simply start the job again
 - Other programs can give a job an id of their own, `request_id`. If the answer gets lost and they ask again, they get the same job and no second one starts. This counts until you quit the app
 - The app no longer says that a model at an address on your Mac runs there. It cannot see whether a gateway passes anything on, says so, and also asks when such an address is new during a job. Ollama’s cloud models are named as what they are. Other programs you allowed with a model at such an address ask you once more
+- Umlauts, accents and € can be typed on the ready Linux desktop, by you while you are in control and by the agent: in the text editor, LibreOffice and Firefox. Not while a terminal is open, or a field that the app recognises as one for a password is on the screen. Where it does not work, the app says so
 - The two chosen models are still chosen after a restart. Before, the choice was gone at every start unless both models ran on your Mac
 - The list of the last 30 jobs stays when you quit the app, encrypted on your Mac
 - Jobs that have ended can be deleted from the list, with × beside their name
