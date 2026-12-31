@@ -24,14 +24,14 @@
 
 You need a Mac with Apple silicon, macOS 15 or later, 16 GB of memory and 8 GB of free space.
 
-1. Download [HangarDive.dmg](https://github.com/solutionpilots/hangardive/releases/latest/download/HangarDive.dmg), open it and drag HangarDive to Applications. Then start HangarDive. The app is signed by SOLUTION PILOTS OU and notarised by Apple. macOS may ask once whether you want to open it.
+1. Download [HangarDive.dmg](https://github.com/solutionpilots/hangardive/releases/latest/download/HangarDive.dmg), open it and drag HangarDive to Applications. Then start HangarDive.
 2. Press **Set Up**. It downloads about 350 MB and builds the machine for the browser, which takes a minute or two.
 3. Choose two models in the settings: one acts, one checks. We use **Claude Haiku 5.5** with a key from Anthropic and **Jev** with a key from OpenRouter. HangarDive fills them in by itself once both keys are saved. [Other models](docs/guide/models.md), also on your own Mac with Ollama, work too.
 4. Give it a first job:
 
    > Look up on Wikipedia when the Eiffel Tower was finished and how tall it is.
 
-For the Linux desktop, change **On Browser** next to the text field to **Linux desktop** and press **Get** once. That is a second download and needs 12 GB more while it is built. The model that acts has to see pictures there, as Haiku does. [Getting started](docs/getting-started.md) goes through all of this with pictures.
+For the Linux desktop, change **On Browser** next to the text field to **Linux desktop** and press **Get** once. That is a second download and needs 12 GB more while it is built.
 
 ## Why
 

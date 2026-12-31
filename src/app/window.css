@@ -22,6 +22,7 @@ nav button:hover:not(:disabled) { background: var(--hover); filter: none; }
 #next button { flex: 1; min-width: 0; height: auto; min-height: 34px; padding: 5px 10px; border: 0; border-radius: 9px; background: none; text-align: left; font-weight: 400; } #next span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #next small { display: block; overflow: hidden; text-overflow: ellipsis; color: var(--soft); font-size: 12px; } #next small.bad { white-space: normal; color: var(--warn); } #next .remove { flex: none; width: 30px; padding: 5px 0; text-align: center; color: var(--soft); }
 #jobs { flex: 1; min-height: 0; overflow-y: auto; -webkit-app-region: no-drag; }
+#kept { flex: none; margin: 6px 10px; font-size: 12px; color: var(--soft); }
 #jobs button[aria-current=true] { background: var(--chosen); }
 #jobs > div { display: flex; border-radius: 9px; } #jobs > div > button:first-child { flex: 1; min-width: 0; } #jobs .end { flex: none; width: auto; padding: 0 9px; font-size: 12px; color: var(--soft); }
 #jobs .remove { flex: none; width: 30px; padding: 0; justify-content: center; color: var(--soft); opacity: 0; } #jobs > div:hover .remove, #jobs .remove:focus-visible { opacity: 1; }
