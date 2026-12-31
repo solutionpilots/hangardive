@@ -52,6 +52,8 @@ function queue(list) {
   go();
 }
 function jobs(list) { past = list; draw(); }
+/** Earlier jobs that could not be read or saved. */
+function kept(text) { $("kept").textContent = text; $("kept").hidden = !text; }
 /** One row for each job. It stays the same element while the job changes: a button that is replaced while it is pressed would not hear the click. */
 const lines = new Map();
 function line(j) {
@@ -368,7 +370,7 @@ $("yes").onclick = async () => {
 };
 window.hangardive.onQueue(queue); void window.hangardive.queue().then(queue);
 window.hangardive.onPast(jobs);
-window.hangardive.past().then(jobs); window.hangardive.state().then(state);
+window.hangardive.past().then(jobs); window.hangardive.onKept(kept); window.hangardive.kept().then(kept); window.hangardive.state().then(state);
 /** A new version: offered, loading, loaded. A failure is shown only if the person wanted to load it. */
 let newest = null;
 const update = (u) => {
