@@ -43,12 +43,18 @@ test("an attached file goes with its job and no other: through the list of waiti
   const call = async (name: string, ...a: unknown[]) => handlers.get(name)({ sender: g.electron.window.webContents, senderFrame: { url: pathToFileURL(resolve("src/app/window.html")).href } }, ...a);
   assert.deepEqual(copies(), [], "what was left over goes at the start");
 
-  // Dropped and chosen. What is refused is said, and no path goes back to the window.
-  const dropped = await call("attach-drop", [at("a.txt"), at("Folder"), at("link"), ""], []);
+  // What the field gets: the files are listed at once, and each says later what became of it.
+  const attach = async (how: string, ...a: unknown[]) => {
+    const listed = await call(how, ...a), done = await Promise.all(listed.files.map((f: any) => call("attach-copied", f.id)));
+    assert.ok(!JSON.stringify([listed, done]).includes(mine), "no path goes back to the window");
+    return { files: done.flatMap((d: any) => d.file ?? []), no: [...done.flatMap((d: any) => d.no ?? []), ...listed.no] };
+  };
+
+  // Dropped and chosen. What is refused is said.
+  const dropped = await attach("attach-drop", [at("a.txt"), at("Folder"), at("link"), ""], []);
   assert.deepEqual(dropped.files.map((f: any) => [f.name, f.size]), [["a.txt", 97]]);
   assert.match(dropped.no.join(" "), /folder or a package.*is a link.*Only files on this Mac/);
-  assert.ok(!JSON.stringify(dropped).includes(mine));
-  picked = [at("b.txt")]; const chosen = await call("attach-pick", [dropped.files[0].id]);
+  picked = [at("b.txt")]; const chosen = await attach("attach-pick", [dropped.files[0].id]);
   assert.deepEqual(chosen.files.map((f: any) => f.name), ["b.txt"]);
   assert.deepEqual(asked[0].properties, ["openFile", "multiSelections", "noResolveAliases"]);
   const a = dropped.files[0].id, b = chosen.files[0].id;
@@ -72,14 +78,14 @@ test("an attached file goes with its job and no other: through the list of waiti
   await until(() => !copies().includes(b));
 
   // A template has no files, and takes none from the field.
-  picked = [at("d.txt")]; const d = (await call("attach-pick", [])).files[0].id;
+  picked = [at("d.txt")]; const d = (await attach("attach-pick", [])).files[0].id;
   await call("template-save", { id: "", name: "t", text: "Do it", want: "", columns: [], place: "", acts: model, checks: model });
   const t = (await call("templates")).list.find((x: any) => x.name === "t").id;
   await call("template-start", t, {}, (await call("template-preview", t, {})).shown);
   waiting = (await call("queue")).jobs; assert.equal(waiting[0].files, undefined); assert.ok(copies().includes(d));
   await call("unqueue", waiting[0].id);
 
-  picked = [at("c.txt")]; const c = (await call("attach-pick", [])).files[0].id;
+  picked = [at("c.txt")]; const c = (await attach("attach-pick", [])).files[0].id;
   await job("third", [c]);
   await call("stop", first);
   await until(async () => (await call("state")).title === "third");

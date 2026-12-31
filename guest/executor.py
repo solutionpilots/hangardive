@@ -152,6 +152,9 @@ JS = r"""
   const submitters = f => every('button,input').filter(b => b.form === f && (b.type === 'submit' || b.type === 'image'));
   const route = f => f ? [formAction(f), formGet('method')(f), formGet('target')(f), formGet('enctype')(f), document.querySelector('base[target]')?.getAttribute('target') ?? '',
     ...submitters(f).map(b => [...['formaction', 'formmethod', 'formtarget', 'formenctype'].map(n => b.getAttribute(n)), b.hasAttribute('formaction') ? b.formAction : ''])] : [];
+  // How a form sends, now: where, by which method, into which window, and where buttons of their own would send it. One more plain button changes nothing.
+  const way = f => f ? JSON.stringify([formAction(f), formGet('method')(f), formGet('target')(f), formGet('enctype')(f), document.querySelector('base[target]')?.getAttribute('target') ?? '',
+    [...new Set(submitters(f).map(b => [b.getAttribute('formaction') === null ? null : b.formAction, ...['formmethod', 'formtarget', 'formenctype'].map(n => b.getAttribute(n))]).filter(a => a.some(x => x !== null)).map(a => JSON.stringify(a)))].sort()]) : '';
   // Other websites than this one that the form can send to.
   const others = f => f ? [...new Set([formAction(f), ...submitters(f).filter(b => b.hasAttribute('formaction')).map(b => b.formAction)].filter(u => !/^javascript:/i.test(u))
     .map(u => { let o = 'null'; try { o = new URL(u).origin; } catch {} return o === 'null' ? u.slice(0, 80) : o; }).filter(o => o !== self.origin))] : [];
@@ -269,14 +272,16 @@ JS = r"""
       if (Date.now() > until) return { gone: 'the permission expired' };
       if (f.gone) return f; if (f.disabled) return { gone: 'the element is disabled' };
       if (JSON.stringify(f) !== expected) return { gone: 'the page changed' };
-      const e = nodes.get(id).deref(), form = e.form, aim = () => JSON.stringify([location.href, route(form)]), was = aim(), all = new DataTransfer();
+      const e = nodes.get(id).deref(), was = way(e.form), page = location.href, all = new DataTransfer();
       for (const x of [...stays(e, act.text), ...spare.files]) all.items.add(x);
-      e.files = all.files; for (const x of e.files) ours.add(x);
+      e.files = all.files; const put = [...e.files]; for (const x of put) ours.add(x);
       // The page hears of it as if the person had chosen it. What its scripts do with that runs here and now.
       e.dispatchEvent(new Event('input', { bubbles: true, composed: true })); e.dispatchEvent(new Event('change', { bubbles: true }));
-      if (aim() === was) return {};
-      e.value = '';                                       // the form now goes elsewhere, or the page is another one
-      return { moved: true }; } };
+      // Then the field itself: still there, with exactly these files, and its form of now sends the same way.
+      const moved = !e.isConnected ? 'gone' : !e.files || e.files.length !== put.length || put.some((x, i) => e.files[i] !== x) ? 'files' : way(e.form) !== was ? 'form' : location.href !== page ? 'address' : '';
+      if (!moved) return {};
+      e.value = '';
+      return { moved }; } };
 })()
 """
 
@@ -754,7 +759,7 @@ class Executor:
             finally: self.b.accept = None                # an OK belongs to this step only
             if not isinstance(out, dict): raise Unsure("no answer from the step")
             if "gone" in out: raise Refused(out["gone"])
-            moved = {"moved": True} if path and self.put(ready, act, path, shown, until, expires).get("moved") else {}
+            moved = self.put(ready, act, path, shown, until, expires) if path else {}
             if act["do"] == "click" and ready[3].get("href"): self.followed[(ready[2], ready[3]["href"])] = before
             if out.get("tab"): self.b.new_tab()          # or the next look would still show the old page
             return {"done": action, "note": "the page did not ask this question" if unasked else str(out.get("note", "")), **moved}

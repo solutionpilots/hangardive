@@ -64,8 +64,6 @@ export abstract class Work extends EventEmitter {
   protected ended = new AbortController();                 // stops model calls together with the job
   protected allowed = new Map<string, { label: string; left: number }>();
   protected receiving = new Set<string>();                 // websites that may get text for the rest of the job
-  protected handed = new Map<string, string>();            // files that a website got with the person's yes, and the line that says so
-  protected yesses = 0;                                    // goes up when every earlier yes ends, so that a step still on its way cannot bring one back
   protected back: (() => void) | null = null;              // set while the person is in control
   protected handedBack: Promise<void> = Promise.resolve();
   protected taken: () => void = () => {};
@@ -190,7 +188,7 @@ export abstract class Work extends EventEmitter {
     this.set({ status: "stopping", ask: null, help: "" });
     this.end();
     await this.gone;
-    this.allowed.clear(); this.receiving.clear(); this.handed.clear(); this.letGo();
+    this.allowed.clear(); this.receiving.clear(); this.letGo();
     this.set({ status, why, allowed: [], times: { ...this.state.times!, ended: Date.now() }, ...(unclear === undefined ? {} : { unclear }) });
     this.outside = this.state.proof && this.forModels(this.state.proof); this.outsideNames = new Map((this.state.files ?? []).map((f) => [f.id, this.forModels(f.name)])); this.kept = this.hidden();
     this.numbers?.clear(); this.veil.clear();              // others may keep a finished job for its result, but not what it filled in
@@ -370,11 +368,10 @@ export abstract class Work extends EventEmitter {
   }
 
   /** The one place that lets a step happen: approved for the job, harmless, or the person says yes. `here`: it stays where it is and sends nothing. `has`: a saved login, which always asks. `plain`: nothing a second model could say more about. */
-  /** `file`: the step gives a website a file of the person. `ask`: what the question shows of it. `given`: that website has had it with their yes. */
-  protected async approve(facts: Facts, act: Action, takes: number, verdict: Verdict, { here, plain, file, ...login }: { here: boolean; plain?: boolean; has?: Ask["has"]; file?: { ask: NonNullable<Ask["file"]>; given: boolean } }): Promise<boolean> {
-    const first = !!file && !file.given;                   // asked whatever else is allowed
-    this.needed = this.state.mode !== "all" || "has" in login || first; this.level = null;
-    if (this.state.mode === "all" && !("has" in login) && !first) return (this.acting = true);
+  /** `file`: the step gives a website a file of the person, and this is what the question shows of it. The person is asked every time, whatever else is allowed. */
+  protected async approve(facts: Facts, act: Action, takes: number, verdict: Verdict, { here, plain, file, ...login }: { here: boolean; plain?: boolean; has?: Ask["has"]; file?: Ask["file"] }): Promise<boolean> {
+    this.needed = this.state.mode !== "all" || "has" in login || !!file; this.level = null;
+    if (this.state.mode === "all" && !("has" in login) && !file) return (this.acting = true);
     if (this.state.mode === "ask" && !verdict.reasons.length) verdict.reasons.push("You want to be asked about every step");
     if (verdict.quiet && this.state.mode === "usual" && !("has" in login)) { this.needed = false; return (this.acting = true); }
     const same = verdict.group ?? sameAction(facts, act), known = verdict.repeat ? this.allowed.get(same) : undefined;
@@ -402,12 +399,12 @@ export abstract class Work extends EventEmitter {
     // Level 1: no rule objects, and the second model finds it harmless and, unless it only shows something, part of the job.
     const tired = this.free >= MOST;
     if (second?.level === "harmless" && (second.covered || shows) && !verdict.reasons.length && !tired) { this.free++; this.needed = false; return (this.acting = true); }
-    if (file?.given && fits) return (this.acting = true);
     if (second?.level === "severe") { verdict.heavy = true; verdict.repeat = false; }
     if (tired) verdict.reasons.push(`${MOST} steps in a row without a question`);
     this.free = 0;
     this.askedFor = same;
-    return (this.acting = await this.question({ facts: this.veil.over(facts), act, second: second?.why ?? "", ...login, ...(file ? { file: file.ask } : {}), ...verdict }, takes));
+    // A question about a file is shown as it is: the words for saved logins in place of a name or a website would mislead. It goes to no model and into no record.
+    return (this.acting = await this.question({ facts: file ? facts : this.veil.over(facts), act, second: second?.why ?? "", ...login, ...(file ? { file } : {}), ...verdict }, takes));
   }
   /** Asks the person and waits for the answer. No, if the job went on without it. */
   protected async question(ask: Omit<Ask, "id">, takes: number): Promise<boolean> {
@@ -468,12 +465,11 @@ export abstract class Work extends EventEmitter {
   }
   /** Passwords and codes that were filled in, taken out of what the person wrote and of what was done before a model gets it. */
   hide<T>(x: T): T { return this.veil.own(x); }
-  protected listAllowed() { this.set({ allowed: [...[...this.allowed.values()].map((a) => a.label), ...[...this.receiving].map((site) => `Text to ${site}`), ...this.handed.values()] }); }
+  protected listAllowed() { this.set({ allowed: [...[...this.allowed.values()].map((a) => a.label), ...[...this.receiving].map((site) => `Text to ${site}`)] }); }
   /** Takes back every approval for the rest of the job, also for a click that has not left yet. */
   forget() {
-    if (!this.over) this.yesses++;
-    if (this.over || !this.allowed.size && !this.receiving.size && !this.handed.size) return;
-    this.allowed.clear(); this.receiving.clear(); this.handed.clear();
+    if (this.over || !this.allowed.size && !this.receiving.size) return;
+    this.allowed.clear(); this.receiving.clear();
     if (this.acting) this.recalled = true;
     this.listAllowed();
   }

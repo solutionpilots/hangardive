@@ -39,7 +39,7 @@ export type Input =
 /** Decides about one action. `true` means yes, a text says why it is not possible, anything else means no. */
 export type Decide = (facts: Facts) => Promise<boolean | string>;
 /** `step`: with "unknown", what may have happened, in words for the person. */
-export type Outcome = { result: "done" | "refused" | "changed" | "unknown"; why?: string; takeover?: boolean; unsure?: boolean; step?: string; moved?: boolean };   // moved: the page changed right as it got a file, and the field was emptied
+export type Outcome = { result: "done" | "refused" | "changed" | "unknown"; why?: string; takeover?: boolean; unsure?: boolean; step?: string; moved?: string };   // moved: what was different right after a field got a file. The field was emptied as far as it could be
 
 const TEXTS = ["label", "role", "type", "page", "query", "href", "submits_to", "dialog", "near", "same", "choice"] as const, FLAGS = ["secret", "disabled"] as const, MAYBE = { signin: "string", top: "string", entry: "boolean", alone: "boolean", long: "boolean", more: "boolean", goes: "string", origin: "string", sends_to: "string", stays: "string" } as const;
 /** The VM is not trusted: what it says about an element is only used in exactly the expected shape. Anything else it adds is left out, such as the parts that only a machine known as a picture has. */
@@ -58,6 +58,9 @@ export function readCookies(text: string): string {
   if (Buffer.byteLength(JSON.stringify(text)) > COOKIES) throw new Error("the websites keep too much for this");
   return text;
 }
+
+/** What the guest found different after a file went into a field. */
+const MOVED: Record<string, string> = { gone: "the website replaced or removed the field", files: "the field does not hold exactly the files that were put in", form: "the field’s form now sends elsewhere or in another way", address: "the page has another address" };
 
 /** A line from the VM is never longer. A picture, or what a website keeps in cookies, is a few megabytes at most. */
 const LINE = 16 * 1024 * 1024, TOO_MUCH = "the VM sent more than it may";
@@ -235,7 +238,8 @@ export class Guest {
     if (JSON.stringify(now.facts) !== JSON.stringify(first.facts)) return { result: "changed", why: "the page changed" };
     if (!still()) return { result: "changed", why: "the approval was taken back before the step" };
     const r = await this.once({ do: "commit", nonce: now.nonce, action: randomUUID(), ...(text === undefined ? {} : { text }), ...(left ? { within: Math.max(0, left()) } : {}) }, still);
-    if (r.ok && r.moved === true) return { result: "done", why: "the page changed while the file was put in, so the field was emptied", moved: true };
+    const moved = r.ok && typeof r.moved === "string" ? MOVED[r.moved] ?? MOVED.files : "";
+    if (moved) return { result: "done", why: moved, moved };
     if (r.ok) return r.note ? { result: "done", why: String(r.note).slice(0, 200) } : { result: "done" };
     return { result: r.unsure ? "unknown" : "changed", why: r.why };      // unknown: it may have happened, never try again by itself
   }

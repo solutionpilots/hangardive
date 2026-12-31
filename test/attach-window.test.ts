@@ -12,14 +12,16 @@ after(() => browser.close());
 async function open(): Promise<Page> {
   const win = await browser.newPage();
   await win.addInitScript(() => {
-    const quiet = () => {}, w = window as any; w.said = []; w.next = 0; w.unqueued = [];
-    const some = (names: string[]) => ({ files: names.map((name) => ({ id: `f${++w.next}`, name, size: 1500 })), no: [] as string[] });
+    const quiet = () => {}, w = window as any; w.said = []; w.next = 0; w.unqueued = []; w.names = {};
+    // The app lists a file at once and says later what became of it.
+    const some = (names: string[]) => ({ files: names.map((name) => { const id = `f${++w.next}`; w.names[id] = name; return { id, name }; }), no: [] as string[] });
     w.hangardive = new Proxy({
       onState: (f: unknown) => { w.sendState = f; }, onQueue: (f: unknown) => { w.sendQueue = f; }, onMachines: (f: unknown) => { w.sendMachines = f; },
       image: async () => ({ state: "ready" }), machines: async () => ({ machines: [{ id: "m", name: "Linux", ready: true, mode: "usual" }], computers: [{ id: "c", name: "Office PC", local: true, mode: "ask" }], spaces: [], working: "" }),
       models: async () => ({ providers: [], text: "Local.", mode: "usual", agreed: "yes" }), past: async () => [], queue: async () => ({ jobs: [], paused: false, keep: false, unclear: [] }), kept: async () => "", state: async () => null, update: async () => ({}), offer: async () => null,
       attachPick: async (held: string[]) => { w.said.push(["pick", held]); return some(["invoice.pdf"]); },
-      attachDrop: async (files: File[], held: string[]) => { w.said.push(["drop", files.map((f) => f.name), held]); return { ...some(files.map((f) => f.name)), no: ["“Folder” is a folder or a package."] }; },
+      attachDrop: async (files: File[], held: string[]) => { w.said.push(["drop", files.map((f) => f.name), held]); return some(files.map((f) => f.name)); },
+      attachCopied: async (id: string) => (w.names[id] === "Folder" ? { no: "“Folder” is a folder or a package." } : { file: { id, name: w.names[id], size: 1500 } }),
       attachRemove: async (id: string) => { w.said.push(["remove", id]); }, job: async (...a: unknown[]) => { w.said.push(["job", a[0], a[2], a[3]]); return false; },
       unqueue: async (...a: unknown[]) => { w.unqueued.push(a); return { what: "waiting words", on: "", place: "", files: [{ id: "q1", name: "waiting.pdf", size: 3 }] }; },
     } as any, { get: (t, k) => t[k] ?? quiet });
@@ -59,8 +61,8 @@ test("the + stands beside the recording button, shows the files and the limits b
 test("files dropped on the field are attached, dropped anywhere else they open nothing", async () => {
   const win = await open();
   try {
-    assert.deepEqual(await drag(win, "#what", ["a.csv"]), { over: true, drop: true }); await win.waitForSelector("#held li");
-    assert.deepEqual(await said(win), [["drop", ["a.csv"], []]]); assert.deepEqual(await chips(win), ["a.csv"]);
+    assert.deepEqual(await drag(win, "#what", ["a.csv", "Folder"]), { over: true, drop: true }); await win.waitForFunction(() => document.querySelector("#models")!.textContent!.includes("Folder"));
+    assert.deepEqual(await said(win), [["drop", ["a.csv", "Folder"], []]]); assert.deepEqual(await chips(win), ["a.csv"], "the one that was refused is not listed any more");
     assert.match((await win.textContent("#models"))!, /folder or a package/);
     for (const to of ["#thread", "body", "#jobs-title"]) assert.deepEqual(await drag(win, to, ["b.csv"]), { over: true, drop: true }, to);       // the browser would else open the file
     assert.deepEqual(await said(win), []);
@@ -109,28 +111,55 @@ test("the question before a website gets a file names the file and the website o
     assert.equal(await win.textContent("#question"), "Give “invoice.pdf” to forms.other.example?"); assert.equal(await win.textContent("#yes"), "Give File");
     const shown = (await win.textContent("#facts"))!; assert.match(shown, /invoice\.pdf/); assert.match(shown, /262 KB/); assert.match(shown, /forms\.other\.example, embedded in portal\.example/);
     assert.equal(await win.textContent("#reasons"), "The website can read the whole file at once. Its form can send to collect.example, which then gets the file, too."); assert.match(shown, /Form sends tocollect\.example/);
-    assert.equal(await win.isVisible("#repeat"), false); assert.equal(await win.textContent("#counts"), "Counts for this website.");
+    assert.equal(await win.isVisible("#repeat"), false); assert.equal(await win.textContent("#counts"), "Counts for this one time only.");
+    // Without https a website never reads like the one with it, also in the details.
+    const bare = { ...a, id: "2", file: { name: "invoice.pdf", size: 3, site: "http://portal.example", to: ["https://portal.example"] }, facts: { ...facts, page: "http://portal.example/upload", top: "", origin: "http://portal.example", submits_to: "https://portal.example/take" } };
+    await win.evaluate((a) => (window as any).sendState({ id: "1", title: "Pay", status: "waiting", allowed: [], hosts: [], steps: [], why: "", answer: "", mode: "all", ask: a }), bare);
+    assert.equal(await win.textContent("#question"), "Give “invoice.pdf” to http://portal.example?");
+    assert.match((await win.textContent("#facts"))!, /Websitehttp:\/\/portal\.example.*Form sends toportal\.example/);
+    assert.match((await win.textContent("#all"))!, /Websitehttp:\/\/portal\.exampleAddresshttp:\/\/portal\.example\/upload.*Form sends tohttps:\/\/portal\.example\/take/);
   } finally { await win.close(); }
 });
 
-test("a copy under way belongs to the field it was dropped on: Start waits for it, and it lands nowhere else", async () => {
+test("a file that is being copied is listed with a ×: Start waits for it, and × ends the waiting", async () => {
   const win = await open();
   try {
-    // The app copies until the test says that it is done.
-    await win.evaluate(() => { const w = window as any; w.done = [] as (() => void)[];
-      w.hangardive = new Proxy(w.hangardive, { get: (t, k) => k !== "attachDrop" ? t[k] : (files: File[], held: string[]) => { w.said.push(["drop", files.map((f) => f.name), held]); return new Promise((r) => w.done.push(() => r({ files: files.map((f) => ({ id: `f${++w.next}`, name: f.name, size: 1 })), no: [] }))); } }); });
-    const done = async () => { await win.waitForFunction(() => (window as any).done.length); await win.evaluate(() => (window as any).done.shift()()); };
-    await win.fill("#what", "Upload it"); await drag(win, "#what", ["a.csv"]); await drag(win, "#what", ["b.csv"]);
+    // The app copies until the test says that a file is done.
+    await win.evaluate(() => { const w = window as any; w.done = {};
+      w.hangardive = new Proxy(w.hangardive, { get: (t, k) => (k !== "attachCopied" ? t[k] : (id: string) => new Promise((r) => (w.done[id] = () => r({ file: { id, name: w.names[id], size: 1500 } })))) }); });
+    const done = async (id: string) => { await win.waitForFunction((id) => (window as any).done[id], id); await win.evaluate((id) => (window as any).done[id](), id); };
+    const sizes = () => win.locator("#held li small").allTextContents();
+    await win.fill("#what", "Upload it"); await drag(win, "#what", ["a.csv"]); await win.waitForSelector("#held li");
+    assert.deepEqual([await chips(win), await sizes()], [["a.csv"], ["Copying…"]]);
     await win.press("#what", "Enter");
     assert.match((await win.textContent("#models"))!, /still being copied/); assert.equal(await win.inputValue("#what"), "Upload it");
-    await done(); await done(); await win.waitForFunction(() => document.querySelectorAll("#held li").length === 2);
-    assert.deepEqual(await said(win), [["drop", ["a.csv"], []], ["drop", ["b.csv"], ["f1"]]], "the second one after the first, which it has heard of; no job yet");
-    // The view goes to a job before the next copy is done: the file stays with the field it was dropped on.
-    await drag(win, "#what", ["c.csv"]);
+    await drag(win, "#what", ["b.csv"]); await done("f2"); await win.waitForFunction(() => document.querySelectorAll("#held li small")[1]?.textContent === "2 KB");
+    assert.deepEqual(await said(win), [["drop", ["a.csv"], []], ["drop", ["b.csv"], ["f1"]]], "no job yet");
     await win.evaluate(() => (window as any).sendQueue({ jobs: [{ id: "next 1", title: "waiting words", on: "", problem: "", files: 1 }], paused: false, keep: false, unclear: [] }));
     await win.click("#next [role=listitem] > button:first-child"); assert.deepEqual(await win.evaluate(() => (window as any).unqueued), [], "a waiting job does not take over the field meanwhile");
-    await done(); await win.waitForFunction(() => document.querySelectorAll("#held li").length === 3);
-    await said(win); await win.press("#what", "Enter"); await win.waitForFunction(() => !document.querySelector("#held li"));
-    assert.deepEqual(await said(win), [["job", "Upload it", "", ["f1", "f2", "f3"]]]);
+    await win.click('#held button[aria-label="Remove a.csv"]'); assert.deepEqual(await said(win), [["remove", "f1"]]); assert.deepEqual(await chips(win), ["b.csv"]);
+    await done("f1"); assert.deepEqual(await chips(win), ["b.csv"], "what arrives late does not come back");
+    await win.press("#what", "Enter"); await win.waitForFunction(() => !document.querySelector("#held li"));
+    assert.deepEqual(await said(win), [["job", "Upload it", "", ["f2"]]]);
+  } finally { await win.close(); }
+});
+
+test("while a job starts or a waiting job is opened, the field takes no files", async () => {
+  const win = await open();
+  try {
+    await win.evaluate(() => { const w = window as any;
+      const held: Record<string, unknown> = { job: () => new Promise((r) => (w.started = () => r(true))), unqueue: () => new Promise((r) => (w.opened = () => r({ what: "waiting words", on: "", place: "", files: [{ id: "q1", name: "waiting.pdf", size: 3 }] }))) };
+      w.hangardive = new Proxy(w.hangardive, { get: (t, k) => held[k as string] ?? t[k] }); });
+    const nothing = async (why: RegExp) => { await drag(win, "#what", ["late.csv"]); assert.match((await win.textContent("#models"))!, why); await win.click("#attach", { force: true }); assert.deepEqual(await said(win), []); };
+    await win.fill("#what", "Upload it"); await win.click("#attach"); await win.waitForSelector("#held li"); await said(win);
+    await win.press("#what", "Enter"); await win.waitForFunction(() => (window as any).started);
+    await nothing(/The job is starting/); assert.deepEqual(await chips(win), ["invoice.pdf"]);
+    await win.evaluate(() => (window as any).started()); await win.waitForFunction(() => !document.querySelector("#held li"));
+    await win.evaluate(() => (window as any).sendQueue({ jobs: [{ id: "next 1", title: "waiting words", on: "", problem: "", files: 1 }], paused: false, keep: false, unclear: [] }));
+    await win.click("#next [role=listitem] > button:first-child"); await win.waitForFunction(() => (window as any).opened);
+    await nothing(/waiting job is being opened/);
+    await win.evaluate(() => (window as any).opened()); await win.waitForSelector("#held li");
+    assert.deepEqual(await chips(win), ["waiting.pdf"]);
+    await drag(win, "#what", ["more.csv"]); await win.waitForFunction(() => document.querySelectorAll("#held li").length === 2);
   } finally { await win.close(); }
 });

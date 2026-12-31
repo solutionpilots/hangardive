@@ -18,7 +18,7 @@ function ask(r) {
   if (r.ask) {
     shortened = false; const a = r.ask, facts = a.to ? entering(a) : a.file ? handing(a) : glance(a.facts, a.act, a.reasons, a.has); $("question").textContent = headline(a);
     // Something left out: here the person can only refuse, or look at the whole in the window.
-    $("why").textContent = because(a); $("yes").hidden = shortened; if (shortened) $("said").textContent = "There is more to see. Review shows everything.";
+    $("why").textContent = a.file ? `${because(a)} Every hand-over asks.` : because(a); $("yes").hidden = shortened; if (shortened) $("said").textContent = "There is more to see. Review shows everything.";
     $("facts").replaceChildren(...facts.map(([k, v]) => { const d = document.createElement("div"), t = document.createElement("dt"), b = document.createElement("dd"); t.textContent = k; b.textContent = v; d.append(t, b); return d; }));
     $("no").textContent = "Refuse"; $("yes").textContent = a.heavy ? (a.act.do === "login" ? "Sign In with Touch ID…" : "Allow with Touch ID…") : a.file ? "Give File" : "Allow Once";
   } else { $("question").textContent = r.title; $("why").textContent = r.text; $("no").textContent = "Don’t Allow"; $("yes").textContent = { help: "Take Over", paused: "Continue", program: "Allow" }[r.kind]; }

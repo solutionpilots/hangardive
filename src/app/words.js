@@ -26,6 +26,8 @@ let shortened = false;
 const brief = (t, n) => (t.length > n ? ((shortened = true), `${t.slice(0, n - 1)}…`) : t);
 const host = (a) => { try { return new URL(a).host || a; } catch { return a; } };
 const site = (a) => { try { return new URL(a).origin; } catch { return a; } };
+/** For who gets a file: a website without https is shown with http:// in front. */
+const web = (a) => (/^http:/i.test(a) ? `http://${host(a)}` : host(a));
 /** What decides at a glance. Everything, in full, is under Details. */
 function glance(f, act, reasons, has) {
   const spot = (a) => { try { const u = new URL(a); return brief(u.host + (u.pathname === "/" ? "" : u.pathname) + (u.search ? ((shortened = true), " with details in the address") : ""), 120); } catch { return brief(a, 90); } }, away = f.submits_to && bare(f.submits_to) !== bare(f.page + f.query);
@@ -53,10 +55,10 @@ function glance(f, act, reasons, has) {
 const sitesOf = (a) => a.to.map((s) => s.replace("https://", "")).join(" and ");
 /** A file of the person and who gets it: the website of the frame that receives it. From `file`, which is never shown with the words for saved logins. */
 function handing({ facts: f, file }) {
-  return [["File", file.name], ["Size", file.size < 1000 ? `${file.size} B` : file.size < 1e6 ? `${Math.round(file.size / 1000)} KB` : `${(file.size / 1e6).toFixed(1)} MB`], ["Website", file.top && site(file.top) !== site(file.site) ? `${host(file.site)}, embedded in ${host(file.top)}` : host(file.site)], ["Field", f.label || "without a name"],
+  return [["File", file.name], ["Size", file.size < 1000 ? `${file.size} B` : file.size < 1e6 ? `${Math.round(file.size / 1000)} KB` : `${(file.size / 1e6).toFixed(1)} MB`], ["Website", file.top && site(file.top) !== site(file.site) ? `${web(file.site)}, embedded in ${web(file.top)}` : web(file.site)], ["Field", f.label || "without a name"],
     ...(file.to ? [["Form sends to", otherSites(file.to)]] : []), ...(file.also ? [["Also stays in the field", file.also.join(", ")]] : [])];
 }
-const otherSites = (to) => to.map((s) => (/^https?:/.test(s) ? host(s) : s)).join(" and ");
+const otherSites = (to) => to.map((s) => (/^https?:/.test(s) ? web(s) : s)).join(" and ");
 /** Signs nobody sees are written out, as `plain` in the executor does it for a form. */
 const unseen = (t) => t.replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]|[^\P{Cc}\n\t]/gu, (c) => `‹U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}›`);
 /** Everything a website would get, never shortened: that is what the question is about. */
@@ -72,7 +74,7 @@ function entering({ facts: f, act }) {
 /** The question itself. */
 function headline(a) {
   if (a.to) return `Let ${sitesOf(a)} receive this ${a.act.do === "open" ? "address" : "text"}?`;
-  if (a.file) return `Give “${a.file.name}” to ${host(a.file.site)}?`;
+  if (a.file) return `Give “${a.file.name}” to ${web(a.file.site)}?`;
   const { do: what } = a.act, name = a.facts.label, kind = clicks(a.facts, a.act) || "click", click = kind[0].toUpperCase() + kind.slice(1);
   if (what === "type" && a.facts.screen !== undefined) return `Type ${name ? `into “${name}”` : "this text"}${a.act.text.includes("\n") ? " and press Enter" : ""}?`;
   if (what === "scroll" || what === "move") return `${what === "scroll" ? `Scroll ${a.act.text} at` : "Move the pointer to"} ${name ? `“${name}”` : "the marked place"}?`;

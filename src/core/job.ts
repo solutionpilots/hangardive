@@ -92,7 +92,7 @@ function withoutPaths(t: string): string {
   }
   return out + t.slice(at);
 }
-const FILE_MOVED = "The page changed while a file was put into a field, so the field was emptied. The website may have read the file already. Look at the page, then press Continue.";
+const fileMoved = (what: string) => `After a file was put into a field, ${what}. The field was emptied as far as it still could be. The website may have read the file already. Look at the page, then press Continue.`;
 /** Names as the VM lists them in JSON. */
 const list = (json = "[]"): string[] => { try { const all = JSON.parse(json); return Array.isArray(all) ? all.filter((n) => typeof n === "string") : []; } catch { return []; } };
 /** The website of a step, for the person who checks it. */
@@ -118,8 +118,8 @@ export class Job extends Work {
   private effect: { sites: string[] | null } | null = null;   // the current step is one whose outcome matters. sites: where it is and where it leads, or null if the page could not be read right before
   private beside = false;                                  // the current step only shows something on the page of the sign-in, such as closing a notice
   private leaning: SignIn | null = null;                   // the current step has no other permission than this sign-in
-  /** The file of the current step, and what a yes to it counts for: this file on this website. */
-  private handing: { file: Attached; key: string; line: string; site: string; yesses: number } | null = null;
+  /** The file of the current step, and the website that gets it. */
+  private handing: { file: Attached; site: string } | null = null;
 
   constructor(title: string, start: StartVm, planner: Planner, everyMs = 250, parkMs = 30 * 60000, second: Judge | null = null, blank = false, extra: Extra = {}) {
     super(title, parkMs, second, extra);
@@ -302,12 +302,7 @@ export class Job extends Work {
       if (last.result === "done" || lost) { this.settle(lost ? did + but : ""); this.note(did + but); }
       else if (effect && last.result === "changed") await this.keepStep("");
       if (last.result === "done") { tried.set(again, times + 1); if (act.do === "type") this.pages.wrote(this.forPerson(act.text)); }              // one that did not happen counts as a miss below
-      // The yes counts from the step that was reported as done, and not if the person has ended every yes meanwhile. After one that changed, was refused or is unclear, the person is asked again.
-      if (act.do === "attach" && handing && !this.over) {
-        if (last.result === "done" && !last.moved && handing.yesses === this.yesses) this.handed.set(handing.key, handing.line); else this.handed.delete(handing.key);
-        this.listAllowed();
-        if (last.moved) this.pause(FILE_MOVED);
-      }
+      if (last.moved && !this.over) this.pause(fileMoved(last.moved));
       if (last.result === "done" || last.unsure) { if (effect) this.pages.did(withoutPaths(act.do === "open" ? `Opened ${safeAddress(this.forPerson(act.text)) || "a page"}${but}` : did + but), last.result === "done" && !last.why, effect.sites); else this.pages.moved(); }
       const s = this.signIn;
       if (s && last.result === "done") {
@@ -424,19 +419,15 @@ export class Job extends Work {
   /** The next form may only take what comes later in a sign-in: after the password a code, never the name or password again. */
   private onward(s: SignIn, f: Facts) { const last = Math.max(-1, ...[...s.used].map((p) => PARTS.indexOf(p))); return !PARTS.includes(f.choice as Part) || PARTS.indexOf(f.choice as Part) > last; }
   private signingIn(f: Facts) { const s = this.signIn; return s && f.signin && this.valid(s) && siteOf(f.page) === s.site && (f.signin === s.form && f.submits_to === s.to || s.sent && this.onward(s, f) && (this.target!.doc !== s.top || doc(f.signin) === doc(s.form) && !!f.alone && !!f.entry) && siteOf(f.submits_to) === siteOf(s.to)) && typeof matchLogin([s.login], s.login.name, { ...f, choice: "user" }) !== "string" ? s : null; }
-  /** Before a website gets a file the person says yes to this file for this website, also with "Everything allowed" and whatever was remembered.
-   *  After that the same file goes to the same website without this question, unless the person wants to be asked about everything or the second model finds that it does not fit. */
+  /** Every time a website is to get a file, the person says yes to this file for this website, also with "Everything allowed" and whatever was remembered. */
   private async hand(facts: Facts, act: Action & { do: "attach" }, takes: number, verdict: Verdict): Promise<boolean | string> {
     const file = this.state.attached?.find((f) => f.name === act.text);
     if (!file) return "there is no attached file with this name";
     const site = facts.origin ?? "";                        // of the frame, as the browser counts it: its address can read like another website, or like none
     if (!/^https?:\/\/[^/]+$/.test(site)) return "this field is in a part of the page without a website of its own, so no file can go there";
-    const key = (id: string) => JSON.stringify([id, site]), also = list(facts.stays), to = (facts.sends_to ?? "").split(" ").filter(Boolean);
-    this.handing = { file, key: key(file.id), line: `File “${this.forPerson(file.name)}” to ${site.replace("https://", "")}`, site, yesses: this.yesses };
-    // A file that stays in the field goes with this step, so it needs its yes for this website, too.
-    const given = [file.name, ...also].every((n) => this.handed.has(key(this.state.attached!.find((f) => f.name === n)?.id ?? ""))) && this.state.mode !== "ask" && verdict.reasons.every((r) => r === "Uploading");
-    const top = facts.top && /^https?:/.test(facts.top) ? siteOf(facts.top) : facts.top;
-    return this.approve(facts, act, takes, verdict, { here: false, file: { given, ask: { name: file.name, size: file.size, site, ...(top ? { top } : {}), ...(to.length ? { to } : {}), ...(also.length ? { also } : {}) } } });
+    this.handing = { file, site };
+    const also = list(facts.stays), to = (facts.sends_to ?? "").split(" ").filter(Boolean), top = facts.top && /^https?:/.test(facts.top) ? siteOf(facts.top) : facts.top;
+    return this.approve(facts, act, takes, verdict, { here: false, file: { name: file.name, size: file.size, site, ...(top ? { top } : {}), ...(to.length ? { to } : {}), ...(also.length ? { also } : {}) } });
   }
   /** After the yes and right before the step: the copy goes into the VM, part by part. */
   private async carry(): Promise<string> {

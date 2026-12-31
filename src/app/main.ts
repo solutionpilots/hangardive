@@ -355,21 +355,21 @@ async function savedFile(id: unknown, file: string) {
   await running; if (await onDisk()) void files().drop(file);
 }
 const ONLY_BROWSER = "Files can be attached only to jobs in the browser. Remove them, or run the job in the browser.";
-/** Copies the files at these places for the job that is being written. `held`: the ones in the field already. */
-async function attachFiles(paths: unknown, held: unknown) {
+/** Lists the files at these places for the field `draft`, for the job that is being written, and begins to copy them. `held`: the ones in the field already. */
+function attachFiles(paths: unknown, held: unknown, draft: unknown) {
   const list = (Array.isArray(paths) ? paths : []).slice(0, 100), real = list.filter((p): p is string => typeof p === "string" && isAbsolute(p));
-  const out = await attached().add(real, (Array.isArray(held) ? held : []).map(String));
+  const out = attached().choose(real, (Array.isArray(held) ? held : []).map(String), String(draft ?? ""));
   if (real.length < list.length) out.no.push("Only files on this Mac can be attached.");
   if (!win) attached().letGo();                             // the window was closed meanwhile: nobody sees them
   return out;
 }
 let picking = false;
-async function pickFiles(held: unknown) {
+async function pickFiles(held: unknown, draft: unknown) {
   if (picking || !win) return { files: [], no: [] };
   picking = true;
   try {
     const from = await dialog.showOpenDialog(win, { buttonLabel: "Attach", message: "Attach copies of files to the job", properties: ["openFile", "multiSelections", "noResolveAliases"] });
-    return from.canceled ? { files: [], no: [] } : await attachFiles(from.filePaths, held);
+    return from.canceled ? { files: [], no: [] } : attachFiles(from.filePaths, held, draft);
   } finally { picking = false; }
 }
 let handing = false;                                        // one question about files at a time
@@ -846,7 +846,7 @@ else {
       const held = attached().take(ids);
       try { return await launch(what, roles, on, space, undefined, undefined, to, held); } catch (e) { attached().back(held); throw e; }      // the job did not start: the files stay in the field
     });
-    handle("attach-pick", pickFiles); handle("attach-drop", attachFiles); handle("attach-remove", (id: unknown) => attached().remove(id));
+    handle("attach-pick", pickFiles); handle("attach-drop", attachFiles); handle("attach-remove", (id: unknown) => attached().remove(id)); handle("attach-copied", (id: unknown) => attached().copied(String(id)));
     handle("role", async (which: unknown, role: unknown, fresh: unknown, place: unknown) => {
       const running = fresh === true ? null : active(), at = current;
       if (running && at) {

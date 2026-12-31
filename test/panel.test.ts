@@ -97,6 +97,12 @@ test("the small window names the file and the website before a file is given, an
   assert.equal(await allows({ ask: file("invoice.pdf", { to: ["https://collect.example"], also: ["terms.pdf"] }) }), true);
   assert.match((await page.textContent("#why"))!, /form can send to collect\.example, which then gets the file, too/);
   assert.match((await page.textContent("#facts"))!, /Form sends tocollect\.exampleAlso stays in the fieldterms\.pdf/);
+  assert.match((await page.textContent("#why"))!, /Every hand-over asks\./);
+  // Without https a website never reads like the one with it.
+  assert.equal(await allows({ ask: file("invoice.pdf", { site: "http://portal.example", top: "http://shop.example", to: ["https://portal.example", "http://collect.example"] }) }), true);
+  assert.equal(await page.textContent("#question"), "Give “invoice.pdf” to http://portal.example?");
+  assert.match((await page.textContent("#facts"))!, /Websitehttp:\/\/portal\.example, embedded in http:\/\/shop\.example.*Form sends toportal\.example and http:\/\/collect\.example/);
+  assert.match((await page.textContent("#why"))!, /can send to portal\.example and http:\/\/collect\.example/);
   assert.equal(await allows({ ask: file(`${"long name ".repeat(60)}.pdf`) }), false);
 });
 test("the big window: allowed for the job says what that covers, and with everything allowed it says that nothing asks about new websites", async () => {

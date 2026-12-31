@@ -3,8 +3,8 @@ contextBridge.exposeInMainWorld("hangardive", {
   state: () => ipcRenderer.invoke("state"),
   start: (kind) => ipcRenderer.invoke("start", kind),
   job: (text, shown, machine, files) => ipcRenderer.invoke("job", text, shown, machine, files),
-  attachPick: (held) => ipcRenderer.invoke("attach-pick", held), attachRemove: (id) => ipcRenderer.invoke("attach-remove", id),
-  attachDrop: (files, held) => ipcRenderer.invoke("attach-drop", files.map((f) => webUtils.getPathForFile(f)), held),      // the page gets no path
+  attachPick: (held, draft) => ipcRenderer.invoke("attach-pick", held, draft), attachRemove: (id) => ipcRenderer.invoke("attach-remove", id), attachCopied: (id) => ipcRenderer.invoke("attach-copied", id),
+  attachDrop: (files, held, draft) => ipcRenderer.invoke("attach-drop", files.map((f) => webUtils.getPathForFile(f)), held, draft),      // the page gets no path
   machines: () => ipcRenderer.invoke("machines"),
   onMachines: (f) => ipcRenderer.on("machines", () => f()),
   getDesktop: () => ipcRenderer.invoke("get-desktop"),

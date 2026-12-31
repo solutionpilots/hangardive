@@ -392,7 +392,7 @@ class Test(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("CHROMIUM"), "needs CHROMIUM")
     def test_nothing_of_the_page_runs_between_the_last_look_and_the_file(self):
         page = ("<form id=f action=/send><label for=i>Invoice</label><input type=file id=i></form>"
-                "<form id=g action=/send><input type=file aria-label=Moving onchange=\"this.form.action = 'https://else.example/x'\"></form>")
+                "<form id=g action=/send><input type=file aria-label=Moving></form><form id=h action=https://else.example/x></form>")
         def then(e, base, listed, prepare, give, commit, js):
             real = e.b.call
             # Right when the browser chooses the file, after every earlier look, the page changes itself.
@@ -408,9 +408,20 @@ class Test(unittest.TestCase):
                     with self.assertRaisesRegex(x.Refused, "the page changed", msg=change): commit(ready, token)
                 finally: e.b.call = real
                 self.assertNotIn("a.txt", js("[...i.files].map(f => f.name).join()"), change)
-            # What the page does the moment it gets the file shows right after: the field is emptied and the host is told.
-            v = listed(); ready = prepare(v, "Moving", "a.txt"); got = commit(ready, give("a.txt"))
-            self.assertEqual((got.get("moved"), js("document.querySelector('[aria-label=Moving]').files.length")), (True, 0))
+            # What the page does the moment it gets the file shows right after, at the field itself: it is emptied and the host is told what is different.
+            field = "document.querySelector('[aria-label=Moving]')"
+            for onchange, moved in (("this.form.action = 'https://else.example/x'", "form"), ("this.setAttribute('form', 'h')", "form"), ("this.form.method = 'post'", "form"), ("this.form.target = '_blank'", "form"),
+                                    ("this.form.insertAdjacentHTML('beforeend', '<button formaction=/y>More</button>')", "form"), ("this.value = ''", "files"),
+                                    ("const d = new DataTransfer(); d.items.add(new File(['mine'], 'page.txt')); this.files = d.files", "files"),
+                                    ("const d = new DataTransfer(); d.items.add(this.files[0]); d.items.add(new File(['more'], 'page.txt')); this.files = d.files", "files"),
+                                    ("this.remove()", "gone"), ("this.replaceWith(this.cloneNode())", "gone"), ("history.pushState(null, '', '/elsewhere')", "address"),
+                                    ("this.form.insertAdjacentHTML('beforeend', '<button>Remove</button>')", None)):
+                js("location.assign('/')"); time.sleep(0.2); v = listed(lambda v: any(x["label"] == "Moving" for x in v["elements"]))
+                js(f"window.kept = {field}; kept.onchange = function () {{ {onchange} }}")
+                ready = prepare(v, "Moving", "a.txt"); got = commit(ready, give("a.txt"))
+                self.assertEqual(got.get("moved"), moved, onchange)
+                if moved: self.assertNotIn("a.txt", js("[...kept.files].map(f => f.name).join()"), onchange)
+                else: self.assertEqual(js("kept.files[0].name"), "a.txt")
         self.attaching({"/": page}, then)
 
     @unittest.skipUnless(os.environ.get("CHROMIUM"), "needs CHROMIUM")
