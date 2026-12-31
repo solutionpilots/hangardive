@@ -12,6 +12,12 @@ hdiutil resize -size "$(($(du -sm "$1" | cut -f1) * 5 / 4 + 50))m" "$T/new.dmg"
 mkdir "$T/volume"; on=1; hdiutil attach -quiet -nobrowse -mountpoint "$T/volume" "$T/new.dmg"
 ditto "$1" "$T/volume/HangarDive.app"; rm -rf "$T/volume/.fseventsd" "$T/volume/.Trashes"
 # Spotlight or a virus scanner may still be looking at it, on a busy computer for longer than a few seconds.
-for i in $(seq 1 60); do hdiutil detach -quiet "$T/volume" && on= && break; sleep 2; done
-[ -z "$on" ] || { echo "the volume of the DMG is still in use, by:" >&2; lsof +f -- "$T/volume" >&2 || true; exit 1; }
+out() { hdiutil detach -quiet "$@" "$T/volume" && on=; }
+for i in $(seq 1 30); do out && break; sleep 2; done
+# Everything is written by now, so it can be taken away from a program that does not let go. The check below would find a damaged app.
+[ -z "$on" ] || { echo "the volume of the DMG is still in use, by:" >&2; lsof +f -- "$T/volume" >&2 || true; sync; out -force; }
 rm -f "$2"; hdiutil convert -quiet "$T/new.dmg" -format ULFO -o "$2"
+# What is in the DMG is what went in.
+hdiutil attach -quiet -nobrowse -readonly -mountpoint "$T/volume" "$2"; on=1
+diff -r "$1" "$T/volume/HangarDive.app" >&2 || { rm -f "$2"; echo "the app in the DMG is not the one that went in" >&2; exit 1; }
+for i in $(seq 1 30); do out && break; sleep 2; done; [ -z "$on" ] || out -force
