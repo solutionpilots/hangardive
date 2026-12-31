@@ -144,16 +144,20 @@ export class Guest {
     if (!v.ok) throw new Error(v.why);
     this.at = { doc: String(v.doc), page: String(v.page), query: String(v.query ?? "") };
     const { downloads, more, files, ...page } = v;          // `files` is for the models, and only the job says it
-    return downloads === undefined ? page : { ...page, downloads: this.read(downloads), more: Number(more) || 0 };
+    return downloads === undefined ? page : { ...page, ...this.read(downloads, more) };
   }
-  private read(downloads: unknown): Download[] {
-    try { return readDownloads(downloads); } catch (e) { this.close((e as Error).message); throw this.closed!; }
+  /** `more`: how many there are beyond the list. */
+  private read(downloads: unknown, more: unknown): { downloads: Download[]; more: number } {
+    try {
+      if (!Number.isSafeInteger(more) || (more as number) < 0) throw new Error("the VM sent what cannot be read");
+      return { downloads: readDownloads(downloads), more: more as number };
+    } catch (e) { this.close((e as Error).message); throw this.closed!; }
   }
 
   /** What the browser has downloaded, and how far each one is. Null if it cannot say, which is not the same as nothing. */
   async files(): Promise<{ downloads: Download[]; more: number } | null> {
     const r = await this.ask({ do: "files" });
-    return r.ok ? { downloads: this.read(r.downloads), more: Number(r.more) || 0 } : null;
+    return r.ok ? this.read(r.downloads, r.more) : null;
   }
   /** A part of a finished download, or null if the VM does not give it. */
   async fetch(id: string, at: number): Promise<Buffer | null> {

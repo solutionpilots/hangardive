@@ -46,8 +46,8 @@ function job(guest: (b: Ask) => object | null | Promise<object>, plan: Planner, 
     if (!run) { key = Buffer.from(m.key, "hex"); run = m.run; return; }
     const b = JSON.parse(m.body) as Ask; seen.push(b);
     const own = await guest(b); if (own === null || far.destroyed) return;
-    const plain: Record<string, object> = { view: { title: "", page: "https://shop.example/orders", doc: "d", text: "Orders", elements: [] }, screen: { jpeg: "AAAA", point: null }, files: { downloads: [] } };
-    const body = JSON.stringify({ ok: true, ...plain[b.do], ...own });
+    const plain: Record<string, object> = { view: { title: "", page: "https://shop.example/orders", doc: "d", text: "Orders", elements: [] }, screen: { jpeg: "AAAA", point: null }, files: { downloads: [], more: 0 } };
+    const body = JSON.stringify({ ok: true, ...plain[b.do], ..."downloads" in own ? { more: 0 } : {}, ...own });
     far.write(JSON.stringify({ run, seq: m.seq, body, mac: createHmac("sha256", key).update(`guest|${run}|${m.seq}|${body}`).digest("hex") }) + "\n");
   });
   const vm = { line: host, gone: new Promise<void>((r) => (gone = r)), end: () => { host.destroy(); gone(); } };
@@ -247,6 +247,13 @@ test("asking the browser and setting up the storage count against the one time, 
   }
 });
 
+test("a file that is closed only after the time has passed is not complete", async () => {
+  const m = memory(), keep: Keep = { ...m.keep, open: async (id) => { const into = await m.keep.open(id); return typeof into === "string" ? into : { ...into, close: () => { const until = Date.now() + 1100; while (Date.now() < until); return into.close(); } }; } };      // the timer has no chance to ring first
+  const t = job((b) => (b.do === "view" || b.do === "files" ? { downloads: [download("g1", "a.bin", 3)] } : b.do === "fetch" ? parts({ g1: Buffer.from("abc") })(b) : {}), answer, { files: keep, downloadMs: 1000 });
+  await t.job.finished;
+  assert.deepEqual(t.job.state.files!.map((f) => [f.why, f.until]), [["the downloads took too long", undefined]]); assert.ok(m.dropped.length);
+});
+
 test("Stop does not wait for the storage, and nothing is reported as complete after it", async () => {
   for (const stuck of ["room", "open", "write", "close"]) {
     let reached = false, go = () => {}; const gate = new Promise<void>((r) => (go = r)), here = async (at: string) => { if (at === stuck) { reached = true; await gate; } }, m = memory();
@@ -274,7 +281,7 @@ test("nothing is written while the disk is at its reserve, and a write that fail
 
 test("what is not a list of downloads is an error, not an empty one, and half a piece of data is not the end", async () => {
   const one = download("g1", "a.txt", 3);
-  for (const [at, bad] of [["view", { downloads: "none" }], ["view", { downloads: [{ ...one, size: -1 }] }], ["files", { downloads: undefined }], ["files", { downloads: {} }], ["files", { downloads: [null] }]] as const) {
+  for (const [at, bad] of [["view", { downloads: "none" }], ["view", { downloads: [{ ...one, size: -1 }] }], ["files", { downloads: undefined }], ["files", { downloads: {} }], ["files", { downloads: [null] }], ["view", { downloads: [], more: "3" }], ["files", { downloads: [], more: -1 }], ["files", { downloads: [], more: undefined }]] as const) {
     const give = later(bad), t = job((b) => (b.do !== at ? {} : at === "view" ? give() : bad), answer, { files: memory().keep });
     await t.job.finished;
     assert.equal(t.job.state.status, "failed", JSON.stringify(bad)); assert.match(t.job.state.why, /cannot be read/);
@@ -392,6 +399,17 @@ test("once a job is deleted its file gets no name any more, and deleting waits f
     await wait(20); assert.equal(dropped, false, "not while a name is being given");
     at!(); assert.equal(await drop, true); await saving;
     assert.match(failed, /no longer kept/); assert.deepEqual(readdirSync(mine), [], `links: ${links}`);
+  }
+});
+
+test("what fails after the file got its name keeps no deleted one in the folder, and fails no good save", async () => {
+  for (const deleted of [true, false]) {
+    const dir = folder(), mine = folder(), files = join(dir, "files"), id = randomUUID(); let drop: Promise<boolean> | undefined;
+    // From the moment the file has its name, the notes cannot be written.
+    const store = fileStore(files, crypt, async () => {}, undefined, { link: async (a, b) => { await link(a, b); mkdirSync(`${files}.notes.new`); if (deleted) drop = store.drop(id); } });
+    await held(store, id, "content");
+    if (deleted) { await assert.rejects(store.save(id, mine, "a.txt", 7), /no longer kept/); assert.equal(await drop, true); assert.deepEqual(readdirSync(mine), []); }
+    else { assert.equal(await store.save(id, mine, "a.txt", 7), "a.txt"); assert.deepEqual(readdirSync(mine), ["a.txt"]); }
   }
 });
 

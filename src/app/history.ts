@@ -58,7 +58,11 @@ export function jobList(dir: string, crypt: Crypt, pause = 2000) {
     const texts = (v: unknown): string[] => (Array.isArray(v) ? v.filter((n) => typeof n === "string") : []);
     try { const x = JSON.parse(await crypt.open(readFileSync(path))), all = Array.isArray(x) ? x : x?.jobs; return Array.isArray(all) ? { jobs: all.flatMap(read), holds: texts(x?.holds).filter((n) => ASIDE.test(n)), settled: texts(x?.settled), nr: typeof x?.nr === "string" ? x.nr : "" } : null; } catch { return null; }
   }
-  const clean = () => { while (back.length) { rmSync(back[0]!, { force: true }); back.shift(); } if (!older()) for (const n of readdirSync(dir)) if (n.startsWith(MARK)) rmSync(join(dir, n), { force: true }); };
+  /** What the written list holds goes, and then the marks of deleted jobs, except where an entry is still there. What cannot be removed is tried again. */
+  const clean = () => {
+    back = back.filter((p) => { try { rmSync(p, { force: true }); return false; } catch { return true; } });
+    if (!older()) for (const n of readdirSync(dir)) if (n.startsWith(MARK) && !existsSync(entry(n.slice(MARK.length)))) try { rmSync(join(dir, n), { force: true }); } catch { /* next time */ }
+  };
   /** The entry of a job that runs. Only an id as the app makes them becomes a part of a file name. */
   const entry = (id: string) => (/^[\w-]+$/.test(id) ? `${file}.running-${id}` : "");
   const drop = (id: string) => { const path = entry(id); if (path) for (const p of [path, `${path}.new`]) rmSync(p, { force: true }); wrote.delete(id); };
@@ -74,8 +78,8 @@ export function jobList(dir: string, crypt: Crypt, pause = 2000) {
     all = all.map((j) => (j.allowed?.length ? { ...j, allowed: [] } : j));        // what was allowed ends with the job: it is not written down
     if (block) putAside();
     if (deleted) rmSync(`${file}.new`, { force: true });
-    // Marked before the list is written, so that nothing comes back if the app ends in between. Taken back if the job stays in the list after all.
-    const path = typeof deleted === "string" && older() ? mark(deleted) : "", made = !!path && !existsSync(path);
+    // Marked first, so that nothing comes back, whatever happens in between. Taken back if the list cannot be changed: then all is as it was.
+    const path = typeof deleted === "string" && (older() || existsSync(entry(deleted))) ? mark(deleted) : "", made = !!path && !existsSync(path);
     if (made) writeFileSync(path, "", { mode: 0o600 });
     try {
       if (!all.length) { clean(); rmSync(file, { force: true }); }
@@ -87,11 +91,12 @@ export function jobList(dir: string, crypt: Crypt, pause = 2000) {
         const gone = typeof deleted === "string" ? wrote.get(deleted) : undefined, settled = [...named, ...(gone ? [gone] : [])];
         await write(file, back.length || settled.length ? { jobs: all, holds: back.map((f) => basename(f)), settled } : all);
         if (gone) named.add(gone);
-        for (const j of all) if (!unread.has(entry(j.id))) drop(j.id);
+        for (const j of all) if (!unread.has(entry(j.id))) try { drop(j.id); } catch { /* the list names it, so it does not count */ }
       }
       else if (!deleted || existsSync(file) || back.length) throw new Error("the Keychain is not available.");
     } catch (e) { if (made) rmSync(path, { force: true }); throw e; }
-    if (typeof deleted === "string") drop(deleted);        // only now: if the list cannot be written, the entry may be all there is of the job
+    // Only now: if the list cannot be written, the entry may be all there is of the job. If it cannot be removed, the mark keeps the job away.
+    if (typeof deleted === "string") try { drop(deleted); } catch { /* at a later start */ }
     clean();
   }
   /** `lost`: an older list could not be read this time. */
@@ -120,7 +125,8 @@ export function jobList(dir: string, crypt: Crypt, pause = 2000) {
     const late = new Set(cuts.flat().map((j) => j.id)), from = found.filter((j) => late.has(j.id) && j.times?.started), order = found.filter((j) => !from.includes(j));
     for (const j of from) { const at = order.findIndex((o) => (o.times?.started ?? 0) < j.times!.started!); order.splice(at < 0 ? order.length : at, 0, j); }
     const jobs = newest(order);
-    if (back.length) try { await save(jobs); } catch { /* they stay until a save works */ }
+    // With nothing left to take over there may still be the mark of a job whose entry is gone by now.
+    try { if (back.length) await save(jobs); else clean(); } catch { /* they stay until a save works */ }
     return { jobs, lost };
   }
   return { load, save, running };

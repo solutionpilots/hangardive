@@ -88,7 +88,7 @@ export class Downloads {
     let t: ReturnType<typeof setTimeout> | undefined, over = () => {};
     try {
       const done = await Promise.race([doing.then((x) => ({ x })), new Promise<null>((r) => { over = () => r(null); t = setTimeout(over, until - Date.now()); this.stop.addEventListener("abort", over, { once: true }); })]);
-      if (done && !this.stop.aborted) return done.x;
+      if (done && !this.stop.aborted && Date.now() < until) return done.x;        // done, but after the time: that is too late as well
       doing.then(late, () => {}).catch(() => {});
       this.stop.throwIfAborted();
       return undefined;

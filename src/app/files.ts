@@ -126,7 +126,10 @@ export function fileStore(dir: string, crypt: Crypt, mark: (path: string) => Pro
         await marked(temp);
       } finally { await out.close(); }
       as = await give(id, temp, folder, safeName(name));
-    } finally { if (made) await rm(temp, { force: true }); forget(temp); }
+    } finally {
+      // What fails here undoes nothing and keeps nothing from being undone: what is left stays written down and goes at the next start.
+      try { if (made) await rm(temp, { force: true }); forget(temp); } catch { /* at the next start */ }
+    }
     // Nothing is waited for from here on: a deletion that came meanwhile takes the name back.
     if (ended.has(id)) { rmSync(join(folder, as), { force: true }); throw new Error(GONE); }
     return as;

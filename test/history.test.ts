@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -243,6 +244,24 @@ test("an entry that is left over takes its place by its own time, and drops out 
       assert.deepEqual([found.indexOf("u"), found.length, found.includes("l29")], [place_, size, place_ < 0], `started at ${started}`);
       assert.deepEqual(ids(await p.start().load()), found);
     } finally { p.end(); }
+  }
+});
+test("deleting a job ends with all of it gone, or all of it there as before and the failure said", { skip: process.platform !== "darwin" }, async () => {
+  const lock = (p: string, on = true) => execFileSync("chflags", [on ? "uchg" : "nouchg", p]);
+  for (const rest of [[], [job("a")]]) {
+    const p = place(), entry = join(p.dir, "jobs.running-u"), list = join(p.dir, "jobs"), with_ = ["u", ...ids({ jobs: rest })];
+    try {
+      const on = p.start(); await on.save([job("u"), ...rest]); await on.running(job("u"), "Pay invoice");
+      // The list cannot be changed: it says so, and everything is as before.
+      lock(list); await assert.rejects(on.save(rest, "u")); lock(list, false);
+      let l = await p.start().load(); assert.deepEqual([ids(l), l.jobs[0]!.status], [with_, "done"]);
+      // The running entry cannot be removed: the job is gone all the same, also after a restart.
+      const two = p.start(); await two.running(job("u"), "Pay invoice"); lock(entry);
+      await two.save(rest, "u");
+      for (let start = 0; start < 2; start++) assert.deepEqual(ids(await p.start().load()), ids({ jobs: rest }), `start ${start}`);
+      // Tidied up once it can be.
+      lock(entry, false); await p.start().load(); assert.deepEqual(p.files(), rest.length ? ["jobs"] : []);
+    } finally { for (const f of [entry, list]) if (existsSync(f)) lock(f, false); p.end(); }
   }
 });
 test("the files of a job stay with it in the list, each part with the type it must have", async () => {
