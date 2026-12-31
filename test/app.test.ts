@@ -567,6 +567,21 @@ test("Refuse is shown as refused, not as done", async () => {
   await start("pay"); await status(/Waiting for approval/);
   await win.click("#no"); await status(/^Stopped: you refused the step/);
 });
+test("a download comes with the answer, and only a click brings it to the Mac, marked and without replacing anything", async () => {
+  const held = () => (existsSync(join(data, "files")) ? readdirSync(join(data, "files")) : []), folder = mkdtempSync(join(tmpdir(), "got-")); writeFileSync(join(folder, "test-report.csv"), "mine");
+  await start("report"); await status(/Waiting for approval/); assert.equal(await win.textContent("#question"), "Click “Download report”?"); await win.click("#yes"); await status(/^Done/);
+  const row = win.locator("#files li"); assert.equal(await row.count(), 1); assert.match((await row.textContent())!, /test-report\.csv.*CSV · 3\.0 MB · kept until /);
+  assert.equal(held().length, 1); assert.doesNotMatch(readFileSync(join(data, "files", held()[0]!), "latin1"), /a;b\na;b/); assert.deepEqual(readdirSync(folder), ["test-report.csv"]); await shot("files");
+  await app.evaluate(({ dialog }, to) => { dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [to] })) as any; }, folder);
+  await row.locator("button").click(); await win.waitForFunction(() => /Saved to/.test(document.querySelector("#files-said")!.textContent!));
+  assert.match((await win.textContent("#files-said"))!, /Saved to .*“test-report\.csv” is there as “test-report 2\.csv”/); assert.equal(await row.locator("button").count(), 0); assert.deepEqual(held(), []);
+  assert.equal(readFileSync(join(folder, "test-report.csv"), "utf8"), "mine"); assert.equal(readFileSync(join(folder, "test-report 2.csv"), "utf8"), "a;b\n".repeat(750000));
+  assert.match(execFileSync("/usr/bin/xattr", ["-p", "com.apple.quarantine", join(folder, "test-report 2.csv")], { encoding: "utf8" }), /HangarDive/);
+  // A file that was not saved goes with its job.
+  await start("report"); await status(/Waiting for approval/); await win.click("#yes"); await status(/^Done/); assert.equal(held().length, 1);
+  await win.evaluate(async () => { const h = (window as any).hangardive; await h.remove((await h.state()).id); }); assert.deepEqual(held(), []);
+  rmSync(folder, { recursive: true, force: true });
+});
 test("quitting the app during a job leaves nothing behind", async () => {
   await start("pay"); await status(/Waiting for approval/);
   await app.close();

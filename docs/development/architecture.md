@@ -71,6 +71,10 @@ What `spend` returns hears once what the request took. `models.ts` reads that fr
 
 `matters` in `rules.ts` says which steps have an effect, from the reasons of the rules and the opinion of the second model. The planner gets them numbered and may name words of the website that confirm one. They count only if no page had them before the step, and if a page had them before any other step, scrolling or input of the person. Right before such a step, after the question to the person, the job reads the page once more, so that what came up meanwhile is not taken for its result. Another website than the one of the step or the one it leads to confirms nothing, also inside the page, nor do words with something the agent typed. Everything else is open. An address that did not open counts as a step that is not certain, as the website may have got the request. A step of unclear outcome ends the job and stands in `State.unclear`, never among those that were carried out. All of this stands in `State.proof`, which only jobs in the browser have, and an earlier answer in the thread keeps its own.
 
+## Files of a job
+
+The executor has the browser save downloads inside its profile, under a name the browser makes up, and says in `view` what there is. The app asks for the list with `files` and for a finished one with `fetch`, 256 KiB at a time, so that no folder is shared. The size of a part fits into one line in either direction. `core/files.ts` cleans the name, decides what is fetched and what is listed as missing, and `app/files.ts` holds the files encrypted and writes them out when the person asks. Nothing else writes a downloaded file to the Mac.
+
 ## Jobs on a machine
 
 `src/core/desktop.ts` runs a job on a machine that is only known as a picture (see [Machines](machines.md)). It shares `work.ts` with the job in the browser: questions, approvals, takeover, pause, later instructions, stop. For each line of the engine:

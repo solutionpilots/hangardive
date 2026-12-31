@@ -4,7 +4,7 @@
 A step (click, type into a field, choose from a list, Enter, a part of a saved login) takes two messages. `prepare` looks at the element again and returns what it is now. `commit` must follow
 within a second, works once, and acts only if the element is still exactly that. Everything is signed and numbered.
 """
-import hashlib, hmac, json, os, re, secrets, select, signal, socket, subprocess, sys, time, unicodedata
+import base64, hashlib, hmac, json, os, re, secrets, select, signal, socket, subprocess, sys, time, unicodedata, urllib.parse
 
 COMMIT_S = 1.0
 READ_S = 3.0                                             # less than the host waits for an answer
@@ -14,6 +14,8 @@ FRAMES_S = 1.5                                           # for all of them toget
 SPAN = 10 ** 6                                           # ids of elements: number of the embedded page times this, plus the id in there
 QUESTION = 4000                                          # letters of a question of the page. A longer one cannot be shown whole, so it cannot be approved
 OPEN_S = 20.0                                            # sites may be slow; still well below what the host waits
+PART = 256 * 1024                                        # of a downloaded file in one reply; the same size fits into a line from the host
+LISTED = 300                                             # downloads reported; a job fetches fewer
 JS = r"""
 (() => {
   if (globalThis.hangardive) return;
@@ -258,6 +260,12 @@ def visible(t):
     return " ".join("".join(c for c in t if c.isspace() or unicodedata.category(c) not in ("Cf", "Cc")).split())
 
 
+def source(url):
+    """The website a download came from, without path and query: more the app does not need."""
+    u = urllib.parse.urlsplit(url[5:] if url.startswith("blob:") else url)
+    return f"{u.scheme}://{u.netloc.rsplit('@', 1)[-1]}/" if u.scheme in ("http", "https") else ""
+
+
 class Refused(Exception):
     """Certain: nothing was done."""
 
@@ -309,12 +317,37 @@ class Browser:
             got = json.loads(raw)
             if got.get("method") == "Page.javascriptDialogOpening": self.dialog(got)
             if got.get("method") == "Target.attachedToTarget": self.kid(got)
-            if got.get("method") == "Target.detachedFromTarget": self.kids.pop(got["params"].get("sessionId"), None)
+            if got.get("method") == "Target.detachedFromTarget":
+                self.kids.pop(got["params"].get("sessionId"), None)
+                # Some commands to a tab that closes meanwhile are never answered.
+                if session and got["params"].get("sessionId") == session: raise NoWorld("the tab is gone")
+            if str(got.get("method", "")).startswith("Browser.download"): self.download(got["method"], got["params"])
             if got.get("id") == self.n:                  # a late answer to an earlier call is skipped
                 if "error" in got:
                     why = got["error"]["message"]
-                    raise (NoWorld if "context" in why.lower() else Refused)("browser: " + why)
+                    # A tab that only started a download closes itself: like a page that went away, this is read again.
+                    raise (NoWorld if re.search("context|no target with given id|session with given id", why, re.I) else Refused)("browser: " + why)
                 return got["result"]
+
+    downloads, folder, beyond = {}, None, 0              # what the browser has downloaded, by its own id, and where to
+
+    def keep_downloads(self, folder):
+        """Every file goes into this folder under a name the browser makes up, and the browser says what happens."""
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        self.call("Browser.setDownloadBehavior", {"behavior": "allowAndName", "downloadPath": folder, "eventsEnabled": True})
+        self.folder, self.downloads, self.beyond = folder, {}, 0
+
+    def download(self, what, p):
+        if what == "Browser.downloadWillBegin" and len(self.downloads) >= 1000: self.beyond += 1
+        elif what == "Browser.downloadWillBegin":
+            name = whole(str(p.get("suggestedFilename", "")))
+            self.downloads[p["guid"]] = {"id": p["guid"], "name": name if len(name) <= 300 else name[:250] + name[-50:], "url": source(str(p.get("url", ""))), "of": hash(str(p.get("url", ""))), "size": 0, "got": 0, "state": "running"}
+        d = self.downloads.get(p.get("guid"))
+        if what != "Browser.downloadProgress" or not d: return
+        d.update(size=max(0, int(p.get("totalBytes", 0))), got=max(0, int(p.get("receivedBytes", 0))), state={"completed": "done", "canceled": "failed"}.get(p.get("state"), "running"))
+        if d["state"] == "done":                         # the size that counts is that of the file
+            try: d["size"] = d["got"] = os.path.getsize(os.path.join(self.folder, d["id"]))
+            except OSError: d["state"] = "failed"
 
     def dialog(self, got):
         """The page waits until its dialog is answered. Plain messages get an OK, questions a Cancel, unless the person approved this very text."""
@@ -514,18 +547,45 @@ def event(e, w, h):
     return "Input.dispatchMouseEvent", {**p, "type": kind, "button": button, "buttons": int(e.get("buttons", 0)), "clickCount": int(e.get("clicks", 0))}
 
 
+def download_folder(args):
+    """Inside the profile of the browser, never a folder of whoever runs this: the tests run the guest on the Mac itself."""
+    return next((os.path.join(a.split("=", 1)[1], "hd-downloads") for a in args if a.startswith("--user-data-dir=")), None)
+
+
 class Executor:
-    def __init__(self, browser):
-        self.b, self.ready, self.used = browser, None, set()
+    def __init__(self, browser, folder=None):
+        self.b, self.ready, self.used, self.folder = browser, None, set(), folder
+        self.followed = {}                               # (page, link) clicked, with the number of downloads there were before
+
+    def downloads(self):
+        all = [{k: v for k, v in d.items() if k != "of"} for d in self.b.downloads.values()]      # `of` is for on_its_way only
+        return {"downloads": all[:LISTED], "more": max(0, len(all) - LISTED) + self.b.beyond}
+
+    def on_its_way(self, doc, href):
+        """Whether the download that a click on this link of this page started is still running: a second click would fetch the file twice."""
+        since = self.followed.get((doc, href))
+        return since is not None and any(d["of"] == hash(href) and d["state"] == "running" for d in list(self.b.downloads.values())[since:])
 
     def handle(self, m):
         do = m.get("do")
+        if self.folder:                                  # once, before the first look at a page
+            self.b.keep_downloads(self.folder); self.folder = None
+        if do == "files":
+            self.b.call("Browser.getVersion")            # reads what the browser has said meanwhile
+            return self.downloads()
+        if do == "fetch":
+            d = self.b.downloads.get(str(m["id"]))
+            if not d or d["state"] != "done": raise Refused("there is no such finished download")
+            try:
+                with open(os.path.join(self.b.folder, d["id"]), "rb") as f:
+                    f.seek(int(m["at"])); return {"data": base64.b64encode(f.read(PART)).decode()}
+            except OSError: raise Refused("the file cannot be read")
         if do == "view":
             v, doc = self.b.run("hangardive.view()"); v["frames"] = []
             for n, f, away in self.b.embedded():
                 v["frames"].append({"page": f["page"], "text": f["text"]})
                 v["elements"] += [{**e, "id": n * SPAN + e["id"], "frame": f["page"], **({"away": True} if away else {})} for e in f["elements"]]
-            return {**v, "doc": doc, "asked": self.b.asked}
+            return {**v, "doc": doc, "asked": self.b.asked, **(self.downloads() if self.b.downloads else {})}
         if do == "screen":                               # looks only; an open permission stays as it is
             point = None
             if "id" in m:
@@ -569,7 +629,7 @@ class Executor:
             if at != m["from"]: raise Refused("the page has another address now")
             try: got = self.b.call("Page.navigate", {"url": url}, self.b.session, OPEN_S)
             except Refused as e: raise Unsure(str(e))
-            if got.get("errorText"): raise Refused("the page did not open: " + str(got["errorText"])[:200])
+            if got.get("errorText") and not got.get("isDownload"): raise Refused("the page did not open: " + str(got["errorText"])[:200])
             return {}
         if do == "prepare":
             self.ready = None
@@ -580,6 +640,7 @@ class Executor:
             n, id = divmod(int(m["id"]), SPAN)
             facts, doc = self.b.look_inside(n, id, act, str(m["doc"])) if n else self.b.run(f"hangardive.look({id}, {json.dumps(act)})", str(m["doc"]))
             if "gone" in facts: raise Refused(facts["gone"])
+            if act["do"] == "click" and self.on_its_way(doc, facts.get("href")): raise Refused("this file is already being downloaded: wait for it")
             top = {"top": "".join(self.b.run("hangardive.at()", doc)[0])} if n else {}
             nonce = secrets.token_hex(16)
             self.ready = (nonce, int(m["id"]), doc, facts, time.monotonic(), act)
@@ -597,6 +658,7 @@ class Executor:
             expected = json.dumps(json.dumps(ready[3], ensure_ascii=False, separators=(",", ":")))
             expires = min(ready[4] + COMMIT_S, time.monotonic() + float(m.get("within", 60000)) / 1000)      # an approved sign-in may end earlier
             until = int((time.time() + expires - time.monotonic()) * 1000)
+            before = len(self.b.downloads)
             try:
                 n, id = divmod(ready[1], SPAN); step = f"hangardive.act({id}, {json.dumps(act)}, {expected}, {until})"
                 out, doc = self.b.act_inside(n, step, ready[2], expires) if n else self.b.run(step, ready[2], expires)
@@ -604,6 +666,7 @@ class Executor:
             finally: self.b.accept = None                # an OK belongs to this step only
             if not isinstance(out, dict): raise Unsure("no answer from the step")
             if "gone" in out: raise Refused(out["gone"])
+            if act["do"] == "click" and ready[3].get("href"): self.followed[(ready[2], ready[3]["href"])] = before
             if out.get("tab"): self.b.new_tab()          # or the next look would still show the old page
             return {"done": action, "note": "the page did not ask this question" if unasked else str(out.get("note", ""))}
         raise Refused("unknown request")
@@ -655,6 +718,6 @@ if __name__ == "__main__":
     def write(t): out.write(t); out.flush()
     try:
         browser = Browser(args)
-        if not stopping: serve(iter(lines.readline, ""), write, bytes.fromhex(hello["key"]), hello["run"], Executor(browser))
+        if not stopping: serve(iter(lines.readline, ""), write, bytes.fromhex(hello["key"]), hello["run"], Executor(browser, download_folder(args)))
     finally:
         if browser: browser.proc.kill(); browser.proc.wait()

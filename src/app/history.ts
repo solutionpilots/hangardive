@@ -3,6 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { risky, safeName } from "../core/files.ts";
 import type { State, Tally } from "../core/job.ts";
 import { readProof } from "../core/proof.ts";
 import type { Role } from "../core/models.ts";
@@ -22,6 +23,11 @@ export const masked = <T>(x: T): T => JSON.parse(JSON.stringify(x, hide));
 const CUT = "HangarDive was closed before it could keep the end of this job.";
 /** The running job as it is to be read if the app ends now. `step`: one with an effect that is on its way. */
 const cut = (j: Listed, step: string): Listed => ({ ...j, ask: null, help: "", notice: "", login: undefined, allowed: [], status: step ? "unclear" : "failed", why: `${CUT} Check what it did before you start it again`, unclear: step || undefined, steps: [...j.steps, { text: CUT, kind: "step" }] });
+/** The files of a job. Only an id as the app makes them becomes a part of a file name. */
+function files(x: unknown) {
+  const all = (Array.isArray(x) ? x : []).filter((f: any) => typeof f?.id === "string" && /^[\w-]+$/.test(f.id) && typeof f.name === "string" && Number.isSafeInteger(f.size) && f.size >= 0).slice(0, 300).map((f: any) => ({ id: f.id, name: f.name, size: f.size, site: typeof f.site === "string" ? f.site : "", ...(Number.isFinite(f.until) ? { until: f.until } : {}), ...(typeof f.why === "string" ? { why: f.why } : {}), ...(f.saved === true ? { saved: true } : {}), ...(risky(safeName(f.name)) ? { risky: true } : {}) }));
+  return all.length ? { files: all } : {};
+}
 /** How much a record says of its job: more if the job had ended, less if it was cut off, the least if it was written while the job was open. */
 const weight = (j: Listed) => (j.cut ? 1 : !j.times?.started || j.times.ended ? 2 : 0);
 /** One record for each job, from all that could be read, at this start or a later one: the one that says most, and of equal ones the first, which is the newest. A cut-off one that a list names does not count at all. A job that was deleted stays deleted, one that was archived stays archived. */
@@ -39,7 +45,7 @@ function read(j: any): Listed[] {
   const steps = (Array.isArray(j.steps) ? j.steps : []).filter((s: any) => typeof s?.text === "string" && kinds.includes(s.kind)).slice(-300).map((s: any) => ({ text: s.text, kind: s.kind, ...(s.kind === "answer" ? proof(s.proof) : {}) }));
   const role = (r: any) => (typeof r?.provider === "string" && typeof r.model === "string" ? { provider: r.provider, model: r.model } : null), from = role(j.origin?.acts), by = role(j.origin?.checks);
   const times = Object.fromEntries(["started", "answered", "ended"].flatMap((k) => (Number.isFinite(j.times?.[k]) ? [[k, j.times[k]]] : []))) as NonNullable<State["times"]>, { acts, checks } = j.models ?? {};
-  return [{ ...(typeof j.origin?.place === "string" && from && by ? { origin: { place: j.origin.place, acts: from, checks: by, templated: j.origin.templated === true } } : {}), ...(j.archived === true ? { archived: true } : {}), ...(typeof j.cut === "string" && j.cut ? { cut: j.cut } : {}), ...(times.started ? { times } : {}), ...(typeof acts === "string" && typeof checks === "string" ? { models: { acts, checks } } : {}), id: j.id, title: text(j.title), status: j.status, page: "", ask: null, help: "", notice: "", why: text(j.why), allowed: [], hosts: [], answer: text(j.answer), ...(j.status === "unclear" ? { unclear: text(j.unclear) } : {}), ...proof(j.proof), ...used, client: text(j.client), added: [], mode: ["ask", "usual", "all"].includes(j.mode) ? j.mode : "usual", steps, space: text(j.space), ...(j.machine ? { machine: { name: text(j.machine.name), keep: j.machine.keep === true, trouble: text(j.machine.trouble), ...(["local", "open"].includes(j.machine.real) ? { real: j.machine.real } : {}) } } : {}) }];
+  return [{ ...(typeof j.origin?.place === "string" && from && by ? { origin: { place: j.origin.place, acts: from, checks: by, templated: j.origin.templated === true } } : {}), ...(j.archived === true ? { archived: true } : {}), ...(typeof j.cut === "string" && j.cut ? { cut: j.cut } : {}), ...(times.started ? { times } : {}), ...(typeof acts === "string" && typeof checks === "string" ? { models: { acts, checks } } : {}), id: j.id, title: text(j.title), status: j.status, page: "", ask: null, help: "", notice: "", why: text(j.why), allowed: [], hosts: [], answer: text(j.answer), ...(j.status === "unclear" ? { unclear: text(j.unclear) } : {}), ...proof(j.proof), ...used, ...files(j.files), ...(j.filesUnsure === true ? { filesUnsure: true } : {}), client: text(j.client), added: [], mode: ["ask", "usual", "all"].includes(j.mode) ? j.mode : "usual", steps, space: text(j.space), ...(j.machine ? { machine: { name: text(j.machine.name), keep: j.machine.keep === true, trouble: text(j.machine.trouble), ...(["local", "open"].includes(j.machine.real) ? { real: j.machine.real } : {}) } } : {}) }];
 }
 /** What cannot be read is never taken as empty and never removed: the Keychain may only be out of reach for a moment. A list is put aside, an entry stays, and both are tried again at every start. */
 export function jobList(dir: string, crypt: Crypt, pause = 2000) {
@@ -58,7 +64,13 @@ export function jobList(dir: string, crypt: Crypt, pause = 2000) {
     const texts = (v: unknown): string[] => (Array.isArray(v) ? v.filter((n) => typeof n === "string") : []);
     try { const x = JSON.parse(await crypt.open(readFileSync(path))), all = Array.isArray(x) ? x : x?.jobs; return Array.isArray(all) ? { jobs: all.flatMap(read), holds: texts(x?.holds).filter((n) => ASIDE.test(n)), settled: texts(x?.settled), nr: typeof x?.nr === "string" ? x.nr : "" } : null; } catch { return null; }
   }
-  const clean = () => { while (back.length) { rmSync(back[0]!, { force: true }); back.shift(); } if (!older()) for (const n of readdirSync(dir)) if (n.startsWith(MARK)) rmSync(join(dir, n), { force: true }); };
+  /** What the written list holds goes, and then the marks of deleted jobs, except where an entry is still there. What cannot be removed is tried again.
+   *  `list`: an empty list is removed first, as a mark goes only once no list holds its job. */
+  const clean = (list = () => {}) => {
+    back = back.filter((p) => { try { rmSync(p, { force: true }); return false; } catch { return true; } });
+    list();
+    if (!older()) for (const n of readdirSync(dir)) if (n.startsWith(MARK) && !existsSync(entry(n.slice(MARK.length)))) try { rmSync(join(dir, n), { force: true }); } catch { /* next time */ }
+  };
   /** The entry of a job that runs. Only an id as the app makes them becomes a part of a file name. */
   const entry = (id: string) => (/^[\w-]+$/.test(id) ? `${file}.running-${id}` : "");
   const drop = (id: string) => { const path = entry(id); if (path) for (const p of [path, `${path}.new`]) rmSync(p, { force: true }); wrote.delete(id); };
@@ -71,23 +83,28 @@ export function jobList(dir: string, crypt: Crypt, pause = 2000) {
   }
   /** `deleted`: a job was taken out, so nothing half written with it may stay either. Its id, if that is known. */
   async function save(all: Listed[], deleted: boolean | string = false) {
+    all = all.map((j) => (j.allowed?.length ? { ...j, allowed: [] } : j));        // what was allowed ends with the job: it is not written down
     if (block) putAside();
     if (deleted) rmSync(`${file}.new`, { force: true });
-    if (typeof deleted === "string") drop(deleted);
-    // Marked before the list is written, so that nothing comes back if the app ends in between. Taken back if the job stays in the list after all.
-    const path = typeof deleted === "string" && older() ? mark(deleted) : "", made = !!path && !existsSync(path);
+    // Marked first, so that nothing comes back, whatever happens in between. Taken back if the list cannot be changed: then all is as it was.
+    const path = typeof deleted === "string" && (older() || existsSync(entry(deleted))) ? mark(deleted) : "", made = !!path && !existsSync(path);
     if (made) writeFileSync(path, "", { mode: 0o600 });
     try {
-      if (!all.length) { clean(); rmSync(file, { force: true }); }
+      if (!all.length) clean(() => rmSync(file, { force: true }));
       else if (await crypt.ready()) {
         // A list is written before the entries it settles are removed. It names them, so that one left over does not count.
         try { if (!readdirSync(dir).some((n) => n.startsWith("jobs.running-") || ASIDE.test(n))) named.clear(); } catch { /* then all stay named */ }
         for (const j of all) { const nr = wrote.get(j.id); if (nr && nr !== j.cut) named.add(nr); }
-        await write(file, back.length || named.size ? { jobs: all, holds: back.map((f) => basename(f)), settled: [...named] } : all);
-        for (const j of all) if (!unread.has(entry(j.id))) drop(j.id);
+        // The entry of a deleted job goes after the list is written. The list names it, so that it does not count if it is left over.
+        const gone = typeof deleted === "string" ? wrote.get(deleted) : undefined, settled = [...named, ...(gone ? [gone] : [])];
+        await write(file, back.length || settled.length ? { jobs: all, holds: back.map((f) => basename(f)), settled } : all);
+        if (gone) named.add(gone);
+        for (const j of all) if (!unread.has(entry(j.id))) try { drop(j.id); } catch { /* the list names it, so it does not count */ }
       }
       else if (!deleted || existsSync(file) || back.length) throw new Error("the Keychain is not available.");
     } catch (e) { if (made) rmSync(path, { force: true }); throw e; }
+    // Only now: if the list cannot be written, the entry may be all there is of the job. If it cannot be removed, the mark keeps the job away.
+    if (typeof deleted === "string") try { drop(deleted); } catch { /* at a later start */ }
     clean();
   }
   /** `lost`: an older list could not be read this time. */
@@ -111,8 +128,13 @@ export function jobList(dir: string, crypt: Crypt, pause = 2000) {
       cuts.push(l.jobs.map((j) => ({ ...j, cut: l.nr || n }))); entries.push(path); if (l.nr) l.jobs.forEach((j) => wrote.set(j.id, l.nr));
     }
     back = [...[...held].map((n) => join(dir, n)), ...entries];
-    const jobs = newest(merge([...cuts, ...lists].flat(), named, new Set(names.filter((n) => n.startsWith(MARK)).map((n) => n.slice(MARK.length)))));
-    if (back.length) try { await save(jobs); } catch { /* they stay until a save works */ }
+    const marked = new Set(names.filter((n) => n.startsWith(MARK)).map((n) => n.slice(MARK.length))), found = merge([...cuts, ...lists].flat(), named, marked);
+    // What an entry says takes its place by when the job started: it can be left from long ago, and then it drops out like any other.
+    const late = new Set(cuts.flat().map((j) => j.id)), from = found.filter((j) => late.has(j.id) && j.times?.started), order = found.filter((j) => !from.includes(j));
+    for (const j of from) { const at = order.findIndex((o) => (o.times?.started ?? 0) < j.times!.started!); order.splice(at < 0 ? order.length : at, 0, j); }
+    const jobs = newest(order);
+    // With nothing left to take over there may still be the mark of a job whose entry is gone by now. A list that still holds such a job is written anew first.
+    try { if (back.length || lists.some((l) => l.some((j) => marked.has(j.id)))) await save(jobs); else clean(); } catch { /* they stay until a save works */ }
     return { jobs, lost };
   }
   return { load, save, running };

@@ -155,14 +155,14 @@ export class DesktopJob extends Work {
     await this.orLost(this.machine.frame());               // its disk may still be copied, which takes as long as it takes
     let last: Picture | null = null, still = Date.now();
     for (const until = Date.now() + 120000; Date.now() < until && !this.over;) {
-      const p: Picture = await this.orLost(this.machine.frame({ after: last?.seq, waitMs: 300 }));
+      const asked = Date.now(), p: Picture = await this.orLost(this.machine.frame({ after: last?.seq, waitMs: 300 }));
       if (p.seq !== last?.seq) {
         this.show(p, null);
         const all = last ? (await this.reader.changed(last.jpeg, p.jpeg, { x: 0, y: 0, w: 1, h: 1 })).all : 1;
         if (all > 0.003) still = Date.now();               // a clock or a blinking caret does not count
       }
       last = p;
-      const quiet = Date.now() - still;
+      const quiet = asked - still;                      // only up to then is it known how the screen was, however late the picture comes
       if (quiet > 1200 && quiet > settles((await this.text(p)).words.map((w) => w[0]).join(" "))) return;
       await wait(60, this.ended.signal);
     }
@@ -360,10 +360,11 @@ export class DesktopJob extends Work {
   }
   /** The screen once it stands still, with all in it that was typed just before, or null if it does not within `ms`. `quiet`: without any input for so long nothing is waited for. */
   private async still(ms = 1500, quiet = 60): Promise<Picture | null> {
-    let p = await this.machine.frame(), since = Math.max(this.tapped, performance.now() - quiet);
-    for (const until = performance.now() + ms; performance.now() - since < 120;) {
-      if (performance.now() > until || this.over) return null;
-      const next = await this.machine.frame({ after: p.seq, waitMs: 40 }); if (await this.moved(p, next)) since = performance.now();
+    let asked = performance.now(), p = await this.machine.frame(), since = Math.max(this.tapped, asked - quiet);      // a picture shows the screen for sure only as it was when it was asked for
+    for (const until = performance.now() + ms; asked - since < 120;) {
+      if (asked > until || this.over) return null;       // one look that was asked for after the time still counts: a busy Mac does not make a screen move
+      asked = performance.now();
+      const next = await this.machine.frame({ after: p.seq, waitMs: Math.max(0, Math.min(40, Math.ceil(since + 120 - asked))) }); if (await this.moved(p, next)) since = performance.now();
       p = next; await wait(10);
     }
     return p;
@@ -427,9 +428,11 @@ export class DesktopJob extends Work {
    *  Otherwise the model guesses how long something takes. Up to two seconds end early, once the screen has reacted to the last step and stood still for half a second. */
   private async rest(ms: number, gone: () => boolean, quiet = 500, there?: (p: Picture) => Promise<boolean>): Promise<Picture> {
     if (ms > 2000 && !there) { await wait(ms, AbortSignal.any([this.ended.signal, this.turn.signal])); return this.machine.frame(); }
-    const until = performance.now() + ms; let last = await this.machine.frame(), still = performance.now(), moved = !!there || last.seq !== this.sent;
-    while (!gone() && performance.now() < until && !(there && performance.now() - still > (last.seq === this.sent ? 3000 : 2000)) && !(moved && performance.now() - still >= quiet && (!there || await there(last)))) {
-      const p = await this.machine.frame({ after: last.seq, waitMs: Math.max(0, Math.ceil(Math.min(100, until - performance.now()))) });
+    const until = performance.now() + ms; let asked = performance.now(), last = await this.machine.frame(), still = performance.now(), moved = !!there || last.seq !== this.sent;
+    while (!gone() && performance.now() < until && !(there && asked - still > (last.seq === this.sent ? 3000 : 2000)) && !(moved && asked - still >= quiet && (!there || await there(last)))) {
+      const left = moved && asked - still < quiet ? still + quiet - performance.now() : 100;      // the last look is asked for when the quiet time is over
+      asked = performance.now();
+      const waitMs = Math.max(0, Math.ceil(Math.min(100, left, until - asked))); const p = await this.machine.frame({ after: last.seq, waitMs });
       if (p.seq !== last.seq && (await this.reader.changed(last.jpeg, p.jpeg, { x: 0, y: 0, w: 1, h: 1 })).all > 0.003) { still = performance.now(); moved = true; }
       last = p;
       await wait(10);
