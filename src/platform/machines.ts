@@ -106,6 +106,7 @@ function holder(file: string, dir: string): string | null {
   return mine.has(file) || (note.owner !== me() && alive(note.owner)) || inUse(dir) ? note.what : null;
 }
 
+const SETUP = "This machine is being set up. Shut it down in its window first.", JOB = "A job is using this machine.";
 export class Machines {
   readonly folder: string;
   private free: () => number;
@@ -197,10 +198,11 @@ export class Machines {
     this.changed();
   }
   private state(id: string) { return join(this.folder, id, this.read(id).state); }
-  private used(id: string): Listed["used"] {
+  /** Who uses it. `look`: nothing is tidied up on the way. */
+  private used(id: string, look = false): Listed["used"] {
     const dir = join(this.folder, id), lock = join(dir, "lock"), what = holder(lock, dir);
     if (what !== null) return what === "setup" ? "setup" : "job";
-    if (existsSync(lock)) attempt(() => remove(lock));       // left by a process that is gone
+    if (!look && existsSync(lock)) attempt(() => remove(lock));       // left by a process that is gone
     return this.jobs.get(id) ? "job" : "";
   }
   private point(id: string, at: number) { return join(this.folder, id, "restore", String(at)); }
@@ -232,6 +234,13 @@ export class Machines {
   }
   /** As a person or another program writes it. */
   named(name: string): Listed | null { const n = name.trim().toLowerCase(); return this.list().find((m) => m.name.toLowerCase() === n) ?? null; }
+
+  /** The machine with this name if other programs may use it. Only looks. */
+  shared(name: string): string | null {
+    const n = name.trim().toLowerCase();
+    for (const id of this.ids()) try { const m = this.read(id); if (m.name.toLowerCase() === n) return m.others ? id : null; } catch { /* damaged, so it has no name */ }
+    return null;
+  }
 
   private name(x: unknown, own = ""): string {
     const name = String(x ?? "").replace(/[\p{Cc}\p{Cf}]/gu, "").trim();
@@ -332,10 +341,10 @@ export class Machines {
   }
 
   private lock(id: string, what: "setup" | "job") {
-    if (this.used(id) === "setup") throw new Error("This machine is being set up. Shut it down in its window first.");
+    if (this.used(id) === "setup") throw new Error(SETUP);
     if (this.copying.get(id)) throw new Error("A job is just starting on this machine. Try again in a moment.");
     try { claim(join(this.folder, id, "lock"), what); }
-    catch (e) { throw (e as NodeJS.ErrnoException).code === "EEXIST" ? new Error("A job is using this machine.") : e; }
+    catch (e) { throw (e as NodeJS.ErrnoException).code === "EEXIST" ? new Error(JOB) : e; }
     this.changed();
   }
   private unlock(id: string) {
@@ -512,13 +521,14 @@ export class Machines {
   lease(id: string, signal?: AbortSignal): Promise<Lease> {
     return this.track((signal) => this.prepare(id, signal), signal);
   }
-  /** Why no job can have this machine at the moment, or "". `room`: a job on it is about to make room. */
-  taken(id: string, room = false): string {
-    const m = this.read(id), used = this.used(id);
-    return used === "setup" ? "This machine is being set up. Shut it down in its window first." : used && m.after === "keep" && !room ? "A job is using this machine." : "";
+  /** Why a job cannot start on this machine now, or null, in the order in which `lease` finds out. Only looks. `room`: a job on it is about to make room. */
+  hinders(id: string, room = false): { busy: boolean; why: string } | null {
+    try {
+      const m = this.read(id), used = this.used(id, true); if (used === "setup") return { busy: true, why: SETUP };
+      this.fit(m); return used && m.after === "keep" && !room ? { busy: true, why: JOB } : null;
+    } catch (e) { return { busy: false, why: (e as Error).message }; }
   }
-  /** Throws a sentence if no job can start on this machine as it is. Only looks. */
-  check(id: string) { this.fit(this.read(id)); }
+  /** Throws a sentence if no job can start on a machine like this. */
   private fit(m: Stored) {
     const { id } = m;
     if (m.os !== "linux") throw new Error("Only Linux machines start so far.");
@@ -528,7 +538,7 @@ export class Machines {
   }
   private async prepare(id: string, signal: AbortSignal): Promise<Lease> {
     const m = this.read(id);
-    if (this.used(id) === "setup") throw new Error(this.taken(id));
+    if (this.used(id) === "setup") throw new Error(SETUP);
     this.fit(m);
     let disk: string, begin = () => {}, release: (why: string | null) => void, trouble: ReturnType<Lease["trouble"]> = "";
     if (m.after === "keep") {

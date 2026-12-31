@@ -270,12 +270,19 @@ test("models that changed while the last job makes room: the next one does not s
     assert.equal(await why({ machine: "Nothing" }), "unknown_name"); assert.deepEqual(await check({ machine: "Private" }), await check({ machine: "Nothing" }));
     for (const who of [undefined, claude]) { assert.equal(await why({ workspace: "Nothing" }, who), "unknown_name"); assert.deepEqual(await check(accounting, who), await check({ workspace: "Nothing" }, who)); }
     assert.match((await ask("check_job", { ...linux, ...accounting })).error, /takes no workspace/);
+    // The address of a chosen provider changed, so its key is gone. A program allowed for the one before learns neither.
+    const save = (url: string, key: string) => settings("settings:save", { id: "far", name: "Far", style: "chat", url, models: ["x"] }, key); assert.equal((await save("https://a.example/v1", "k")).error, undefined); await window("role", "acts", { provider: "far", model: "x" }, true, "");
+    const allow = (url: string) => store.allowClient({ name: "Fan", id: "" }, JSON.stringify([["x", "far", "chat", url], ["one", "local", "chat", "http://127.0.0.1:9/v1"]]), web), fan = { client: "Fan" }; await allow("https://a.example/v1");
+    assert.equal(await why(linux, fan), "ready"); assert.equal((await save("https://b.example/v1", "")).error, undefined); assert.deepEqual(await check(linux, fan), await check(linux, stranger));
+    await allow("https://b.example/v1"); assert.deepEqual([await why(linux, fan), (await check(linux, fan)).why], ["no_model", "Far has no API key yet. Add one in the settings, or choose another model."]);
+    await window("role", "acts", two, true, ""); await settings("settings:remove", "far"); assert.equal(await why(), "ready");
     // The browser, whose machine is not set up here, and a machine without a system.
     for (const args of [{}, { machine: "Browser" }, { workspace: "Default" }]) assert.deepEqual([await why(args), (await ask("start_job", { task: "x", ...args })).error], ["not_ready", (await check(args)).why]);
     writeFileSync(at("machines", "m", "install.iso"), "x"); assert.equal(await why(), "not_ready"); assert.equal((await hand("x")).error, (await check()).why); rmSync(at("machines", "m", "install.iso"));
     // A workspace the person opened to this program asks once more, and may have lost its models.
     await settings("settings:space-update", "a", { other: "c", on: true });
     assert.equal(onDisk().spaces[0].others.length, 1); assert.equal(await why(accounting, claude), "needs_permission"); assert.equal(await why(accounting), "unknown_name", "not for one without the key");
+    assert.match((await ask("check_job", { ...linux, ...accounting }, claude)).error, /takes no workspace/);
     const there = JSON.stringify([["one", "local", "chat", "http://127.0.0.1:9/v1"], ["two", "local", "chat", "http://127.0.0.1:9/v1"]]); await store.allowIn("a", { name: "Claude Code", id: "c" }, there, whole.browser as any); assert.equal(await why(accounting, claude), "not_ready");
     // A job of the person, running or with its page still open, and one of a program, which makes room.
     const last = jobs()[0].state, was = { ...last }; for (const [now, reason] of [[{ status: "running" }, "busy"], [{ status: "open" }, "busy"], [{ status: "open", client: "Tester" }, "ready"]] as const) { Object.assign(last, was, now); assert.equal(await why(), reason, JSON.stringify(now)); if (reason === "busy") assert.equal((await hand("x")).error, (await check()).why); }

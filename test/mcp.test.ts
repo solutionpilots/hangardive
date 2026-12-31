@@ -59,14 +59,12 @@ test("a program that lost the workspace of its job adds nothing to it, and canno
   } finally { bridge.close(); rmSync(folder, { recursive: true, force: true }); }
 });
 test("looking whether a job could start never asks the person, and says no path of this Mac", async () => {
-  const folder = mkdtempSync(join(tmpdir(), "b-")), seen: unknown[] = []; let reason = "not_ready";
-  const bridge = new Bridge(folder, { allowed: async () => assert.fail("asked"), mayAll: () => false, start: async () => assert.fail("started"), check: (who, machine, space) => { seen.push([who, machine, space]); return { can_start: false, reason: reason as any, why: "ENOENT: open '/Users/someone/x'" }; } });
+  const folder = mkdtempSync(join(tmpdir(), "b-")), seen: unknown[] = [];
+  const bridge = new Bridge(folder, { allowed: async () => assert.fail("asked"), mayAll: () => false, start: async () => assert.fail("started"), check: (who, machine, space) => { seen.push([who, machine, space]); return { can_start: false, reason: "not_ready", why: "ENOENT: open '/Users/someone/x'" }; } });
   try {
     await new Promise((ok) => setTimeout(ok, 100)); const s = connect(bridge.path), lines = createInterface({ input: s })[Symbol.asyncIterator](), ask = async (args?: object) => { s.write(JSON.stringify({ id: 1, tool: "check_job", client: "Tester", args }) + "\n"); return JSON.parse(String((await lines.next()).value)); };
     const { ok } = await ask({ machine: " Work ", workspace: 7 }); assert.deepEqual([ok.can_start, ok.reason], [false, "not_ready"]); assert.doesNotMatch(ok.why, /Users/);
-    await ask(); assert.deepEqual(seen, [[{ name: "Tester", id: "" }, "Work", ""], [{ name: "Tester", id: "" }, "", ""]]);
-    // Two names at once are a mistake, but one who is not allowed does not even learn that.
-    const both = { machine: "Work", workspace: "A" }; assert.match((await ask(both)).error, /takes no workspace/); reason = "needs_permission"; assert.equal((await ask(both)).ok.reason, "needs_permission"); s.destroy();
+    await ask(); await ask({ machine: "Browser", workspace: "A" }); const who = { name: "Tester", id: "" }; assert.deepEqual(seen, [[who, "Work", ""], [who, "", ""], [who, "", "A"]]); s.destroy();
   } finally { bridge.close(); rmSync(folder, { recursive: true, force: true }); }
 });
 test("a program loses the right to add to a job on a machine but can still read its answer", async () => {

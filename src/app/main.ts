@@ -15,10 +15,10 @@ import { limits } from "../core/reach.ts";
 import { Attention } from "./attention.ts";
 import { Panel, type Click, type Shown } from "./panel.ts";
 import { readInput } from "./input.ts";
-import { Bridge, mayAdd, type Caller } from "./bridge.ts";
+import { BOTH, Bridge, mayAdd, type Caller } from "./bridge.ts";
 import type { Check } from "../mcp/tools.ts";
 import { granted, jobText, type Workspace } from "../core/workspaces.ts";
-import { allOf, allowClient, allowIn, answerOffer, autoUpdate, choices, chooseRole, extra, isAllowed, known, lock, lookForModels, machineChannels, mayAll, offer, openSettings, panelWanted, poses, spaceNamed, spaceOf, spacesShown, settingsWindow, tellSettings, unlock, modelFor, rolesChosen, rolesForJob, settingsChannels, startSettings, updateChannels } from "./settings.ts";
+import { allOf, allowClient, allowIn, answerOffer, autoUpdate, choices, chooseRole, extra, isAllowed, keyless, known, lock, lookForModels, machineChannels, mayAll, offer, openSettings, panelWanted, poses, spaceNamed, spaceOf, spacesShown, settingsWindow, tellSettings, unlock, modelFor, rolesChosen, rolesForJob, settingsChannels, startSettings, updateChannels } from "./settings.ts";
 import { Updates } from "./updates.ts";
 import { jobList, type Listed } from "./history.ts";
 import { openReport, startReport } from "./report.ts";
@@ -385,23 +385,25 @@ function named(client: Caller, machine: string, space: string): { machine?: stri
   }
   // By name only. "Browser" is the engine that needs no machine. A machine takes jobs from other programs only if the person said so for it.
   if (!machine || machine.toLowerCase() === "browser") return { space: "" };
-  const own = desk.store.named(machine); if (!own?.others) throw new Error("There is no machine with this name that other programs may use. The person can allow one in the app, under Settings, Machines.");
-  return { machine: own.id, space: "" };
+  const own = desk.store.shared(machine); if (!own) throw new Error("There is no machine with this name that other programs may use. The person can allow one in the app, under Settings, Machines.");
+  return { machine: own, space: "" };
 }
 /** Whether a job of this program could start now, in the order in which `start` finds out. It only looks: no question, no key, no machine. Who is not allowed yet learns that and nothing else. */
 function check(client: Caller, machine: string, space: string): Check {
   const no = (reason: Check["reason"], why: string): Check => ({ can_start: false, reason, why });
   const may = (id: string, where: string) => {
-    const at = spaceOf(id)!, ok = (agreed: string | null) => (id ? granted(at, client.id, agreed) : isAllowed(client, agreed)), ask = no("needs_permission", `The person has to allow this program to hand over jobs${where}. start_job asks them in the app.`);
+    const at = spaceOf(id)!, ok = (agreed: string | null) => (id ? granted(at, client.id, agreed) : isAllowed(client, agreed)), ask = no("needs_permission", `The person has to allow this program to hand over jobs${where} in the app. start_job is the way to ask them.`);
+    // Without two models nobody can say whether they are the ones the program was allowed. That it was allowed at all is enough then, and the sentence names none.
     let roles: Chosen; try { roles = rolesChosen(id); } catch (e) { return ok(null) ? no("no_model", (e as Error).message) : ask; }
-    return ok(deal(roles, at)) ? null : ask;
+    const missing = keyless(roles); return !ok(deal(roles, at)) ? ask : missing ? no("no_model", missing) : null;
   };
   const first = may("", ""); if (first) return first;
+  if (machine && space) throw new Error(BOTH);
   let at: ReturnType<typeof named>; try { at = named(client, machine, space); } catch (e) { return no("unknown_name", (e as Error).message); }
   const there = at.space ? may(at.space, " in this workspace") : null; if (there) return there;
-  const why = full() || (at.machine ? desk.store.taken(at.machine, job?.state.status === "open" && on.get(job)?.spec.id === at.machine) : ""); if (why) return no("busy", why);
-  if (at.machine) { try { desk.store.check(at.machine); } catch (e) { return no("not_ready", (e as Error).message); } }
-  else { const missing = noImage(); if (missing) return no("not_ready", missing); }
+  const why = full(); if (why) return no("busy", why);
+  const missing = at.machine ? desk.store.hinders(at.machine, job?.state.status === "open" && on.get(job)?.spec.id === at.machine) : { busy: false, why: noImage() };
+  if (missing?.why) return no(missing.busy ? "busy" : "not_ready", missing.why);
   return { can_start: true, reason: "ready", why: "A job could start now. start_job checks everything again." };
 }
 
@@ -602,7 +604,7 @@ else {
         const mine = await rolesForJob(to.space), now = spaceOf(to.space); if (!now || !granted(now, client.id, yes) || deal(mine, now) !== yes) throw new Error(changed);
         return startOn(task, mine, client, undefined, to.space, (at) => granted(at, client.id, yes) && deal(mine, at) === yes);
       }
-      return startOn(task, roles, client, to.machine, "", (at) => isAllowed(client, agreed) && deal(roles, at) === agreed && (!to.machine || desk.store.named(machine)?.others === true));
+      return startOn(task, roles, client, to.machine, "", (at) => isAllowed(client, agreed) && deal(roles, at) === agreed && (!to.machine || desk.store.shared(machine) === to.machine));
     } });
     changed();
     show();

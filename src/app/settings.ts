@@ -339,14 +339,18 @@ export async function rolesForJob(space = ""): Promise<{ acts: Model; checks: Mo
   const settled = settings, chosen = rolesIn(space), { acts, checks } = rolesChosen(space);
   const keyed = { acts: { ...acts, key: await keyFor(acts.provider) }, checks: { ...checks, key: await keyFor(checks.provider) } };
   if (settled !== settings || rolesIn(space) !== chosen) return rolesForJob(space);          // changed while the Keychain answered
+  const no = keyless(keyed, (m) => !!m.key || isLocal(m.provider.url)); if (no) throw new Error(no);
   return keyed;
 }
-/** The same without the keys, for a look that opens none. */
+/** A sentence if one of these models has no key and needs one, else "". Without `has` it opens no key. */
+export function keyless<M extends Omit<Model, "key">>({ acts, checks }: { acts: M; checks: M }, has = (m: M) => usable(m.provider)): string {
+  const m = [acts, checks].find((m) => !has(m)); return m ? `${m.provider.name} has no API key yet. Add one in the settings, or choose another model.` : "";
+}
+/** The same models without their keys, for a look that opens none. */
 export function rolesChosen(space = ""): { acts: Omit<Model, "key">; checks: Omit<Model, "key"> } {
   const chosen = rolesIn(space), find = (r: Role) => { const p = settings.providers.find((o) => o.id === r?.provider); return p && r ? { provider: p, model: r.model } : null; };
   const acts = find(chosen.acts), checks = find(chosen.checks);
   if (!acts || !checks) throw new Error(nothing() ? NONE : chosen === settings ? "Choose both models first." : `Choose the models of “${spaceOf(space)!.name}” again.`);
-  for (const m of [acts, checks]) if (!usable(m.provider)) throw new Error(`${m.provider.name} has no API key yet. Add one in the settings, or choose another model.`);
   return { acts, checks };
 }
 

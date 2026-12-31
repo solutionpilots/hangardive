@@ -42,9 +42,9 @@ A program can use a machine by its name only if you set **Other programs** to **
 | Reason | Means |
 |---|---|
 | `ready` | a job could start |
-| `needs_permission` | you have to allow it in the app; `start_job` asks you. A program you have not allowed yet learns only this |
+| `needs_permission` | you have to allow it in the app, which asks you at `start_job` once models with their keys are chosen. A program you have not allowed yet learns only this |
 | `unknown_name` | there is no such machine or workspace, or this program may not use it. The answer is the same for both |
-| `no_model` | the models have to be chosen in the app |
+| `no_model` | the models have to be chosen in the app, or a chosen one has no API key |
 | `busy` | another job runs or waits, the page of your last job is still open, or you are setting up the machine |
 | `not_ready` | the browser or the machine has to be set up first, or its shared folder is gone |
 
