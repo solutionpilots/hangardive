@@ -55,9 +55,10 @@ export class DesktopJob extends Work {
   private old: Seen | null = null;                         // what the last step saw before it went out. After a new look it does not matter any more
   private sent = 0;                                        // the number of the picture before the last step
   private stuck = "";
-  private half = "";                                       // a step that matters went out only partly: nothing goes on until the person has looked and given back
+  private half = "";                                       // a step that matters went out only partly, or nobody knows whether one arrived: nothing goes on until the person has looked and given back
   private tapped = 0;                                      // when the last input went out
-  private leaving = false;                                 // a step is on its way to the machine, and nobody knows yet whether it arrived
+  private leaving = false;                                 // a step is on its way to the machine, or a part of it is out: nobody knows yet what it did
+  private going = "";                                      // that step, in words for the person. "" for one that only moves the pointer or the view
   private ran = false;                                     // the last step sent a command in a terminal
   private mouseKeys: string[] = [];                        // modifiers sent with the mouse button
   protected readonly lost: Promise<Error>;
@@ -105,7 +106,10 @@ export class DesktopJob extends Work {
   }
 
   protected async work(): Promise<Outcome | null> {
-    try { return await this.turns(); } catch (e) { if (this.leaving) return { result: "unknown" }; throw e; }
+    // Also a job that ends before the person has looked at a step that may have arrived, or went out only partly.
+    const unclear = () => !!this.half || this.leaving && !!this.going;
+    try { const end = await this.turns(); if (end || !unclear()) return end; } catch (e) { if (!unclear()) throw e; }
+    return { result: "unknown", step: this.going };
   }
   private async turns(): Promise<Outcome | null> {
     let known = this.takes;
@@ -121,6 +125,7 @@ export class DesktopJob extends Work {
       if (this.over) break;
       if (this.refused) return { result: "refused" };
       if (this.wanted || known !== this.takes) continue;
+      if (this.half) continue;                             // asked above
       if (this.stuck) { await this.askForHelp(this.stuck); known = -1; continue; }
       if (end.how === "halted") { known = -1; continue; }  // paused and gone on again while a step was on its way
       // The model could not be asked. The machine stays: the person goes on later, perhaps with another model.
@@ -133,7 +138,8 @@ export class DesktopJob extends Work {
   /** What is done already, for a second start. It names what was read on the screen, so it never gets into the job. */
   private done() { return [...this.state.steps.filter((s) => s.kind !== "person").slice(-20).map((s) => (s.kind === "answer" ? `# you already answered: ${s.text.slice(0, 1500)}` : s.text)), "# the person may have changed something on the screen since, look at it first"]; }
 
-  give() { if (this.state.status === "takeover") this.half = ""; super.give(); }
+  /** Also at what a step did that may have arrived, or went out only partly. */
+  protected looked() { this.half = ""; this.leaving = false; }
 
   /** Several steps for one line, each with a check of its own. */
   private async each(lines: string[], gone: () => boolean) {
@@ -147,7 +153,7 @@ export class DesktopJob extends Work {
   private async step(line: string, on?: Picture): Promise<string> {
     const takes = this.takes, gone = () => this.over || takes !== this.takes || !!this.wanted || this.state.status !== "running";
     if (gone()) return "stopped";
-    this.recalled = this.leaving = false;
+    this.recalled = this.leaving = false; this.going = "";
     const several = presses(line); if (several) return this.each(several, gone);
     let s = readStep(line);
     if (typeof s === "string") return this.miss(s);
@@ -197,7 +203,7 @@ export class DesktopJob extends Work {
       if (this.over || takes !== this.takes || this.wanted) return "stopped";
       if (this.recalled) return this.miss("The approvals keep changing.");      // one was taken back: it is asked for again
       const t3 = performance.now(); this.sent = before.seq; this.old = seen;
-      if (s.act!.do === "type") { const why = await this.write(s.act!.text, before, seen, s, gone, !!l.term, unsent); if (why) return why; }
+      if (s.act!.do === "type") { this.going = told(s, l); const why = await this.write(s.act!.text, before, seen, s, gone, !!l.term, unsent); if (why) return why; }
       else {
         let events = s.events;
         if ((s.count ?? 1) > 1) {                          // several clicks in a row: the pointer goes first, and if that opens something, none follows
@@ -206,7 +212,7 @@ export class DesktopJob extends Work {
           if (gone()) return "stopped"; if (other) return this.miss(`The screen changed before the click: ${other}.`);
           if (this.recalled) return this.miss("The approvals keep changing.");
         }
-        if (!await this.out(events, before)) return unsent();
+        this.going = told(s, l); if (!await this.out(events, before)) return unsent();
         this.echo = s.act!.do === "enter" && this.focus.typed ? written(seen, this.focus.typed) : [];
       }
       this.misses = 0; this.focus = l.focus; this.ran = !!l.term && (s.act!.do === "enter" || s.act!.do === "type" && s.act!.text.endsWith("\n")); this.note(told(s, l));
@@ -221,7 +227,7 @@ export class DesktopJob extends Work {
   /** A line end is the Enter key, and a program can answer it, or the text before it, with a window. So the screen is looked at again before every Enter, and before the text after it. */
   private async write(text: string, before: Picture, seen: Seen, s: Step, gone: () => boolean, term: boolean, unsent: () => string): Promise<string> {
     let sent = "", last = before, i = 0;
-    const stop = (why: string) => { if (sent) { this.note(`Typed “${short(sent, 60)}”, and not the rest`); this.focus = { ...this.focus, typed: sent.slice(sent.lastIndexOf("\n") + 1) }; } return why; };
+    const stop = (why: string) => { if (!this.over) this.leaving = false; if (sent) { const n = sent.split("\n").length - 1; this.note(`Typed “${short(sent, 60)}”${n ? `, with Enter${n > 1 ? ` ${n} times` : ""}` : ""}, and not the rest`); this.focus = { ...this.focus, typed: sent.slice(sent.lastIndexOf("\n") + 1) }; } return why; };
     const cut = (why: string) => stop(this.miss(`“${short(sent, 60)}” was typed, and not the rest. ${why}`, CUT));
     const parts = text.split(/(\n)/).filter(Boolean);
     for (const part of parts) {
@@ -236,7 +242,7 @@ export class DesktopJob extends Work {
         if (enter && words) this.echo = written(words, parts[i - 1].trim());
       }
       if (!await this.out(part === "\n" ? [{ t: "key", down: true, key: "enter" }, { t: "key", down: false, key: "enter" }] : [{ t: "text", text: part }], before)) return sent && !this.partly ? cut(RESIZED) : unsent();
-      sent += part; i++;
+      sent += part; i++; this.leaving = i < parts.length;      // lost or stopped before the rest: a part of it is out
     }
     if (!text.endsWith("\n")) this.echo = [];
     return "";
@@ -252,9 +258,9 @@ export class DesktopJob extends Work {
   private partly = false;
   private async out(events: HostInput[], on: ScreenSize) {
     this.leaving = true;
-    // Any other error means that nobody knows whether it arrived: `leaving` stays, and the job ends with that.
+    // Any other error means that nobody knows whether it arrived: `leaving` stays. The job ends with that, or the person looks first. An instruction does not answer it.
     try { await this.machine.input(events, on); this.leaving = false; this.tapped = performance.now(); return true; }
-    catch (e) { this.partly = !!(e as { partial?: boolean }).partial; if (!this.partly && (e as Error).message !== RESIZED) throw e; this.leaving = false; this.letLoose(); return false; }
+    catch (e) { this.partly = !!(e as { partial?: boolean }).partial; if (!this.partly && (e as Error).message !== RESIZED) { if (this.going) this.half = `Nobody knows whether this step arrived: ${this.going}. Please take over, check what it did, and give back.`; throw e; } this.leaving = false; this.letLoose(); return false; }
   }
   private inside([x, y]: [number, number]) { return x >= 0 && y >= 0 && x < this.size.width && y < this.size.height; }
   /** With `there` it waits for that, as long as something moves: a big program may take ten seconds, and a screen that has reacted and then stands still for two, or for three without any reaction, will not change by itself.

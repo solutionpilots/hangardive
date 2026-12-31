@@ -24,6 +24,10 @@ test("one-time codes: the examples of RFC 6238", () => {
   for (const [s, code] of [[59, "94287082"], [1111111109, "07081804"], [20000000000, "65353130"]] as const) { assert.equal(oneTimeCode(`otpauth://totp/a?secret=${key}&digits=8`, s * 1000), code); assert.equal(oneTimeCode(key, s * 1000), code.slice(2)); }
   for (const bad of ["", "1", "otpauth://totp/a", `otpauth://totp/a?secret=${key}&digits=50`]) assert.throws(() => oneTimeCode(bad));
 });
+test("the veil hides a password in capitals, too, also one that is the user name as well; a user name only as it is", () => {
+  const v = new Veil(); v.add("straße-7", "password"); v.add("maximal", "user name"); assert.equal(v.over("STRASSE-7 Straße-7 straße-7 maximal Maximal"), "<password> <password> <password> <user name> Maximal");
+  for (const names of [["user name", "password"], ["password", "user name"]]) { const w = new Veil(); for (const n of names) w.add("same-one", n); assert.equal(w.over("same-one SAME-ONE"), "<password> <password>", names.join()); }
+});
 test("the veil hides secrets everywhere, also inside addresses", () => {
   const v = new Veil(), x = { a: ["my p@ss word!", 1], b: { c: "https://a.example/?q=my%20p%40ss%20word!&r=my+p%40ss+word!" } }; assert.equal(v.over(x), x);
   v.add("my p@ss word!", "password"); v.add("bob", "user name"); v.add("bob@a.example", "user name");

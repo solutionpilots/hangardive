@@ -255,8 +255,10 @@ test("models that changed while the last job makes room: the next one does not s
   const second = job("Second").then(() => "started", (e: Error) => e.message); await until(() => jobs()[0].stopping); await settings("settings:remove", "other"); jobs()[0].leave(); assert.match(await second, /Choose both models/); assert.equal(jobs().length, 1);
   // The same for a program: what it was allowed is still allowed, but the choice is another one now.
   await window("role", "acts", two, true, ""); await until(() => existsSync(at("mcp", "app.sock"))); const s = connect(at("mcp", "app.sock")), lines = createInterface({ input: s })[Symbol.asyncIterator](); t.after(() => s.destroy());
-  const hand = async (task: string) => { s.write(`${JSON.stringify({ id: 1, tool: "start_job", client: "Tester", args: { task, machine: "Linux" } })}\n`); return JSON.parse((await lines.next()).value!); };
-  assert.equal((await hand("Third")).ok?.status, "done"); assert.equal(jobs().length, 2); const fourth = hand("Fourth"); await until(() => jobs()[1].stopping); await window("role", "acts", one, true, ""); jobs()[1].leave();
+  const hand = async (task: string) => { s.write(`${JSON.stringify({ id: 1, tool: "start_job", client: "Tester", args: { task, machine: "Linux", request_id: task } })}\n`); return JSON.parse((await lines.next()).value!); };
+  // A window that cannot be told about the new job does not make it look as if none had started. Asked again, it is the same one.
+  const { send } = main.webContents; let missed = 0; main.webContents.send = () => { if (jobs().length === 2 && !missed++) throw new Error("the window is gone"); };
+  assert.equal((await hand("Third")).ok?.status, "done"); assert.equal(missed, 1); main.webContents.send = send; assert.equal((await hand("Third")).ok?.job, "2"); assert.equal(jobs().length, 2); const fourth = hand("Fourth"); await until(() => jobs()[1].stopping); await window("role", "acts", one, true, ""); jobs()[1].leave();
   assert.match((await fourth).error, /changed meanwhile/); assert.equal(jobs().length, 2);
   // Nothing changed: it starts.
   await job("Fifth"); assert.equal(jobs().length, 3);
@@ -272,6 +274,9 @@ test("models that changed while the last job makes room: the next one does not s
   assert.match((await hand("From a program")).error, /more jobs waiting|still running/);
   assert.deepEqual(window("unqueue", window("queue")[2].id), { what: "Eighth", on: "Linux", place: "m" }); jobs()[2].state.status = "stopped"; jobs()[2].leave(); jobs()[2].emit("state");
   await until(() => jobs().length === 4); assert.equal(begun()[3], "Seventh"); await until(() => waiting().length === 1); assert.deepEqual(waiting(), [["Sixth", "problem"]]); assert.match(window("queue")[0].problem, /models changed/); assert.equal(window("unqueue", window("queue")[0].id).what, "Sixth");
+  // Deleted while a window cannot be told: no program can read the job any more, and asked again it does not start.
+  main.webContents.send = () => { throw new Error("the window is gone"); }; await assert.rejects(window("remove", "2"), /window is gone/); main.webContents.send = send;
+  assert.match((await hand("Third")).error, /deleted the job/); assert.equal(jobs().length, 4);
   jobs()[3].leave();
 });
 test("a running job in Default gets no login that was added or released after its start, and loses a removed one at once", async (t) => {

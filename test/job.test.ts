@@ -132,7 +132,7 @@ test("stop during the start works at once", async () => {
 test("a click with an unclear result ends the job and says so", async () => {
   const t = setup({ commit: { ok: false, unsure: true, why: "x" } }, async () => ({ id: 1 })); await t.until("waiting");
   t.job.reply(t.job.state.ask!.id, true, true); await t.job.finished;
-  assert.equal(t.job.state.status, "failed"); assert.match(t.job.state.why, /unclear/);
+  assert.equal(t.job.state.status, "unclear"); assert.match(t.job.state.why, /unclear/); assert.equal(t.job.state.unclear, "Clicked “Pay”");
   assert.equal(t.seen.filter((x) => x === "commit").length, 1);
 });
 test("stop while the click is on its way says that the result is unclear", async () => {
@@ -140,7 +140,7 @@ test("stop while the click is on its way says that the result is unclear", async
   t.job.reply(t.job.state.ask!.id, true, true);
   while (!t.seen.includes("commit")) await new Promise((r) => setTimeout(r, 5));
   t.job.stop(); await t.job.finished;
-  assert.equal(t.job.state.status, "stopped"); assert.match(t.job.state.why, /unclear/);
+  assert.equal(t.job.state.status, "unclear"); assert.match(t.job.state.why, /unclear/); assert.equal(t.job.state.unclear, "Clicked “Pay”");
 });
 const move = (n: number) => ({ t: "move", x: n, y: 0, button: -1, buttons: 0, clicks: 0, mods: 0 }) as const;
 test("taking over closes the question, blocks the agent, and only then lets input through", async () => {
@@ -436,7 +436,23 @@ test("harmless typing that fits the job runs without a question, scrolling never
 test("an address whose opening is unclear ends the job, it is neither repeated nor called done", async () => {
   const t = setup({ open: { ok: false, unsure: true, why: "x" } }, async (_, last) => (last ? null : { id: 0, act: { do: "open", text: "https://a.example/x" } })); await t.until("waiting");
   assert.equal(t.job.state.ask!.facts.page, "p"); t.job.reply(t.job.state.ask!.id, true); await t.job.finished;
-  assert.equal(t.job.state.status, "failed"); assert.match(t.job.state.why, /unclear/); assert.equal(t.seen.filter((x) => x === "open").length, 1);
+  assert.equal(t.job.state.status, "unclear"); assert.match(t.job.state.why, /unclear/); assert.equal(t.job.state.unclear, "Opened a.example/x"); assert.equal(t.seen.filter((x) => x === "open").length, 1);
+});
+test("a page that did not open: the job goes on, but the agent hears that the website may have got the request", async () => {
+  const heard: any[] = []; const t = setup({ open: { ok: false, why: "the page did not open: net::ERR_ABORTED" } }, async (_, last) => { heard.push(last); return last ? { done: "ok" } : { id: 0, act: { do: "open", text: "https://a.example/x" } }; }); await t.until("waiting");
+  t.job.reply(t.job.state.ask!.id, true); await t.job.finished; assert.equal(t.job.state.status, "done"); assert.deepEqual(heard[1], { result: "changed", why: "the page did not open: net::ERR_ABORTED", unsure: true });
+});
+test("an address that is on its way when the job is stopped is unclear, too", async () => {
+  const t = setup({ open: { silent: true } }, async (_, last) => (last ? null : { id: 0, act: { do: "open", text: "https://a.example/x" } })); await t.until("waiting"); t.job.reply(t.job.state.ask!.id, true);
+  while (!t.seen.includes("open")) await new Promise((r) => setTimeout(r, 5));
+  t.job.stop(); await t.job.finished; assert.equal(t.job.state.status, "unclear"); assert.equal(t.job.state.unclear, "Opened a.example/x");
+});
+test("an approved step that was still in line when the job was stopped has not happened: it is stopped, not unclear", async () => {
+  // A picture is on its way, and the address waits behind it.
+  const answers: Record<string, object> = {}, t = setup(answers, async (_, last) => (last ? null : { id: 0, act: { do: "open", text: "https://a.example/x" } })); await t.until("waiting");
+  answers.screen = { silent: true }; const n = t.seen.length; while (t.seen.length <= n) await new Promise((r) => setTimeout(r, 2)); const before = t.seen.length;
+  t.job.reply(t.job.state.ask!.id, true); await new Promise((r) => setTimeout(r, 20)); t.job.stop(); await t.job.finished;
+  assert.equal(t.seen.length, before); assert.ok(!t.seen.includes("open")); assert.equal(t.job.state.status, "stopped"); assert.equal(t.job.state.unclear, undefined);
 });
 test("an answer stays after the job", async () => {
   const t = setup({}, async () => ({ done: "1903" })); await t.job.finished; assert.equal(t.job.state.status, "done"); assert.equal(t.job.state.answer, "1903");
@@ -555,4 +571,9 @@ test("what goes to disk is without what a login filled in, also if the answer re
   const t = setup({}, async () => ({ done: "Signed in as p4ssw0rd-x" })); (t.job as any).veil.add("p4ssw0rd-x", "password"); (t.job as any).note("Typed p4ssw0rd-x");
   await t.job.finished; assert.equal(t.job.state.answer, "Signed in as p4ssw0rd-x"); const l = t.job.listed();
   assert.equal(l.answer, "Signed in as <password>"); assert.doesNotMatch(JSON.stringify(l), /p4ssw0rd/); assert.equal(l.id, t.job.state.id); assert.equal(l.status, "done");
+});
+test("the unclear step goes to disk without what a login filled in, also if the page shows it in capitals", async () => {
+  const label = "Continue as max with P4SSW0RD-X", t = setup({ view: { elements: [{ id: 1, label }] }, commit: { ok: false, unsure: true, why: "x" } }, async () => ({ id: 1 }), undefined, undefined, 0, { mode: "all" });
+  (t.job as any).veil.add("p4ssw0rd-x", "password"); (t.job as any).veil.add("Max", "user name"); await t.job.finished;
+  assert.equal(t.job.state.status, "unclear"); assert.equal(t.job.state.unclear, "Clicked “Continue as max with <password>”"); assert.equal(t.job.listed().unclear, t.job.state.unclear);
 });
