@@ -359,6 +359,12 @@ test("a letter that is out only in part: no key follows a takeover, and with an 
     p.job.stop(); await p.job.finished; assert.equal(p.job.state.status, "unclear", how); assert.match(p.job.state.unclear!, /^Typed “ü”/);
   }
 });
+test("the screen gets another size in the middle of a text with a letter to compose: nothing more of it is typed", async () => {
+  for (const [at, keys] of [["A", '"A"'], ["fc", '"A" ctrl shift u "fc"']]) {
+    const on = marks(WRITER), t: ReturnType<typeof setup> = setup([['type "Aü"'], ["ask help"]], { screen: WRITER, mode: "all", onInput: (e, show) => { on(e, show); if (e[0].t === "text" && e[0].text === at) t.resize(1024); } });
+    while (!t.job.state.help) await once(t.job, "state"); assert.equal(t.keys(), keys); assert.match(t.job.state.steps.map((s) => s.text).join("\n"), /Typed “A”, and not the rest/); t.job.stop(); await t.job.finished;
+  }
+});
 test("in control: a window that opens after the number does not get Space", async () => {
   const t = setup([["ask help"]], { screen: WRITER, onInput: (e, show) => { if (e[0].t === "text") show({ ...WRITER, ...LOSE }); else marks(WRITER)(e, show); } }); await t.until("waiting"); t.job.take(); t.sent.length = 0;
   t.job.input([letter("ü")]); await sleep(600); assert.equal(t.keys(), 'ctrl shift u "fc"'); assert.match(t.job.state.notice, /a dialog opened/); t.job.stop(); await t.job.finished;
