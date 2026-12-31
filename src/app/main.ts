@@ -23,7 +23,7 @@ import { Updates } from "./updates.ts";
 import { jobList, newest, type Crypt, type Listed } from "./history.ts";
 import { fileStore } from "./files.ts";
 import { quarantine } from "../platform/quarantine.ts";
-import { risky } from "../core/files.ts";
+import { risky, safeName, type JobFile } from "../core/files.ts";
 import { openReport, startReport } from "./report.ts";
 import { machineDesk, openLog, type MachineDesk } from "./machines.ts";
 import { allowAll, reach, web } from "./mode.ts";
@@ -72,7 +72,7 @@ const uploads: Planner = async (view) => {
 
 /** Downloads the report of the test page. Once it is listed it is on its way: another click would fetch it twice. */
 const reports: Planner = async (view) => {
-  if (view.files?.length) return view.files.some((f) => f.endsWith("(downloaded)")) ? { done: "The report is downloaded." } : { wait: true };
+  if (view.files?.length) return view.files.some((f) => f.endsWith("(complete)")) ? { done: "The report is downloaded." } : { wait: true };
   return view.elements.find((e) => e.label === "Download report") ?? { wait: true };
 };
 
@@ -152,15 +152,23 @@ let disk: Promise<unknown> = Promise.resolve(), saving: Promise<unknown> | null 
 function inLine<T>(f: () => Promise<T>): Promise<T> { const p = disk.then(f), now: Promise<unknown> = p.catch(() => {}).then(() => { if (saving === now) saving = null; }); disk = saving = now; return p; }
 const toKeep = (without: unknown = "") => { const s = job?.state; return newest([...(job && s && (!busy() || s.status === "open") ? [{ ...listed(job), status: s.status === "open" ? "done" as const : s.status }] : []), ...past].filter((j) => j.id !== without)); };
 /** What the list has to say about itself: jobs that could not be read or saved, and once that they are kept at all. */
-let unread = "", unsaved = "", news = "";
-const aboutList = () => unsaved || unread || news;
+let unread = "", unsaved = "", news = "", stuck = "";
+const aboutList = () => stuck || unsaved || unread || news;
 const tellKept = () => send("kept", aboutList());
 const crypt: Crypt = { ready: () => safeStorage.isAsyncEncryptionAvailable(), seal: (text) => safeStorage.encryptStringAsync(text), open: async (sealed) => (await safeStorage.decryptStringAsync(sealed)).result };
 const store = () => (stored ??= jobList(app.getPath("userData"), crypt)); let stored: ReturnType<typeof jobList> | undefined;
 /** What browser jobs downloaded, held until the person saves it. */
 const files = () => (filed ??= fileStore(join(app.getPath("userData"), "files"), crypt, quarantine)); let filed: ReturnType<typeof fileStore> | undefined, loaded = false;
 /** Copies that no job in the list has any more, or that are too old, go. Only once the list is read, and only by age while a part of it cannot be read. */
-const tidy = () => { if (loaded) files().sweep(unread ? null : new Set([...past, ...(job ? [job.state] : [])].flatMap((j) => j.files?.map((f) => f.id) ?? []))); };
+const tidy = () => {
+  if (!loaded) return;
+  files().sweep(unread ? null : new Set([...past, ...(job ? [job.state] : [])].flatMap((j) => j.files?.map((f) => f.id) ?? [])));
+  // An entry whose file is not there any more is shown as gone.
+  const lost = (f: JobFile) => !f.why && !f.saved && !!f.until && !files().has(f.id);
+  if (!past.some((j) => j.files?.some(lost))) return;
+  past = past.map((j) => (j.files?.some(lost) ? { ...j, files: j.files.map((f) => (lost(f) ? { ...f, until: 0 } : f)) } : j));
+  send("past", past);
+};
 const saveList = async (without?: unknown) => {
   const all = toKeep(without); await store().save(all, without === undefined ? false : String(without));
   const told = join(app.getPath("userData"), "told-jobs-kept");
@@ -168,7 +176,9 @@ const saveList = async (without?: unknown) => {
   if (unsaved) { unsaved = ""; tellKept(); }
 };
 const notKept = (e: Error) => { unsaved = `New jobs are only in memory for now, as they could not be saved: ${e.message}`; tellKept(); };
-const keepList = () => { void inLine(() => saveList()).then(tidy, notKept); };
+/** True once the list is on disk. */
+const onDisk = () => inLine(() => saveList()).then(() => { tidy(); return true; }, (e: Error) => { notKept(e); return false; });
+const keepList = () => { void onDisk(); };
 /** The job that runs is written down too, for the case that the app ends before it does. `step`: one with an effect that is about to go out. */
 const keepRunning = (j: Work, step = "") => inLine(async () => { if (j === job && busy() && j.state.status !== "open") await store().running(listed(j), step); }).catch(notKept);
 function changed() {
@@ -277,13 +287,19 @@ async function remove(id: unknown) {
   // First on disk, then in the list: what is no longer shown is really gone, also if the app is closed at once.
   await inLine(async () => {
     try { await saveList(id); } catch (e) { throw new Error(`The job was not deleted, as the list could not be saved: ${(e as Error).message}`); }
+    const had = (job?.state.id === id ? job!.state : past.find((p) => p.id === id))?.files ?? [];
     if (job?.state.id === id) { job = null; last = null; } past = past.filter((p) => p.id !== id); bridge?.forget(String(id));
+    // First the entry, then its files. They go also when a part of the list cannot be read and no file is swept by it.
+    if (had.filter((f) => !files().drop(f.id)).length) { stuck = "A file of a deleted job could not be removed. HangarDive tries again at the next start."; tellKept(); }
   });
   tidy(); send("past", past); changed();
 }
-function savedFile(id: unknown, file: string) {
-  if (job?.state.id === id) { job!.savedFile(file); void keepRunning(job!); } else past = past.map((p) => (p.id === id ? { ...p, files: p.files?.map((f) => (f.id === file ? { ...f, saved: true } : f)) } : p));
-  keepList(); send("past", past);
+async function savedFile(id: unknown, file: string) {
+  let running: Promise<unknown> | undefined;
+  if (job?.state.id === id) { job!.savedFile(file); running = keepRunning(job!); } else past = past.map((p) => (p.id === id ? { ...p, files: p.files?.map((f) => (f.id === file ? { ...f, saved: true } : f)) } : p));
+  send("past", past);
+  // First the entry, then the file: if the app ends in between, the list still says what is true.
+  await running; if (await onDisk()) files().drop(file);
 }
 let handing = false;                                        // one question about files at a time
 /** Saves files of a job into a folder the person chooses: nothing there is replaced, and nothing is opened. Returns what to tell them, or "". */
@@ -293,13 +309,13 @@ async function saveFiles(id: unknown, one: unknown): Promise<string> {
   if (!all.length) throw new Error("There is nothing left to save.");
   handing = true;
   try {
-    const odd = all.filter((f) => risky(f.name));
+    const odd = all.filter((f) => risky(safeName(f.name)));        // by the name the file gets
     if (odd.length && (await dialog.showMessageBox(win, { type: "warning", message: odd.length === 1 ? `“${odd[0]!.name}” is a program or a script` : `${odd.length} of these files are programs or scripts`, detail: "A website chose what is in it. Open it only if you know what it does.", buttons: ["Cancel", "Save Anyway"], defaultId: 0, cancelId: 0 })).response !== 1) return "";
     const to = await dialog.showOpenDialog(win, { buttonLabel: "Save Here", message: all.length === 1 ? `Save “${all[0]!.name}” to` : `Save ${all.length} files to`, properties: ["openDirectory", "createDirectory"] }), folder = to.filePaths[0];
     if (to.canceled || !folder) return "";
     const told: string[] = []; let n = 0;
     for (const f of all) try {
-      const as = await files().save(f.id, folder, f.name, f.size); n++; savedFile(id, f.id);
+      const as = await files().save(f.id, folder, f.name, f.size); n++; await savedFile(id, f.id);
       if (as !== f.name) told.push(`“${f.name}” is there as “${as}”.`);
     } catch (e) { told.push(`“${f.name}” was not saved: ${(e as Error).message}`); }
     return [...(n ? [n === 1 ? `Saved to “${basename(folder)}”.` : `${n} files saved to “${basename(folder)}”.`] : []), ...told].join(" ");
@@ -534,6 +550,7 @@ else {
     tray = new Tray(drawn); tray.setToolTip("HangarDive");
     app.dock?.setIcon(join(root, "assets/icon.png"));
     const damaged = startSettings(); if (damaged === null) return app.quit();
+    try { files().recover(); } catch (e) { console.error("old copies of files were not removed:", (e as Error).message); }
     void inLine(() => store().load()).then(({ jobs: l, lost }) => { past = newest([...past, ...l.filter((j) => !past.some((p) => p.id === j.id))]); send("past", past); if (lost) { unread = "Some earlier jobs could not be read. HangarDive tries again at the next start."; tellKept(); } loaded = true; tidy(); setInterval(tidy, 3600000).unref(); }).catch(() => {});
     panel = new Panel(place.bin, { drawn: (id) => attention.drawn(id), click: clicked, lost: (id) => { attention.close(id); look(); } }); locked = powerMonitor.getSystemIdleState(3600) === "locked";
     settingsChannels(place, () => { send("models", null); send("machines", null); if (job) send("state", shown()); look(); });

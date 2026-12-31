@@ -46,7 +46,7 @@ What a job downloads in the browser stands below the answer, with name, type, si
 
 Until you save a file, HangarDive keeps it encrypted on your Mac, for up to 30 days and never longer than its job: delete the job and the file is gone. Once it is saved, that copy is deleted. Other programs learn name, type, size and whether you saved it, nothing more.
 
-The answer waits for a download that is still coming in. One that stands still for half a minute is not waited for, and no answer waits longer than ten minutes. **Stop** ends a transfer at once. A job fetches at most 200 files, and none that would leave less than 5 GB free on your Mac. What did not arrive is listed with the reason. What you download yourself after taking over comes too.
+The answer waits for a download that is still coming in. One that stands still or only crawls for half a minute is not waited for, and the downloads before one answer get ten minutes in all. **Stop**, **Finish** and the next job end a transfer at once. A job fetches at most 200 files, and none that would leave less than 5 GB free on your Mac. What did not arrive is listed with the reason, and if the browser cannot say what was downloaded, the job says that files may be missing. What you download yourself after taking over comes too, with the next answer after you give back.
 
 A PDF that a page offers as a download becomes a file like any other. One that the page only opens is shown in the browser, where the agent can look at it, and is not listed: the browser does not hand its bytes to HangarDive, and HangarDive does not ask the website a second time. While a download runs, the agent cannot click the same link again. Jobs on a machine have no files yet.
 

@@ -83,8 +83,8 @@ test("typing, choosing and scrolling work in the VM", async () => {
 test("a download in the VM comes over the channel in parts, whole", async () => {
   const t = await find(/^Download report$/);
   assert.deepEqual(await guest.click(t.doc, t.id, async () => true), { result: "done" });
-  let got = (await guest.files()).downloads;
-  for (let n = 0; n < 100 && got[0]?.state !== "done"; n++) { await wait(100); got = (await guest.files()).downloads; }
+  let got = (await guest.files())!.downloads;
+  for (let n = 0; n < 100 && got[0]?.state !== "done"; n++) { await wait(100); got = (await guest.files())!.downloads; }
   assert.deepEqual([got[0]?.name, got[0]?.state, got[0]?.size], ["test-report.csv", "done", 3000000]);
   const parts: Buffer[] = [], began = Date.now();
   for (let at = 0; at < 3000000; at += parts.at(-1)!.length) parts.push((await guest.fetch(got[0]!.id, at))!);
@@ -92,20 +92,20 @@ test("a download in the VM comes over the channel in parts, whole", async () => 
   assert.equal(Buffer.concat(parts).toString(), "a;b\n".repeat(750000));
 });
 test("a PDF that is offered as a download becomes a file", async () => {
-  const t = await find(/^Download PDF$/), before = (await guest.files()).downloads.length;
+  const t = await find(/^Download PDF$/), before = (await guest.files())!.downloads.length;
   assert.deepEqual(await guest.click(t.doc, t.id, async () => true), { result: "done" });
-  let got = (await guest.files()).downloads;
-  for (let n = 0; n < 100 && got[before]?.state !== "done"; n++) { await wait(100); got = (await guest.files()).downloads; }
+  let got = (await guest.files())!.downloads;
+  for (let n = 0; n < 100 && got[before]?.state !== "done"; n++) { await wait(100); got = (await guest.files())!.downloads; }
   assert.deepEqual([got[before]?.name, got[before]?.state, got[before]?.size], ["slip.pdf", "done", 15]);
 });
 test("a PDF that a page opens in a new tab is shown, as without downloads", async () => {
-  const t = await find(/^Open PDF$/), before = (await guest.files()).downloads.length;
+  const t = await find(/^Open PDF$/), before = (await guest.files())!.downloads.length;
   assert.deepEqual(await guest.click(t.doc, t.id, async () => true), { result: "done" });
   let page = (await guest.view()).page;
   for (let n = 0; n < 50 && !page.startsWith("blob:"); n++) { await wait(100); page = (await guest.view()).page; }
   assert.match(page, /^blob:/);
   await wait(1000);
-  assert.equal((await guest.files()).downloads.length, before);
+  assert.equal((await guest.files())!.downloads.length, before);
 });
 test("when the host closes the channel, the VM ends and its copy is gone", async () => {
   (vm.stdio[3] as Duplex).end();

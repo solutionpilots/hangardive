@@ -1,8 +1,8 @@
 // The host's end of the channel to the VM, and the only place that can release an action.
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { createInterface } from "node:readline";
+import { StringDecoder } from "node:string_decoder";
 import type { Readable, Writable } from "node:stream";
-import { readDownloads, type Download } from "./files.ts";
+import { PART, readDownloads, type Download } from "./files.ts";
 
 export type Facts = {
   label: string; role: string; type: string; secret: boolean; disabled: boolean; page: string; query: string;
@@ -55,6 +55,9 @@ export function readCookies(text: string): string {
   return text;
 }
 
+/** A line from the VM is never longer. A picture, or what a website keeps in cookies, is a few megabytes at most. */
+const LINE = 16 * 1024 * 1024, TOO_MUCH = "the VM sent more than it may";
+
 export class Guest {
   private key = randomBytes(32);
   private run = randomUUID();
@@ -74,12 +77,24 @@ export class Guest {
     this.timeoutMs = timeoutMs;
     out.on("error", () => this.close("the VM is not reachable"));
     for (const end of [input, out]) end.on("close", () => this.close("the VM is not reachable"));
-    const lines = createInterface({ input });
-    lines.on("line", (l) => this.receive(l));
-    lines.on("close", () => this.close("the VM is not reachable"));
+    input.on("error", () => this.close("the VM is not reachable"));
+    this.lines(input);
     out.write(JSON.stringify({ key: this.key.toString("hex"), run: this.run, blank }) + "\n");
   }
 
+  /** Splits what comes from the VM into lines, and holds no more of one than a line may be long. */
+  private lines(input: Readable) {
+    const text = new StringDecoder("utf8"); let held: string[] = [], long = 0;
+    input.on("data", (data: Buffer | string) => {
+      const [first, ...more] = (typeof data === "string" ? data : text.write(data)).split("\n");
+      for (const [n, piece] of [first!, ...more].entries()) {
+        if (n) { const line = held.join(""); held = []; long = 0; if (line && !this.closed) this.receive(line); }
+        if (this.closed) return;
+        if ((long += piece.length) > LINE) { held = []; this.close(TOO_MUCH); input.destroy(); return; }
+        held.push(piece);
+      }
+    });
+  }
   private mac(side: string, seq: number, body: string) {
     return createHmac("sha256", this.key).update(`${side}|${this.run}|${seq}|${body}`).digest();
   }
@@ -125,17 +140,21 @@ export class Guest {
     if (!v.ok) throw new Error(v.why);
     this.at = { doc: String(v.doc), page: String(v.page), query: String(v.query ?? "") };
     const { downloads, more, files, ...page } = v;          // `files` is for the models, and only the job says it
-    return downloads === undefined ? page : { ...page, downloads: readDownloads(downloads), more: Number(more) || 0 };
+    return downloads === undefined ? page : { ...page, downloads: this.read(downloads), more: Number(more) || 0 };
+  }
+  private read(downloads: unknown): Download[] {
+    try { return readDownloads(downloads); } catch (e) { this.close((e as Error).message); throw this.closed!; }
   }
 
-  /** What the browser has downloaded, and how far each one is. */
-  async files(): Promise<{ downloads: Download[]; more: number }> {
+  /** What the browser has downloaded, and how far each one is. Null if it cannot say, which is not the same as nothing. */
+  async files(): Promise<{ downloads: Download[]; more: number } | null> {
     const r = await this.ask({ do: "files" });
-    return r.ok ? { downloads: readDownloads(r.downloads), more: Number(r.more) || 0 } : { downloads: [], more: 0 };
+    return r.ok ? { downloads: this.read(r.downloads), more: Number(r.more) || 0 } : null;
   }
   /** A part of a finished download, or null if the VM does not give it. */
   async fetch(id: string, at: number): Promise<Buffer | null> {
     const r = await this.ask({ do: "fetch", id, at });
+    if (typeof r.data === "string" && r.data.length > Math.ceil(PART / 3) * 4) { this.close(TOO_MUCH); throw this.closed!; }
     return r.ok && typeof r.data === "string" && /^[A-Za-z0-9+/]*={0,2}$/.test(r.data) ? Buffer.from(r.data, "base64") : null;
   }
 

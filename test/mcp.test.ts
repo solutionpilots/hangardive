@@ -227,6 +227,7 @@ test("another program learns of the files of a job only what the job says of the
     await new Promise((ok) => setTimeout(ok, 100));
     const s = connect(bridge.path), lines = createInterface({ input: s })[Symbol.asyncIterator](), ask = async (tool: string, args: object) => { s.write(JSON.stringify({ id: 1, tool, client: "Tester", args }) + "\n"); return JSON.parse(String((await lines.next()).value)).ok; };
     await ask("start_job", { task: "x" }); const r = await ask("get_result", { job: "j" });
-    assert.deepEqual(r.files, files); assert.doesNotMatch(JSON.stringify(r), /bank\.example/); assert.match(r.files_note, /saved by the person/); s.destroy();
+    assert.deepEqual(r.files, files); assert.doesNotMatch(JSON.stringify(r), /bank\.example/); assert.match(r.files_note, /saved by the person/); assert.equal(r.files_missing, undefined);
+  (state as any).filesUnsure = true; files.length = 0; assert.match((await ask("get_result", { job: "j" })).files_missing, /may be missing/); s.destroy();
   } finally { bridge.close(); rmSync(folder, { recursive: true, force: true }); }
 });

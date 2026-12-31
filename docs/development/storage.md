@@ -30,10 +30,17 @@ A job that was cut off has no `ended`, and nobody has checked its machine.
 | `jobs.running-ID` | the job that runs, as it is to be read if the app ends now |
 | `jobs.unreadable-N` | a list that could not be read, tried again at every start |
 | `files/ID` | a download that is not saved yet, see below |
+| `files.notes` | copies into a folder that are not finished, and files that could not be deleted. Dealt with at the next start |
 
 The first three are written beside themselves first and then moved into place.
 
-A downloaded file (`src/app/files.ts`) is encrypted with AES-256-GCM, with a key of its own that the Keychain seals and that stands at the start of the file. It is written in parts, each bound to its place, so that a file that was cut or changed is not saved. It goes once it is saved, when its job is deleted or falls out of the list, and 30 days after it arrived. While a list of jobs cannot be read, only the age counts.
+A downloaded file (`src/app/files.ts`) is encrypted with AES-256-GCM, with a key of its own that the Keychain seals and that stands at the start of the file. It is written in parts, each bound to its place, so that a file that was cut or changed is not saved. It goes once it is saved, when its job is deleted or falls out of the list, and 30 days after it arrived. While a list of jobs cannot be read, only the age counts, and the files of a job that is deleted still go.
+
+Order: the entry is written first, then the file is removed, when saving and when deleting. An entry without its file is shown as gone. A copy into a chosen folder is private until it is complete, marked before it has its name, and never replaces anything.
+
+What the machine says about a download is not trusted: names, types and addresses have a longest length, and what was announced under an id stays. Each file has to come at 256 KB a second or faster, and all that is fetched before one answer shares ten minutes.
+
+A program that runs with your own rights on this Mac could swap the folder or the file while a file is being saved. During a job, a download lies on the disk of its machine like everything else the browser keeps, and goes with it.
 
 The entry of a running job is written at the start, after each step, when the job goes on after an answer, and before a step with an effect goes out. That step waits until it is written, at most two seconds. On a machine that is every step the person was asked about or the second model did not find harmless. The entry goes away once the list has the job with its end. If it is there at a start, the app ended first: the job comes into the list as **Outcome unclear** with that step, or as **Failed** if no step was on its way, and the person is told to check before repeating anything.
 

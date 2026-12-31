@@ -150,5 +150,7 @@ test("the files of a job stay with it in the list, each part with the type it mu
     await p.start().save([{ ...job("a"), files: [{ ...held, path: "/Users/someone/x" }, saved, gone, { id: "../x", name: "d", size: 1 }, { id: "f4", name: 7, size: 1 }, null] }, job("b")]);
     const [a, b] = (await p.start().load()).jobs;
     assert.deepEqual(a!.files, [held, saved, gone]); assert.equal(b!.files, undefined);
+    await p.start().save([{ ...job("a"), filesUnsure: true, files: [{ id: "f5", name: "x.command\u2800", size: 1, site: "" }] }]);
+    const [c] = (await p.start().load()).jobs; assert.equal(c!.filesUnsure, true); assert.equal(c!.files![0]!.risky, true);
   } finally { p.end(); }
 });

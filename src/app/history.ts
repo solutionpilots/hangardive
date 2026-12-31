@@ -2,7 +2,7 @@
 // Beside it stands the job that runs, in a small file of its own, in case the app ends before the job does. See docs/development/storage.md.
 import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { risky } from "../core/files.ts";
+import { risky, safeName } from "../core/files.ts";
 import type { State } from "../core/job.ts";
 import { readProof } from "../core/proof.ts";
 import { ENDED } from "../core/work.ts";
@@ -21,7 +21,7 @@ const CUT = "HangarDive was closed before it could keep the end of this job.";
 const cut = (j: Listed, step: string): Listed => ({ ...j, ask: null, help: "", notice: "", login: undefined, allowed: [], status: step ? "unclear" : "failed", why: `${CUT} Check what it did before you start it again`, unclear: step || undefined, steps: [...j.steps, { text: CUT, kind: "step" }] });
 /** The files of a job. Only an id as the app makes them becomes a part of a file name. */
 function files(x: unknown) {
-  const all = (Array.isArray(x) ? x : []).filter((f: any) => typeof f?.id === "string" && /^[\w-]+$/.test(f.id) && typeof f.name === "string" && Number.isSafeInteger(f.size) && f.size >= 0).slice(0, 300).map((f: any) => ({ id: f.id, name: f.name, size: f.size, site: typeof f.site === "string" ? f.site : "", ...(Number.isFinite(f.until) ? { until: f.until } : {}), ...(typeof f.why === "string" ? { why: f.why } : {}), ...(f.saved === true ? { saved: true } : {}), ...(risky(f.name) ? { risky: true } : {}) }));
+  const all = (Array.isArray(x) ? x : []).filter((f: any) => typeof f?.id === "string" && /^[\w-]+$/.test(f.id) && typeof f.name === "string" && Number.isSafeInteger(f.size) && f.size >= 0).slice(0, 300).map((f: any) => ({ id: f.id, name: f.name, size: f.size, site: typeof f.site === "string" ? f.site : "", ...(Number.isFinite(f.until) ? { until: f.until } : {}), ...(typeof f.why === "string" ? { why: f.why } : {}), ...(f.saved === true ? { saved: true } : {}), ...(risky(safeName(f.name)) ? { risky: true } : {}) }));
   return all.length ? { files: all } : {};
 }
 /** Only what the list shows, each part with the type it must have. Anything else in the file does not count. */
@@ -30,7 +30,7 @@ function read(j: any): Listed[] {
   if (!text(j?.id) || !ENDED.includes(j.status)) return [];
   const steps = (Array.isArray(j.steps) ? j.steps : []).filter((s: any) => typeof s?.text === "string" && kinds.includes(s.kind)).slice(-300).map((s: any) => ({ text: s.text, kind: s.kind, ...(s.kind === "answer" ? proof(s.proof) : {}) }));
   const times = Object.fromEntries(["started", "answered", "ended"].flatMap((k) => (Number.isFinite(j.times?.[k]) ? [[k, j.times[k]]] : []))) as NonNullable<State["times"]>, { acts, checks } = j.models ?? {};
-  return [{ ...(j.archived === true ? { archived: true } : {}), ...(times.started ? { times } : {}), ...(typeof acts === "string" && typeof checks === "string" ? { models: { acts, checks } } : {}), id: j.id, title: text(j.title), status: j.status, page: "", ask: null, help: "", notice: "", why: text(j.why), allowed: [], hosts: [], answer: text(j.answer), ...(j.status === "unclear" ? { unclear: text(j.unclear) } : {}), ...proof(j.proof), ...files(j.files), client: text(j.client), added: [], mode: ["ask", "usual", "all"].includes(j.mode) ? j.mode : "usual", steps, space: text(j.space), ...(j.machine ? { machine: { name: text(j.machine.name), keep: j.machine.keep === true, trouble: text(j.machine.trouble) } } : {}) }];
+  return [{ ...(j.archived === true ? { archived: true } : {}), ...(times.started ? { times } : {}), ...(typeof acts === "string" && typeof checks === "string" ? { models: { acts, checks } } : {}), id: j.id, title: text(j.title), status: j.status, page: "", ask: null, help: "", notice: "", why: text(j.why), allowed: [], hosts: [], answer: text(j.answer), ...(j.status === "unclear" ? { unclear: text(j.unclear) } : {}), ...proof(j.proof), ...files(j.files), ...(j.filesUnsure === true ? { filesUnsure: true } : {}), client: text(j.client), added: [], mode: ["ask", "usual", "all"].includes(j.mode) ? j.mode : "usual", steps, space: text(j.space), ...(j.machine ? { machine: { name: text(j.machine.name), keep: j.machine.keep === true, trouble: text(j.machine.trouble) } } : {}) }];
 }
 /** A list that cannot be read is never thrown away: the Keychain may only be out of reach for a moment. It is put aside, tried again at every start, and comes back into the list. */
 export function jobList(dir: string, crypt: Crypt, pause = 2000) {

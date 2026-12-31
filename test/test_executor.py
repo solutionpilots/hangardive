@@ -115,6 +115,13 @@ class Test(unittest.TestCase):
             for f in (b.r, says, hears, b.w): os.close(f)
 
     @unittest.skipUnless(os.environ.get("CHROMIUM"), "needs CHROMIUM")
+    def test_downloads_beyond_what_the_browser_is_followed_for_are_counted(self):
+        b = x.Browser.__new__(x.Browser); b.downloads, b.folder = {}, "/nowhere"
+        for n in range(1005): b.download("Browser.downloadWillBegin", {"guid": f"g{n}", "suggestedFilename": "a.txt", "url": "https://a.example/a"})
+        e = x.Executor.__new__(x.Executor); e.b = b
+        got = e.downloads()
+        self.assertEqual((len(got["downloads"]), got["more"]), (x.LISTED, 1005 - x.LISTED))
+
     def test_downloads_stay_inside_the_profile_of_the_browser(self):
         # Tests start the guest on the Mac itself, where "~/downloads" is the person's own folder.
         home, profile, key = tempfile.mkdtemp(prefix="al-"), tempfile.mkdtemp(prefix="al-"), bytes(32)

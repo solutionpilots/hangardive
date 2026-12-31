@@ -1,0 +1,58 @@
+// The files of jobs as the app deals with them: at its start, when one is saved and when a job is deleted. Electron is played.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { registerHooks } from "node:module";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { test } from "node:test";
+import { pathToFileURL } from "node:url";
+import { fileStore } from "../src/app/files.ts";
+import { jobList, type Crypt } from "../src/app/history.ts";
+
+const data = mkdtempSync(join(tmpdir(), "hd-")), mine = mkdtempSync(join(tmpdir(), "got-")), held = (id: string) => join(data, "files", id);
+const until = async (f: () => unknown) => { for (let n = 0; n < 200; n++) { if (await f()) return; await new Promise((r) => setTimeout(r, 25)); } assert.fail(`did not happen: ${f}`); };
+
+test("held files follow the list of jobs: gone ones are shown as gone, saving writes the entry first, deleting takes the file", { skip: process.platform !== "darwin" }, async (t) => {
+  const ids = { kept: randomUUID(), lost: randomUUID(), old: randomUUID(), other: randomUUID(), odd: randomUUID() };
+  const crypt: Crypt = { ready: async () => true, seal: async (s) => Buffer.from(s), open: async (b) => b.toString() };
+  const store = fileStore(join(data, "files"), crypt, async () => {});
+  for (const id of [ids.kept, ids.old, ids.other, ids.odd]) { const w = await store.open(id); await w.write(Buffer.from("abc")); await w.close(); }
+  const long = new Date(Date.now() - 31 * 24 * 3600000); utimesSync(held(ids.old), long, long);
+  const file = (id: string, name: string) => ({ id, name, size: 3, site: "a.example", until: Date.now() + 3600000 });
+  const job = (id: string, files: object[]) => ({ id, title: id, status: "done", page: "", ask: null, help: "", notice: "", why: "", allowed: [], hosts: [], answer: "ok", client: "", added: [], mode: "usual", steps: [], space: "", machine: "", files }) as any;
+  await jobList(data, crypt).save([job("one", [file(ids.kept, "report.pdf"), file(ids.lost, "gone.pdf"), file(ids.odd, "x.command\u2800")]), job("two", [file(ids.other, "b.pdf")])]);
+  writeFileSync(join(data, "jobs.unreadable-1"), "nonsense");                    // a part of the list cannot be read, so nothing is swept by the list
+
+  const handlers = new Map<string, any>(), events = new Map<string, any>(), dialogs: any[] = [], quiet = () => {}, g = globalThis as any;
+  const anything: any = new Proxy(function () {}, { get: (_, k) => (k === Symbol.toPrimitive ? () => "" : k === "then" || typeof k === "symbol" ? undefined : anything), apply: () => anything, construct: () => anything }), only = (own: object) => new Proxy(own as any, { get: (x, k) => x[k] ?? anything });
+  let thereWhenWritten: boolean | undefined;
+  g.electron = { ...Object.fromEntries(["autoUpdater", "clipboard", "Menu", "nativeImage", "net", "Notification", "powerMonitor", "powerSaveBlocker", "screen", "Tray"].map((n) => [n, anything])),
+    app: only({ getPath: () => data, getVersion: () => "0", isPackaged: false, requestSingleInstanceLock: () => true, whenReady: async () => {}, on: (n: string, f: any) => events.set(n, f) }), shell: {}, ipcMain: { handle: (n: string, f: any) => handlers.set(n, f) },
+    safeStorage: { isAsyncEncryptionAvailable: async () => true, encryptStringAsync: async (s: string) => { if (s.includes('"saved":true')) thereWhenWritten ??= existsSync(held(ids.kept)); return Buffer.from(s); }, decryptStringAsync: async (b: Buffer) => ({ result: b.toString() }) },
+    dialog: { showMessageBox: async (...a: any[]) => { dialogs.push(a.at(-1)); return { response: 0 }; }, showMessageBoxSync: () => 1, showOpenDialog: async () => ({ canceled: false, filePaths: [mine] }) },
+    BrowserWindow: class { webContents = { setWindowOpenHandler: quiet, on: quiet, once: quiet, send: quiet, isDestroyed: () => false }; on = quiet; once = quiet; loadFile = quiet; show = quiet; focus = quiet; showInactive = quiet; isFocused = () => false; isVisible = () => true; isMinimized = () => false; constructor() { g.electron.window = this; } } };
+  const code = `const e = globalThis.electron; ${Object.keys(g.electron).map((n) => `export const ${n} = e.${n};`).join(" ")}`;
+  const where = `export const placeFor = (root) => ({ root, bin: ${JSON.stringify(data)}, work: ${JSON.stringify(data)} }), scriptEnv = () => ({});`;
+  registerHooks({ resolve: (name, context, next) => (name.endsWith("/place.ts") ? { url: `data:text/javascript,${encodeURIComponent(where)}`, shortCircuit: true } : name === "electron" ? { url: `data:text/javascript,${encodeURIComponent(code)}`, shortCircuit: true } : next(name, context)) });
+  Object.assign(process.env, { HANGARDIVE_TEST_PAGE: "1", HANGARDIVE_TEST_FEED: "http://127.0.0.1:9/", HANGARDIVE_WORK: data });
+  (process as any).getSystemVersion = () => "26.0";
+  t.after(() => events.get("will-quit")?.());
+  await import("../src/app/main.ts"); await until(() => handlers.has("save-files") && g.electron.window);
+  const call = (name: string, ...a: unknown[]) => handlers.get(name)({ sender: g.electron.window.webContents, senderFrame: { url: pathToFileURL(resolve("src/app/window.html")).href } }, ...a);
+  const files = async (id: string) => (await call("past")).find((j: any) => j.id === id)?.files as any[] | undefined;
+  await until(async () => (await files("one")));
+  await until(() => !existsSync(held(ids.old)));                                 // too old: it goes at the start
+  await until(async () => (await files("one"))!.find((f) => f.id === ids.lost).until === 0);
+  assert.ok((await files("one"))!.find((f) => f.id === ids.kept).until > Date.now());
+
+  // The warning goes by the name the file gets. Cancel saves nothing.
+  assert.equal(await call("save-files", "one", ids.odd), ""); assert.equal(dialogs.length, 1); assert.match(dialogs[0].message, /program or a script/); assert.deepEqual(readdirSync(mine), []);
+
+  assert.match(await call("save-files", "one", ids.kept), /Saved to/);
+  assert.equal(thereWhenWritten, true, "first the entry, then the file");
+  assert.ok(!existsSync(held(ids.kept))); assert.deepEqual(readdirSync(mine), ["report.pdf"]);
+
+  await call("remove", "two");
+  assert.ok(!existsSync(held(ids.other)), "also with a list that is not whole");
+});

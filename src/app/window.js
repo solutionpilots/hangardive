@@ -152,9 +152,10 @@ async function save(job, file, button) {
 }
 /** Rows are made again only if a file changes: a button that is replaced while it is pressed would not hear the click. */
 function files(s) {
-  const all = s?.files ?? [], now = JSON.stringify([s?.id, all, all.map(can)]);
+  const all = s?.files ?? [], unsure = !!s?.filesUnsure, now = JSON.stringify([s?.id, all, all.map(can), unsure]);
   if (filesOf !== (s?.id ?? "")) { filesOf = s?.id ?? ""; $("files-said").textContent = ""; }
-  $("files").hidden = !all.length; if (now === filesShown) return; filesShown = now;
+  $("files").hidden = !all.length && !unsure; if (now === filesShown) return; filesShown = now;
+  if (unsure && !$("files-said").textContent) $("files-said").textContent = "The browser could not say what was downloaded: files may be missing.";
   $("save-all").hidden = all.filter(can).length < 2; $("save-all").onclick = (e) => save(s.id, undefined, e.currentTarget);
   $("files").querySelector("ul").replaceChildren(...all.map((f) => {
     const li = document.createElement("li"), text = document.createElement("span"), name = document.createElement("strong"), about = document.createElement("small"), type = /\.([^. ]{1,16})$/.exec(f.name)?.[1]?.toUpperCase() ?? "File";

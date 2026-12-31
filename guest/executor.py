@@ -312,16 +312,17 @@ class Browser:
                     raise (NoWorld if re.search("context|no target with given id|session with given id", why, re.I) else Refused)("browser: " + why)
                 return got["result"]
 
-    downloads, folder = {}, None                         # what the browser has downloaded, by its own id, and where to
+    downloads, folder, beyond = {}, None, 0              # what the browser has downloaded, by its own id, and where to
 
     def keep_downloads(self, folder):
         """Every file goes into this folder under a name the browser makes up, and the browser says what happens."""
         os.makedirs(folder, mode=0o700, exist_ok=True)
         self.call("Browser.setDownloadBehavior", {"behavior": "allowAndName", "downloadPath": folder, "eventsEnabled": True})
-        self.folder, self.downloads = folder, {}
+        self.folder, self.downloads, self.beyond = folder, {}, 0
 
     def download(self, what, p):
-        if what == "Browser.downloadWillBegin" and len(self.downloads) < 1000:
+        if what == "Browser.downloadWillBegin" and len(self.downloads) >= 1000: self.beyond += 1
+        elif what == "Browser.downloadWillBegin":
             name = whole(str(p.get("suggestedFilename", "")))
             self.downloads[p["guid"]] = {"id": p["guid"], "name": name if len(name) <= 300 else name[:250] + name[-50:], "url": source(str(p.get("url", ""))), "of": hash(str(p.get("url", ""))), "size": 0, "got": 0, "state": "running"}
         d = self.downloads.get(p.get("guid"))
@@ -541,7 +542,7 @@ class Executor:
 
     def downloads(self):
         all = [{k: v for k, v in d.items() if k != "of"} for d in self.b.downloads.values()]      # `of` is for on_its_way only
-        return {"downloads": all[:LISTED], "more": max(0, len(all) - LISTED)}
+        return {"downloads": all[:LISTED], "more": max(0, len(all) - LISTED) + self.b.beyond}
 
     def on_its_way(self, doc, href):
         """Whether the download that a click on this link of this page started is still running: a second click would fetch the file twice."""
