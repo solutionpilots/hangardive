@@ -1,20 +1,19 @@
 name: Test
 on:
+  # Not after a merge: main takes only a branch that holds all of main, so what is merged is what was tested here. GitHub's Macs are scarce.
   pull_request:
-  push:
-    branches: [main]
 permissions:
   contents: read
 concurrency:
   group: test-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  # The slow tests are split among four computers, see test/part.ts. After a merge one is enough: nobody waits for it, and it leaves the others to the next pull request.
+  # The slow tests are split among four computers, see test/part.ts.
   part:
     strategy:
       fail-fast: false
       matrix:
-        part: ${{ fromJSON(github.event_name == 'push' && '["1/1"]' || '["1/4", "2/4", "3/4", "4/4"]') }}
+        part: ["1/4", "2/4", "3/4", "4/4"]
     runs-on: macos-26
     timeout-minutes: 30
     env:
@@ -33,6 +32,9 @@ jobs:
       - run: |
           export CHROMIUM="$(node -p 'require("playwright-core").chromium.executablePath()')"
           npm test
+      # Packing the DMG, which otherwise first happens in a release. Once is enough.
+      - if: matrix.part == '1/4'
+        run: test/dmg.sh
   # main asks for this one: it is green only if all parts are.
   test:
     needs: part
