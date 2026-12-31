@@ -8,8 +8,13 @@ export type Template = { id: string; name: string; text: string; place: string; 
 /** How much a job asks, as the person saw it before Start. */
 export type Asks = { mode: Mode; newSites: boolean };
 /** A job from a template: the template as it was at Start, what was filled in, and how much it asks. `day`: only if the date is not that of the start. */
-export type From = { t: Template; values: Record<string, unknown>; asks: Asks; day?: Date };
+export type From = { t: Template; values: Record<string, unknown>; asks: Asks; added: string; day?: Date };
 export const MOST = 100, LONGEST_JOB = 4000;
+/** A place that cannot be read. It never counts as the browser. */
+export const DAMAGED = "?";
+export const damaged = (t: Template) => (t.place === DAMAGED ? "This template is damaged: where it runs cannot be read. Change the template and choose a place." : "");
+/** The last line of an answer that was too long. */
+export const CUT = "[The answer was cut off here, as it is longer than 12,000 characters.]";
 
 const clean = (x: unknown) => (typeof x === "string" ? x : "").replace(/[^\P{Cc}\n\t]|\p{Cf}/gu, "").trim();
 const line = (x: unknown) => clean(x).replace(/\s+/g, " ");
@@ -23,7 +28,7 @@ export function readTemplate(x: any): Template {
   if (want.length > 500) throw new Error("What the result should be can have at most 500 characters.");
   if (columns.length > 12 || columns.some((c: string) => c.length > 40 || c.includes("|"))) throw new Error("A table can have at most 12 columns, each with at most 40 characters and without “|”.");
   if (new Set(columns.map((c: string) => c.toLowerCase())).size !== columns.length) throw new Error("Each column needs a name of its own.");
-  return { id: x.id, name, text, place: typeof x.place === "string" ? x.place : "", placeName: line(x.placeName), acts: role(x.acts), checks: role(x.checks), want, columns };
+  return { id: x.id, name, text, place: typeof x.place === "string" ? x.place : DAMAGED, placeName: line(x.placeName), acts: role(x.acts), checks: role(x.checks), want, columns };
 }
 
 /** `{word}` is a field. `{{` and `}}` stand for real braces. */
@@ -70,12 +75,14 @@ export function fromJob(job: string, dated: boolean): Pick<Template, "text" | "w
 const cells = (l: string) => l.trim().replace(/^\||(?<!\\)\|$/g, "").split(/(?<!\\)\|/).map((c) => c.replace(/\\\|/g, "|").replace(/[*_`]/g, "").trim());
 const RULE = /^[\s|:-]*-[\s|:-]*$/;
 /** The tables of an answer: a line of names, a line of dashes, then the rows. */
-function tables(answer: string): { head: string[]; rows: string[][] }[] {
-  const lines = answer.split("\n"), out: { head: string[]; rows: string[][] }[] = [];
+function tables(answer: string): { head: string[]; rows: string[][]; broken: boolean }[] {
+  const lines = answer.trimEnd().split("\n"), out: { head: string[]; rows: string[][]; broken: boolean }[] = [], closed = (l: string) => l.trimEnd().endsWith("|");
   for (let i = 0; i + 1 < lines.length; i++) {
     if (!lines[i]!.includes("|") || !lines[i + 1]!.includes("|") || !RULE.test(lines[i + 1]!)) continue;
-    const t = { head: cells(lines[i]!), rows: [] as string[][] };
+    const t = { head: cells(lines[i]!), rows: [] as string[][], broken: false };
     for (i += 2; i < lines.length && lines[i]!.includes("|"); i++) t.rows.push(cells(lines[i]!));
+    // The answer ends in the middle of a row: without the bar the rows before have at their end, or before the first bar. A sentence right below a table ends like one.
+    t.broken = i === lines.length ? t.rows.length > 0 && closed(lines[i - 2]!) && !closed(lines[i - 1]!) : i === lines.length - 1 && !!lines[i]!.trim() && !/[.:!?)\]]\s*$/.test(lines[i]!);
     out.push(t); i--;
   }
   return out;
@@ -83,13 +90,14 @@ function tables(answer: string): { head: string[]; rows: string[][] }[] {
 /** What is missing in an answer to a job that asked for a table, in a sentence, or "". It looks at the form only, not at whether the values are right. */
 export function missing(job: string, answer: string): string {
   const want = columnsIn(job); if (!want.length || !answer) return "";
+  const cut = answer.trimEnd().endsWith(CUT) ? "The answer was cut off." : "";
   const at = (head: string[], c: string) => head.findIndex((h) => h.toLowerCase() === c.toLowerCase());
   const found = tables(answer).map((t) => ({ t, has: want.filter((c) => at(t.head, c) >= 0).length })).sort((a, b) => b.has - a.has)[0];
-  if (!found) return `Missing: the table with ${want.join(", ")}.`;
+  if (!found) return [cut, `Missing: the table with ${want.join(", ")}.`].filter(Boolean).join(" ");
   const { head, rows } = found.t, gone = want.filter((c) => at(head, c) < 0);
   const empty = want.map((c) => { const i = at(head, c), n = i < 0 ? 0 : rows.filter((r) => /^[-–—]*$/.test(r[i] ?? "")).length; return n ? `${n} in ${c}` : ""; }).filter(Boolean);
   const long = rows.filter((r) => r.length > head.length).length;
-  return [long ? `Rows with more cells than columns: ${long}.` : "", gone.length ? `Missing ${gone.length === 1 ? "column" : "columns"}: ${gone.join(", ")}.` : "", empty.length ? `Empty cells: ${empty.join(", ")}.` : "", rows.length ? "" : "The table has no rows."].filter(Boolean).join(" ");
+  return [cut || (found.t.broken ? "The answer was cut off: the last row of the table is not complete." : ""), long ? `Rows with more cells than columns: ${long}.` : "", gone.length ? `Missing ${gone.length === 1 ? "column" : "columns"}: ${gone.join(", ")}.` : "", empty.length ? `Empty cells: ${empty.join(", ")}.` : "", rows.length ? "" : "The table has no rows."].filter(Boolean).join(" ");
 }
 
 /** Only the first answer is measured: a further question may ask for something else. */

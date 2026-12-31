@@ -4,8 +4,9 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { jobList } from "../src/app/history.ts";
+import { planWith } from "../src/core/engine.ts";
 import { templateList } from "../src/app/templates.ts";
-import { EXAMPLES, fields, fill, fromJob, jobFor, missing, missingIn, readTemplate } from "../src/core/templates.ts";
+import { CUT, damaged, EXAMPLES, fields, fill, fromJob, jobFor, missing, missingIn, readTemplate } from "../src/core/templates.ts";
 
 const role = { provider: "local", model: "one" }, day = new Date(2026, 11, 31);
 const raw = { id: "a1", name: "Invoice", text: "Get the invoice from {provider} for {month}.", place: "", placeName: "Browser", acts: role, checks: role, want: "", columns: [] };
@@ -90,5 +91,21 @@ test("without the Keychain nothing is written, and a file that cannot be read is
     p.key.there = false; const s = p.start(); await assert.rejects(s.all(), /cannot be read/); await assert.rejects(s.save(readTemplate({ ...raw, id: "c3" })), /cannot be read/); assert.deepEqual(readFileSync(join(p.dir, "templates")), before);
     p.key.there = true; assert.equal((await s.all()).length, 1);
     writeFileSync(join(p.dir, "templates"), "damaged"); await assert.rejects(p.start().remove("a1"), /cannot be read/); assert.equal(readFileSync(join(p.dir, "templates"), "utf8"), "damaged");
+  } finally { p.end(); }
+});
+test("an answer that was cut off, or ends in the middle of a row, is said", async () => {
+  const job = jobFor({ text: "Bills", want: "", columns: ["Name", "Amount"] }, {}, day), head = "| Name | Amount |\n|---|---|\n| A | 1 |\n";
+  const plan = planWith({ provider: { id: "p", name: "P", style: "chat", url: "https://a.example", models: ["m"] }, model: "m", key: "k" } as never, "x", [], async () => ({ step: "done", id: 0, text: "", note: `${head}${"| B | 2 |\n".repeat(2000)}` }));
+  const { done } = await plan({ title: "", page: "https://a.example/", doc: "d", elements: [] } as never, null, new AbortController().signal) as { done: string };
+  assert.ok(done.endsWith(CUT)); assert.match(missing(job, done), /^The answer was cut off\./);
+  for (const end of ["Acme", "| Acme", "| Acme | 1"]) assert.match(missing(job, head + end), /^The answer was cut off: the last row/, end);
+  for (const end of ["| B | 2 |", "\nThat is all", "All of them are paid."]) assert.equal(missing(job, head + end), "", end);
+});
+test("a damaged place never becomes the browser, and stays in the file as it was", async () => {
+  const p = place(); try {
+    const odd = { ...raw, id: "d4", place: 7, placeName: "Accounting" }, hidden = (t: string) => Buffer.from(Buffer.from(t).map((b) => b ^ 90));
+    writeFileSync(join(p.dir, "templates"), hidden(JSON.stringify([odd])));
+    const s = p.start(), [t] = await s.all(); assert.notEqual(t!.place, ""); assert.match(damaged(t!), /damaged/); assert.equal(damaged(readTemplate(raw)), "");
+    await s.save(readTemplate(raw)); assert.deepEqual(JSON.parse(Buffer.from(readFileSync(join(p.dir, "templates")).map((b) => b ^ 90)).toString())[0], odd);
   } finally { p.end(); }
 });

@@ -29,7 +29,7 @@ import { Updates } from "./updates.ts";
 import { jobList, newest, type Listed, type Origin } from "./history.ts";
 import { openReport, startReport } from "./report.ts";
 import { templateList } from "./templates.ts";
-import { EXAMPLES, fields, fromJob, jobFor, missingIn, readTemplate, type Asks, type From, type Template } from "../core/templates.ts";
+import { EXAMPLES, damaged, fields, fromJob, jobFor, missingIn, readTemplate, type Asks, type From, type Template } from "../core/templates.ts";
 import { machineDesk, openLog, type MachineDesk } from "./machines.ts";
 import { allowAll, reach, web } from "./mode.ts";
 import { readMode, type Mode } from "../core/rules.ts";
@@ -403,12 +403,15 @@ async function startNow(what: string, roles: Roles, client: Caller | null, machi
   if (machine) { preparing = true; try { desktop = await prepare(machine); } finally { preparing = false; } }
   // Making room and preparing take a moment. What another program was allowed must still be so, and the models must still be the chosen ones, at the same addresses.
   try {
+    if (tpl && tpl.added !== addedBy(space, machine)) throw new Error("What the workspace adds to a job changed since you filled this in. Open the job to look again.");
     const chosen = await rolesOf(space, tpl?.t), now = spaceOf(space); if (!now || !still(now) || terms(chosen) !== terms(roles)) throw new Error(CHANGED);
     if (loggingOut) throw new Error("The Mac is shutting down."); turn(); const no = client ? queue.refuses(client) : ""; if (no) throw new Error(no);
     begins = !!waited; try { return startWords(what, chosen, client, now, desktop, tpl); } finally { begins = false; }
   } catch (e) { desktop?.stop.abort(); await desktop?.lease.then((l) => l.drop(), () => {}); throw e; }      // given back before another job may ask for the same machine
 }
 const asksAt = (space: string, machine?: string): Asks => (machine ? { mode: desk.store.get(machine).mode, newSites: false } : { mode: spaceOf(space)!.mode, newSites: spaceOf(space)!.newSites });
+/** What the workspace puts below the words of every job, as both models get it. */
+const addedBy = (space: string, machine?: string) => (machine ? "" : jobText("", spaceOf(space)!, []).trim());
 /** A setting changed since never makes the job ask less. It may make it ask more. */
 const stricter = (a: Asks, b: Asks): Asks => { const order: Mode[] = ["ask", "usual", "all"]; return { mode: order[Math.min(order.indexOf(a.mode), order.indexOf(b.mode))]!, newSites: a.newSites || b.newSites }; };
 const rolesOf = async (space: string, t?: Template): Promise<Roles> => (t ? { acts: await modelFor(t.acts), checks: await modelFor(t.checks) } : rolesForJob(space));
@@ -427,12 +430,14 @@ async function launch(what: string, roles: Roles, machine: string | undefined, s
 let templates: ReturnType<typeof templateList>;
 const templateById = async (id: unknown): Promise<Template> => {
   const held = queue.list.find((q) => q.id === id)?.tpl; if (held) return held.t;      // a waiting job keeps its template
+  if (String(id).startsWith("next ")) throw new Error("That job has started meanwhile.");
   const own = (await templates.all()).find((t) => t.id === id); if (own) return own;
   const e = EXAMPLES.find((t) => t.id === id); if (!e) throw new Error("This template was deleted.");
   const now = choices(null, ""); return { ...e, place: "", placeName: "Browser", acts: now.acts, checks: now.checks };
 };
 /** Why a template cannot start as it is, or "". Another place or model is never taken instead. It opens no key. */
 function lacks(t: Template): string {
+  if (damaged(t)) return damaged(t);
   const space = spaceIn(t.place);
   if (space && !spaceOf(space)) return `The workspace “${t.placeName}” was deleted. Change the template and choose where it runs.`;
   if (t.place && !space) { try { desk.store.get(t.place); } catch { return `The machine “${t.placeName}” is not there any more. Change the template and choose where it runs.`; } }
@@ -445,9 +450,11 @@ function lacks(t: Template): string {
 async function prepareTemplate(id: unknown, values: Record<string, unknown>, day?: Date) {
   const t = await templateById(id), no = lacks(t); if (no) throw new Error(no);
   const what = jobFor(t, values ?? {}, day), space = spaceIn(t.place), machine = t.place && !space ? t.place : undefined, roles = await rolesOf(space, t);
-  const tpl: From = { t, values: values ?? {}, asks: asksAt(space, machine), ...(day ? { day } : {}) };
+  // A waiting job that is filled in again never asks less than before.
+  const held = queue.list.find((q) => q.id === id)?.tpl, now = asksAt(space, machine);
+  const tpl: From = { t, values: values ?? {}, asks: held ? stricter(held.asks, now) : now, added: addedBy(space, machine), ...(day ? { day } : {}) };
   /** Everything the person sees before Start. */
-  const seen = JSON.stringify([what, space, machine, terms(roles), tpl.asks]);
+  const seen = JSON.stringify([what, space, machine, terms(roles), tpl.asks, tpl.added]);
   return { what, space, machine, roles, tpl, seen };
 }
 /** Starts it, or lines it up: true. `shown`: what the person saw before, if they were there. */
@@ -483,7 +490,7 @@ function templateChannels() {
     const p = await prepareTemplate(id, values), { mode, newSites } = p.tpl.asks, { acts, checks } = p.tpl.t;
     const where = p.machine ? desk.store.get(p.machine).name : p.space ? spaceOf(p.space)!.name : "Browser";
     const asks = mode === "all" ? "Everything is allowed, also text to new websites. Saved logins may still ask." : `${mode === "ask" ? "The job asks about every step." : "The job asks as with Auto."}${newSites ? " It asks before text goes to a new website." : ""}`;
-    return { text: p.what, sees: [`Runs in: ${where}. Acts: ${p.roles.acts.model}. Checks: ${p.roles.checks.model}. ${asks}`, sees(p.roles.acts, p.roles.checks), ...choices({ acts: acts!, checks: checks! }).warnings].join(" "), shown: p.seen };
+    return { text: p.what, sees: [`Runs in: ${where}. Acts: ${p.roles.acts.model}. Checks: ${p.roles.checks.model}. ${asks}`, sees(p.roles.acts, p.roles.checks), ...choices({ acts: acts!, checks: checks! }).warnings, ...(p.tpl.added ? [`Added by the workspace: ${p.tpl.added.replaceAll("From the person, for every job here: ", "")}`] : [])].join(" "), shown: p.seen };
   });
   handle("template-start", (id: unknown, values: any, shown: unknown, replaces: unknown) => startTemplate(id, values, String(shown), undefined, typeof replaces === "string" ? replaces : undefined));
 }

@@ -14,7 +14,8 @@ function rich(text) {
   };
   let list = null, block = [];
   const cells = (l) => l.trim().replace(/^\||(?<!\\)\|$/g, "").split(/(?<!\\)\|/).map((c) => c.replace(/\\\|/g, "|").trim()), rows = text.split("\n");     // `\|` is a bar inside a cell
-  const row = (tag, words, n, named) => { const tr = document.createElement("tr"); for (let i = 0; i < n; i++) { const c = make(tag, words[i] ?? ""); if (tag === "td") c.className = i >= named ? (words[i] === undefined ? "" : "extra") : /^[-–—]*$/.test(words[i] ?? "") ? "empty" : ""; tr.append(c); } return tr; };
+  // A row with more cells than there are names shows a few of them, marked, and says how many more there were: one odd row does not widen all.
+  const row = (tag, words, named) => { const tr = document.createElement("tr"), n = Math.max(named, Math.min(words.length, named + 5)); for (let i = 0; i < n; i++) { const c = make(tag, words[i] ?? ""); if (tag === "td") c.className = i >= named ? (words[i] === undefined ? "" : "extra") : /^[-–—]*$/.test(words[i] ?? "") ? "empty" : ""; tr.append(c); } if (words.length > n) { const c = make(tag, `… ${words.length - n} more cells`); c.className = "extra"; tr.append(c); } return tr; };
   const flush = () => { if (block.length) out.push(make("p", block.join("\n"))); block = []; };
   for (let n = 0; n < rows.length; n++) {
     const l = rows[n];
@@ -22,8 +23,7 @@ function rich(text) {
     if (l.includes("|") && rows[n + 1]?.includes("|") && /^[\s|:-]*-[\s|:-]*$/.test(rows[n + 1])) {
       flush(); list = null; const head = cells(l), body = [], table = document.createElement("table");
       for (n += 2; n < rows.length && rows[n].includes("|"); n++) body.push(cells(rows[n]));
-      // A row with more cells than there are names keeps them all, marked.
-      const wide = Math.max(head.length, ...body.map((r) => r.length)); table.append(row("th", head, wide), ...body.map((r) => row("td", r, wide, head.length)));
+      table.append(row("th", head, head.length), ...body.map((r) => row("td", r, head.length)));
       n--; out.push(table); continue;
     }
     const h = /^#{1,4}\s+(.+)/.exec(l), li = /^\s*(?:[-*•]|(\d{1,3})[.)])\s+(.+)/.exec(l);
@@ -326,7 +326,8 @@ $("login").onsubmit = async (e) => {
   $("login-save").disabled = false; if (was !== loginFor) return;
   if (bad) $("login-problem").textContent = bad; else clearLogin();
 };
-$("copy").onclick = async () => { await navigator.clipboard.writeText(shownAnswer); $("copy").textContent = "Copied"; };
+// A tab from a page would start a new cell in a spreadsheet: it is copied as a space.
+$("copy").onclick = async () => { await navigator.clipboard.writeText(shownAnswer.replace(/\t/g, " ")); $("copy").textContent = "Copied"; };
 window.hangardive.onState(state);
 window.hangardive.onScreen((s) => { if (over(cur) || cur.status === "starting" || chosen !== cur.id) return; point = s.point; $("screen").src = `data:image/jpeg;base64,${s.jpeg}`; $("screen").hidden = false; });
 $("screen").addEventListener("load", () => { const i = $("screen"), r = `${i.naturalWidth} / ${i.naturalHeight}`; if ($("stage").style.aspectRatio !== r) $("stage").style.aspectRatio = r; place(); });

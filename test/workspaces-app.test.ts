@@ -179,14 +179,23 @@ test("a template is saved, filled in and started with its own models, asks as us
   const old = await look(); await mode("ask"); assert.match(String(await start(old)), /changed meanwhile/);
   // A waiting one keeps its models when it is filled in again, gets the date of its start, and never asks less.
   await win.click("#fresh"); await win.fill("#what", "Pay the invoice"); await win.click("#go"); await status(/Waiting for approval/); assert.equal(await start(await look()), true);
-  await spoken(); await win.locator("#next [role=listitem] button").first().click(); await d.locator("#t-use").waitFor(); assert.equal(await dropped(), true); assert.equal(await d.locator("#t-fields input").inputValue(), "Waiting");
-  await d.locator("#t-fields input").fill("Later on"); await until(async () => (await d.locator("#t-finished").textContent())!.includes("Later on") && await d.locator("#t-start").isEnabled()); await spoken(); await d.locator("#t-start").click(); await until(async () => !(await d.isVisible())); assert.equal(await dropped(), true);
-  await mode("usual");
+  // Filled in again after the setting was made laxer: it still asks about every step, and says so before Start.
+  await mode("usual"); await spoken(); await win.locator("#next [role=listitem] button").first().click(); await d.locator("#t-use").waitFor(); assert.equal(await dropped(), true); assert.equal(await d.locator("#t-fields input").inputValue(), "Waiting");
+  assert.equal(await d.locator("#t-fields input").inputValue(), "Waiting");
+  await d.locator("#t-fields input").fill("Later on"); await until(async () => (await d.locator("#t-finished").textContent())!.includes("Later on") && await d.locator("#t-start").isEnabled()); assert.match((await d.locator("#t-sees").textContent())!, /asks about every step/);
+  await spoken(); await d.locator("#t-start").click(); await until(async () => !(await d.isVisible())); assert.equal(await dropped(), true);
   await app.evaluate(() => { const g = globalThis as any, Real = g.Date; g.RealDate = Real; g.Date = class extends Real { constructor(...a: any[]) { if (a.length) super(...(a as [number])); else super(2031, 0, 2); } }; });
   heard.length = 0; await win.evaluate(() => (window as any).hangardive.stop()); await until(() => heard.some((h) => h.job.startsWith("Pay the invoice of Later on")));
   await app.evaluate(() => { const g = globalThis as any; g.Date = g.RealDate; });
   const got = heard.find((h) => h.job.startsWith("Pay the invoice of Later on"))!; assert.equal(got.model, "two"); assert.match(got.job, /Today is 2031-01-02\./);
   assert.equal(await win.evaluate(async () => (await (window as any).hangardive.state()).mode), "ask"); await status(/Waiting for approval/); await win.evaluate(() => (window as any).hangardive.stop()); await status(/^Stopped/);
+  // What the workspace adds to every job is shown before Start. Changed since, it does not start unseen, at once or after waiting.
+  const tell = async (t: string) => { await answers(0); assert.equal(await s.evaluate(async (t) => (await (window as any).settings.spaceUpdate("", { instructions: t })).error ?? "", t), ""); };
+  await tell("Use account A."); const seen = await look(); await tell("Use account B."); assert.match(String(await start(seen)), /changed meanwhile/);
+  await win.click("#open-templates"); await d.locator("#t-own li", { hasText: "Pay a bill" }).getByRole("button", { name: "Use" }).click(); await d.locator("#t-fields input").fill("Acme"); await until(async () => /Added by the workspace: Use account B\./.test((await d.locator("#t-sees").textContent())!)); await d.locator("#t-close").click();
+  await win.click("#fresh"); await win.fill("#what", "Pay the invoice"); await win.click("#go"); await status(/Waiting for approval/); assert.equal(await start(await look()), true); await tell("Use account C.");
+  heard.length = 0; await win.evaluate(() => (window as any).hangardive.stop()); await until(async () => (await win.locator("#next small").allTextContents()).some((x) => /workspace adds to a job changed/.test(x))); assert.ok(!heard.some((h) => h.job.includes("of Waiting")));
+  await win.locator("#next .remove").click(); await tell("");
   // A job is found again by the id of its workspace, not by its name. One whose workspace is gone leaves the choice to the person.
   await s.evaluate(() => (window as any).settings.spaceAdd("Twin")); const twin = `space:${space("Twin").id}`;
   await win.evaluate(async (place) => { const h = (window as any).hangardive, m = await h.models(true, place); return h.job("Pay the invoice", m.agreed, place); }, twin); await status(/Waiting for approval/);
@@ -210,6 +219,11 @@ test("a template is saved, filled in and started with its own models, asks as us
     steps: [{ kind: "answer", text: "| Name | Amount |\n|---|---|\n| A \\| B | 3 | more |" }, { kind: "person", text: "Sure?" }] }));
   assert.deepEqual(await win.locator("#earlier td").allTextContents(), ["A | B", "3", "more"]); assert.equal(await win.locator("#earlier td.extra").textContent(), "more");
   assert.equal(await win.locator("#earlier .turn .missing").textContent(), "Missing column: Date."); assert.equal(await win.locator("#missing").textContent(), "");
+  // One row with a great many cells stays short, and a tab in a cell does not become a second cell of a spreadsheet.
+  const answer = `| Name | Amount |\n|---|---|\n| Acme\t=1+1 | 12 |\n| B | 1 |${" x |".repeat(900)}`;
+  await win.evaluate((answer) => { (window as any).state({ id: "wide", status: "done", title: "Bills", page: "", ask: null, help: "", notice: "", why: "", allowed: [], hosts: [], added: [], mode: "usual", client: "", answer, steps: [] }); navigator.clipboard.writeText = async (t) => { (window as any).copied = t; }; }, answer);
+  assert.equal(await win.locator("#result tr").nth(1).locator("td").count(), 2); assert.equal(await win.locator("#result tr").nth(2).locator("td").count(), 8); assert.equal(await win.locator("#result tr").nth(2).locator("td").last().textContent(), "… 895 more cells");
+  await win.click("#copy"); assert.equal(await win.evaluate(() => (window as any).copied), answer.replace("\t", " "));
 });
 test("what a broken-off request reports after the next job began is counted for its own job", async () => {
   // The report of the request that Stop breaks off is held back until the next job runs.
