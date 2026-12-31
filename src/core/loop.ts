@@ -138,7 +138,7 @@ class Loop implements Brain {
           // The last line of an answer that broke off is not what the model meant.
           if (error || /^\s*\w+\s+"([^"\\]|\\.)*$/.test(rest)) rest = ""; add("\n"); finished = true; more();
         });
-      let acted = false, sure = true, why = "", bad = "", wrote = 0;  // sure: the screen shows what the last step did
+      let acted = false, sent = false, sure = true, why = "", bad = "", wrote = 0;  // sent: a step has left. sure: the screen shows what the last step did
       for (let i = 0; !why; i++) {
         while (i >= lines.length && !finished) await new Promise<void>((r) => (more = r));
         if (stop.aborted) return { how: "halted", text: "" };
@@ -163,16 +163,15 @@ class Loop implements Brain {
         // Only the guess was wrong. Called "not done", the model would do the step before it again and again.
         past.push(cut ? `${line} -> CUT SHORT, a part of it was carried out. Do not simply repeat it: ${why}` : why ? /^\s*expect/i.test(line) ? `${line} -> ${why}. The steps before it were carried out, maybe this text just never comes` : `${line} -> NOT DONE: ${why}` : line);
         if (why) bad = `${line} -> ${why}`;
-        if (!SETTLED.test(line)) { acted = true; sure = false; } else if (/^\s*(expect|gone)/i.test(line)) sure = !why;
+        if (!SETTLED.test(line)) { acted = true; sent ||= !why || cut; sure = false; } else if (/^\s*(expect|gone)/i.test(line)) sure = !why;
       }
       over.abort();                                        // whatever it still writes was planned for another screen
       // One that only got too long goes on from where it is. Everything else is waited out, or ends here if waiting cannot help.
-      if (error && (!wrote || (error as Error) instanceof ModelError && !(error as ModelError).early)) {
-        if (acted) tries = since = 0;
-        await sleep(pauseFor(error, tries++, since ||= Date.now(), this.patience), undefined, { signal: stop });
-      } else tries = since = 0;
-      // Nothing of the answer was carried out, so it is asked for again. With a new look, as waiting takes time.
-      if (error && !wrote) {
+      const failed = error && (!wrote || (error as Error) instanceof ModelError && !(error as ModelError).early);
+      if (!failed || sent) tries = since = 0;
+      if (failed) await sleep(pauseFor(error, tries++, since ||= Date.now(), this.patience), undefined, { signal: stop });
+      // No step of the answer has left, so it is simply asked for again. With a new look, as waiting takes time.
+      if (failed && !sent) {
         const answer = await this.hands("look"); if (answer) return { how: "failed", text: answer };
         turn--; continue;
       }

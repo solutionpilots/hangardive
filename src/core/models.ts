@@ -364,12 +364,13 @@ const statusOf = (e: any): number => e?.status || (Number(e?.code) >= 400 && Num
 const LOST = [OpenAI.APIConnectionError, Anthropic.APIConnectionError, OpenAI.APIUserAbortError, Anthropic.APIUserAbortError];
 /** The provider says itself what is wrong. Its words are for the person, nothing is read out of them. */
 const theirs = (e: any): boolean => typeof e?.code === "string" || (e instanceof OpenAI.APIError || e instanceof Anthropic.APIError) && !LOST.some((c) => e instanceof c);
+/** Without credit some send the same 429 as for too many requests, and only the words differ. */
+const BROKE = /\b(insufficient|out of|no|not enough|(buy|add|purchase)( more)?) (credits?|balance|funds)\b|\b(credits?|balance|funds)\b.{0,20}\b(used up|exhausted|depleted|insufficient|too low|empty)\b|\btop up\b/i;
 /** Busy, out of order, too slow or not reachable. Not: a refused key, a request the provider does not take, an account without credit, a redirect. */
 function passing(e: any): boolean {
   const status = statusOf(e), kind = `${e?.code ?? ""} ${e?.type ?? ""} ${e?.errorCode ?? ""}`;
   if (/insufficient_quota|billing|credit|payment/i.test(kind)) return false;
-  // Without credit some send the same 429 as for too many requests, and only the words differ.
-  if (status) return status === 408 || status === 429 && (asked(e) > 0 || /rate_limit/.test(kind) || !/\bcredits?\b|\bbalance\b/i.test(e.message ?? "")) || status >= 500;
+  if (status) return status === 408 || status === 429 && (asked(e) > 0 || !BROKE.test(e.message ?? "")) || status >= 500;
   if (theirs(e)) return /overloaded|server_error|api_error|rate_limit|timeout/.test(kind);
   for (let c = e, n = 0; c && n < 5; c = c.cause, n++) if (/unexpected redirect|bad port/.test(c.message ?? "")) return false;
   return LOST.some((c) => e instanceof c) || /^(AbortError|TimeoutError)$/.test(e?.name) || !!e?.broken || /^(fetch failed|terminated|No answer in time\.)$|ended without/.test(e?.message ?? "");
@@ -398,6 +399,11 @@ export function pauseFor(e: unknown, n: number, since: number, { pauses, most }:
 /** What a paused job says after the reason. */
 export const CONTINUE = "Continue tries again. You can choose another model first.";
 
+/** The key as an answer may repeat it: JSON writes a sign with a backslash or as its number, and JSON inside JSON adds more of them. */
+const hidden = (key: string) => new RegExp(key.split("").map((c) => {
+  const hex = c.charCodeAt(0).toString(16).padStart(4, "0").replace(/[a-f]/g, (h) => `[${h}${h.toUpperCase()}]`);
+  return `\\\\*(?:${/[a-z0-9]/i.test(c) ? c : `\\${c}`}|u${hex})`;
+}).join(""), "g");
 /** One sentence for the person. Never contains the key, also when a server repeats it. */
 export function explain(e: unknown, key: string): string {
   const { message = String(e), name } = e as { message?: string; name?: string }, status = statusOf(e);
@@ -406,7 +412,6 @@ export function explain(e: unknown, key: string): string {
     : status === 429 ? "The provider says: too many requests, or no credit left (429)."
     : status ? `The provider answered with an error: ${message}`
     : theirs(e) ? message : /abort|time/i.test(`${name} ${message}`) ? "No answer in time." : /connection|fetch|^terminated$/i.test(message) ? "No connection to this address." : message;
-  // An answer as JSON writes some signs in another way, and one inside another does so again.
-  if (key) for (let k = key, n = 0; n < 5; n++, k = JSON.stringify(k).slice(1, -1)) t = t.replaceAll(k, "[key]");
+  if (key) t = t.replace(hidden(key), "[key]");
   return t.slice(0, 300);
 }

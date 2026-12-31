@@ -29,6 +29,7 @@ before(async () => {
     if (mode === "failed") return says({ type: "response.failed", response: { status: "failed", model: "m", error: { code: "rate_limit_exceeded", message: "Slow down, please" } } }, { "retry-after": "19" });
     if (mode === "failed open") { r.writeHead(200, { "content-type": "text/event-stream" }); r.write(`data: ${JSON.stringify({ type: "response.failed", response: { status: "failed", model: "m", error: { code: "invalid_prompt", message: "Not this, not even if you try again in a short time" } } })}\n\n`); return; }
     if (mode === "refused words") return says({ id: "c", error: { code: "invalid_api_key", type: "authentication_error", message: "Authentication ended without a valid API key" } });
+    if (mode === "broke") return no(429, { type: "rate_limit_error", message: "You have run out of credits. Please buy more." });
     if (mode === "refresh") return no(429, { type: "rate_limit_error", message: "request credits refresh in one minute" });
     if (mode.startsWith("finish ")) return says({ id: "c", choices: [{ index: 0, delta: { content: "press tab\n" }, finish_reason: mode.slice(7) }] });
     if (mode === "busy inside") return says({ id: "c", error: { code: 429, message: "Provider returned error" } }, { "retry-after": "3" });
@@ -243,11 +244,13 @@ test("a failure inside an answer counts like any other, with its wait time and t
   assert.ok(performance.now() - start < 280, "it does not wait for the end of the connection");
   for (const e of await failures("chat", "refused words")) assert.equal(e.again, false);
   for (const e of await failures("chat", "refresh")) assert.equal(e.again, true);
+  for (const e of [...await failures("chat", "broke"), ...await failures("anthropic", "broke")]) assert.equal(e.again, false);
   for (const e of await failures("anthropic", "billing")) assert.equal(e.again, false);
 });
 test("a key never gets into the reason, also not as it is written in JSON", () => {
   assert.equal(modelError("P", new Error(JSON.stringify({ detail: 'key a"b\\c is wrong' })), 'a"b\\c').message, 'P: {"detail":"key [key] is wrong"}.');
-  const twice = JSON.stringify({ detail: JSON.stringify({ key: 'a"b\\c' }) }); assert.ok(modelError("P", new Error(twice), 'a"b\\c').message.includes("[key]")); assert.ok(!/a\W+b/.test(modelError("P", new Error(twice), 'a"b\\c').message));
+const key = 'k/a"b\\c+$&', slash = JSON.stringify({ detail: JSON.stringify({ key }).replaceAll("/", "\\/") });
+  for (const said of [key, JSON.stringify({ key }), JSON.stringify({ detail: JSON.stringify({ key }) }), slash, `{"key":"${key.replace("/", "\\u002F").replace(/["\\](?!u)/g, "\\$&")}"}`]) { const m = modelError("P", new Error(said), key).message; assert.ok(m.includes("[key]") && !/k\W+a|c\+/.test(m), m); }
 });
 test("the reason for a pause is a whole sentence, also in the words of a provider", () => {
   assert.equal(modelError("P", new Error("out of memory"), "").message, "P: out of memory."); assert.equal(modelError("P", { status: 401 }, "").message, "P: The provider refused the key (401).");
