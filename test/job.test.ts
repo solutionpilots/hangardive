@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { together } from "../src/core/work.ts";
 import { Job, type Extra, type Judge, type Opinion, type Planner, type Status } from "../src/core/job.ts";
 import { planWith } from "../src/core/engine.ts";
+import { ModelError, type Patience } from "../src/core/models.ts";
 
 const facts = { label: "Pay", role: "button", type: "", secret: false, disabled: false, page: "p", query: "", href: "", submits_to: "", form: [], dialog: "", near: "", same: "", choice: "" };
 function setup(answers: Record<string, object> = {}, planner?: Planner, parkMs?: number, second?: Judge, linger = 0, extra: Extra = {}) {
@@ -490,6 +491,74 @@ test("stopped while a scrolled list settles: no question afterwards", async () =
   const timer = setInterval(() => { if (t.seen.filter((x) => x === "scroll").length >= 30) t.job.stop(); }, 1); await t.job.finished; clearInterval(timer); assert.ok(!seen.slice(seen.indexOf("stopping")).includes("waiting"), seen.join()); assert.equal(t.job.state.status, "stopped");
 });
 
+/** The planner with a model that does not answer for as long as `down` says so. Then it clicks once and is done. */
+function flaky(down: (asked: number) => ModelError | null, patience: Patience = { pauses: [1, 1, 1], most: 5000 }) {
+  const log: string[] = [], by: string[] = [], model = (name: string) => ({ provider: { id: "p", name: "P", style: "chat" as const, url: "https://a.example", models: [name] }, model: name, key: "" });
+  let asked = 0, clicked = false, current = model("first");
+  const plan = planWith(() => current, "test", log, async (m) => {
+    by.push(m.model); const e = down(++asked); if (e) throw e;
+    if (clicked) return { step: "done", id: 0, text: "", note: "done" };
+    clicked = true; return { step: "click", id: 1, text: "", note: "" };
+  });
+  const t = setup({ view: { elements: [{ id: 1, label: "Pay", role: "button", type: "", href: "" }] } }, plan, undefined, undefined, 0, { mode: "all", patience });
+  const count = (what: string) => t.seen.filter((x) => x === what).length;
+  return { ...t, log, by, count, asked: () => asked, use: (name: string) => (current = model(name)) };
+}
+const busy = () => new ModelError("P: too many requests (429).", true);
+const later = (ms: number) => new Promise((r) => setTimeout(r, ms));
+test("a single 429 or timeout of the model does not end a job", async () => {
+  const t = flaky((n) => (n === 1 ? busy() : null)); await t.job.finished;
+  assert.equal(t.job.state.status, "done", t.job.state.why); assert.equal(t.job.state.answer, "done"); assert.equal(t.asked(), 3); assert.equal(t.count("commit"), 1);
+});
+test("each try gets the page as it is by then", async () => {
+  const pages: string[] = []; let n = 0;
+  const t = setup({ view: { get text() { return `read ${n}`; } } }, async (view) => { pages.push(view.text); if (++n < 3) throw busy(); return { done: view.text }; }, undefined, undefined, 0, { patience: { pauses: [1, 1], most: 5000 } });
+  await t.job.finished; assert.equal(t.job.state.answer, "read 2"); assert.deepEqual(pages, ["read 0", "read 1", "read 2"]);
+});
+test("a picture is taken again for the next try, and after a takeover the old one is gone", async () => {
+  for (const take of [false, true]) {
+    const got: (string | undefined)[] = []; let n = 0;
+    const t = setup({ view: { text: "x" }, screen: { get jpeg() { return `AAA${n}`; } } }, async (_, __, ___, picture) => {
+      got.push(picture); n++; if (n === 1) return { look: true }; if (n === 2) throw busy(); return { done: "ok" };
+    }, undefined, undefined, 0, { patience: { pauses: [take ? 60000 : 1], most: 120000 } });
+    if (take) { while (n < 2) await later(2); t.job.take(); await later(20); t.job.give(); }
+    await t.job.finished; assert.equal(t.job.state.answer, "ok"); assert.deepEqual(got, [undefined, "AAA1", take ? undefined : "AAA2"]);
+  }
+});
+test("only the call to the model is repeated, never a step on the page", async () => {
+  const t = flaky((n) => (n === 2 || n === 3 ? busy() : null)); await t.job.finished;
+  assert.equal(t.job.state.status, "done", t.job.state.why); assert.equal(t.asked(), 4); assert.equal(t.count("prepare"), 2); assert.equal(t.count("commit"), 1);      // one click prepares twice
+  assert.deepEqual(t.log, ['Click on "Pay": Done.']);
+});
+test("a model that keeps failing pauses the job and keeps its VM; Continue asks again, also another model", async () => {
+  let broken = true; const t = flaky((n) => (n > 1 && broken ? busy() : null));
+  await t.until("paused");
+  assert.equal(t.job.state.notice, "P: too many requests (429). Continue tries again. You can choose another model first."); assert.equal(t.asked(), 5); assert.equal(t.ended(), 0);
+  broken = false; t.use("second"); t.job.resume(); await t.job.finished;
+  assert.equal(t.job.state.status, "done", t.job.state.why); assert.equal(t.by.at(-1), "second"); assert.equal(t.count("commit"), 1);
+  assert.deepEqual(t.log, ['Click on "Pay": Done.', "Now the job was paused."]);
+});
+test("what waiting cannot fix pauses at once, and so does an answer nobody can use", async () => {
+  for (const e of [new ModelError("P: The provider refused the key (401)."), new ModelError("P: The model did not answer in the requested form.")]) {
+    const t = flaky(() => e); await t.until("paused"); await later(20);
+    assert.equal(t.asked(), 1); assert.equal(t.ended(), 0); assert.ok(t.job.state.notice.startsWith(e.message));
+    t.job.stop(); await t.job.finished; assert.equal(t.job.state.status, "stopped"); assert.equal(t.job.state.why, "");
+  }
+});
+test("Stop during the wait for the model ends the job at once", async () => {
+  const t = flaky(busy, { pauses: [60000], most: 120000 }); while (!t.asked()) await later(2);
+  const start = performance.now(); t.job.stop(); await t.job.finished;
+  assert.ok(performance.now() - start < 1000); assert.equal(t.job.state.status, "stopped"); assert.equal(t.job.state.why, ""); assert.equal(t.asked(), 1);
+});
+test("Take Over during the wait for the model works at once, and nothing is asked until they give back", async () => {
+  let broken = true; const t = flaky(() => (broken ? busy() : null), { pauses: [30, 30, 30], most: 5000 }); while (!t.asked()) await later(2);
+  t.job.take(); assert.equal(t.job.state.status, "takeover"); await later(80); assert.equal(t.asked(), 1);
+  broken = false; t.job.give(); await t.job.finished; assert.equal(t.job.state.status, "done", t.job.state.why);
+});
+test("another model chosen during the wait is asked at the next try", async () => {
+  const t = flaky((n) => (n === 1 ? busy() : null), { pauses: [40], most: 5000 }); while (!t.asked()) await later(2);
+  t.use("second"); await t.job.finished; assert.deepEqual(t.by.slice(0, 2), ["first", "second"]);
+});
 test("what goes to disk is without what a login filled in, also if the answer repeats it", async () => {
   const t = setup({}, async () => ({ done: "Signed in as p4ssw0rd-x" })); (t.job as any).veil.add("p4ssw0rd-x", "password"); (t.job as any).note("Typed p4ssw0rd-x");
   await t.job.finished; assert.equal(t.job.state.answer, "Signed in as p4ssw0rd-x"); const l = t.job.listed();

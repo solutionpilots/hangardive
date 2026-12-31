@@ -4,8 +4,11 @@ set -eu
 cd "$(dirname "$0")/.."
 B=${HD_BIN:-.build/release}
 W=${HD_WORK:-.work}
-N=debian-13-generic-arm64
-U=https://cloud.debian.org/images/cloud/trixie/latest
+# One version and its sum, so that nobody can put another image in its place on the server. What is newer comes signed from Debian's package servers, see package_upgrade below.
+# Debian keeps old versions. For another one take name and sum from https://cloud.debian.org/images/cloud/trixie/
+V=20261217-2695; SUM=4e95f6b1aef793c79ebb51151c85fe7f2c110a064fed3ebc8a717288d9a56e0a19a792a53475dc2d93ebf1d7c0ba2fc9b19095fd229a04f24babb545eabb2207
+N=debian-13-generic-arm64-$V
+U=https://cloud.debian.org/images/cloud/trixie/$V
 mkdir -p "$W"
 [ "$(df -Pk "$W" | awk 'END {print $4}')" -ge 11718750 ] || {
     echo "The Linux desktop needs 12 GB of free space while it is built." >&2
@@ -41,10 +44,8 @@ download() {
 }
 echo "Downloading Debian"
 download "$N.tar.xz"
-download SHA512SUMS
 echo "Checking the download"
-grep " $N.tar.xz\$" "$D/SHA512SUMS" > "$D/sum"
-(cd "$D" && shasum -a 512 -c sum)
+(cd "$D" && echo "$SUM  $N.tar.xz" | shasum -a 512 -c -)
 echo "Preparing the disk"
 disk
 mkdir "$D/seed"
@@ -62,6 +63,7 @@ bootcmd:
   - systemctl mask --now serial-getty@hvc0.service
 apt: {conf: 'APT::Install-Recommends "false";'}
 package_update: true
+package_upgrade: true
 packages: [xserver-xorg-core, xserver-xorg-input-libinput, x11-xserver-utils, xauth, lightdm, lightdm-gtk-greeter, xfce4, xfce4-terminal, dbus-x11, fonts-dejavu-core, mousepad, libreoffice-calc, libreoffice-writer, libreoffice-gtk3, sudo, firefox-esr, xarchiver, thunar-archive-plugin, zip, unzip, synaptic, spice-vdagent, curl]
 write_files:
   - path: /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-desktop.xml
@@ -110,6 +112,14 @@ write_files:
       [Install]
       WantedBy=home-user-Shared.mount
 runcmd:
+  # cloud-init goes on after a failed package_upgrade. This upgrades what is left. Only if nothing is left then, also nothing that apt holds back, is there a mark, which the check at the end asks for.
+  # It comes first, so that no upgrade undoes the changes below, and it may not remove a program that was just installed.
+  - |
+    apt-get update -qq --error-on=any &&
+    DEBIAN_FRONTEND=noninteractive apt-get dist-upgrade -y -qq --no-remove -o Dpkg::Options::=--force-confold &&
+    left=$(LC_ALL=C apt-get -s dist-upgrade) &&
+    echo "$left" | grep -q '^0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded' &&
+    touch /run/upgraded
   - sed -i 's/name="autohide-behavior" type="uint" value="1"/name="autohide-behavior" type="uint" value="0"/' /etc/xdg/xfce4/panel/default.xml
   - sed -i 's|^Exec=.*|Exec=sudo -n /usr/sbin/synaptic|' /usr/share/applications/synaptic.desktop
   - install -d -o user -g user /home/user/Desktop
@@ -122,6 +132,7 @@ runcmd:
   - touch /etc/cloud/cloud-init.disabled
   - |
     set -e
+    test -e /run/upgraded
     dpkg -s lightdm xfce4 mousepad libreoffice-calc libreoffice-writer firefox-esr xarchiver synaptic sudo spice-vdagent >/dev/null
     grep -q '^Exec=sudo' /usr/share/applications/synaptic.desktop
     sudo -u user sudo -n true

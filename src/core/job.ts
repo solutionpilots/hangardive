@@ -1,10 +1,12 @@
 // One job: a VM, the channel to it, a planner that proposes clicks, and the person who answers.
 // Nothing in here knows Electron or the operating system.
 import type { Duplex } from "node:stream";
+import { setTimeout as sleep } from "node:timers/promises";
 import { declinesStay, judge, type Mode, type Verdict } from "./rules.ts";
 import { loginsAt, matchLogin, PARTS, readSite, siteOf, type Login, type Part, type ReadPart } from "./logins.ts";
 import { Guest, type Action, type Facts, type Input, type Outcome, type Screen, type View } from "./guest.ts";
 import { TAKEN, Work } from "./work.ts";
+import { CONTINUE, ModelError, pauseFor, type Patience } from "./models.ts";
 
 /** A running VM. `gone` resolves when it has ended and its disk copy is deleted. */
 export type Vm = { line: Duplex; gone: Promise<void>; end: () => void };
@@ -37,7 +39,8 @@ const VERIFY = /authenticat|one.?time|(?<!\p{L})(code|otp|totp|verify|verificati
 const APP = /authenticator|(one.?time|verification|security|6.?digit) (code|password)|(?<!\p{L})t?otp(?!\p{L})|einmal(code|passwort|kennwort)|(bestätigungs|prüf|sicherheits)code/iu;
 const LOGIN_MS = 180000;                                    // one approved sign-in has to be finished by then
 /** What a job may use besides the page: saved logins with a way to read them, the person's own words that always ask, who sent it, and how much it asks. `release` opens a login the person has released for use without them, else false. `released`: whether it still is. `remember`: accept when a website offers to stay signed in. `kept`: sign-ins from the last job go in, and those of this one are kept. `linger`: how long the machine stays after an answer, so that the person can ask more. */
-export type Extra = { logins?: () => Login[]; read?: ReadPart; words?: string[]; client?: string; mode?: Mode; release?: (l: Login, signal: AbortSignal) => Promise<boolean>; released?: (l: Login) => boolean; linger?: number; remember?: boolean; kept?: Kept; add?: { may: (site: string) => boolean; save: (site: string, x: NewLogin, still: () => boolean) => Promise<string> } };
+/** `patience`: how long to wait for a model that does not answer. */
+export type Extra = { patience?: Patience; logins?: () => Login[]; read?: ReadPart; words?: string[]; client?: string; mode?: Mode; release?: (l: Login, signal: AbortSignal) => Promise<boolean>; released?: (l: Login) => boolean; linger?: number; remember?: boolean; kept?: Kept; add?: { may: (site: string) => boolean; save: (site: string, x: NewLogin, still: () => boolean) => Promise<string> } };
 /** A login the person enters while a job waits for it. */
 export type NewLogin = { user: string; password: string; code: string };
 const SIGNS_IN = /log ?-?(in|on)\b|sign ?-?(in|on)\b|anmeld|einlogg|passw|kennwort|\baccount\b|\bkonto\b/i;
@@ -126,13 +129,13 @@ export class Job extends Work {
   }
 
   protected async work(): Promise<Outcome | null> {
-    let last = null as Previous | null, known = this.takes, misses = 0, scrolls = 0, looks = 0, waits = 0, moved = 0, picture: string | undefined; let seen = ""; const tried = new Map<string, number>();
+    let last = null as Previous | null, known = this.takes, misses = 0, scrolls = 0, looks = 0, waits = 0, moved = 0, tries = 0, since = 0, picture: string | undefined, stale = false; let seen = ""; const tried = new Map<string, number>();
     while (!this.over) {
       if (this.wanted) this.hold(this.wanted, this.wantedWhy);
       if (known !== this.takes) {
         while (this.back) await this.untilBack();          // they may take over again at once
         known = this.takes;
-        misses = waits = moved = 0; tried.clear();
+        misses = waits = moved = tries = since = 0; tried.clear(); picture = undefined;
         // A click that was done stays done, or the planner would do it again.
         const before = last?.before === undefined ? last : last.before;
         last = { result: last?.result === "done" ? "done" : "changed", why: this.why, takeover: this.why === TAKEN, before };
@@ -146,13 +149,25 @@ export class Job extends Work {
       while (more()) { await wait(150); if (more()) view = await this.guest.view(); }
       if (this.over) return last;
       if (takes !== this.takes) continue;
+      if (stale && picture) { picture = await this.guest.screen().then((s) => s.jpeg, () => undefined); if (this.over) return last; if (takes !== this.takes) continue; }
+      stale = false;
       this.set({ page: this.veil.over(view.page) });
       if (this.signIn && !this.signIn.sent && view.doc !== this.signIn.top) this.endSignIn();      // another page came before the form was sent
       const names = this.extra.read ? loginsAt(this.extra.logins?.() ?? [], view.page) : [];
       let next: Awaited<ReturnType<Planner>>;
       try { next = await this.thisTurn((signal) => this.planner(this.veil.over(names.length ? { ...view, logins: names } : view), this.veil.over(last), signal, picture)); }
-      catch (e) { if (takes !== this.takes && !this.over) continue; throw e; }
-      picture = undefined;
+      catch (e) {
+        if (takes !== this.takes && !this.over) continue;
+        if (this.over || !(e instanceof ModelError)) throw e;
+        last = null;                                       // the planner knows of it by now
+        let ms = 0;
+        // It does not help to wait any longer. The VM stays: the person goes on later, perhaps with another model.
+        try { ms = pauseFor(e, tries++, since ||= Date.now(), this.extra.patience); } catch (e) { tries = since = 0; picture = undefined; this.pause(`${(e as Error).message} ${CONTINUE}`); continue; }
+        // Only the model is asked again, never a step repeated. It gets the page as it is by then.
+        try { await this.thisTurn((signal) => sleep(ms, undefined, { signal })); } catch (e) { if (this.over || takes === this.takes) throw e; }
+        stale = true; continue;
+      }
+      tries = since = 0; picture = undefined;
       if (this.over) return last;
       if (takes !== this.takes) continue;                  // the page may be another one by now
       if (!next) { await this.keep(); return last; }

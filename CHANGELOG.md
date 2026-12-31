@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A short failure of the model no longer ends a job: with too many requests, an error at the provider, no answer in time or a lost connection the agent asks again up to five times, with growing pauses. If that does not help, or waiting cannot, as with a refused key, the job pauses, keeps its machine and says why. Continue then tries again, also with another model. Programs that wait for the job hear of it at once
+- The Linux desktop is built from one fixed version of Debian, whose checksum the app knows, so another file on the server is refused. While it is built it also gets the newer packages Debian has. The ready desktop counts as old after this update and is built again for the next new machine. The machines you have stay as they are
 - The two chosen models are still chosen after a restart. Before, the choice was gone at every start unless both models ran on your Mac
 - The list of the last 30 jobs stays when you quit the app, encrypted on your Mac
 - Jobs that have ended can be deleted from the list, with × beside their name

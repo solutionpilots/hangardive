@@ -28,6 +28,15 @@ A job sets no time limit for its VM. The VM ends when the line to the app closes
 
 `src/core/workspaces.ts` reads the workspaces and says which logins and which programs a job there may have. A job gets a copy of its workspace when it starts. `src/app/sessions.ts` keeps the cookies between jobs; they travel over the same signed channel as everything else (`cookies` and `bring` in `guest/executor.py`).
 
+## A model that does not answer
+
+`models.ts` turns every failure of a call into a `ModelError`, which says whether waiting may help (429, 408, 5xx, no answer in time, a lost connection, an answer that breaks off) and how long the provider asks to wait. `PATIENCE` holds the pauses. The SDKs do not repeat anything themselves (`maxRetries: 0`), so that Stop, a takeover and an instruction end the wait at once and a new choice of model counts at the next try.
+
+- In the browser, `job.ts` waits, reads the page again and asks the planner once more. An answer is only used once it is whole.
+- On a machine, `loop.ts` carries out lines while the answer still comes. After the wait it takes a new picture. If commands had already gone out, they are part of what the model hears, so it plans on from there. An answer that only got too long needs no wait.
+- When it gives up, the job pauses in `job.ts` or `desktop.ts`, and the machine stays.
+- The model that checks is not asked again: without its answer the person is asked.
+
 ## Jobs on a machine
 
 `src/core/desktop.ts` runs a job on a machine that is only known as a picture (see [Machines](machines.md)). It shares `work.ts` with the job in the browser: questions, approvals, takeover, pause, later instructions, stop. For each line of the engine:
