@@ -16,7 +16,7 @@ The app has two paths. A job in the **browser** runs in a machine that holds not
 
 The TypeScript runs as it is, without a build step. `npm run check` only checks types.
 
-A step on an element takes two kinds of messages. `prepare` returns the facts about an element and a one-time number. After the decision the app prepares the step again, and the facts must still be the same. `commit` sends the latest number back, and the executor acts only if element, page and values are still the same. Both directions are signed with a key made for the job.
+A step on an element takes two kinds of messages. `prepare` returns the facts about an element and a one-time number. After the decision the app prepares the step again, and the facts must still be the same. `commit` sends the latest number back, and the executor acts only if element, page and values are still the same. `also` in the facts names what else the click reaches on its way up (`reached` in `guest/executor.py`), and `judge` in `rules.ts` judges each as if it had been clicked itself. That can only add a question. Both directions are signed with a key made for the job.
 
 ## The browser's machine
 

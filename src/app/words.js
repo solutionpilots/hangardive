@@ -12,6 +12,7 @@ function rows(f, act, has) {
   if (clicks(f, act)) out.push(["Click", clicks(f, act)]);
   if (act.do === "enter" && f.choice) out.push(["Presses", f.choice]);
   if (act.do === "press" || act.do === "drag") out.push([act.do === "press" ? "Keys" : "To", act.text]);
+  if (f.also?.length) out.push(["Also presses", f.also.map(([, t]) => t).join("\n")]);
   if (f.top) out.push(["Embedded in", f.top]);
   if (f.href && act.do !== "open") out.push(["Opens", f.href]);
   if (f.submits_to) out.push(["Sends to", f.submits_to]);
@@ -37,6 +38,7 @@ function glance(f, act, reasons, has) {
   if (act.do === "choose") out.push(["Choice", brief(act.text, 120)], ...(f.choice && f.choice !== act.text ? [["Value", brief(f.choice, 80)]] : []));
   if (act.do === "confirm") out.push(["Question", brief(act.text, 200)]);
   if (act.do === "enter" && f.choice) out.push(["Presses", brief(f.choice, 60)]);
+  if (f.also?.length) out.push(["Also presses", brief(f.also.map(([, t]) => t).join(", "), 120)]);
   if (act.do === "press" || act.do === "drag") out.push([act.do === "press" ? "Keys" : "To", brief(act.text, 60)]);
   for (const [k, v] of filled.slice(0, 6)) out.push([brief(k, 40), brief(v, 80)]);
   if (filled.length > 6) shortened = true, out.push(["And", `${filled.length - 6} more fields, see Details`]);

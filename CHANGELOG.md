@@ -4,6 +4,10 @@
 
 - A workspace can ask before text goes to a new website. The question shows the website and the whole text; allow it once, for the job, or for good in the list “May receive text”. It is off at first, under Settings, Workspaces. The app cannot see where scripts or redirects send a text
 
+Safety:
+
+- The rules that ask before paying, sending or deleting, and the check that keeps a login out of an address, also look at a button or link around the one that is clicked, and at the button it is the label of. The question names it under Also presses
+
 ## 0.4.0 (2026-12-31)
 
 - An answer from the browser shows where it comes from: up to three short quotes with their address. The app looks each one up in the text it got from the pages, and if there is none, the answer says so. Steps with an effect, such as sending or ordering, stand below: carried out, confirmed by the website with its words, or open. Other programs get the same with the result

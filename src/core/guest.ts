@@ -15,6 +15,7 @@ export type Facts = {
   screen?: string; window?: string; cut?: string;                           // only for a machine known as a picture: all text on it, and a JPEG of the place if nothing is written there
   goes?: string;                                           // only if `sites` is set. Where the form around the field sends, or the one that this step sends, "" without one
   texts?: [string, string][]; more?: boolean;              // the same, for a step that sends a form: what was entered in its fields, as it goes out. Without passwords and saved logins. more: that is not all of it
+  also?: [kind: string, label: string][];                  // what else the click sets off: buttons around the element or that it is the label of ("button", "file"), and links around it ("link")
   signin?: string;                                         // names the form if it only signs in and this step fills it in or sends it
 };
 export type View = { title: string; page: string; query: string; doc: string; text: string; cut?: boolean; sight?: string; loading?: boolean; frames?: { page: string; text: string }[]; asked?: { kind: string; text: string; answer: string; cut?: boolean }[]; logins?: { name: string; has?: string[] }[]; actions?: { n: number; step: string }[]; above: boolean; below: boolean;   // above, below: there is more to scroll to. cut: the text goes on. sight: of a long page, the text the window shows right now. actions: what the agent did in this job that has an effect
@@ -44,8 +45,8 @@ const TEXTS = ["label", "role", "type", "page", "query", "href", "submits_to", "
 function readFacts(f: any): Facts | null {
   if (!f || !TEXTS.every((k) => typeof f[k] === "string") || !FLAGS.every((k) => typeof f[k] === "boolean") || !Object.entries(MAYBE).every(([k, t]) => f[k] === undefined || typeof f[k] === t)) return null;
   const pairs = (l: unknown) => Array.isArray(l) && l.every((x) => Array.isArray(x) && x.length === 2 && x.every((y) => typeof y === "string"));
-  if (!pairs(f.form) || f.texts !== undefined && !pairs(f.texts)) return null;
-  return Object.fromEntries([...TEXTS, ...FLAGS, "form", "texts", ...Object.keys(MAYBE)].filter((k) => f[k] !== undefined).map((k) => [k, f[k]])) as Facts;
+  if (!pairs(f.form) || [f.texts, f.also].some((l) => l !== undefined && !pairs(l))) return null;
+  return Object.fromEntries([...TEXTS, ...FLAGS, "form", "texts", "also", ...Object.keys(MAYBE)].filter((k) => f[k] !== undefined).map((k) => [k, f[k]])) as Facts;
 }
 
 /** Everything of one job goes in one line of at most a megabyte, see `serve` in the executor. */

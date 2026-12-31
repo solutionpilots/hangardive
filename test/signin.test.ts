@@ -350,3 +350,34 @@ test("the user name of a saved login, typed into another form, is text like any 
   let n = 0; const r = await run("/contact", async (v) => (n++ === 0 ? { id: id(v, "User"), act: { do: "login", text: "Shop" } } : n === 2 ? { id: id(v, "Mail"), act: { do: "type", text: "bob@a.example" } } : n === 3 ? { id: id(v, "Look") } : null), undefined, true, fine, strict());
   assert.deepEqual(r.asked, ["login User", "to 127.0.0.1", "to 127.0.0.1"], r.job.state.why);
 });
+/** Each: what the agent clicks, and the rest of the page. The outer button or link does `/did`. */
+const did = `onclick="event.preventDefault();fetch('/did')"`, AROUND: Record<string, [string, string]> = {
+  "a button": ["View invoice", `<button type="button" ${did}>Pay now <span role="button">View invoice</span></button>`],
+  "a button outside any form": ["View invoice", `<button ${did}>Pay now <span role="button">View invoice</span></button>`],
+  "something that says it is a button": ["View invoice", `<div role="button" ${did}>Pay now <button type="button">View invoice</button></div>`],
+  "a link": ["View invoice", `<a href="/x" ${did}>Delete account <span role="button">View invoice</span></a>`],
+  "a place with a click of its own": ["View invoice", `<div ${did}>Pay now <button type="button">View invoice</button></div>`],
+  "the button it is the label of": ["View invoice", `<button type="button" id="b" aria-label="Pay now" ${did}>Go</button><label for="b" role="button">View invoice</label>`],
+  "a button in a web component": ["View invoice", `<x-pay><span role="button">View invoice</span></x-pay><script>customElements.define('x-pay', class extends HTMLElement { constructor() { super(); this.attachShadow({mode: 'open'}).innerHTML = '<button type=button>Pay now <slot></slot></button>'; this.shadowRoot.firstChild.onclick = () => fetch('/did'); } })</script>`],
+  "a button that sends elsewhere": ["View invoice", `<form action="/account/delete" method="post" onsubmit="event.preventDefault();fetch('/did')"><input type="submit" id="s" value="x" hidden></form><label for="s" role="button">View invoice</label>`],
+};
+for (const [what, [label, html]] of Object.entries(AROUND)) test(`a harmless label does not hide what its click sets off: ${what}`, async () => {
+  PAGES["/around"] = html; hits.length = 0; let n = 0;
+  const r = await run("/around", async (v) => (n++ ? null : { id: id(v, label) }), undefined, false, fine); await new Promise((ok) => setTimeout(ok, 100));
+  assert.deepEqual([r.asked, hits.includes("GET /did")], [[`click ${label}`], false], r.job.state.why);
+});
+test("a login does not get into the address through the label of the button either", async () => {
+  PAGES["/label-get"] = `<form id="f" action="/late2" method="post"><input name="password" type="password" aria-label="Password" oninput="setTimeout(()=>f.method='get',50)"><button id="b">Log in</button></form><label for="b" role="button">Go on</label>`;
+  hits.length = 0; let n = 0, why = ""; await run("/label-get", async (v, last) => { why = last?.why || why; return n++ === 0 ? { id: id(v, "Password"), act: { do: "login", text: "Shop" } } : n === 2 ? (await new Promise((ok) => setTimeout(ok, 150)), { id: id(v, "Go on") }) : null; }, undefined, true, fine);
+  await new Promise((ok) => setTimeout(ok, 100)); assert.match(why, /into the address/); assert.ok(!hits.some((h) => h.startsWith("GET /late2")), hits.join());
+});
+test("an ordinary click does not ask because of what stands around it", async () => {
+  PAGES["/ordinary"] = `<body onclick="void 0"><div onclick="void 0">Invoice 7 <button type="button">Details</button> <button type="button">Delete</button></div>
+    <a href="#a"><b>Headphones</b><p>Light and quiet. Send them back within 30 days, and pay only once you are sure that you want to keep them.</p><button type="button">Compare</button></a>
+    <label><input type="checkbox"> Accept the <a href="#t">conditions of use</a></label>
+    <div role="tab">Payments <button type="button">Hide panel</button></div>
+    <div role="button">Invoice 8 <button type="button">Show more</button></div><a href="#b"><button type="button">Overview</button></a><p>Delete, pay, send</p>`;
+  const labels = ["Details", "Compare", "conditions of use", "Hide panel", "Show more", "Overview"]; let n = 0;
+  const r = await run("/ordinary", async (v) => (n < labels.length ? { id: id(v, labels[n++]) } : null), undefined, true, fine);
+  assert.deepEqual([r.asked, r.job.state.status, n], [[], "done", labels.length], r.job.state.why);
+});
