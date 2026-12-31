@@ -110,8 +110,12 @@ final class Hand {
     private func wheelUp() throws { loose.wheel = true; try pointer(); held.wheel = false }
     func release() throws {
         for k in held.keys.reversed() { try letGo(k) }
-        if held.wheel { try wheelUp() }
-        if !held.buttons.isEmpty { let was = held.buttons; loose.buttons += was.filter { !loose.buttons.contains($0) }; held.buttons = []; do { try pointer() } catch { held.buttons = was; throw error } }
+        guard held.wheel || !held.buttons.isEmpty else { return }
+        // One message without any button is enough for all of them. None goes out with one: it would press again what is up, or what never arrived.
+        let was = held
+        loose.buttons += was.buttons.filter { !loose.buttons.contains($0) }; loose.wheel = loose.wheel || was.wheel
+        held.buttons = []; held.wheel = false
+        do { try pointer() } catch { held.buttons = was.buttons; held.wheel = was.wheel; throw error }
     }
     /// Lets go of everything that these events may have left pressed. For a key that is up already that does nothing. With Shift another sign may have gone out, so both are let go.
     func free(_ events: [Action], _ sx: Double, _ sy: Double) throws {
@@ -127,11 +131,7 @@ final class Hand {
             }
         }
         for name in Set(names) { for code in [Self.codes[name], Self.upper[name]] { if let code { all.keys.append(Pressed(name: name, code: code)) } } }
-        // One message with no button in it is enough for buttons and wheel. None with a button goes out: it would press what never arrived.
-        loose.buttons += all.buttons.filter { !loose.buttons.contains($0) }; loose.wheel = loose.wheel || all.wheel
-        let point = !all.buttons.isEmpty || all.wheel
-        all.buttons = []; all.wheel = false; held = all
-        if point { try pointer() }
+        held = all
         try release()
     }
     func take(_ from: Held) throws {
