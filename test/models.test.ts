@@ -27,6 +27,10 @@ before(async () => {
     if (mode === "cut off") { r.writeHead(200, { "content-type": "text/event-stream" }); r.write("\n"); setTimeout(() => r.socket?.destroy(), 20); return; }
     const says = (data: object, headers: Record<string, string> = {}) => { r.writeHead(200, { "content-type": "text/event-stream", ...headers }); return r.end(`data: ${JSON.stringify(data)}\n\n`); };
     if (mode === "failed") return says({ type: "response.failed", response: { status: "failed", model: "m", error: { code: "rate_limit_exceeded", message: "Slow down, please" } } }, { "retry-after": "19" });
+    if (mode === "failed open") { r.writeHead(200, { "content-type": "text/event-stream" }); r.write(`data: ${JSON.stringify({ type: "response.failed", response: { status: "failed", model: "m", error: { code: "invalid_prompt", message: "Not this, not even if you try again in a short time" } } })}\n\n`); return; }
+    if (mode === "refused words") return says({ id: "c", error: { code: "invalid_api_key", type: "authentication_error", message: "Authentication ended without a valid API key" } });
+    if (mode === "refresh") return no(429, { type: "rate_limit_error", message: "request credits refresh in one minute" });
+    if (mode.startsWith("finish ")) return says({ id: "c", choices: [{ index: 0, delta: { content: "press tab\n" }, finish_reason: mode.slice(7) }] });
     if (mode === "busy inside") return says({ id: "c", error: { code: 429, message: "Provider returned error" } }, { "retry-after": "3" });
     if (mode === "refused inside") return says({ id: "c", error: { code: "invalid_api_key", type: "authentication_error", message: "No connection fetch failed terminated" } });
     if (mode === "stalled") { r.writeHead(503, { "content-type": "application/json" }); r.write("{"); return; }
@@ -234,10 +238,16 @@ test("a failure inside an answer counts like any other, with its wait time and t
     for (const e of await failures(style, "busy inside")) { assert.deepEqual([e.again, e.after], [true, 3000], style); assert.match(e.message, /429/); }
     for (const e of await failures(style, "refused inside")) assert.equal(e.again, false, style);
   }
+  const start = performance.now();
+  for (const e of await failures("responses", "failed open")) assert.deepEqual([e.message, e.again], ["P: Not this, not even if you try again in a short time.", false]);
+  assert.ok(performance.now() - start < 280, "it does not wait for the end of the connection");
+  for (const e of await failures("chat", "refused words")) assert.equal(e.again, false);
+  for (const e of await failures("chat", "refresh")) assert.equal(e.again, true);
   for (const e of await failures("anthropic", "billing")) assert.equal(e.again, false);
 });
 test("a key never gets into the reason, also not as it is written in JSON", () => {
   assert.equal(modelError("P", new Error(JSON.stringify({ detail: 'key a"b\\c is wrong' })), 'a"b\\c').message, 'P: {"detail":"key [key] is wrong"}.');
+  const twice = JSON.stringify({ detail: JSON.stringify({ key: 'a"b\\c' }) }); assert.ok(modelError("P", new Error(twice), 'a"b\\c').message.includes("[key]")); assert.ok(!/a\W+b/.test(modelError("P", new Error(twice), 'a"b\\c').message));
 });
 test("the reason for a pause is a whole sentence, also in the words of a provider", () => {
   assert.equal(modelError("P", new Error("out of memory"), "").message, "P: out of memory."); assert.equal(modelError("P", { status: 401 }, "").message, "P: The provider refused the key (401).");
@@ -255,4 +265,11 @@ test("the pauses grow, or last as long as the provider asks; it ends after the l
   assert.equal(pauseFor(busy(19000), 0, now), 19000); assert.equal(pauseFor(busy(500), 1, now), 4000);
   assert.throws(() => pauseFor(busy(), 1, now - 119000), /^Error: P: busy\.$/); assert.throws(() => pauseFor(busy(600000), 0, now), /^Error: P: busy\. It asks to wait 10 minutes\.$/);
   assert.throws(() => pauseFor(new ModelError("P: refused."), 0, now), /refused/); assert.throws(() => pauseFor(new Error("a mistake in the app"), 0, now), /mistake/);
+});
+test("only an answer that got too long goes on without a wait; one that was held back does not", async () => {
+  const p: Provider = { id: "p", name: "P", style: "chat", url: `${base}/v1`, models: ["m"] };
+  for (const [why, early] of [["length", true], ["content_filter", false]] as const) {
+    mode = `finish ${why}`; const e = await write({ provider: p, key: "", model: "m" }, Q, () => {}, new AbortController().signal, 2000).then(() => assert.fail("worked"), (e) => e as ModelError);
+    assert.deepEqual([e.early, e.again, e.message], [early, false, `P: The model stopped early (${why}).`]);
+  }
 });

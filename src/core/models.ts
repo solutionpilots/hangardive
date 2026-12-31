@@ -144,6 +144,11 @@ const oneLine = (q: Question) => `\nWrite the answer as JSON on one single line,
 /** Models that think as much as they are told to. One step on one page needs little.
  *  Not Haiku: with low effort it left out a page in 2 of 8 reading jobs, without it in none. */
 const EFFORT = /^claude-(sonnet|opus|fable)-5/;
+/** The answer failed on its way. At once: the connection may stay open. */
+function refused(e: OpenAI.Responses.ResponseStreamEvent, headers: Headers) {
+  const why = e.type === "error" ? e : e.type === "response.failed" ? e.response.error ?? { code: null, message: "" } : null;
+  if (why) throw Object.assign(new Error(why.message || "The model failed."), { code: why.code ?? "failed", headers });
+}
 /** Asks one model and returns its JSON. The caller checks the content: a schema is a request to the model, not a guarantee. */
 export async function ask(p: Provider, key: string, model: string, q: Question, timeout = 60000, signal?: AbortSignal): Promise<Answer> {
   if (p.style === "systemone") throw new Error("A decision model can only check.");
@@ -186,14 +191,14 @@ export async function ask(p: Provider, key: string, model: string, q: Question, 
         model, instructions: q.system, store: false, stream: true, text: { format: { type: "json_schema", name: q.name, schema: q.schema, strict: true } },
         input: [{ role: "user", content: [...(image ? [{ type: "input_image" as const, image_url: image, detail: "auto" as const }] : []), { type: "input_text", text: q.text }] }],
       }, { signal: over }).withResponse();
-      let status = "", failed: { code?: string; message?: string } | null = null;
+      let status = "";
       for await (const e of stream) {
         if (e.type === "response.output_text.delta") add(e.delta);
-        if (e.type === "response.completed" || e.type === "response.incomplete" || e.type === "response.failed") { status = e.response.status ?? e.type; by = e.response.model; failed = e.response.error; }
-        if (e.type === "error") throw Object.assign(new Error(e.message), { code: e.code, headers });
+        if (e.type === "response.completed" || e.type === "response.incomplete" || e.type === "response.failed") { status = e.response.status ?? e.type; by = e.response.model; }
+        refused(e, headers);
       }
       if (!status) throw broken("The model stopped early (ended without a result).");
-      if (status !== "completed") throw Object.assign(new Error(failed?.message || `The model stopped early (${status}).`), { code: failed?.code, headers });
+      if (status !== "completed") throw new Error(`The model stopped early (${status}).`);
     } else {
       // Small local models sometimes write blanks without end after the last field. Nothing has happened yet, so ask once more.
       // Saying the form in words as well prevents most of it.
@@ -255,9 +260,8 @@ export async function write({ provider: p, key, model }: { provider: Provider; k
         const { data: stream, response: { headers } } = await client.responses.create({ model, instructions: q.system, store: false, stream: true, max_output_tokens: max, reasoning: { effort: "low" }, input: [{ role: "user", content: [...(image ? [{ type: "input_image" as const, image_url: image, detail: "auto" as const }] : []), { type: "input_text", text: q.text }] }] }, { signal: over }).withResponse();
         for await (const e of stream) {
           if (e.type === "response.output_text.delta") add(e.delta);
-          if (e.type === "error") throw Object.assign(new Error(e.message), { code: e.code, headers });
-          if (e.type === "response.failed") throw Object.assign(new Error(e.response.error?.message ?? "The model failed."), { code: e.response.error?.code, headers });
-          if (e.type === "response.incomplete") reason = "incomplete";
+          refused(e, headers);
+          if (e.type === "response.incomplete") reason = e.response.incomplete_details?.reason ?? "incomplete";
           if (e.type === "response.completed") { reason = e.response.status ?? "unknown"; complete = reason === "completed"; }
         }
       } else {
@@ -269,7 +273,7 @@ export async function write({ provider: p, key, model }: { provider: Provider; k
       }
     }
     over.throwIfAborted();
-    if (!complete) throw reason ? Object.assign(new Error("The model stopped early."), { early: true }) : broken("The model stopped early.");
+    if (!complete) throw reason ? Object.assign(new Error(`The model stopped early (${reason}).`), { early: /^(max_tokens|max_output_tokens|length|incomplete)$/.test(reason) }) : broken("The model stopped early.");
   } catch (e) { if (signal.aborted) return; throw modelError(p.name, e, key); }
 }
 
@@ -348,7 +352,7 @@ export async function findOut(x: { id: string; name: string; url: string; style:
   const why = failed.find((r) => !/\(404\)|\(405\)|No connection|error: /.test(r.text)) ?? failed.find((r) => !/\(404\)|\(405\)/.test(r.text)) ?? failed[0];
   return { ok: false, text: `Nothing worked, tried with ${tests.join(", ")}. ${STYLES[why.provider.style]}: ${why.text}`.slice(0, 600) };
 }
-/** A model could not be asked, or gave no whole answer. `again`: waiting may help with it. `after`: so long, in ms, the provider asks to wait. `early`: it answered, but not to the end. */
+/** A model could not be asked, or gave no whole answer. `again`: waiting may help with it. `after`: so long, in ms, the provider asks to wait. `early`: only the answer got too long. */
 export class ModelError extends Error {
   again: boolean; after: number; early: boolean;
   constructor(message: string, again = false, after = 0, early = false) { super(message); this.again = again; this.after = after; this.early = early; }
@@ -357,17 +361,18 @@ export class ModelError extends Error {
 const broken = (message: string) => Object.assign(new Error(message), { broken: true });
 /** In the middle of an answer the status is in the body: some gateways send it as the code of the error. */
 const statusOf = (e: any): number => e?.status || (Number(e?.code) >= 400 && Number(e?.code) < 600 ? Number(e.code) : 0);
+const LOST = [OpenAI.APIConnectionError, Anthropic.APIConnectionError, OpenAI.APIUserAbortError, Anthropic.APIUserAbortError];
+/** The provider says itself what is wrong. Its words are for the person, nothing is read out of them. */
+const theirs = (e: any): boolean => typeof e?.code === "string" || (e instanceof OpenAI.APIError || e instanceof Anthropic.APIError) && !LOST.some((c) => e instanceof c);
 /** Busy, out of order, too slow or not reachable. Not: a refused key, a request the provider does not take, an account without credit, a redirect. */
 function passing(e: any): boolean {
   const status = statusOf(e), kind = `${e?.code ?? ""} ${e?.type ?? ""} ${e?.errorCode ?? ""}`;
   if (/insufficient_quota|billing|credit|payment/i.test(kind)) return false;
   // Without credit some send the same 429 as for too many requests, and only the words differ.
-  if (status) return status === 408 || status === 429 && (asked(e) > 0 || !/\bcredits?\b|\bbalance\b/i.test(e.message ?? "")) || status >= 500;
-  if ([OpenAI.APIConnectionError, Anthropic.APIConnectionError, OpenAI.APIUserAbortError, Anthropic.APIUserAbortError].some((c) => e instanceof c) || /^(AbortError|TimeoutError)$/.test(e?.name) || e?.broken || /^(fetch failed|terminated|No answer in time\.)$|ended without/.test(e?.message ?? "")) {
-    for (let c = e, n = 0; c && n < 5; c = c.cause, n++) if (/unexpected redirect|bad port/.test(c.message ?? "")) return false;
-    return true;
-  }
-  return /overloaded|server_error|api_error|rate_limit|timeout/.test(kind);
+  if (status) return status === 408 || status === 429 && (asked(e) > 0 || /rate_limit/.test(kind) || !/\bcredits?\b|\bbalance\b/i.test(e.message ?? "")) || status >= 500;
+  if (theirs(e)) return /overloaded|server_error|api_error|rate_limit|timeout/.test(kind);
+  for (let c = e, n = 0; c && n < 5; c = c.cause, n++) if (/unexpected redirect|bad port/.test(c.message ?? "")) return false;
+  return LOST.some((c) => e instanceof c) || /^(AbortError|TimeoutError)$/.test(e?.name) || !!e?.broken || /^(fetch failed|terminated|No answer in time\.)$|ended without/.test(e?.message ?? "");
 }
 /** As the headers say: a number of milliseconds, of seconds, or a date. */
 function asked(e: any): number {
@@ -400,7 +405,8 @@ export function explain(e: unknown, key: string): string {
     : status === 404 ? "The provider does not know this address or model (404)."
     : status === 429 ? "The provider says: too many requests, or no credit left (429)."
     : status ? `The provider answered with an error: ${message}`
-    : /abort|time/i.test(`${name} ${message}`) ? "No answer in time." : /connection|fetch|^terminated$/i.test(message) ? "No connection to this address." : message;
-  if (key) for (const k of [key, JSON.stringify(key).slice(1, -1)]) t = t.replaceAll(k, "[key]");      // a whole answer as JSON writes some signs in another way
+    : theirs(e) ? message : /abort|time/i.test(`${name} ${message}`) ? "No answer in time." : /connection|fetch|^terminated$/i.test(message) ? "No connection to this address." : message;
+  // An answer as JSON writes some signs in another way, and one inside another does so again.
+  if (key) for (let k = key, n = 0; n < 5; n++, k = JSON.stringify(k).slice(1, -1)) t = t.replaceAll(k, "[key]");
   return t.slice(0, 300);
 }

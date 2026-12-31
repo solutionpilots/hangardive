@@ -128,13 +128,13 @@ export class Job extends Work {
   }
 
   protected async work(): Promise<Outcome | null> {
-    let last = null as Previous | null, known = this.takes, misses = 0, scrolls = 0, looks = 0, waits = 0, moved = 0, tries = 0, since = 0, picture: string | undefined; let seen = ""; const tried = new Map<string, number>();
+    let last = null as Previous | null, known = this.takes, misses = 0, scrolls = 0, looks = 0, waits = 0, moved = 0, tries = 0, since = 0, picture: string | undefined, stale = false; let seen = ""; const tried = new Map<string, number>();
     while (!this.over) {
       if (this.wanted) this.hold(this.wanted, this.wantedWhy);
       if (known !== this.takes) {
         while (this.back) await this.untilBack();          // they may take over again at once
         known = this.takes;
-        misses = waits = moved = tries = since = 0; tried.clear();
+        misses = waits = moved = tries = since = 0; tried.clear(); picture = undefined;
         // A click that was done stays done, or the planner would do it again.
         const before = last?.before === undefined ? last : last.before;
         last = { result: last?.result === "done" ? "done" : "changed", why: this.why, takeover: this.why === TAKEN, before };
@@ -148,6 +148,8 @@ export class Job extends Work {
       while (more()) { await wait(150); if (more()) view = await this.guest.view(); }
       if (this.over) return last;
       if (takes !== this.takes) continue;
+      if (stale && picture) { picture = await this.guest.screen().then((s) => s.jpeg, () => undefined); if (this.over) return last; if (takes !== this.takes) continue; }
+      stale = false;
       this.set({ page: this.veil.over(view.page) });
       const names = this.extra.read ? loginsAt(this.extra.logins?.() ?? [], view.page) : [];
       let next: Awaited<ReturnType<Planner>>;
@@ -161,8 +163,7 @@ export class Job extends Work {
         try { ms = pauseFor(e, tries++, since ||= Date.now(), this.extra.patience); } catch (e) { tries = since = 0; picture = undefined; this.pause(`${(e as Error).message} ${CONTINUE}`); continue; }
         // Only the model is asked again, never a step repeated. It gets the page as it is by then.
         try { await this.thisTurn((signal) => sleep(ms, undefined, { signal })); } catch (e) { if (this.over || takes === this.takes) throw e; }
-        if (picture) picture = await this.guest.screen().then((s) => s.jpeg, () => undefined);
-        continue;
+        stale = true; continue;
       }
       tries = since = 0; picture = undefined;
       if (this.over) return last;

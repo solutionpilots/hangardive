@@ -507,6 +507,16 @@ test("each try gets the page as it is by then", async () => {
   const t = setup({ view: { get text() { return `read ${n}`; } } }, async (view) => { pages.push(view.text); if (++n < 3) throw busy(); return { done: view.text }; }, undefined, undefined, 0, { patience: { pauses: [1, 1], most: 5000 } });
   await t.job.finished; assert.equal(t.job.state.answer, "read 2"); assert.deepEqual(pages, ["read 0", "read 1", "read 2"]);
 });
+test("a picture is taken again for the next try, and after a takeover the old one is gone", async () => {
+  for (const take of [false, true]) {
+    const got: (string | undefined)[] = []; let n = 0;
+    const t = setup({ view: { text: "x" }, screen: { get jpeg() { return `AAA${n}`; } } }, async (_, __, ___, picture) => {
+      got.push(picture); n++; if (n === 1) return { look: true }; if (n === 2) throw busy(); return { done: "ok" };
+    }, undefined, undefined, 0, { patience: { pauses: [take ? 60000 : 1], most: 120000 } });
+    if (take) { while (n < 2) await later(2); t.job.take(); await later(20); t.job.give(); }
+    await t.job.finished; assert.equal(t.job.state.answer, "ok"); assert.deepEqual(got, [undefined, "AAA1", take ? undefined : "AAA2"]);
+  }
+});
 test("only the call to the model is repeated, never a step on the page", async () => {
   const t = flaky((n) => (n === 2 || n === 3 ? busy() : null)); await t.job.finished;
   assert.equal(t.job.state.status, "done", t.job.state.why); assert.equal(t.asked(), 4); assert.equal(t.count("prepare"), 2); assert.equal(t.count("commit"), 1);      // one click prepares twice

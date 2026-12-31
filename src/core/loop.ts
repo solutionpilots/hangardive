@@ -128,7 +128,7 @@ class Loop implements Brain {
 
   private async work(job: string, past: string[], stop: AbortSignal): Promise<End> {
     const notes: string[] = [], tried: string[] = []; let before = "", same = 0, idle = 0;                   // same: how often in the last twelve answers the same steps went out, or the same line failed. idle: how often in a row nothing went out
-    let tries = 0, since = 0;                                // calls to the model in a row that brought nothing to carry out, and when the first one failed
+    let tries = 0, since = 0;                                // failed calls to the model in a row without a step, and when the first one failed
     if (!this.picture) await new Promise<void>((r) => (this.arrived = r));
     for (let turn = 0; turn < TURNS && !stop.aborted; turn++) {
       const from = this.picture!, lines: string[] = [], over = new AbortController(); let more = () => {}, finished = false, error: Error | null = null, rest = "";
@@ -168,15 +168,15 @@ class Loop implements Brain {
       over.abort();                                        // whatever it still writes was planned for another screen
       // One that only got too long goes on from where it is. Everything else is waited out, or ends here if waiting cannot help.
       if (error && (!wrote || (error as Error) instanceof ModelError && !(error as ModelError).early)) {
-        if (wrote) tries = since = 0;
+        if (acted) tries = since = 0;
         await sleep(pauseFor(error, tries++, since ||= Date.now(), this.patience), undefined, { signal: stop });
-      }
+      } else tries = since = 0;
       // Nothing of the answer was carried out, so it is asked for again. With a new look, as waiting takes time.
       if (error && !wrote) {
         const answer = await this.hands("look"); if (answer) return { how: "failed", text: answer };
         turn--; continue;
       }
-      tries = since = 0; idle = acted || why ? 0 : idle + 1;
+      idle = acted || why ? 0 : idle + 1;
       const now = why ? bad : lines.filter((l) => !/^\s*(expect|gone|note|look|done)/i.test(l) && LINE.test(l)).join("\n"); same = now ? tried.filter((t) => t === now).length : 0; before = now; tried.push(now); if (tried.length > 11) tried.shift();
       if (!wrote || same >= SAME || idle > IDLE) return { how: "asked", text: "The agent does not get any further." };
       const answer = await this.hands("look"); if (answer) return { how: "failed", text: answer };
