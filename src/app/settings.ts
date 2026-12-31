@@ -98,9 +98,8 @@ async function refresh(p: Provider): Promise<string> {
   await inTurn(() => {
     const now = settings.providers.find((o) => o.id === p.id);
     if (!now || now.url !== p.url || now.style !== p.style || keys[p.id]?.data !== by) return;      // another account may have other models
-    const kept = chosenOf(p.id), all = [settings, ...more.spaces.map((w) => w.models)], has = (r: Role | undefined, m: string) => r?.provider === p.id && r.model === m;
-    // One that acts stays able to, unless it checks somewhere, too: there it has to be asked in the right way.
-    const acting = kept.filter((m) => all.some((r) => has(r?.acts, m)) && !all.some((r) => has(r?.checks, m))), decides = [...new Set([...(got.decides ?? []).filter((m) => !acting.includes(m)), ...(now.decides ?? []).filter((m) => kept.includes(m) || !got.decides?.length && got.models.includes(m))])];
+    // One that was chosen to act stays able to, whatever the list says today: a choice must not go away by itself. If it really cannot act any more, the job says so.
+    const kept = chosenOf(p.id), acting = [settings, ...more.spaces.map((w) => w.models)].flatMap((r) => (r?.acts?.provider === p.id ? [r.acts.model] : [])), decides = [...new Set([...(got.decides ?? []).filter((m) => !acting.includes(m)), ...(now.decides ?? []).filter((m) => kept.includes(m) || !got.decides?.length && got.models.includes(m))])];
     const next = readProvider({ ...now, style: got.style ?? now.style, models: withNames(got.models, kept), decides, listed: true });
     if (JSON.stringify(next) !== JSON.stringify(now)) save(filled(readSettings({ ...settings, providers: settings.providers.map((o) => (o === now ? next : o)) })), keys);
   })();

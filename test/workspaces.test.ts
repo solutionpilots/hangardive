@@ -236,7 +236,7 @@ test("models that changed while the last job makes room: the next one does not s
   // A machine whose jobs answer at once and make room only when the test says so.
   mkdirSync(at("machines", "m", "state-1"), { recursive: true }); writeFileSync(at("machines", "m", "state-1", "disk.raw"), "disk"); writeFileSync(at("machines", "m", "machine.json"), JSON.stringify({ name: "Linux", state: "state-1", ready: true, others: true }));
   writeFileSync(at("jobs.mjs"), `import { EventEmitter } from "node:events"; const made = globalThis.madeJobs = [];
-    export const loopWith = () => () => {}, startReader = () => ({}); export class DesktopJob extends EventEmitter { constructor(title, ...rest) { super(); made.push(this); this.state = { id: String(made.length), title, status: "open", client: rest[6].client, mode: "usual", steps: [], added: [], hosts: [] }; this.finished = new Promise((ok) => (this.leave = () => { this.state.status = "stopped"; ok(); })); } setMode(mode) { this.state.mode = mode; } stop() { this.stopping = true; } }`);
+    export const loopWith = () => () => {}, startReader = () => ({}); export class DesktopJob extends EventEmitter { constructor(title, ...rest) { super(); made.push(this); this.state = { id: String(made.length), title, status: "open", client: rest[6].client, mode: "usual", steps: [], added: [], hosts: [] }; this.finished = new Promise((ok) => (this.leave = () => { this.state.status = "stopped"; ok(); })); } setMode(mode) { this.state.mode = mode; } listed() { return { ...this.state }; } stop() { this.stopping = true; } }`);
   Object.assign(process.env, { HANGARDIVE_TEST_DESKTOP: at("jobs.mjs"), HANGARDIVE_TEST_FEED: "http://127.0.0.1:9/", HANGARDIVE_WORK: files }); playElectron();
   t.after(() => g.electron.events.get("will-quit")()); // the stand-ins stay: the app looks for its text recognition a few seconds later
   (process as any).getSystemVersion = () => "26.0";
@@ -347,6 +347,8 @@ test("a provider of one's own and the models chosen from it are there after ever
     list = l; status = st; s = await launch(); const said = s.loadSettings(); s.open(); await s.call("look"); assert.equal(said, "", what); assert.deepEqual(saved(), [big, small], what);
     s = await launch(); s.loadSettings(); const r = await s.rolesForJob().catch((e: Error) => assert.fail(`${what}: ${e.message} ${readFileSync(file(), "utf8").slice(0, 900)}`)); assert.deepEqual([r.acts.model, r.checks.model], ["big", "small"], what);
   }
+  // The same model also checks, and its provider says for once that it only decides.
+  await s.chooseRole("checks", big); list = { data: [typed("big", ["decisions"])] }; s = await launch(); s.loadSettings(); s.open(); await s.call("look"); assert.deepEqual(saved(), [big, big]); list = { data: [{ id: "big" }, { id: "small" }] }; await s.call("look"); await s.chooseRole("checks", small);
   // Its key is gone, and something else is saved: the choice waits for the key.
   const x = JSON.parse(readFileSync(file(), "utf8")); delete x.keys.mine; writeFileSync(file(), JSON.stringify(x)); s = await launch(); s.loadSettings(); s.open(); await assert.rejects(s.rolesForJob(), /Mine has no API key yet/);
   await s.call("save", { id: "other", name: "Other", style: "chat", url: "https://other.example/v1", models: ["claude-haiku-5-5"] }, "k-87654321"); assert.deepEqual(saved(), [big, small]);

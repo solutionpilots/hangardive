@@ -551,3 +551,8 @@ test("another model chosen during the wait is asked at the next try", async () =
   const t = flaky((n) => (n === 1 ? busy() : null), { pauses: [40], most: 5000 }); while (!t.asked()) await later(2);
   t.use("second"); await t.job.finished; assert.deepEqual(t.by.slice(0, 2), ["first", "second"]);
 });
+test("what goes to disk is without what a login filled in, also if the answer repeats it", async () => {
+  const t = setup({}, async () => ({ done: "Signed in as p4ssw0rd-x" })); (t.job as any).veil.add("p4ssw0rd-x", "password"); (t.job as any).note("Typed p4ssw0rd-x");
+  await t.job.finished; assert.equal(t.job.state.answer, "Signed in as p4ssw0rd-x"); const l = t.job.listed();
+  assert.equal(l.answer, "Signed in as <password>"); assert.doesNotMatch(JSON.stringify(l), /p4ssw0rd/); assert.equal(l.id, t.job.state.id); assert.equal(l.status, "done");
+});
