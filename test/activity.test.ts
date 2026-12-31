@@ -63,6 +63,17 @@ test("a step says whether the second model, an earlier yes or no question at all
   assert.deepEqual(await by("usual", async () => ({ level: "important", covered: true, why: "it uploads" }), "Upload", true, true, 2), ["You allowed it", "You had allowed this for the rest of the job", "You allowed it for the rest of the job"]);
   assert.deepEqual(await by("usual", null, "Pay", false), ["You refused"]);
 });
+test("a job that a program stops names the program in the log, and no rule as the reason", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "a-")), t = setup(click, null, { client: "Tester" });
+  const bridge = new Bridge(folder, { allowed: async () => "yes", mayAll: () => false, start: async () => t.job });
+  await new Promise((r) => setTimeout(r, 100)); const s = connect(bridge.path), lines = createInterface({ input: s })[Symbol.asyncIterator]();
+  const ask = async (tool: string, args: object) => { s.write(JSON.stringify({ id: 1, tool, client: "Tester", args }) + "\n"); return JSON.parse((await lines.next()).value as string); };
+  try {
+    const { ok } = await ask("start_job", { task: "Pay the bill" }); await t.until("waiting"); assert.ok((await ask("stop_job", { job: ok.job })).ok); await t.job.finished;
+    assert.equal(t.job.state.status, "stopped"); assert.equal(t.job.state.why, ""); assert.deepEqual(t.texts("control").slice(-2), ["Told to stop by “Tester”", "Ended: stopped"]);
+  } finally { t.job.stop(); s.destroy(); bridge.close(); rmSync(folder, { recursive: true, force: true }); }
+});
+
 test("a job from a schedule says so, also when its time is over and once it is deleted", async () => {
   const t = setup(click, null, { noAll: true }); await t.until("waiting"); t.job.stop("No answer for 24 hours."); await t.job.finished;
   assert.equal(t.texts()[0], "Started by a schedule that you confirmed"); assert.deepEqual(t.texts("control").slice(-2), ["Told to stop by HangarDive", "Ended: stopped, No answer for 24 hours."]);

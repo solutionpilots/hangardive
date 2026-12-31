@@ -131,7 +131,7 @@ export class Bridge {
     }
     const j = mine().find((x) => x.state.id === a.job); if (!j) throw new Error("There is no such job.");
     switch (r.tool) {
-      case "stop_job": j.stop(`“${client.name}”`); return this.say(j.state);
+      case "stop_job": j.stop("", `“${client.name}”`); return this.say(j.state);
       case "send_instruction":
         if (this.desk.mayAdd?.(client, j) === false) throw new Denied(`The person no longer allows this program to use the ${this.onMachine.has(j) ? "machine" : "workspace"} of this job.`);
         // The person may have switched this job to "Everything allowed" for what it was then. What the program adds now is not covered by that.
