@@ -338,7 +338,7 @@ export class Job extends Work {
   private async decide(facts: Facts, act: Action, takes: number): Promise<boolean | string> {
     if (this.over || takes !== this.takes) return false;
     // What stands for a number would be entered as it is. And a number that is hidden, however the model got it, does not go out either.
-    if (this.numbers && /^(type|open)$/.test(act.do) && "text" in act && (marked(act.text) || this.numbers.hides(act.text))) return NO_NUMBER;
+    if (this.numbers && /^(type|open)$/.test(act.do) && "text" in act && (marked(act.text) || this.numbers.hides([act.text, ...(act.do === "open" ? [facts.href] : [])]))) return NO_NUMBER;      // an address counts as it is sent
     this.recalled = false; this.leaning = null; const top = this.target!.doc;
     const verdict = judge(facts, act, this.extra.words, this.extra.remember);
     this.within = !!this.extra.remember && !!verdict.quiet && siteOf(facts.page) === this.signIn?.site || act.do === "click" && !!facts.entry && VERIFY.test(facts.label) && siteOf(facts.page) === this.signIn?.site && !verdict.reasons.length;

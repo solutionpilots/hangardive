@@ -598,7 +598,7 @@ test("there is no picture of a page with a field for a card, whose number the te
 });
 test("a text with a hidden number that stands for nothing on the page does nothing, and a number the job does not have is never entered", async () => {
   const alert = [{ kind: "alert", text: `Paid from ${IBAN}`, answer: "OK" }], cut = [{ kind: "confirm", text: `Pay from ${IBAN}`, answer: "Cancel", cut: true }];
-  for (const act of [{ do: "confirm", text: "Paid from <IBAN 1>" }, { do: "confirm", text: "Pay from <IBAN 1>" }, { do: "choose", text: "Other <IBAN 1>" }, { do: "type", text: IBAN }, { do: "open", text: `https://a.example/?to=${encodeURIComponent(IBAN)}` }] as any[]) {
+  for (const act of [{ do: "confirm", text: "Paid from <IBAN 1>" }, { do: "confirm", text: "Pay from <IBAN 1>" }, { do: "choose", text: "Other <IBAN 1>" }, { do: "type", text: IBAN }, { do: "open", text: `https://a.example/?to=${encodeURIComponent(IBAN)}` }, { do: "open", text: "https://a.example/?to=DE8937\t0400440\n532013000" }, { do: "open", text: "https://a.example/?c=41111\t11111111\t111" }] as any[]) {
     const why: unknown[] = [], t = setup(bank({ asked: act.text.startsWith("Paid") ? alert : cut }), async (_, last) => { why.push(last?.why); return last ? { done: "x" } : { id: act.do === "open" ? 0 : 1, act }; }, undefined, undefined, 0, { hide: { given: "" }, mode: "all" });
     await t.job.finished; assert.ok(!t.seen.includes("commit") && !t.seen.includes("open"), JSON.stringify(act)); assert.match(String(why[1]), /the app hides/);
   }

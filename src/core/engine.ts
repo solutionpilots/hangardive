@@ -101,7 +101,7 @@ If "text_goes_on" is true, "text" stops early and does not change when you scrol
     const e = view.elements.find((x) => x.id === v.id);
     if (!e) return { help: "The model named a step that is not possible on this page." };
     if (v.step === "enter") { did = `Press Enter in ${quoted(e.label)}`; return { id: e.id, act: { do: "enter" } }; }
-    if (v.step === "sign_in" || v.step === "confirm") { const n = v.step === "confirm" ? v.text : v.text.slice(0, 1000); did = v.step === "confirm" ? `Click on ${quoted(e.label)} and answer ${quoted(clean(n).slice(0, 300))} with OK` : `Fill the saved login ${quoted(n)} into ${quoted(e.label)}`; return { id: e.id, act: { do: v.step === "confirm" ? "confirm" : "login", text: n } }; }
+    if (v.step === "sign_in" || v.step === "confirm") { const n = v.step === "confirm" ? v.text : v.text.slice(0, 1000), shown = clean(v.text).slice(0, 300); did = v.step === "confirm" ? `Click on ${quoted(e.label)} and answer ${quoted(shown)} with OK` : `Fill the saved login ${quoted(shown)} into ${quoted(e.label)}`; return { id: e.id, act: { do: v.step === "confirm" ? "confirm" : "login", text: n } }; }
     did = v.step === "click" ? `Click on ${quoted(e.label)}` : `${v.step === "type" ? "Type" : "Choose"} ${quoted(clean(v.text).slice(0, 300))} in ${quoted(e.label)}`;
     return v.step === "click" ? { id: e.id } : { id: e.id, act: { do: v.step as "type" | "choose", text: v.text } };
   }
