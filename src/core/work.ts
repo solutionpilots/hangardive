@@ -1,6 +1,7 @@
 // What every kind of job has in common: its state, the questions to the person and their answers, taking over, pausing, later instructions and the end.
 // Nothing in here knows what the job works on, Electron or the operating system.
 import { EventEmitter } from "node:events";
+import { setTimeout as sleep } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import type { Action, Facts, Input, Outcome } from "./guest.ts";
 import type { Ask, Extra, Judge, Opinion, State, Status } from "./job.ts";
@@ -83,14 +84,14 @@ export abstract class Work extends EventEmitter {
   /** The person was in control and has given back: they have seen what was there. */
   protected looked() {}
   /** The person gives back, and all they did is out: whatever they still hold down is let go before the agent goes on. */
-  protected settle(): Promise<void> { return Promise.resolve(); }
+  protected letUp(): Promise<void> { return Promise.resolve(); }
   protected round = 0;                                     // counts what ends a takeover from outside, so that an old Give Back does not end a new one
   /** The agent has stopped and the person can begin. */
   protected quiet() {}
 
   constructor(title: string, parkMs: number, second: Judge | null, extra: Extra) {
     super();
-    this.state = { id: randomUUID(), title, status: "starting", page: "", ask: null, help: "", notice: "", why: "", allowed: [], hosts: [], answer: "", client: extra.client ?? "", added: [], mode: extra.mode ?? "usual", steps: [] };
+    this.state = { id: randomUUID(), title, status: "starting", page: "", ask: null, help: "", notice: "", why: "", allowed: [], hosts: [], answer: "", client: extra.client ?? "", added: [], mode: extra.mode ?? "usual", steps: [], times: { started: Date.now() } };
     this.extra = extra;
     this.judge = second;
     this.numbers = extra.hide ? new Numbers(() => [extra.hide!.given, title, ...this.state.added]) : null;
@@ -100,7 +101,21 @@ export abstract class Work extends EventEmitter {
   /** What happened so far, for the person. */
   protected note(text: string) { this.set({ steps: [...this.state.steps, { text, kind: "step" as const }].slice(-300) }); }
   protected get over() { return this.state.status === "stopping" || ENDED.includes(this.state.status); }
-  protected set(change: Partial<State>) { Object.assign(this.state, change); this.emit("state", this.state); }
+  protected set(change: Partial<State>) {
+    if (change.answer !== undefined) this.state.times = { started: this.state.times!.started, ...(change.answer ? { answered: Date.now() } : {}) };
+    Object.assign(this.state, change); this.emit("state", this.state);
+  }
+  private onWay = ""; private doubt = "";
+  /** A step with an effect of which nobody knows the outcome yet, or ever will. Each time the job is written down, this goes with it. */
+  get openStep() { return this.onWay || this.doubt; }
+  /** The step on its way has its outcome. `doubtful`: the job goes on, but nobody knows whether that step happened. */
+  protected settle(doubtful = "") { this.onWay = ""; if (doubtful) this.doubt = doubtful; }
+  /** Before a step with an effect goes out, it is written down, for the case that the app ends now. No job waits long for that, and Stop not at all. */
+  protected async keepStep(step: string) {
+    this.onWay = this.forPerson(step); if (!this.extra.keepStep) return; const done = new AbortController();
+    try { await Promise.race([this.extra.keepStep(this.openStep), sleep(2000, undefined, { signal: AbortSignal.any([done.signal, this.ended.signal]) })]); }
+    catch { /* the job goes on; the app says that it cannot save */ } finally { done.abort(); }
+  }
 
   protected async main() {
     let status: Status = "done", why = "", unclear: string | undefined;
@@ -120,7 +135,7 @@ export abstract class Work extends EventEmitter {
     this.end();
     await this.gone;
     this.allowed.clear(); this.receiving.clear(); this.letGo();
-    this.set({ status, why, allowed: [], ...(unclear === undefined ? {} : { unclear }) });
+    this.set({ status, why, allowed: [], times: { ...this.state.times!, ended: Date.now() }, ...(unclear === undefined ? {} : { unclear }) });
     this.outside = this.state.proof && this.forModels(this.state.proof); this.kept = this.hidden();
     this.numbers?.clear(); this.veil.clear();              // others may keep a finished job for its result, but not what it filled in
   }
@@ -209,13 +224,13 @@ export abstract class Work extends EventEmitter {
     if (this.held) this.typed.push({ ...this.held, t: "up", buttons: 0 } as Input);
     this.held = null;
     const { round } = this;
-    void this.sendInput().then(() => (round === this.round ? this.settle() : undefined)).then(() => {
+    void this.sendInput().then(() => (round === this.round ? this.letUp() : undefined)).then(() => {
       const back = this.back;
       this.giving = false;
       if (round !== this.round || this.over || !back || this.state.status !== "takeover") return;      // a connection that was lost meanwhile has paused the job
       // They think it arrived. So they stay in control, see the notice, and hand back again.
       if (this.missed) { this.missed = 0; return this.set({ status: "takeover" }); }
-      this.back = null; this.looked();
+      this.back = null; this.onWay = this.doubt = ""; this.looked();
       this.set({ status: "running", notice: "" });
       if (this.wanted) this.hold(this.wanted, this.wantedWhy);      // a pause that came while they were handing back
       back();

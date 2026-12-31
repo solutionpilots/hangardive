@@ -742,6 +742,33 @@ test("the name of a login may hold a number, and what a login filled in stays hi
   assert.equal(option, "<user name> <IBAN 1>"); assert.equal((t.job.state.ask.act as any).text, entry); t.job.reply(t.job.state.ask.id, true, true); await t.job.finished;
   assert.deepEqual(t.acts.at(-1), { do: "choose", text: entry }); assert.equal(seen.length, 4); for (const x of seen.slice(1)) assert.ok(!hidden(x).includes("max.muster"), JSON.stringify(x));
 });
+const sleeps = (ms: number) => new Promise((r) => setTimeout(r, ms));
+test("a step with an effect is written down before it goes out, and taken back if it did not happen", async () => {
+  for (const [commit, after] of [[{}, []], [{ ok: false, why: "the page changed" }, [["", 1]]]] as const) {
+    const kept: [string, number][] = []; let commits = () => 0;
+    const t = setup({ commit }, async (_, last) => (last ? null : { id: 1 }), undefined, undefined, 0, { keepStep: async (step) => { await sleeps(30); kept.push([step, commits()]); } });
+    commits = () => t.seen.filter((x) => x === "commit").length;
+    await t.until("waiting"); t.job.reply(t.job.state.ask!.id, true, true); await t.job.finished;
+    assert.deepEqual(kept, [["Clicked “Pay”", 0], ...after]); assert.equal(commits(), 1);
+  }
+});
+test("a step without an outcome goes with every write: after a further instruction, and when its page did not open", async () => {
+  const t = setup({ commit: { ms: 300 } }, async (_, last) => (last ? null : { id: 1 })); await t.until("waiting"); t.job.reply(t.job.state.ask!.id, true, true);
+  while (!t.seen.includes("commit")) await sleeps(5);
+  assert.ok(t.job.instruct("and then look at the receipt")); assert.equal(t.job.openStep, "Clicked “Pay”"); await t.job.finished; assert.equal(t.job.openStep, "");
+  const open = { ok: false, why: "the page did not open: net::ERR_ABORTED" }, lost = setup({ open }, async (_, last) => (last ? { done: "ok" } : { id: 0, act: { do: "open", text: "https://shop.example/delete/entry" } }), undefined, undefined, 0, { mode: "all" }); await lost.job.finished;
+  assert.equal(lost.job.state.status, "done"); assert.equal(lost.job.openStep, "Opened shop.example/delete/entry, but the page did not open");
+});
+test("a Keychain that hangs holds up neither the step for long nor Stop", async () => {
+  const hangs = { keepStep: () => new Promise<void>(() => {}) }, run = async () => { const t = setup({}, undefined, undefined, undefined, 0, hangs); await t.until("waiting"); t.job.reply(t.job.state.ask!.id, true, true); return t; };
+  let t = await run(), from = Date.now(); await t.job.finished; assert.ok(Date.now() - from < 5000); assert.equal(t.seen.filter((x) => x === "commit").length, 1);
+  t = await run(); await sleeps(50); from = Date.now(); t.job.stop(); await t.job.finished; assert.ok(Date.now() - from < 1000); assert.equal(t.seen.filter((x) => x === "commit").length, 0);
+});
+test("when a job began, when its answer was there and when it ended are three different times", async () => {
+  const t = setup({}, async () => ({ done: "Nine" }), undefined, undefined, 60000); await t.until("open");
+  const open = { ...t.job.state.times! }; assert.ok(open.started <= open.answered! && !open.ended);
+  t.job.stop(); await t.job.finished; assert.deepEqual({ ...t.job.state.times, ended: 0 }, { ...open, ended: 0 }); assert.ok(t.job.state.times!.ended! >= open.answered!);
+});
 
 /** A job with a field that is typed into and a button that sends it, and a list of websites that may get text. */
 const field = { ...facts, label: "Note", role: "input", type: "text", page: "https://shop.example/x", goes: "" }, go = { ...facts, label: "Look", type: "submit", page: field.page, submits_to: "https://shop.example/found", form: [["q", "hi"]], texts: [["q", "hi"]] };

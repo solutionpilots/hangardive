@@ -55,7 +55,7 @@ const GREY = [
 ].map((t) => gunzipSync(Buffer.from(t, "base64")));
 
 /** Speaks like the engine: one line, its answer, the next line. `stale_target`, `cut_short` and a halt end a turn. */
-function setup(turns: string[][] | null, o: { mode?: Mode; slow?: number; waits?: number[]; screen?: Words; judge?: Judge | null; parkMs?: number; linger?: number; link?: { again?: () => Promise<void>; checked?: Promise<void> }; think?: (h: Hands) => Brain; onRead?: () => void; near?: (w: Words) => Words; onCompare?: (box: { w: number }) => void; onInput?: (e: HostInput[], show: (w: Words) => void) => void | Promise<void> } = {}) {
+function setup(turns: string[][] | null, o: { mode?: Mode; slow?: number; waits?: number[]; screen?: Words; judge?: Judge | null; parkMs?: number; linger?: number; link?: { again?: () => Promise<void>; checked?: Promise<void> }; think?: (h: Hands) => Brain; keepStep?: (step: string) => Promise<void>; onRead?: () => void; near?: (w: Words) => Words; onCompare?: (box: { w: number }) => void; onInput?: (e: HostInput[], show: (w: Words) => void) => void | Promise<void> } = {}) {
   let now = o.screen ?? EDITOR, seq = 1, over = (_: string) => {}, lose = (_: Error) => {}; const sent: HostInput[][] = [], released: number[] = [], answers: string[] = [], runs: string[] = [], pictures = new Map<Buffer, Words>(), cuts = new Map<string, Words>();
   const show = (w: Words) => { now = w; seq++; };
   let width = 1280;
@@ -102,7 +102,7 @@ function setup(turns: string[][] | null, o: { mode?: Mode; slow?: number; waits?
       }),
     };
   });
-  const job = new DesktopJob("test", () => machine, think, 5, o.parkMs, o.judge === undefined ? yes : o.judge, () => reader, { mode: o.mode, linger: o.linger });
+  const job = new DesktopJob("test", () => machine, think, 5, o.parkMs, o.judge === undefined ? yes : o.judge, () => reader, { mode: o.mode, linger: o.linger, keepStep: o.keepStep });
   const late = setTimeout(() => job.stop(), 9000); void job.finished.then(() => clearTimeout(late));      // a test that waits for nothing ends
   const until = async (...s: Status[]) => { while (!s.includes(job.state.status)) { assert.ok(!["done", "stopped", "failed", "unclear"].includes(job.state.status), `the job ended: ${job.state.why}`); await once(job, "state"); } };
   return { job, sent, released, answers, runs, show, resize, until, drop, hold, die: (why: string) => over(why), captures: () => captures, keys: () => sent.flat().map((e) => (e.t === "text" ? `"${e.text}"` : e.t === "key" ? (e.down ? e.key : "") : e.t === "down" ? `${e.button}@${e.x},${e.y}` : "")).filter(Boolean).join(" ") };
@@ -141,6 +141,20 @@ test("an approved step happens once, and an old answer does not count", async ()
   const t = setup([["click 500 440", "done ok"]], { screen: LOSE }); await t.until("waiting"); const { id } = t.job.state.ask!;
   assert.equal(t.job.reply("old", true), false); assert.equal(t.job.reply(id, true), true); assert.equal(t.job.reply(id, true), false);
   await t.job.finished; assert.equal(t.job.state.status, "done"); assert.equal(t.keys(), "left@500,440");
+});
+test("a step that needs a yes is written down before it goes out, and taken back if the screen changed", async () => {
+  for (const changed of [false, true]) {
+    const kept: [string, string][] = []; let keys = () => "";
+    const t = setup([["click 500 440"], ["done ok"]], { screen: LOSE, keepStep: async (step) => { kept.push([step, keys()]); if (changed && step) t.show({ ...LOSE, "Do not Save": [900, 440], Delete: [500, 440] }); } });
+    keys = () => t.keys(); await t.until("waiting"); t.job.reply(t.job.state.ask!.id, true); await t.job.finished;
+    assert.deepEqual(kept, [["Clicked “Do not Save”", ""], ...(changed ? [["", ""]] : [])]); assert.equal(t.keys(), changed ? "" : "left@500,440");
+  }
+});
+test("a step on its way is still known after a further instruction, and no longer once it is out", async () => {
+  const during: string[] = [];
+  const t = setup([["click 500 440"], ["done ok"], ["done ok"]], { screen: LOSE, onInput: () => { t.job.instruct("and then close it"); during.push(t.job.openStep); } });
+  await t.until("waiting"); t.job.reply(t.job.state.ask!.id, true); await t.job.finished;
+  assert.deepEqual(during, ["Clicked “Do not Save”"]); assert.equal(t.job.openStep, "");
 });
 test("the screen changed between the question and the step: it does not happen, the engine looks again", async () => {
   const t = setup([["click 500 440", "type \"lost\""], ["done looked again"]], { screen: LOSE }); await t.until("waiting");
@@ -1274,6 +1288,17 @@ describe("a connected computer", { concurrency: true }, () => {
     await t.until("waiting"); say(t); await t.until("paused"); assert.equal(t.sent.length, 1);
     t.job.resume(); while (!/connection is back/.test(t.job.state.notice)) await once(t.job, "state"); await sleep(1050); t.job.resume(); await t.until("waiting"); assert.match(t.job.state.help, /Nobody knows whether this step arrived: Clicked “File”/); assert.equal(t.job.state.ask, null);
     t.job.take(); await t.until("takeover"); t.job.give(); await t.job.finished; assert.equal(t.job.state.status, "done"); assert.equal(t.sent.length, 1);
+  });
+  test("each step is written down before it goes out, and finishing one lets go of nothing", async () => {
+    const kept: [string, number][] = []; const t = real([['click "File"', "scroll 640 400 0 240", 'done "ok"']], { keepStep: async (step) => { kept.push([step, t.sent.length]); } });
+    for (let i = 0; i < 2; i++) { await t.until("waiting"); say(t); await once(t.job, "state"); } const before = t.released.length; await t.job.finished;
+    assert.deepEqual(kept, [["Clicked “File”", 0], ["Scrolled down 2 at the place 640, 400", 1]]); assert.equal(before, 0); assert.equal(t.job.openStep, "");
+  });
+  test("what nobody knows after a lost connection stays written down until the person has looked", async () => {
+    const kept: string[] = [], t = real([['click "File"', 'click "Edit"'], ['done "ok"']], { keepStep: async () => { kept.push(t.job.openStep); } });      // the step itself is out and done, only its picture is missing
+    await t.until("waiting"); say(t); await once(t.job, "state"); await t.until("waiting"); assert.equal(t.job.openStep, ""); t.drop(); assert.equal(t.job.state.status, "paused"); assert.equal(kept.at(-1), "Clicked “File”");
+    t.job.resume(); while (!/connection is back/.test(t.job.state.notice)) await once(t.job, "state"); await sleep(1050); t.job.resume(); await t.until("waiting"); assert.equal(t.job.openStep, "Clicked “File”");
+    t.job.take(); await t.until("takeover"); t.job.give(); await t.job.finished; assert.equal(t.job.openStep, ""); assert.equal(t.job.state.status, "done");
   });
   test("a step that went out, with no picture after it, is unclear too; with a newer picture it is not, once two seconds have passed", async () => {
     for (const after of [false, true]) {

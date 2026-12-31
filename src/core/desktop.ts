@@ -113,7 +113,10 @@ export class DesktopJob extends Work {
     this.offline = why; this.round++; if (this.state.status === "open") return this.stop();
     if (this.state.status === "starting") return;          // the next picture fails, and the job with it
     const { flying } = this, open = [...this.open().filter((u) => !flying || u.step !== this.nth).map((u) => u.did), ...(flying ? [flying] : [])], more = open.length - 5;
-    if (open.length && !this.half) this.half = nobodyKnows(this.going = `${more > 0 ? `${more} step${more > 1 ? "s" : ""} before, then: ` : ""}${open.slice(-5).join(", then: ")}`);
+    if (open.length && !this.half) {
+      this.half = nobodyKnows(this.going = `${more > 0 ? `${more} step${more > 1 ? "s" : ""} before, then: ` : ""}${open.slice(-5).join(", then: ")}`);
+      this.settle(this.forPerson(this.going)); void this.keepStep("");      // written down, too: the app may end before the person has looked
+    }
     const notice = `${why} The computer keeps running. Continue connects again.`;
     if (this.back) { this.typed = []; this.held = null; this.letGo(); return this.set({ status: "paused", ask: null, help: "", notice }); }
     if (this.wanted === "takeover") this.wanted = null;    // there is nothing to take over any more
@@ -138,7 +141,7 @@ export class DesktopJob extends Work {
     if (performance.now() - this.backAt > 1000) super.resume();
   }
   take() { if (!this.offline) return super.take(); if (!this.over && this.state.status === "paused") void this.reconnect().then((ok) => { if (ok && this.state.status === "paused") super.take(); }); }
-  protected async settle() { if (this.real) await this.machine.release().catch(() => {}); }      // what fails here has also lost the connection
+  protected async letUp() { if (this.real) await this.machine.release().catch(() => {}); }      // what fails here has also lost the connection
   inputLost(notice?: string) { if (!this.offline) super.inputLost(notice); }
 
   /** Up when something is written on the screen and stands still. A machine without any text is given to the agent after a while too. */
@@ -256,6 +259,7 @@ export class DesktopJob extends Work {
     if (l.writes && l.facts.secret) { this.stuck = SIGN_IN; this.brain.halt(); return "stopped"; }
     const missing = s.act?.do === "type" ? COMPOSED.exec(s.act.text) : null, refuses = missing && (this.real ? ONLY_US : composes(seen)); if (refuses) return this.miss(`“${missing[0]}” cannot be typed here: ${refuses}.`);
     const free = l.free && !this.real && (this.state.mode !== "ask" || /^page(up|down)$/.test(s.keys!));
+    let onDisk = false;                                      // the step is written down as on its way
     try {
       if (!free) {
         // While a question waits there are no new pictures: this one shows the place it is about.
@@ -269,6 +273,8 @@ export class DesktopJob extends Work {
       }
       const t2 = performance.now(), risky = !free && (this.needed || this.state.mode === "all" && outside(s, l)), unsent = () => this.unsent(told(s, l), risky);
       this.acting = true;                                  // from here on a takeover waits until it is out
+      // Written down before the screen is looked at once more, so that nothing comes between that look and the step.
+      if (!free && (this.needed || this.level !== "harmless")) { onDisk = true; await this.keepStep(told(s, l)); }
       if (!free) {
         const now = await this.machine.frame();
         if (now.width !== before.width || now.height !== before.height) return this.miss(RESIZED);
@@ -291,10 +297,11 @@ export class DesktopJob extends Work {
         this.going = told(s, l); if (!await this.out(events, before)) return unsent();
         this.echo = s.act!.do === "enter" && this.focus.typed ? written(seen, this.focus.typed) : [];
       }
-      this.misses = 0; this.focus = l.focus; this.ran = !!l.term && (s.act!.do === "enter" || s.act!.do === "type" && s.act!.text.endsWith("\n")); this.note(told(s, l));
+      this.misses = 0; this.focus = l.focus; this.ran = !!l.term && (s.act!.do === "enter" || s.act!.do === "type" && s.act!.text.endsWith("\n")); onDisk = false; this.settle(); this.note(told(s, l));
       this.emit("time", { step: line, read: t1 - t0, check: t2 - t1, again: t3 - t2, input: performance.now() - t3 } satisfies Times);
       return "";
     } finally {
+      if (onDisk && !this.leaving && !this.half) await this.keepStep("");      // it did not go out after all
       this.acting = false;
       if (this.wanted) this.hold(this.wanted, this.wantedWhy);
       else if (takes !== this.takes) this.letLoose();      // changed by an instruction meanwhile
