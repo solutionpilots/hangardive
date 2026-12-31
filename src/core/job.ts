@@ -368,7 +368,7 @@ export class Job extends Work {
     const value = await this.orLost(this.extra.read(s.login, part, AbortSignal.any([this.ended.signal, s.end.signal, AbortSignal.timeout(Math.max(0, s.until - Date.now()))])));
     if (!this.valid(s) || this.recalled) throw new Error(gone);
     if (!value) throw new Error("the saved login has no such part");
-    this.veil.add(value, { user: "user name", password: "password", code: "one-time code" }[part]); this.veiled();
+    this.veil.add(value, { user: "user name", password: "password", code: "one-time code" }[part]); await this.veiled(); if (!this.valid(s) || this.recalled) throw new Error(gone);
     // A quote below an earlier answer can be a piece of it, too.
     const left = this.pages.cover((t) => this.forPerson(t)); if (left) this.set({ ...(this.state.proof ? { proof: left(this.state.proof) } : {}), steps: this.state.steps.map((x) => (x.proof ? { ...x, proof: left(x.proof) } : x)) });
     return value;

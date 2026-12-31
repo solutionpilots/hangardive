@@ -45,7 +45,7 @@ Signing in and refusing or accepting cookies are not listed. Jobs on a machine h
 **Activity**, at the bottom left, shows what happened in all jobs that are kept, the newest first and with times. **Activity** above a job shows only that one. You can filter by job and by kind, and search. A job says:
 
 - who started it, what was asked, and every later instruction
-- each step, and what let it run: a rule of the app, the second model, your approval, or that everything was allowed. Moving the pointer, scrolling and waiting on a machine are not listed
+- each step, and what let it run: a rule of the app, the second model, your approval, or that everything was allowed. Scrolling a page several times is one line. Moving the pointer, scrolling and waiting on a machine are not listed
 - each question to you with its reasons, and your answer
 - which saved login was used on which website, by its name
 - the contacted sites and those that were refused

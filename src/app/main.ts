@@ -185,7 +185,7 @@ function keepRunning(j: Work) {
 let unbegun: { job: Work; done: Promise<void> } | null = null;
 function changed() {
   const s = job?.state;
-  if (s && (!busy() || s.status === "open")) { const at = `${s.id} ${s.status} ${s.steps.length}`; if (at !== written) { written = at; keepList(); } }
+  if (s && (!busy() || s.status === "open")) { const at = `${s.id} ${s.status} ${s.steps.length} ${job!.logged}`; if (at !== written) { written = at; keepList(); } }
   else if (s && (s.steps !== noted || job!.logged !== marked)) { noted = s.steps; marked = job!.logged; written = ""; void keepRunning(job!); }      // at the start, after each step, when the person was asked or took over, and when it goes on after an answer
   if (checking && job?.state.ask?.id !== checking.ask) checking.end.abort();              // the question is gone
   if (!busy() || job?.state.status === "open") lock();
@@ -660,11 +660,11 @@ else {
       mayAdd: (who, j) => mayAdd(who, on.get(j)?.spec.id, within.get(j)?.id, desk.store, spaceOf),
       mayAll: (who, agreed, j) => { const w = within.get(j), now = w?.id ? spaceOf(w.id) : undefined; return w?.id ? !!now && now.others.some((g) => g.id === who.id && mayAll(who, g.agreed, now)) : mayAll(who, agreed); }, start: async (task, client, agreed, machine, space, gone) => {
       const roles = await rolesForJob(), changed = CHANGED;
-      if (deal(roles, spaceOf("")!) !== agreed || !isAllowed(client, agreed)) throw new Error(changed);
+      if (!isAllowed(client, agreed)) throw new Denied(changed); if (deal(roles, spaceOf("")!) !== agreed) throw new Error(changed);
       const to = named(client, machine, space);
       if (to.space) {
         const yes = await permitted(client, to.space, gone); if (gone.aborted) throw new Error("The program is gone."); if (!yes) throw new Denied("The person did not allow this program to use this workspace.");
-        const mine = await rolesForJob(to.space), now = spaceOf(to.space); if (!now || !granted(now, client.id, yes) || deal(mine, now) !== yes) throw new Error(changed);
+        const mine = await rolesForJob(to.space), now = spaceOf(to.space); if (!now || !granted(now, client.id, yes)) throw new Denied(changed); if (deal(mine, now) !== yes) throw new Error(changed);
         return startOn(task, mine, client, undefined, to.space, (at) => granted(at, client.id, yes) && deal(mine, at) === yes);
       }
       return startOn(task, roles, client, to.machine, "", (at) => isAllowed(client, agreed) && deal(roles, at) === agreed && (!to.machine || desk.store.shared(machine) === to.machine));

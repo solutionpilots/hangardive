@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -72,13 +72,12 @@ test("taking over, giving back, instructions, other questions and Stop are in th
   assert.deepEqual(t.job.listed().log!.filter((e) => e.what === "instruction").map((e) => [e.text, e.by]), [["Pay the bill", undefined], ["Only the first one", "From “Claude Code”"]]);
 });
 test("a saved login is named with its website, and what it filled in is in no line, also not in one from before", async () => {
-  const login = { id: "l", name: "Shop", sites: [SITE], source: "keychain" as const, ref: "r" }; let n = 0;
+  const login = { id: "l", name: "Shop", sites: [SITE], source: "keychain" as const, ref: "r" }; let n = 0, clean = false, written = Infinity;
   const field = { label: "Password", role: "input", type: "password", secret: true, choice: "password", signin: "d:f", submits_to: `${SITE}/in`, alone: true, form: [["Password", "<secret>"]] };
-  const t = setup(async () => (n++ ? { done: `The page says ${PASS}` } : { id: 1, act: { do: "login", text: "Shop" } }), null, { logins: () => [login], read: async () => PASS }, { facts: field });
-  t.job.jot("step", `Read ${PASS}`, `From “${PASS}”`); await t.until("waiting"); const written = t.job.logged; let clean = false;
-  // What was on the disk with it before is written anew at once, not only with the next step.
-  t.job.on("state", () => { clean ||= t.job.logged > written && t.texts().includes("Read <password>") && !t.texts("login").length; });
-  t.job.reply(t.job.state.ask!.id, true, true); await t.job.finished; assert.ok(clean); assert.ok(!JSON.stringify(t.job.listed()).includes(PASS));
+  const t = setup(async () => (n++ ? { done: `The page says ${PASS}` } : { id: 1, act: { do: "login", text: "Shop" } }), null, { logins: () => [login], read: async () => PASS, keepStep: async () => { clean ||= t.job.logged > written && t.texts().includes("Read <password>") && !t.texts("login").length; await new Promise((ok) => setTimeout(ok, 20)); } }, { facts: field });
+  t.job.jot("step", `Read ${PASS}`, `From “${PASS}”`); await t.until("waiting"); written = t.job.logged;
+  // What was on the disk with it before is written anew before the login goes out.
+    t.job.reply(t.job.state.ask!.id, true, true); await t.job.finished; assert.ok(clean); assert.ok(!JSON.stringify(t.job.listed()).includes(PASS));
   const log = t.job.listed().log!; assert.deepEqual(log.filter((e) => e.what === "login").map((e) => [e.text, e.by]), [["Filled in “Password” from the saved login “Shop” on shop.example", "You allowed it"]]);
   assert.match(t.texts("approval")[0]!, /from the saved login “Shop” on shop\.example/); assert.ok(!JSON.stringify(log).includes(PASS)); assert.ok(t.texts().includes("Read <password>") && t.texts().includes("The page says <password>"));
 });
@@ -128,6 +127,8 @@ test("without the Keychain nothing is written as plain text, and what could not 
     // Cut short after the new file was there and before the old one went: its lines and its gap count once.
     p.clock.now += 1000; const old = `activity.unreadable-${p.clock.now}`, line = { kind: "program", at: p.clock.now, program: "Old", connected: true, tool: "start_job", how: "done" }; writeFileSync(join(p.dir, old), `sealed${JSON.stringify({ lines: [line], lost: 7, lostAt: p.clock.now })}`);
     s = p.start(); await s.load(); assert.equal(s.view().lost, 7); writeFileSync(join(p.dir, old), `sealed${JSON.stringify({ lines: [line], lost: 7, lostAt: p.clock.now })}`); writeFileSync(join(p.dir, "activity"), `sealed${JSON.stringify({ lines: s.view().lines, lost: 7, lostAt: p.clock.now, took: [old] })}`);
+    // The same if that new file could not be read for a while and was put aside itself.
+    const later = `activity.unreadable-${p.clock.now + 1}`; renameSync(join(p.dir, "activity"), join(p.dir, later));
     s = p.start(); await s.load(); assert.equal(s.view().lost, 7); assert.equal(names(s.view().lines).filter((n) => n === "Old").length, 1); assert.deepEqual(p.files(), ["activity"]);
     // The old one goes on being tried for 90 days and then goes itself.
     writeFileSync(join(p.dir, `activity.unreadable-${p.clock.now - 91 * DAY}`), "x"); await p.start().load(); assert.deepEqual(p.files(), ["activity"]);
@@ -155,6 +156,7 @@ test("everything by time, the newest first, with filters, search and a limit, an
   const file = { lines: [{ kind: "program", at: 25, program: "Codex", connected: true, tool: "start_job", how: "done" } as Line], lost: 0, lostAt: 0, unread: false, trouble: "" }, get = (q: object) => look([a, b], file, readQuery(q)), texts = (q: object) => get(q).rows.map((r) => r.text);
   assert.deepEqual(get({}).rows.map((r) => r.at), [40, 30, 25, 20, 10]); assert.deepEqual(texts({ job: "a" }), ["Clicked", "Use <key>"]); assert.deepEqual(texts({ what: "site" }), ["Contacted shop.example"]); assert.deepEqual(texts({ what: "approval" }), ["Clicked"]); assert.deepEqual(texts({ find: " SHOP.example " }), ["Contacted shop.example"]);
   assert.deepEqual([get({ most: 2 }).rows.length, get({ most: 2 }).more], [2, 3]); assert.deepEqual(readQuery({ job: 5, what: null, find: {}, most: "x" }), { job: "", what: "", find: "", most: 500 });
+  assert.equal(look([a], { ...file, lines: [{ kind: "gone", at: 50, id: "a", why: "full", by: "" }, { kind: "gone", at: 51, id: "z", why: "full", by: "" }] }, readQuery({ what: "gone" })).rows.length, 1);      // one that is there is not gone
   const text = asText({ ...a, client: "Codex", space: "Home" }); assert.match(text, /Handed over by: Codex\n/); assert.match(text, /workspace Home/); assert.match(text, /\d{4}-\d\d-\d\d \d\d:\d\d:\d\d  Step         Clicked  \[You allowed it\]\n$/); assert.ok(text.includes("Use <key>") && !text.includes(key));
 });
 test("the window shows lines as text, filters, saves one job, and leaves them in place while somebody reads", { skip: !process.env.CHROMIUM }, async () => {

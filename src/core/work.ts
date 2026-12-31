@@ -114,7 +114,7 @@ export abstract class Work extends EventEmitter {
   /** One line for the log of the job. What a saved login filled in is never in it. */
   jot(what: Kind, text: string, by = "") { try { this.journal.add({ at: Date.now(), what, text: this.veil.over(text), ...(by ? { by: this.veil.over(by) } : {}) }); } catch (e) { console.error("a line of the log is missing:", (e as Error).message); } }      // never a reason to hold up a job
   /** A login filled something in: it goes out of the lines before, too, and out of what is already written down. */
-  protected veiled() { const n = this.logged; this.journal.hide((t) => this.veil.over(t)); if (this.logged !== n) this.set({}); }
+  protected async veiled() { const n = this.logged; this.journal.hide((t) => this.veil.over(t)); if (this.logged !== n) await this.writeDown(); }
   /** Why the step on its way may run, for the log. */
   protected by = "";
   /** What happened so far, for the person. `more`: what the log says in place of that, and who decided it. */
@@ -127,12 +127,15 @@ export abstract class Work extends EventEmitter {
   }
   private onWay = ""; private doubt = "";
   /** A step with an effect of which nobody knows the outcome yet, or ever will. Each time the job is written down, this goes with it. */
-  get openStep() { return this.onWay || this.doubt; }
+  get openStep() { return this.veil.over(this.onWay || this.doubt); }
   /** The step on its way has its outcome. `doubtful`: the job goes on, but nobody knows whether that step happened. */
   protected settle(doubtful = "") { this.onWay = ""; if (doubtful) this.doubt = doubtful; }
   /** Before a step with an effect goes out, it is written down, for the case that the app ends now. No job waits long for that, and Stop not at all. */
   protected async keepStep(step: string) {
-    this.onWay = this.forPerson(step); if (!this.extra.keepStep) return; const done = new AbortController();
+    this.onWay = this.forPerson(step); await this.writeDown();
+  }
+  private async writeDown() {
+    if (!this.extra.keepStep) return; const done = new AbortController();
     try { await Promise.race([this.extra.keepStep(this.openStep), sleep(2000, undefined, { signal: AbortSignal.any([done.signal, this.ended.signal]) })]); }
     catch { /* the job goes on; the app says that it cannot save */ } finally { done.abort(); }
   }

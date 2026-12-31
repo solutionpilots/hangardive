@@ -13,8 +13,8 @@ type Call = { kind: "program"; at: number; until?: number; n?: number; program: 
 type Gone = { kind: "gone"; at: number; id: string; why: "deleted" | "full"; by: string };
 export type Line = Call | Gone;
 
-const DAYS = 90 * 24 * 3600000, MOST = 5000, AGAIN = 10 * 60000;
-/** These only look. Repeated, they become one line. */
+const DAY = 24 * 3600000, DAYS = 90 * DAY, MOST = 5000, AGAIN = 10 * 60000;
+/** These only look. Repeated, they become one line, for at most a day. */
 const LOOKS = ["check_job", "job_status", "wait_for_job", "get_result", "list_jobs"];
 const last = (l: Line) => (l.kind === "program" ? l.until ?? l.at : l.at);
 const key = (l: Line) => (l.kind === "gone" ? l.id : JSON.stringify([l.at, l.program, l.connected, l.tool, l.how]));
@@ -54,12 +54,13 @@ export function activityFile(dir: string, crypt: Crypt, tell: () => void = () =>
   const changed = () => { later(); tell(); };
   /** What was noted before the file is read is kept. What cannot be read is never taken as empty: it is put aside and tried again at every start. */
   const load = () => inLine(async () => {
-    let names: string[] = [], took: unknown[] = [];       // took: files whose lines are in this one already. Only their removal was cut short
+    let names: string[] = []; const took: unknown[] = [];       // took: files whose lines are in this one already. Only their removal was cut short
     const have = new Set(lines.map(key));               // two files can hold the same line. Two equal lines in one file are two calls
     const take = (x: NonNullable<Awaited<ReturnType<typeof open>>>) => { const more = x.lines.filter((l) => !have.has(key(l))); for (const l of more) { have.add(key(l)); lines.push(l); } if (x.lost[0]) { lost += x.lost[0]!; lostAt = Math.max(lostAt, x.lost[1]!); } };
-    if (existsSync(file)) { const x = await open(file); if (x) { take(x); took = x.took; } else { block = unread = true; try { putAside(); } catch { /* before the next save */ } } }
+    if (existsSync(file)) { const x = await open(file); if (x) { take(x); took.push(...x.took); } else { block = unread = true; try { putAside(); } catch { /* before the next save */ } } }
     try { names = readdirSync(dir); } catch { /* nothing there */ }
-    for (const n of names) { const m = ASIDE.exec(n); if (!m) continue; const path = join(dir, n); if (took.includes(n) || Number(m[1]) < now() - DAYS) { try { rmSync(path, { force: true }); } catch { /* next time */ } continue; } const x = await open(path); if (x) { take(x); back.push(path); } else unread = true; }
+    const aside = await Promise.all(names.filter((n) => ASIDE.test(n)).map(async (n) => ({ n, old: Number(ASIDE.exec(n)![1]) < now() - DAYS, x: await open(join(dir, n)) }))); for (const { x } of aside) took.push(...(x?.took ?? []));
+    for (const { n, old, x } of aside) { const path = join(dir, n); if (old || took.includes(n)) { try { rmSync(path, { force: true }); } catch { /* next time */ } } else if (x) { take(x); back.push(path); } else unread = true; }
     lines.sort((a, b) => a.at - b.at);
     if (fresh() || back.length) { dirty = true; await write(); }
     tell();
@@ -69,7 +70,7 @@ export function activityFile(dir: string, crypt: Crypt, tell: () => void = () =>
     /** Something is not written down yet. */
     open: () => dirty || writing,
     called(program: string, connected: boolean, tool: string, how: How, at = now()) {
-      const t = now(), same = LOOKS.includes(tool) || how !== "done" ? lines.slice(-50).findLast((l): l is Call => l.kind === "program" && l.program === program && l.connected === connected && l.tool === tool && l.how === how && t - last(l) < AGAIN) : undefined;
+      const t = now(), same = LOOKS.includes(tool) || how !== "done" ? lines.slice(-50).findLast((l): l is Call => l.kind === "program" && l.program === program && l.connected === connected && l.tool === tool && l.how === how && t - last(l) < AGAIN && t - l.at < DAY) : undefined;
       if (same) { same.until = t; same.n = (same.n ?? 1) + 1; } else lines.push({ kind: "program", at, program, connected, tool, how });
       trim(); changed();
     },
@@ -99,9 +100,9 @@ function others({ lines, lost, lostAt, unread, trouble }: ReturnType<ActivityFil
 /** `job`: only this one, "" for everything. `what`: "" for every kind. */
 export type Query = { job: string; what: string; find: string; most: number };
 export const readQuery = (x: any): Query => ({ job: typeof x?.job === "string" ? x.job : "", what: typeof x?.what === "string" ? x.what : "", find: typeof x?.find === "string" ? x.find.trim().slice(0, 200).toLowerCase() : "", most: Math.min(20000, Math.max(1, Number(x?.most) || 500)) });
-/** The newest lines first, and how many more there are. Keys and tokens are replaced as in what is kept. */
+/** The newest lines first, and how many more there are. A job that is there after all, as the app ended before the list was written without it, is not called gone. Keys and tokens are replaced as in what is kept. */
 export function look(jobs: Listed[], file: ReturnType<ActivityFile["view"]>, q: Query, now = Date.now()): { rows: Row[]; more: number } {
-  const all = [...jobs.filter((j) => !q.job || j.id === q.job).flatMap(rowsOf), ...(q.job ? [] : others(file, now))].sort((a, b) => a.at - b.at).reverse();
+  const all = [...jobs.filter((j) => !q.job || j.id === q.job).flatMap(rowsOf), ...(q.job ? [] : others({ ...file, lines: file.lines.filter((l) => l.kind !== "gone" || !jobs.some((j) => j.id === l.id)) }, now))].sort((a, b) => a.at - b.at).reverse();
   const some = all.filter((r) => (!q.what || r.what === q.what || q.what === "approval" && !!r.by && r.what !== "instruction") && (!q.find || [r.text, r.by ?? "", r.title].some((t) => t.toLowerCase().includes(q.find))));
   return { rows: masked(some.slice(0, q.most)), more: Math.max(0, some.length - q.most) };
 }
