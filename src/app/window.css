@@ -16,17 +16,18 @@ button.go { background: var(--go); border-color: var(--go); color: #fff; }
 
 nav { flex: 0 0 232px; padding: 52px 8px 10px; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; -webkit-app-region: drag; }
 nav h2 { padding: 18px 10px 4px; font-size: 12px; font-weight: 500; color: var(--soft); }
-nav .item, #jobs button { flex: none; display: flex; align-items: center; gap: 9px; width: 100%; height: 34px; padding: 0 10px; border: 0; border-radius: 9px; background: none; text-align: left; font-weight: 400; }
+nav .item, :is(#jobs, #archived) button { flex: none; display: flex; align-items: center; gap: 9px; width: 100%; height: 34px; padding: 0 10px; border: 0; border-radius: 9px; background: none; text-align: left; font-weight: 400; }
 nav button:hover:not(:disabled) { background: var(--hover); filter: none; }
 #next { flex: none; max-height: 40%; overflow-y: auto; -webkit-app-region: no-drag; } #next > div { display: flex; border-radius: 9px; }
 #next button { flex: 1; min-width: 0; height: auto; min-height: 34px; padding: 5px 10px; border: 0; border-radius: 9px; background: none; text-align: left; font-weight: 400; } #next span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #next small { display: block; overflow: hidden; text-overflow: ellipsis; color: var(--soft); font-size: 12px; } #next small.bad { white-space: normal; color: var(--warn); } #next .remove { flex: none; width: 30px; padding: 5px 0; text-align: center; color: var(--soft); }
 #jobs { flex: 1; min-height: 0; overflow-y: auto; -webkit-app-region: no-drag; }
+#archive-box { flex: none; max-height: 45%; overflow-y: auto; -webkit-app-region: no-drag; } #archive-box summary { padding: 6px 10px; } #find { width: 100%; height: 28px; margin-bottom: 2px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--ink); font: inherit; font-size: 13px; }
 #kept { flex: none; margin: 6px 10px; font-size: 12px; color: var(--soft); }
-#jobs button[aria-current=true] { background: var(--chosen); }
-#jobs > div { display: flex; border-radius: 9px; } #jobs > div > button:first-child { flex: 1; min-width: 0; } #jobs .end { flex: none; width: auto; padding: 0 9px; font-size: 12px; color: var(--soft); }
-#jobs .remove { flex: none; width: 30px; padding: 0; justify-content: center; color: var(--soft); opacity: 0; } #jobs > div:hover .remove, #jobs .remove:focus-visible { opacity: 1; }
-#jobs span { flex: 1; overflow: hidden; text-overflow: ellipsis; line-height: 1.4; }
+:is(#jobs, #archived) button[aria-current=true] { background: var(--chosen); }
+:is(#jobs, #archived) > div { display: flex; border-radius: 9px; } :is(#jobs, #archived) > div > button:first-child { flex: 1; min-width: 0; } #jobs .end { flex: none; width: auto; padding: 0 9px; font-size: 12px; color: var(--soft); }
+:is(#jobs, #archived) .remove { flex: none; width: 30px; padding: 0; justify-content: center; color: var(--soft); opacity: 0; } :is(#jobs, #archived) > div:hover .remove, :is(#jobs, #archived) .remove:focus-visible { opacity: 1; }
+:is(#jobs, #archived) span { flex: 1; overflow: hidden; text-overflow: ellipsis; line-height: 1.4; }
 #jobs i { flex: none; width: 8px; height: 8px; border-radius: 4px; background: var(--go); }
 #jobs i.waiting { background: var(--warn); }
 

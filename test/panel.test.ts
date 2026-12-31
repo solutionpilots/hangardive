@@ -118,11 +118,47 @@ test("the big window: Continue counts for the pause that was on show when it was
     const pause = (n: number) => win.evaluate((n) => (window as any).sendState({ id: "1", title: "Pay", allowed: [], hosts: [], steps: [], why: "", answer: "", mode: "usual", status: "paused", ask: null, notice: `Limit ${n}.`, pause: n }), n);
     const resumed = () => win.evaluate(() => (window as any).resumed.splice(0));
     await pause(1); const at = (await win.locator("#resume").boundingBox())!;
-    await win.mouse.move(at.x + at.width / 2, at.y + at.height / 2); await win.mouse.down(); await pause(2); await win.mouse.up(); assert.deepEqual(await resumed(), [["1", 1]], "mouse");
-    await win.focus("#resume"); await win.keyboard.down("Space"); await pause(3); await win.keyboard.up("Space"); assert.deepEqual(await resumed(), [["1", 2]], "space");
+    await win.mouse.move(at.x + at.width / 2, at.y + at.height / 2); await win.mouse.down(); await pause(2); await win.mouse.up(); assert.deepEqual(await resumed(), [], "mouse");
+    await win.focus("#resume"); await win.keyboard.down("Space"); await pause(3); await win.keyboard.up("Space"); assert.deepEqual(await resumed(), [], "space");
     // A key that is held down presses once: it cannot go on to the next pause by itself.
     await win.focus("#resume"); await win.keyboard.down("Enter"); await pause(4); await win.keyboard.down("Enter"); await win.keyboard.up("Enter"); assert.deepEqual(await resumed(), [["1", 3]], "enter");
     await win.click("#resume"); assert.deepEqual(await resumed(), [["1", 4]]);
+  } finally { await win.close(); }
+});
+test("the panel: a press counts only for the question that was there when the button went down", async () => {
+  await page.evaluate(() => { const w = window as any; w.answered = []; w.panel.answer = async (...a: unknown[]) => { w.answered.push(a); return true; }; });
+  const show = async (id: string) => { await page.evaluate((id) => (window as any).show({ id, kind: "program", title: "A program wants to connect", text: "Allow it?" }), id); await page.waitForSelector("#yes:enabled"); };
+  const answered = () => page.evaluate(() => (window as any).answered.splice(0));
+  for (const [button, what] of [["#yes", "yes"], ["#no", "no"], ["#review", "open"], ["#close", "close"]]) {
+    await show(`${what} A`); const at = (await page.locator(button!).boundingBox())!;
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2); await page.mouse.down(); await show(`${what} B`); await page.mouse.up();
+    assert.deepEqual(await answered(), [], button);
+    await page.click(button!); assert.deepEqual(await answered(), [[`${what} B`, what]], button);
+  }
+});
+test("the big window: Allow, Refuse and Take Over count only for what was on show when they were pressed", async () => {
+  const win = await browser.newPage();
+  try {
+    await win.addInitScript(() => {
+      const quiet = () => {}, w = window as any; w.done = [];
+      w.hangardive = new Proxy({ onState: (f: unknown) => { w.sendState = f; }, image: async () => ({ state: "ready" }), machines: async () => ({ machines: [], spaces: [] }), models: async () => ({ providers: [], text: "Local." }), past: async () => [], queue: async () => [], kept: async () => "", state: async () => null, update: async () => ({}), offer: async () => null, reply: async (...a: unknown[]) => { w.done.push(a); return true; }, take: async () => { w.done.push("take"); } } as any, { get: (t, k) => t[k] ?? quiet });
+    });
+    await win.goto(pathToFileURL(resolve("src/app/window.html")).href);
+    await win.waitForFunction(() => document.getElementById("models")!.textContent !== "");
+    const send = (s: object) => win.evaluate((s) => (window as any).sendState({ title: "Pay", allowed: [], hosts: [], steps: [], why: "", answer: "", mode: "usual", ask: null, ...s }), s);
+    const asks = (n: number) => send({ id: "1", status: "waiting", ask: { ...ask({}), id: `${n}` } }), runs = (id: string) => send({ id, status: "running" });
+    const done = () => win.evaluate(() => (window as any).done.splice(0));
+    /** Presses, lets something else come up, and lets go. */
+    const across = async (button: string, then: () => Promise<unknown>, key?: string) => {
+      if (key) { await win.focus(button); await win.keyboard.down(key); await then(); await win.keyboard.up(key); return done(); }
+      const at = (await win.locator(button).boundingBox())!; await win.mouse.move(at.x + at.width / 2, at.y + at.height / 2); await win.mouse.down(); await then(); await win.mouse.up(); return done();
+    };
+    let n = 0;
+    for (const [button, yes] of [["#yes", true], ["#no", false]] as const) for (const key of [undefined, "Space"]) {
+      await asks(++n); assert.deepEqual(await across(button, () => asks(++n), key), [], `${button} ${key}`);
+      await win.click(button); assert.deepEqual(await done(), [yes ? [`${n}`, true, false] : [`${n}`, false]]);
+    }
+    await runs("1"); assert.deepEqual(await across("#take", () => runs("2")), []); await win.click("#take"); assert.deepEqual(await done(), ["take"]);
   } finally { await win.close(); }
 });
 test("the panel names the job’s workspace and the program", async () => {
