@@ -9,11 +9,11 @@ export type Stored = { url: string; data: string };     // a key belongs to one 
 /** Everything besides models. `token`: a service account of 1Password, encrypted, if the person uses one. `clients`: programs that may hand over jobs, each with the models and the reach of the browser the person agreed to; `all`: also where everything is allowed.
  *  `panel`: whether questions come up in a small window above other programs. `offer`: whether the start page may offer to connect Claude Code. `updates`: whether the app looks for new versions by itself. `mode`: how much jobs in the browser ask. `released`: logins the person has released for use without them; one from the Keychain with its parts, encrypted. `browser`: what the browser reaches, the public web unless they chose otherwise.
  *  All of these are the workspace "Default", together with `base`. `spaces`: the further ones. `opened`: like `released`, for the workspaces that use a login without asking. `links`: programs connected with the button, each known by a secret of its own, of which only the hash is kept; a client with an `id` is one of them. */
-export type Base = Pick<Workspace, "instructions" | "stay" | "remember">;
+export type Base = Pick<Workspace, "instructions" | "stay" | "remember" | "hide">;
 export type Link = { id: string; program: string; hash: string };
 export type More = { browser: Reach; logins: Login[]; words: string[]; clients: { name: string; id?: string; agreed: string; reach?: Reach; all?: boolean }[]; token: string; mode: Mode; released: { id: string; data: string }[]; updates: boolean; offer: boolean; panel: boolean; base: Base; spaces: Workspace[]; links: Link[]; opened: { id: string; data: string }[] };
 export const readWords = (x: unknown) => [...new Set((Array.isArray(x) ? x : []).map((w) => String(w).normalize("NFKC").trim()).filter((w) => w && w.length <= 60))].slice(0, 100);
-export const FRESH: More = { browser: savedReach({ more: {} }), logins: [], words: [], clients: [], token: "", mode: "usual", released: [], updates: true, offer: true, panel: true, base: { instructions: "", stay: false, remember: false }, spaces: [], links: [], opened: [] };
+export const FRESH: More = { browser: savedReach({ more: {} }), logins: [], words: [], clients: [], token: "", mode: "usual", released: [], updates: true, offer: true, panel: true, base: { instructions: "", stay: false, remember: false, hide: true }, spaces: [], links: [], opened: [] };
 
 /** A file that was cut off, up to its last whole value. */
 function mend(text: string): any {
@@ -40,7 +40,7 @@ export function readSaved(text: string): { settings: Settings; keys: Record<stri
   /** Files from before 0.3 have none of these, later ones have all. */
   const newer = [m.base, m.spaces, m.links, m.opened].some((v) => v !== undefined);
   const later = <T>(list: unknown, what: string, read: (e: any) => T) => (list === undefined ? [] : each(list, what, read));
-  const base = (b: any): Base => { let instructions = ""; try { instructions = readInstructions(b?.instructions); } catch { lost.add("the instructions for every job"); } if (newer && typeof b?.stay !== "boolean") lost.add("whether sign-ins are kept"); return { instructions, stay: b?.stay === true, remember: b?.remember === true }; };
+  const base = (b: any): Base => { let instructions = ""; try { instructions = readInstructions(b?.instructions); } catch { lost.add("the instructions for every job"); } if (newer && typeof b?.stay !== "boolean") lost.add("whether sign-ins are kept"); return { instructions, stay: b?.stay === true, remember: b?.remember === true, hide: b?.hide !== false }; };
   const text1 = (...v: unknown[]) => { if (!v.every((t) => typeof t === "string")) throw new Error("not valid"); };
   let settings = DEFAULTS; try { settings = readSettings(x?.settings); } catch {
     lost.add("the providers and the chosen models"); const seen = new Set<string>();

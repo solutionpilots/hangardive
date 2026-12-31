@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import type { Action, Facts, Input, Outcome } from "./guest.ts";
 import type { Ask, Extra, Judge, State, Status } from "./job.ts";
 import { Veil } from "./logins.ts";
+import { Numbers } from "./numbers.ts";
 import { MODES, sameAction, type Mode, type Verdict } from "./rules.ts";
 
 export const UNANSWERED = "Nobody answered for 30 minutes.";
@@ -59,6 +60,7 @@ export abstract class Work extends EventEmitter {
   protected why = "";
   protected turn = new AbortController();                   // ends what was planned before a takeover or a new instruction
   protected veil = new Veil();                             // what was filled in stays hidden from both models, until the job ends
+  protected numbers: Numbers | null;                       // hides bank and card numbers from both models, if the person wants that. They themselves see everything
   protected missed = 0;                                    // when some input got lost, until the person can have read it
 
   /** Resolves once nothing can be reached any more, for whatever reason. */
@@ -85,6 +87,7 @@ export abstract class Work extends EventEmitter {
     this.state = { id: randomUUID(), title, status: "starting", page: "", ask: null, help: "", notice: "", why: "", allowed: [], hosts: [], answer: "", client: extra.client ?? "", added: [], mode: extra.mode ?? "usual", steps: [] };
     this.extra = extra;
     this.judge = second;
+    this.numbers = extra.hide ? new Numbers(() => [extra.hide!.given, title, ...this.state.added]) : null;
     this.parkMs = parkMs;
   }
 
@@ -113,8 +116,11 @@ export abstract class Work extends EventEmitter {
     this.allowed.clear(); this.letGo();
     this.set({ status, why, allowed: [], ...(unclear === undefined ? {} : { unclear }) });
     this.kept = this.hidden();
-    this.veil.clear();                                     // others may keep a finished job for its result, but not what it filled in
+    this.numbers?.clear(); this.veil.clear();              // others may keep a finished job for its result, but not what it filled in
   }
+
+  /** Everything of the page goes to a model only through here. */
+  protected forModels<T>(x: T): T { const v = this.veil.over(x); return this.numbers ? this.numbers.over(v) : v; }
 
   /** For the list of earlier jobs, which is written to disk: without what a saved login filled in, also if a page or a model repeated it. */
   listed(): State { return this.kept ?? this.hidden(); }
@@ -260,7 +266,7 @@ export abstract class Work extends EventEmitter {
     if (this.state.mode === "ask" && !verdict.reasons.length) verdict.reasons.push("You want to be asked about every step");
     if (verdict.quiet && this.state.mode === "usual" && !("has" in login)) { this.needed = false; return (this.acting = true); }
     const same = verdict.group ?? sameAction(facts, act), known = verdict.repeat ? this.allowed.get(same) : undefined;
-    const second = this.judge && !("has" in login) ? await this.thisTurn((signal) => this.judge!(this.veil.over(facts), signal, act)).catch((e) => { if (takes !== this.takes) return null; throw e; }) : null;
+    const second = this.judge && !("has" in login) ? await this.thisTurn((signal) => this.judge!(this.forModels(facts), signal, this.numbers ? this.forModels(act) : act)).catch((e) => { if (takes !== this.takes) return null; throw e; }) : null;
     if (this.over || takes !== this.takes) return false;
     // A click that only shows something on the same website sends nothing away. There it is enough that it is harmless, whether or not the job needs it.
     const shows = (act.do === "click" || facts.screen !== undefined) && second?.level === "harmless" && !verdict.reasons.length && here;
