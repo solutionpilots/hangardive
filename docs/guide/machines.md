@@ -26,7 +26,7 @@ You can stop a job at any time, also while the disk of its machine is still bein
 
 ## Network, files and reset
 
-Out of the box a machine has no network, shares no folder and is reset after every job: the job works on a copy, which is deleted afterwards. **With Reset, files saved inside the machine are gone after the job**, also those on its desktop. To keep a result, share a folder that the machine may change and have the job save it there, or choose **Keep changes**.
+Out of the box a machine has no network, shares no folder and is reset after every job: the job works on a copy, which is deleted afterwards. **With Reset, files saved inside the machine are gone after the job**, also those on its desktop. To keep a result, share a folder and have the job save it there, or choose **Keep changes**.
 
 ## Settings of a machine
 
@@ -40,11 +40,23 @@ You find your machines in **Settings, Machines**. Every option is saved at once:
 | Network | **Off** (safe): it reaches nothing. **Only these**: the targets you list. **Internet**: everything public, not your internal network. **Internet and internal network**: both, but not your Mac itself. See [Network](network.md) |
 | Memory, processors | what it takes from your Mac while it runs |
 | Screen size | what the agent sees. Bigger shows more and is slower to read |
-| Shared folder | none (safe). A folder you choose, read only unless you allow changes |
+| Shared folders | none (safe). Up to 20 folders of your Mac, each with what the machine may do there, see [below](#shared-folders) |
 | Other programs | **Not this machine** (safe). **May use it**: a program you allowed may hand over jobs for it |
 | Questions | how much its jobs ask, see [How much a job asks](approvals.md#how-much-a-job-asks) |
 
-A shared folder appears as **Shared** on the ready desktop. In other Linux machines, `sudo mount -t virtiofs hangardive /mnt` shows it. With write access, the machine can leave programs and links in that folder. Opening them on your Mac can run code without warning.
+### Shared folders
+
+**Add Folder…** opens the dialog of the Mac. Only you can choose a folder there; neither a job nor another program can name one. The app's own folders, any folder that holds them, such as your whole home folder, and `/System` are refused. Then choose what the machine may do:
+
+| Choice | Means |
+|---|---|
+| **Add new files** (at first) | The machine does not see your folder. It gets an empty one in its place for each start. What it saves there comes to yours once the machine is closed: under a new name if one is taken, marked as downloaded from the internet, never in place of a file of yours |
+| **Read** | The machine can read everything in the folder and change nothing |
+| **Read and write** | The machine changes and deletes the files in your folder directly. What it leaves there, also programs and links, is **not** marked as downloaded: opening it on your Mac can run code without warning |
+
+With **Add new files**, links and other things that are not ordinary files are left out, and so are the notes, locks and trash folders that Linux desktops make for themselves; the job says how many. Folders come along, an empty one only if yours is there, and no file arrives as a program that can be started. The first 100 new files of a job stand with its answer. One that cannot get to your folder, because it is gone or the disk is full, is kept with the answer to be saved from there. If even that is not possible, or if a disk does not answer for 15 seconds, the rest stays with the app, which tries again at its next start; **Settings, Machines** shows it with **Show in Finder**. The same goes for what is beyond 20,000 things or 40 folders in each other. If the app ends in the middle, it tries the rest again at its next start, and a file can then be there twice.
+
+One folder appears as **Shared** on the ready desktop, several as folders in it. In other Linux machines, `sudo mount -t virtiofs hangardive /mnt` shows them. A change counts from the next start of the machine. If other programs may use the machine, the app asks whether a further folder is for their jobs, too.
 
 ## Machines of your own
 

@@ -7,6 +7,8 @@ import { basename, join } from "node:path";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { edited, oneTimeCode, PARTS, readLogin, readSite, siteOf, type Login, type Part } from "../core/logins.ts";
 import type { Extra } from "../core/job.ts";
+import { addFolder, changeFolder, labels, opens, readFolders, writes, type Folder } from "../core/folders.ts";
+import { pick, shelves, still } from "../platform/folders.ts";
 import { readMode } from "../core/rules.ts";
 import { readReceivers } from "../core/receivers.ts";
 import { fitModels, granted, loginsIn, MOST_SPACES, readInstructions, readName, type Workspace } from "../core/workspaces.ts";
@@ -154,7 +156,8 @@ export const extra = (space = "", at = spaceOf(space)!, given = releasedIn(space
   const since = offs;
   /** Logins the person saved while this job waited for them. */
   const added = new Set<string>();
-  return { calls: more.calls, money: more.money ?? undefined, logins: () => { const now = spaceOf(space); return more.logins.filter((l) => added.has(l.id) && !!now && Object.hasOwn(now.logins, l.id)).concat(loginsIn(more.logins, at, now)); }, add: {
+  const open = () => spaceOf(space)?.folders ?? [];         // one that is closed is closed at once
+  return { ...(at.folders.length ? { shelves: shelves(at.folders, open, place ? ownPlaces(place) : []) } : {}), calls: more.calls, money: more.money ?? undefined, logins: () => { const now = spaceOf(space); return more.logins.filter((l) => added.has(l.id) && !!now && Object.hasOwn(now.logins, l.id)).concat(loginsIn(more.logins, at, now)); }, add: {
   // One that is saved but switched off here stays off: that was the person's choice.
   may: (site) => !!spaceOf(space) && !more.logins.some((l) => l.sites.includes(site)),
   save: (site, x, still) => inTurn(async () => {
@@ -181,6 +184,12 @@ export const extra = (space = "", at = spaceOf(space)!, given = releasedIn(space
   if (signal.aborted || !may()) return false;
   keep(l.id, secret); return true;
 } }; };
+/** The folder that the downloads of a job here go into, and what throws once it is closed, gone or another one. */
+export const target = (space: string, at = spaceOf(space)!) => {
+  const to = at.folders.find((f) => f.downloads && writes(f)), open = () => { if (!spaceOf(space)?.folders.some((n) => n.path === to!.path && n.is === to!.is && writes(n))) throw new Error("You have closed this folder meanwhile."); };
+  return to && { folder: to.path, name: labelOf(at.folders, to), still: async () => { open(); await still(to, place ? ownPlaces(place) : []); open(); } };
+};
+const labelOf = (all: Folder[], f: Folder) => labels(all)[all.indexOf(f)]!;
 /** For a schedule, which the person confirms once: the logins a job there uses without asking, and the words that always ask.
  *  `version` changes with what the app holds of a login. What is changed in 1Password itself is not seen here. */
 export const unasked = (space: string) => {
@@ -222,11 +231,11 @@ export async function unlock(name: string, page: string, reason: string, signal:
 function keep(id: string, secret: Secret) { lock(); opened = { id, secret, until: Date.now() + 180000 }; shut = setTimeout(lock, 180000); }
 const held = (s: Secret): Part[] => (["user", "password", "code"] as const).filter((p) => s[p]);
 /** A program may hand over jobs with the models the person agreed to, as long as the browser reaches nothing it did not reach then. Without a note of that it was the public web. `agreed` null: with any models, for when none are chosen now. */
-export const isAllowed = (who: Caller, agreed: string | null) => more.clients.some((c) => isClient(who)(c) && (agreed === null ? !!c.agreed : c.agreed === agreed) && !widens(c.reach === undefined ? savedReach({ more: {} }) : readReach(c.reach), more.browser, true));
-/** `reach`: what the person was shown. */
-export const allowClient = (who: Caller, agreed: string, reach: Reach) => inTurn(() => { if (!who.id || more.links.some((l) => l.id === who.id)) save(settings, keys, { ...more, clients: [...more.clients.filter((c) => !isClient(who)(c)), { name: who.name, ...(who.id ? { id: who.id } : {}), agreed, reach }] }); })();
+export const isAllowed = (who: Caller, agreed: string | null) => more.clients.some((c) => isClient(who)(c) && (agreed === null ? !!c.agreed : c.agreed === agreed) && !widens(c.reach === undefined ? savedReach({ more: {} }) : readReach(c.reach), more.browser, true) && !opens(readFolders(c.folders, () => {}), more.base.folders));
+/** `reach`, `folders`: what the person was shown. */
+export const allowClient = (who: Caller, agreed: string, reach: Reach, folders: Folder[] = []) => inTurn(() => { if (!who.id || more.links.some((l) => l.id === who.id)) save(settings, keys, { ...more, clients: [...more.clients.filter((c) => !isClient(who)(c)), { name: who.name, ...(who.id ? { id: who.id } : {}), agreed, reach, folders }] }); })();
 /** The same for a workspace the person had opened to this program. */
-export const allowIn = (space: string, who: Caller, agreed: string, reach: Reach) => inTurn(() => { const w = spaceOf(space); if (space && w?.others.some((g) => g.id === who.id)) save(settings, keys, withSpace({ ...w, others: w.others.map((g) => (g.id === who.id ? { id: g.id, agreed, reach } : g)) })); })();
+export const allowIn = (space: string, who: Caller, agreed: string, reach: Reach, folders: Folder[] = []) => inTurn(() => { const w = spaceOf(space); if (space && w?.others.some((g) => g.id === who.id)) save(settings, keys, withSpace({ ...w, others: w.others.map((g) => (g.id === who.id ? { id: g.id, agreed, reach, folders } : g)) })); })();
 
 const text = (v: unknown) => { const t = typeof v === "string" ? v : ""; if (t.length > 2000) throw new Error("This is too long for a login."); return t; };
 /** A new entry in the Keychain. It still has to be put into the settings. */
@@ -326,7 +335,11 @@ export async function offer() { if (!more.offer) return null; const all = await 
 export async function answerOffer(id: unknown) { await inTurn(async () => { if (typeof id === "string") await link(id, true); save(settings, keys, { ...more, offer: false }); })(); }
 /** The only addresses this window can open, by name. */
 const LINKS: Record<string, string> = { computers: "https://github.com/solutionpilots/hangardive/blob/main/docs/guide/computers.md", "op-settings": "onepassword://settings/developers", "op-download": "https://app-updates.agilebits.com/product_history/CLI2", "op-more": "https://www.1password.dev/cli/get-started/", privacy: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders" };
-const shown = () => ({ op: !!OP(), logins: more.logins.map((l) => ({ ...l, released: more.released.some((r) => r.id === l.id) })), mode: more.mode, panel: more.panel, words: more.words, calls: more.calls, money: more.money, prices: prices(), clients: more.clients.map((c) => ({ name: c.name, id: c.id ?? "", all: c.all === true })), base: { ...more.base, kept: hasSignIns("") }, spaces: more.spaces.map((w) => ({ ...w, kept: hasSignIns(w.id), others: more.links.map((l) => ({ id: l.id, name: nameOf(l.program), on: w.others.some((g) => g.id === l.id) })) })), token: !!more.token, mcp: mcp(), ...settings, styles: STYLES, warnings: warnings(settings), notice, keys: settings.providers.filter((p) => hasKey(p)).map((p) => p.id) });
+/** The app's own code, programs and work files, and what it keeps, are never a shared folder. */
+export const ownPlaces = (place: Place) => [app.getPath("userData"), place.root, place.bin, place.work, app.isPackaged ? join(process.resourcesPath, "..", "..") : ""].filter(Boolean);
+/** With the name each one has for the agent. */
+export const foldersShown = (all: Folder[]) => all.map(({ is: _, ...f }, i) => ({ ...f, name: labels(all)[i]! }));
+const shown = () => ({ op: !!OP(), logins: more.logins.map((l) => ({ ...l, released: more.released.some((r) => r.id === l.id) })), mode: more.mode, panel: more.panel, words: more.words, calls: more.calls, money: more.money, prices: prices(), clients: more.clients.map((c) => ({ name: c.name, id: c.id ?? "", all: c.all === true })), base: { ...more.base, folders: foldersShown(more.base.folders), kept: hasSignIns("") }, spaces: more.spaces.map((w) => ({ ...w, kept: hasSignIns(w.id), folders: foldersShown(w.folders), others: more.links.map((l) => ({ id: l.id, name: nameOf(l.program), on: w.others.some((g) => g.id === l.id) })) })), token: !!more.token, mcp: mcp(), ...settings, styles: STYLES, warnings: warnings(settings), notice, keys: settings.providers.filter((p) => hasKey(p)).map((p) => p.id) });
 
 /** Saves one provider. An empty key field keeps the saved key, as long as the address stays on the same server. */
 async function saveProvider(x: unknown, key: unknown) {
@@ -468,7 +481,7 @@ export async function settle(what: string[], plan: () => { asks: Ask[]; save: (g
     got.set(open[0], r);
   }
 }
-const allBrowser = (b: Reach, stay: boolean): Ask => [`all ${JSON.stringify([b, stay])}`, () => allowAll(place, win, "in the browser", web(b, stay, more.base.newSites))];
+const allBrowser = (b: Reach, stay: boolean, folders: Folder[]): Ask => [`all ${JSON.stringify([b, stay, folders])}`, () => allowAll(place, win, "in the browser", web(b, stay, more.base.newSites, folders))];
 /** What a job in the browser was refused, as far as the person can add it to the workspace of the job, and whether it is there by now. `start`: the workspace as the job got it. */
 export function offers(start: Workspace, refused: string[]): { what: string; added: boolean }[] {
   const now = spaceOf(start.id)?.browser; if (now?.mode !== "only") return [];
@@ -493,7 +506,7 @@ export async function addRefused(start: Workspace, what: string, over: BrowserWi
     const q = { type: "question" as const, message: `Add ${rule.to}:${rule.ports} to “${w.name}”?`, buttons: ["Add", "Cancel"], defaultId: 1, cancelId: 1,
       detail: `Jobs in this workspace can then reach ${rule.to} on port ${rule.ports}. This counts from the next job on.\n\n${programsWith(w, next)}\n\nWebsites often call addresses that nobody needs, for example for advertising or tracking. Add this one only if you know what it is for.` };
     const asks: Ask[] = [[`add ${JSON.stringify([q.message, q.detail])}`, async () => { questions++; return (await (over ? dialog.showMessageBox(over, q) : dialog.showMessageBox(q))).response === 0; }]];
-    if (w.mode === "all") asks.push([`all ${JSON.stringify([w.name, next, w.stay])}`, () => { questions++; return allowAll(place, over, id ? `in “${w.name}”` : "in the browser", web(next, w.stay, w.newSites)); }]);
+    if (w.mode === "all") asks.push([`all ${JSON.stringify([w.name, next, w.stay, w.folders])}`, () => { questions++; return allowAll(place, over, id ? `in “${w.name}”` : "in the browser", web(next, w.stay, w.newSites, w.folders)); }]);
     asks.push([`public ${questions}`, async () => { await mustBePublic(rule, find); return true; }]);
     return { asks, save: () => { save(settings, keys, id ? withSpace({ ...w, browser: next }) : { ...more, browser: next }); tellSettings(id ? "spaces" : "machines"); } };
   });
@@ -513,7 +526,7 @@ export function machineChannels(desk: MachineDesk) {
     const next = { ...more.browser };
     if (x?.network !== undefined) { if (!forBrowser(x.network)) throw new Error("There is no such choice for the browser."); next.mode = x.network; }
     if (x?.targets !== undefined) { if (!Array.isArray(x.targets) || x.targets.length > MOST) throw new Error(`The browser can have at most ${MOST} targets.`); next.only = changedList(next.only, x.seen, readTargets(x.targets.map(readTarget))); }
-    return { asks: more.mode === "all" && widens(more.browser, next, true) ? [allBrowser(next, more.base.stay)] : [], save: () => save(settings, keys, { ...more, browser: next }) };
+    return { asks: more.mode === "all" && widens(more.browser, next, true) ? [allBrowser(next, more.base.stay, more.base.folders)] : [], save: () => save(settings, keys, { ...more, browser: next }) };
   }); return view(); });
   for (const name of ["add", "update", "share", "setUp", "show", "restore", "eject", "attach", "reveal", "showSpace", "log", "remove"] as const)
     handle(`machine-${name}`, async (...a) => { await (desk[name] as (...a: unknown[]) => unknown)(...a); return view(); });
@@ -558,7 +571,7 @@ function spaceChannels() {
   const store = (w: Workspace, opened: More["opened"]) => { const next = withSpace(w), alone = new Set(next.spaces.flatMap((o) => Object.keys(o.logins).filter((l) => o.logins[l] === "alone"))); save(settings, keys, { ...next, opened: opened.filter((o) => alone.has(o.id)) }); };
   handle("space-add", inTurn((name) => {
     if (more.spaces.length >= MOST_SPACES) throw new Error(`There can be at most ${MOST_SPACES} workspaces.`);
-    const w: Workspace = { id: randomUUID(), name: free(readName(name)), browser: savedReach({ more: {} }), mode: "usual", words: [], instructions: "", logins: Object.fromEntries(more.logins.map((l) => [l.id, "ask" as const])), stay: false, remember: false, hide: true, newSites: false, receivers: [], models: null, others: [] };
+    const w: Workspace = { id: randomUUID(), name: free(readName(name)), browser: savedReach({ more: {} }), mode: "usual", words: [], instructions: "", logins: Object.fromEntries(more.logins.map((l) => [l.id, "ask" as const])), stay: false, remember: false, hide: true, newSites: false, receivers: [], folders: [], models: null, others: [] };
     save(settings, keys, { ...more, spaces: [...more.spaces, w] }); return { ...shown(), added: w.id };
   }));
   handle("space-remove", async (id) => { await settle([`${id} remove`], () => {
@@ -567,7 +580,8 @@ function spaceChannels() {
     return { asks: [[`delete ${w.name}`, async () => (await (win ? dialog.showMessageBox(win, q) : dialog.showMessageBox(q))).response === 0]], save: () => { forgetSignIns(w.id); const rest = more.spaces.filter((o) => o.id !== w.id); save(settings, keys, { ...more, spaces: rest, opened: more.opened.filter((o) => rest.some((r) => r.logins[o.id] === "alone")) }); } };
   }); return shown(); });
   handle("space-forget", inTurn((id) => { forgetSignIns(at(id).id); return shown(); }));
-  handle("space-update", async (id, x: any) => { await settle(Object.keys(x ?? {}).map((k) => `${id} ${k} ${x.login ?? x.other ?? ""}`), () => {
+  /** `picked`: a folder from the dialog. No window can name one itself. */
+  const update = async (id: unknown, x: any, picked?: Pick<Folder, "path" | "is">) => { await settle(Object.keys(x ?? {}).map((k) => `${id} ${k} ${x.login ?? x.other ?? x.folder?.path ?? picked?.path ?? ""}`), () => {
     const w = at(id), next = { ...w }, asks: Ask[] = []; let forget = false;
     if (x?.instructions !== undefined) next.instructions = readInstructions(x.instructions);
     if (x?.remember !== undefined) next.remember = x.remember === true;
@@ -582,13 +596,15 @@ function spaceChannels() {
       // What is left from damaged settings counts again, what should have been deleted does not.
       forget ||= !next.stay || !w.stay && (!!unclean || !copied());
     }
-    if (!w.id) return { asks, save: () => { if (forget) forgetSignIns(w.id); save(settings, keys, { ...more, base: { instructions: next.instructions, stay: next.stay, remember: next.remember, hide: next.hide, newSites: next.newSites, receivers: next.receivers } }); } };
+    if (x?.folder !== undefined) next.folders = x.folder === null ? addFolder(w.folders, picked!, true) : changeFolder(w.folders, x.folder, true);
+    if (!w.id && more.mode === "all" && opens(w.folders, next.folders)) asks.push(allBrowser(more.browser, next.stay, next.folders));
+    if (!w.id) return { asks, save: () => { if (forget) forgetSignIns(w.id); save(settings, keys, { ...more, base: { instructions: next.instructions, stay: next.stay, remember: next.remember, hide: next.hide, newSites: next.newSites, receivers: next.receivers, folders: next.folders } }); } };
     if (x?.name !== undefined) next.name = free(readName(x.name), w.id);
     if (x?.words !== undefined) next.words = readWords(x.words);
     if (x?.network !== undefined) { if (!forBrowser(x.network)) throw new Error("There is no such choice for the browser."); next.browser = { ...next.browser, mode: x.network }; }
     if (x?.targets !== undefined) { if (!Array.isArray(x.targets) || x.targets.length > MOST) throw new Error(`A workspace can have at most ${MOST} targets.`); next.browser = { ...next.browser, only: changedList(next.browser.only, x.seen, readTargets(x.targets.map(readTarget))) }; }
     if (x?.mode !== undefined) next.mode = readMode(x.mode);
-    if (next.mode === "all" && (w.mode !== "all" || widens(w.browser, next.browser, true))) asks.push([`all ${JSON.stringify([w.name, next.browser, next.stay])}`, () => allowAll(place, win, `in “${w.name}”`, web(next.browser, next.stay, next.newSites))]);
+    if (next.mode === "all" && (w.mode !== "all" || widens(w.browser, next.browser, true) || opens(w.folders, next.folders))) asks.push([`all ${JSON.stringify([w.name, next.browser, next.stay, next.folders])}`, () => allowAll(place, win, `in “${w.name}”`, web(next.browser, next.stay, next.newSites, next.folders))]);
     if (x?.own !== undefined) next.models = x.own === true ? w.models ?? { acts: settings.acts, checks: settings.checks } : null;
     if (next.models && !w.models && !(next.models.acts && next.models.checks)) throw new Error("Choose both models under Models first.");
     if (x?.other !== undefined) {
@@ -605,7 +621,13 @@ function spaceChannels() {
       if (forget) forgetSignIns(w.id);
       const l = more.logins.find((o) => o.id === x.login), data = l && got.get(asLogin(l)); store(next, typeof data === "string" ? [...more.opened.filter((o) => o.id !== x.login), { id: x.login, data }] : more.opened);
     } };
-  }); return shown(); });
+  }); return shown(); };
+  handle("space-update", (id, x: any) => { if (x?.folder === null) throw new Error("Choose a folder to share."); return update(id, x); });
+  handle("space-share", async (id) => {
+    const over = win, o = { buttonLabel: "Share", message: `Choose a folder for jobs in “${at(id).name}”. They can only add new files there until you choose otherwise.`, properties: ["openDirectory" as const, "createDirectory" as const] };
+    const r = await (over ? dialog.showOpenDialog(over, o) : dialog.showOpenDialog(o)), path = r.filePaths[0]; if (r.canceled || !path || over !== win) return shown();
+    return update(id, { folder: null }, pick(path, ownPlaces(place)));
+  });
 }
 let changed = () => {};
 export function settingsChannels(where: Place, onChange: () => void) {
@@ -629,7 +651,7 @@ export function settingsChannels(where: Place, onChange: () => void) {
     return { asks: on === true ? [[about, () => freed(l)]] : [], save: (got) => save(settings, keys, { ...more, released: [...more.released.filter((r) => r.id !== id), ...(on === true ? [{ id: l.id, data: String(got.get(about)) }] : [])] }) };
   }); return shown(); });
   handle("mode", async (m) => {
-    const mode = readMode(m); await settle(["mode"], () => ({ asks: mode === "all" && more.mode !== "all" ? [allBrowser(more.browser, more.base.stay)] : [], save: () => save(settings, keys, { ...more, mode }) }));
+    const mode = readMode(m); await settle(["mode"], () => ({ asks: mode === "all" && more.mode !== "all" ? [allBrowser(more.browser, more.base.stay, more.base.folders)] : [], save: () => save(settings, keys, { ...more, mode }) }));
     return shown();
   });
   handle("client-all", async (name, on, id) => {

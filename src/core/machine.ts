@@ -39,5 +39,7 @@ export interface Link {
   readonly checked: Promise<void>;                 // it is not the Mac this app runs on, as far as that can be told. No model gets a picture before
 }
 
+/** A folder of the Mac in the machine. `name`: of the folder it is in there, "" if it is the only one and so the shared one itself. */
+export type Mounted = { name: string; path: string; write: boolean };
 /** `net`: what it may reach, false for no network card at all. `seen` hears each target and whether it was allowed. */
-export type MachineOptions = { disk: string; cpus: number; memoryMb: number; width: number; height: number; net: Reach | false; share: { path: string; write: boolean } | null; title?: string; show?: boolean; cdrom?: string; interactive?: boolean; keep?: boolean; seen?: (what: string, allowed: boolean) => void };
+export type MachineOptions = { disk: string; cpus: number; memoryMb: number; width: number; height: number; net: Reach | false; folders: Mounted[]; title?: string; show?: boolean; cdrom?: string; interactive?: boolean; keep?: boolean; seen?: (what: string, allowed: boolean) => void };

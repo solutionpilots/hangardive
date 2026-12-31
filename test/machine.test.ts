@@ -5,13 +5,18 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
+import { fileStore } from "../src/app/files.ts";
+import { delivery } from "../src/app/outbox.ts";
 import { DesktopJob } from "../src/core/desktop.ts";
 import type { HostInput, Machine, MachineOptions, Picture } from "../src/core/machine.ts";
 import { startMachine } from "../src/platform/machine-mac.ts";
+import { Machines, type Delivered } from "../src/platform/machines.ts";
 import { placeFor } from "../src/platform/place.ts";
+import { quarantine } from "../src/platform/quarantine.ts";
 import { startReader } from "../src/platform/read-mac.ts";
 
 const place = placeFor(process.cwd(), ".work");
@@ -42,7 +47,7 @@ function clone(name: string) {
   return disk;
 }
 async function run(disk: string, use: (m: Machine) => Promise<void>, options: Partial<MachineOptions> = {}) {
-  const m = startMachine(place, { disk, cpus: 2, memoryMb: 4096, width: 1280, height: 800, net: false, share: null, ...options });
+  const m = startMachine(place, { disk, cpus: 2, memoryMb: 4096, width: 1280, height: 800, net: false, folders: [], ...options });
   const timer = setTimeout(() => m.end(), 60000);
   try {
     await use(m);
@@ -227,7 +232,7 @@ with open("/home/user/Shared/positions", "w", buffering=1) as out:
     await m.input([{ t: "move", x: 1250, y: 770 }], p);
     await new Promise(resolve => setTimeout(resolve, 200));
     assert.deepEqual(positions().at(-1)?.slice(0, 2), [1250, 770]);
-  }, { share: { path, write: true } });
+  }, { folders: [{ name: "", path, write: true }] });
 });
 
 test("two clones at once have independent displays and keyboards", { skip: !!cycles }, async () => {
@@ -307,7 +312,7 @@ test("startup and shutdown time out without shutting down a running guest", { sk
   const bin = join(dir, "stand-in"), helper = join(bin, "hangardive-vm");
   mkdirSync(bin);
   const start = () => startMachine({ ...place, bin }, { disk: "unused", cpus: 2, memoryMb: 4096,
-    width: 1280, height: 800, net: false, share: null });
+    width: 1280, height: 800, net: false, folders: [] });
   t.mock.timers.enable({ apis: ["setTimeout"] });
   writeFileSync(helper, "#!/bin/sh\nexec /bin/cat <&3 >/dev/null\n", { mode: 0o700 });
   const starting = start();
@@ -343,7 +348,7 @@ test("bad options reach the caller and old helper copies are removed", { skip: !
   utimesSync(stale, new Date(0), new Date(0));             // left an hour ago or more, and nothing runs from it
   process.env.TMPDIR = tmp;
   try {
-    const m = startMachine(place, { disk: "unused", cpus: 2, memoryMb: 4096, width: 0, height: 800, net: false, share: null });
+    const m = startMachine(place, { disk: "unused", cpus: 2, memoryMb: 4096, width: 0, height: 800, net: false, folders: [] });
     await assert.rejects(m.frame(), /Invalid --width/);
     await m.gone;
     assert.equal(existsSync(stale), false);
@@ -413,7 +418,7 @@ while steps and monotonic() - start < 5:
 open("alt", "w").write(str(steps) if len(points) > 1 else "No drag")
 `);
     const m = startMachine(place, { disk: clone("setup"), cpus: 2, memoryMb: 4096, width: 1280, height: 800, net: false,
-      share: { path, write: true }, interactive: true });
+      folders: [{ name: "", path, write: true }], interactive: true });
     const timer = setTimeout(() => m.end(), 40000);
     try {
       assert.equal(await m.gone, "shutdown");
@@ -426,7 +431,7 @@ open("alt", "w").write(str(steps) if len(points) > 1 else "No drag")
     // A logout instead lets the Mac continue after the same 20 seconds.
     writeFileSync(join(path, "quit.sh"), `sudo -n systemd-inhibit --what=handle-power-key sh -c 'touch /home/user/Shared/held; sleep 40'`);
     const logout = startMachine(place, { disk: clone("logout"), cpus: 2, memoryMb: 4096, width: 1280, height: 800, net: false,
-      share: { path, write: true }, interactive: true });
+      folders: [{ name: "", path, write: true }], interactive: true });
     const timeout = setTimeout(() => logout.end(), 40000);
     try {
       assert.equal(await logout.gone, "The machine was turned off.");
@@ -500,8 +505,25 @@ test("the shared folder appears on the desktop and honours the write switch", { 
       if (write) await see(m, /Changed note/);
       else await see(m, /permission denied|read.only|failed|cannot save|could not save/i);
       assert.equal(readFileSync(file, "utf8").trim(), write ? "Changed note" : "Original note");
-    }, { share: { path, write }, title: "--share-write" });
+    }, { folders: [{ name: "", path, write }], title: "--folders" });
   }
+});
+
+test("several folders: one is read, one changed, and one only gets new files, which arrive once the machine is gone", { skip: !!cycles }, async () => {
+  const root = mkdtempSync(join(realpathSync(tmpdir()), "hd-shares-")), [into, both, out] = ["In", "Both", "Out"].map((n) => { const d = join(root, n); mkdirSync(d); return d; }) as [string, string, string], data = join(dir, "data"); mkdirSync(data);
+  try {
+    writeFileSync(join(into, "note.txt"), "in", { mode: 0o640 }); writeFileSync(join(both, "both.txt"), "both"); writeFileSync(join(out, "Mine.txt"), "mine");
+    writeFileSync(join(into, "do.sh"), `cd /home/user/Shared; { ls; echo "out: $(ls -A Out)"; echo x > In/no.txt && echo "wrote In"; ln In/note.txt Out/hard.txt && echo "linked"; chmod 777 In/note.txt && echo "changed In"; } > /tmp/log 2>&1
+echo new > Out/Mine.txt; mkdir Out/Set; echo a > Out/Set/a.sh; chmod 755 Out/Set/a.sh; ln -s ../../In/note.txt Out/link.txt; mkfifo Out/pipe; echo changed > Both/both.txt; cp /tmp/log Both/log.txt; sync; touch Both/ready\n`);
+    const files = fileStore(join(data, "files"), { ready: async () => true, seal: async (t) => Buffer.from(t), open: async (b) => b.toString() }, quarantine), store = new Machines(join(data, "machines"), { trash: async () => {}, deliver: delivery(files, quarantine, data) });
+    const m = await store.create("Shares", { image: base }); store.update(m.id, { memoryMb: 4096 }); for (const [path, use] of [[into, "read"], [both, "both"], [out, "write"]] as const) { store.update(m.id, { share: path }); store.update(m.id, { folder: { path, use } }); }
+    let told: Delivered | undefined; const vm = (await store.lease(m.id)).start((o) => startMachine(place, { ...o, title: "Shares" }), { hold: files.passing, done: (d) => { told = d; } }), late = setTimeout(() => vm.end(), 60000);
+    try { await desktop(vm); await launch(vm, "sh /home/user/Shared/In/do.sh"); for (let n = 0; n < 100 && !existsSync(join(both, "ready")); n++) await new Promise((ok) => setTimeout(ok, 100)); assert.deepEqual(readdirSync(out), ["Mine.txt"], "nothing arrives while it runs"); }
+    finally { vm.end(); await vm.gone; clearTimeout(late); }
+    const log = readFileSync(join(both, "log.txt"), "utf8"); assert.match(log, /^Both\nIn\nOut\nout: \n/); assert.doesNotMatch(log, /wrote In|changed In/); assert.deepEqual(readdirSync(into).sort(), ["do.sh", "note.txt"]); assert.equal(statSync(join(into, "note.txt")).mode & 0o777, 0o640);
+    assert.equal(readFileSync(join(both, "both.txt"), "utf8"), "changed\n"); assert.equal(readFileSync(join(out, "Mine.txt"), "utf8"), "mine"); assert.equal(readFileSync(join(out, "Mine 2.txt"), "utf8"), "new\n"); assert.equal(statSync(join(out, "Set", "a.sh")).mode & 0o777, 0o644);
+    assert.match(execFileSync("/usr/bin/xattr", ["-p", "com.apple.quarantine", join(out, "Set", "a.sh")], { encoding: "utf8" }), /HangarDive/); assert.ok(!existsSync(join(out, "link.txt")) && !existsSync(join(out, "pipe"))); assert.equal(told!.left, 0); assert.deepEqual(store.left(), []);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 test("the guest cannot read or change a file outside the share through a link", { skip: !!cycles }, async () => {
@@ -519,7 +541,7 @@ test("the guest cannot read or change a file outside the share through a link", 
     assert.doesNotMatch(read(p), /Outside marker/);
     await m.input([text("Changed note"), ...chord("ctrl", "s"), pause(600)]);
     assert.equal(readFileSync(outside, "utf8"), "Outside marker");
-  }, { share: { path, write: true }, title: "--net" });
+  }, { folders: [{ name: "", path, write: true }], title: "--net" });
 });
 
 test("the ready desktop runs its applications offline", { skip: !!cycles || process.env.HD_APPS !== "1" }, async () => {
@@ -539,7 +561,7 @@ async function writes(name: string, command: string, menu: RegExp, use: (o: { jo
   const share = join(dir, name); mkdirSync(share, { mode: 0o700 }); for (const [f, t] of Object.entries(files)) writeFileSync(join(share, f), t);
   const reader = startReader(place), wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
   let m!: Machine, hands: (line: string) => Promise<string>, turn: (end: { how: "asked"; text: string }) => void = () => {}, ran = () => {};
-  const job = new DesktopJob("Write", () => (m = startMachine(place, { disk: clone(name), cpus: 2, memoryMb: 4096, width: 1280, height: 800, net: false, share: { path: share, write: true } })),
+  const job = new DesktopJob("Write", () => (m = startMachine(place, { disk: clone(name), cpus: 2, memoryMb: 4096, width: 1280, height: 800, net: false, folders: [{ name: "", path: share, write: true }] })),
     (h) => { hands = h; return { look() {}, end() {}, halt() {}, run: () => new Promise((ok) => { turn = ok; ran(); }) }; }, 100, 1800000, null, () => reader, { mode: "all" });
   const status = async (s: string) => { for (let n = 0; job.state.status !== s; n++) { assert.ok(n < 900, `${job.state.status}: ${job.state.why}`); await wait(50); } };
   const send = async (key: string, text: string, mods: number) => { job.input([true, false].map((down) => ({ t: "key", down, key, code: "", vk: 0, text: down ? text : "", repeat: false, mods }))); await wait(30); };
@@ -597,14 +619,14 @@ test("NAT, DNS, a download, apt and a local Debian package", { skip: process.env
     for (let i = 0; i < 50 && !existsSync(result); i++) await new Promise(resolve => setTimeout(resolve, 500));
     if (!existsSync(result)) assert.fail(read(await m.frame()));
     assert.equal(readFileSync(result, "utf8").trim(), "Installed");
-  }, { net: { mode: "internet", only: [] }, share: { path, write: true } });
+  }, { net: { mode: "internet", only: [] }, folders: [{ name: "", path, write: true }] });
 });
 
 test("the installer starts on an empty disk, then the disk starts without the ISO", { skip: !process.env.HD_ISO }, async () => {
   const disk = join(dir, "install.raw");
   writeFileSync(disk, "");
   truncateSync(disk, 64 * 1024 ** 3);
-  const m = startMachine(place, { disk, cpus: 2, memoryMb: 4096, width: 1280, height: 800, net: false, share: null, cdrom: process.env.HD_ISO });
+  const m = startMachine(place, { disk, cpus: 2, memoryMb: 4096, width: 1280, height: 800, net: false, folders: [], cdrom: process.env.HD_ISO });
   try {
     await see(m, /Graphical install/i);
     await m.input(chord("enter"));

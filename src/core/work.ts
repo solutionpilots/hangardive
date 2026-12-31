@@ -5,7 +5,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import type { Action, Facts, Input, Outcome } from "./guest.ts";
 import type { Ask, Extra, Judge, Opinion, State, Status, Tally } from "./job.ts";
-import { JobLog, savedLine, type Entry, type Kind, type Logged } from "./log.ts";
+import type { JobFile } from "./files.ts";
+import { JobLog, savedLine, type Entry, type Kind, type Logged, type Placed } from "./log.ts";
 import type { Usage } from "./models.ts";
 import { Veil } from "./logins.ts";
 import type { Proof } from "./proof.ts";
@@ -58,7 +59,7 @@ export function presses(act: Action, f: Partial<Pick<Facts, "choice" | "also">>)
 /** A question to the person, for the log. */
 function asks({ act, facts: f, to, reasons, second, file }: Omit<Ask, "id">): string {
   const host = (() => { try { return new URL(f.page).host; } catch { return ""; } })(), text = "text" in act && act.do !== "login" && act.do !== "attach" && !f.secret ? cutTo(act.text, 200) : "";
-  const what = file ? `Give “${file.name}” to ${file.site}${file.top ? `, inside ${file.top}` : ""}${file.to ? `, with a form that can send to ${file.to.join(" and ")}` : ""}?` : `${ASKS[act.do]} ${f.label ? `“${cutTo(f.label, 80)}”` : "the marked place"}${text && act.do !== "open" ? `: “${text}”` : ""}${act.do === "login" ? ` from the saved login “${act.text}”` : ""}${presses(act, f)}${host && act.do !== "open" ? ` on ${host}` : ""}`;
+  const what = file ? `Give “${file.name}”${file.folder ? ` from your folder “${file.folder}”` : ""} to ${file.site}${file.top ? `, inside ${file.top}` : ""}${file.to ? `, with a form that can send to ${file.to.join(" and ")}` : ""}?` : `${ASKS[act.do]} ${f.label ? `“${cutTo(f.label, 80)}”` : "the marked place"}${text && act.do !== "open" ? `: “${text}”` : ""}${act.do === "login" ? ` from the saved login “${act.text}”` : ""}${presses(act, f)}${host && act.do !== "open" ? ` on ${host}` : ""}`;
   return `Asked: ${to ? `May ${to.join(" and ")} receive text? ` : ""}${what}${reasons.length ? `. Reasons: ${reasons.join(", ")}` : ""}${second ? `. The second model said: ${cutTo(second, 300)}` : ""}`;
 }
 
@@ -242,18 +243,23 @@ export abstract class Work extends EventEmitter {
   forPrograms(): Proof | undefined { return this.kept ? this.outside : this.state.proof && this.forModels(this.state.proof); }
   private outside: Proof | undefined;
   private outsideNames = new Map<string, string>();
-  /** The person has saved a file, also after the job has ended. */
-  savedFile(id: string) {
-    for (const s of [this.state, ...(this.kept ? [this.kept] : [])]) s.files = s.files?.map((f) => (f.id === id ? { ...f, saved: true } : f));
+  /** The person has saved a file, also after the job has ended, or the app has put it into a folder of theirs. */
+  savedFile(id: string, to?: Placed) {
+    for (const s of [this.state, ...(this.kept ? [this.kept] : [])]) s.files = s.files?.map((f) => (f.id === id ? { ...f, saved: true, ...to } : f));
     // After the end nothing hides any more what a saved login filled in: the name is then the one that is kept.
-    const line = savedLine((this.kept ?? this.state).files?.find((f) => f.id === id)?.name); if (this.kept) this.kept.log = [...(this.kept.log ?? []), line]; else this.jot(line.what, line.text);
+    const line = savedLine((this.kept ?? this.state).files?.find((f) => f.id === id)?.name, to); if (this.kept) this.kept.log = [...(this.kept.log ?? []), line]; else this.jot(line.what, line.text);
     this.emit("state", this.state);
+  }
+  /** What a machine saved for folders of the person has arrived there, or is kept with the answer. */
+  delivered({ files, notes }: { files: JobFile[]; notes: string[] }) {
+    if (files.length) this.set({ files: [...this.state.files ?? [], ...files.map((f) => ({ ...f, name: this.forPerson(f.name) }))] });
+    for (const n of notes) this.note(this.forPerson(n));
   }
   /** What another program learns of the files that arrived: never their content, their website or a path on this Mac. */
   filesForPrograms() {
     return (this.state.files ?? []).filter((f) => !f.why).map((f) => { const name = this.kept ? this.outsideNames.get(f.id) ?? "" : this.forModels(f.name); return { name, type: /\.([^. <>]{1,16})$/.exec(name)?.[1]?.toLowerCase() ?? "", bytes: f.size, saved: !!f.saved }; });     // the type is read from the name as it goes out
   }
-  private hidden(): State & Logged { const s = this.state, v = (t: string) => this.veil.over(t); return Object.assign(this.journal.read(), structuredClone({ ...s, ...(s.attached ? { attached: s.attached.map((f) => ({ ...f, name: v(f.name) })) } : {}), title: v(s.title), client: v(s.client), why: v(s.why), answer: v(s.answer), ...(s.unclear === undefined ? {} : { unclear: v(s.unclear) }), ...(s.proof ? { proof: this.veil.over(s.proof) } : {}), ...(s.files ? { files: s.files.map((f) => ({ ...f, name: v(f.name), site: v(f.site) })) } : {}), steps: s.steps.map((x) => ({ ...x, text: v(x.text), ...(x.proof ? { proof: this.veil.over(x.proof) } : {}) })) })); }
+  private hidden(): State & Logged { const s = this.state, v = (t: string) => this.veil.over(t); return Object.assign(this.journal.read(), structuredClone({ ...s, ...(s.attached ? { attached: s.attached.map((f) => ({ ...f, name: v(f.name) })) } : {}), title: v(s.title), client: v(s.client), why: v(s.why), answer: v(s.answer), ...(s.unclear === undefined ? {} : { unclear: v(s.unclear) }), ...(s.proof ? { proof: this.veil.over(s.proof) } : {}), ...(s.files ? { files: s.files.map((f) => ({ ...f, name: v(f.name), site: v(f.site), ...(f.as ? { as: v(f.as) } : {}) })) } : {}), steps: s.steps.map((x) => ({ ...x, text: v(x.text), ...(x.proof ? { proof: this.veil.over(x.proof) } : {}) })) })); }
 
   /** A model may take long. A lost VM or Stop does not wait for it. */
   protected orLost<T>(p: Promise<T>): Promise<T> { return Promise.race([p, this.lost.then((e) => { throw e; })]); }

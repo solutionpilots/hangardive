@@ -31,7 +31,7 @@ export function startMachine(place: Place, o: MachineOptions, limit = ANSWER): M
     "--width", String(o.width), "--height", String(o.height)];
   const net = o.net && o.net.mode !== "off" ? o.net : null, gate = net && new Gate(net, o.seen);
   if (net) args.push("--net");
-  if (o.share) { args.push("--share", o.share.path); if (o.share.write) args.push("--share-write"); }
+  if (o.folders.length) args.push("--folders", JSON.stringify(o.folders));
   if (o.title) args.push("--title", o.title);
   if (o.show || o.interactive) args.push("--show");
   if (o.cdrom) args.push("--cdrom", o.cdrom);

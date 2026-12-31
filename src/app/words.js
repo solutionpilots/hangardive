@@ -57,7 +57,7 @@ function glance(f, act, reasons, has) {
 const sitesOf = (a) => a.to.map((s) => s.replace("https://", "")).join(" and ");
 /** A file of the person and who gets it: the website of the frame that receives it. From `file`, which is never shown with the words for saved logins. */
 function handing({ facts: f, file }) {
-  return [["File", file.name], ["Size", file.size < 1000 ? `${file.size} B` : file.size < 1e6 ? `${Math.round(file.size / 1000)} KB` : `${(file.size / 1e6).toFixed(1)} MB`], ["Website", file.top && site(file.top) !== site(file.site) ? `${web(file.site)}, embedded in ${web(file.top)}` : web(file.site)], ["Field", f.label || "without a name"],
+  return [["File", file.name], ...(file.folder ? [["From your folder", file.folder]] : []), ["Size", file.size < 1000 ? `${file.size} B` : file.size < 1e6 ? `${Math.round(file.size / 1000)} KB` : `${(file.size / 1e6).toFixed(1)} MB`], ["Website", file.top && site(file.top) !== site(file.site) ? `${web(file.site)}, embedded in ${web(file.top)}` : web(file.site)], ["Field", f.label || "without a name"],
     ...(file.to ? [["Form sends to", otherSites(file.to)]] : []), ...(file.also ? [["Also stays in the field", file.also.join(", ")]] : [])];
 }
 const otherSites = (to) => to.map((s) => (/^https?:/.test(s) ? web(s) : s)).join(" and ");

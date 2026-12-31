@@ -4,11 +4,16 @@ import AppKit
 import Virtualization
 
 struct Fail: Error, CustomStringConvertible { let description: String }
+/// A folder of the Mac for a machine. Only `write` lets the machine change it.
+struct Folder: Decodable {
+    let name: String, path: String, write: Bool
+    var shared: VZSharedDirectory { VZSharedDirectory(url: URL(fileURLWithPath: path, isDirectory: true), readOnly: !write) }
+}
 
 // A value can itself look like a switch. Read it once and never scan it again.
 private let options: [String: String] = {
-    let switches = ["machine", "net", "share-write", "show", "interactive", "keep", "provision", "channel", "window"]
-    let values = ["disk", "cpus", "memory-mb", "width", "height", "share", "title", "cdrom", "work", "seed", "seconds", "relay"]
+    let switches = ["machine", "net", "show", "interactive", "keep", "provision", "channel", "window"]
+    let values = ["disk", "cpus", "memory-mb", "width", "height", "folders", "title", "cdrom", "work", "seed", "seconds", "relay"]
     var args = CommandLine.arguments.dropFirst()
     var out: [String: String] = [:]
     func fail(_ reason: String) -> Never {
@@ -30,9 +35,8 @@ private let options: [String: String] = {
         if let value = out[name], Int32(value).map({ $0 > 0 }) != true { fail("Invalid --\(name).") }
     }
     if let seconds = out["seconds"], Double(seconds).map({ $0.isFinite && $0 > 0 }) != true { fail("Invalid --seconds.") }
-    if out["share-write"] != nil && out["share"] == nil { fail("--share-write requires --share.") }
     let other = out["machine"] != nil ? ["provision", "channel", "window", "work", "seed", "seconds", "relay"]
-                                     : ["net", "share-write", "show", "interactive", "keep", "share", "title", "cdrom"]
+                                     : ["net", "show", "interactive", "keep", "folders", "title", "cdrom"]
     for name in other where out[name] != nil { fail("Option --\(name) is unavailable in this mode.") }
     return out
 }()
@@ -236,10 +240,19 @@ final class Runner: NSObject, NSApplicationDelegate, VZVirtualMachineDelegate {
             usb.usbDevices = [VZUSBMassStorageDeviceConfiguration(attachment: image)]
             c.usbControllers = [usb]
         }
-        if machine, let path = option("share") {
-            let folder = VZSharedDirectory(url: URL(fileURLWithPath: path), readOnly: !flag("share-write"))
+        if machine, let json = option("folders") {
+            guard let all = try? JSONDecoder().decode([Folder].self, from: Data(json.utf8)), !all.isEmpty else { throw Fail(description: "Invalid --folders.") }
             let fs = VZVirtioFileSystemDeviceConfiguration(tag: "hangardive")
-            fs.share = VZSingleDirectoryShare(directory: folder)
+            // One is the shared folder itself, several are folders in it, and nothing can be put beside them.
+            if all.count == 1 { fs.share = VZSingleDirectoryShare(directory: all[0].shared) }
+            else {
+                var named: [String: VZSharedDirectory] = [:]
+                for f in all {
+                    try VZMultipleDirectoryShare.validateName(f.name)
+                    guard named.updateValue(f.shared, forKey: f.name) == nil else { throw Fail(description: "Two shared folders have the same name.") }
+                }
+                fs.share = VZMultipleDirectoryShare(directories: named)
+            }
             c.directorySharingDevices = [fs]
         }
         if machine ? flag("net") : provision {

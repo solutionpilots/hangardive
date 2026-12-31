@@ -3,6 +3,7 @@ import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from
 import { StringDecoder } from "node:string_decoder";
 import type { Readable, Writable } from "node:stream";
 import { PART, readDownloads, type Download } from "./files.ts";
+import type { Listing } from "./folders.ts";
 
 export type Facts = {
   label: string; role: string; type: string; secret: boolean; disabled: boolean; page: string; query: string;
@@ -20,13 +21,13 @@ export type Facts = {
   also?: [kind: string, label: string][];                  // what else the click sets off: buttons around the element or that it is the label of ("button", "file"), and links around it ("link")
   signin?: string;                                         // names the form if it only signs in and this step fills it in or sends it
 };
-export type View = { title: string; page: string; query: string; doc: string; text: string; cut?: boolean; sight?: string; loading?: boolean; frames?: { page: string; text: string }[]; asked?: { kind: string; text: string; answer: string; cut?: boolean }[]; logins?: { name: string; has?: string[] }[]; actions?: { n: number; step: string }[]; downloads?: Download[]; more?: number; files?: string[]; attached?: { name: string; type: string; size: string }[]; above: boolean; below: boolean;   // above, below: there is more to scroll to. cut: the text goes on. sight: of a long page, the text the window shows right now. actions: what the agent did in this job that has an effect
+export type View = { title: string; page: string; query: string; doc: string; text: string; cut?: boolean; sight?: string; loading?: boolean; frames?: { page: string; text: string }[]; asked?: { kind: string; text: string; answer: string; cut?: boolean }[]; logins?: { name: string; has?: string[] }[]; actions?: { n: number; step: string }[]; downloads?: Download[]; more?: number; files?: string[]; attached?: { name: string; type: string; size: string }[]; folders?: string[]; folder_files?: Listing[]; above: boolean; below: boolean;   // above, below: there is more to scroll to. cut: the text goes on. sight: of a long page, the text the window shows right now. actions: what the agent did in this job that has an effect. folders: those of the person whose files it can ask for. folder_files: what it last saw of them
   elements: { id: number; label: string; role: string; type: string; href: string; frame?: string; away?: boolean; more?: boolean;   // frame: the embedded page it is in. away: that one is covered or outside the window right now. more: it stands in a part of the page, such as a list, that goes on below
     disabled?: boolean; secret?: boolean; checked?: boolean; value?: string; options?: string[] }[] };
 /** What to do with an element. Typing replaces what the field holds; choosing takes one entry of a list by its name;
  *  opening goes to the address in `text` and needs no element.
  *  Enter presses the key in a field. Login fills in the part of the saved login named in `text` that belongs there; what it is, only the Mac knows.
- *  Confirm is a click whose question on the page, exactly `text`, gets an OK. Attach puts the file named `text`, which the person attached to the job, into a file field. Only on a machine: press is the shortcut in `text`, drag goes to the place in `text`. */
+ *  Confirm is a click whose question on the page, exactly `text`, gets an OK. Attach puts the file named `text`, which the person attached to the job or has in a folder it may read, into a file field. Only on a machine: press is the shortcut in `text`, drag goes to the place in `text`. */
 export type Action = { do: "click" | "enter" } | { do: "type" | "choose" | "open" | "login" | "confirm" | "attach" | "press" | "drag" | "scroll" | "move"; text: string };
 /** In `same` the guest gives a box as a value and a yes or no, and any other field as a text. */
 export const ticks = (same: string) => { try { return (JSON.parse(same) as unknown[]).filter((x) => Array.isArray(x) && Array.isArray(x[1]) && x[1].length === 2 && x[1][1] === true).length; } catch { return 0; } };
@@ -149,7 +150,7 @@ export class Guest {
     const v = await this.ask({ do: "view", ...(this.fileFields ? { attach: true } : {}) });
     if (!v.ok) throw new Error(v.why);
     this.at = { doc: String(v.doc), page: String(v.page), query: String(v.query ?? "") };
-    const { downloads, more, files, ...page } = v;          // `files` is for the models, and only the job says it
+    const { downloads, more, files, folders, folder_files, ...page } = v;       // the last three are for the models, and only the job says them
     return downloads === undefined && more === undefined ? page : { ...page, ...this.read(downloads, more) };
   }
   /** `more`: how many there are beyond the list. */
