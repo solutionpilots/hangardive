@@ -9,8 +9,10 @@
 <body class="idle">
 <nav aria-label="Jobs">
   <button id="fresh" class="item"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>New job</button>
-  <h2 id="next-title" hidden>Next</h2>
+  <div id="next-head" hidden><h2 id="next-title">Next</h2><button id="pause" title="The running job goes on, but no other one starts by itself">Pause</button></div>
+  <div id="checks-first" role="status"></div>
   <div id="next" role="list" aria-labelledby="next-title"></div>
+  <label id="keep" hidden>After an answer<select id="keep-page"><option value="">Start the next job right away</option><option value="keep">Keep the page open</option></select></label>
   <h2 id="jobs-title" hidden>Jobs</h2>
   <div id="jobs"></div>
   <details id="archive-box" hidden><summary></summary><input id="find" type="search" placeholder="Search the archive" aria-label="Search the archive" spellcheck="false"><div id="archived"></div></details>
@@ -38,6 +40,7 @@
             <h2>Check whether this happened</h2>
             <p id="unclear-step"></p>
             <p>HangarDive does not know whether the last step went through. Before you start the job again, look where it would show, such as your orders, your sent messages or your account.</p>
+            <div class="end" id="unclear-end"><p>Until you have checked it, no other job starts by itself.</p><button id="checked" class="go">Checked, Continue</button></div>
           </section>
           <section class="card" id="ask" aria-label="Approval" hidden>
             <h2 id="question"></h2>
