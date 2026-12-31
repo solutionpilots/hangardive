@@ -10,7 +10,7 @@ There is one store for jobs, `src/app/history.ts`. Features that keep jobs or po
 | How long | the last 30 jobs across all workspaces, with no time limit. Archived jobs do not count and stay until they are deleted |
 | Deleting | the content is only with the job and goes with it. Backups the person makes, such as Time Machine, are not changed |
 | Secrets | values that a saved login filled in and common forms of keys and tokens are replaced. Not every secret is found |
-| Other programs | after a restart the app shows them no earlier jobs. Until then, deleting a job ends their access to it. Keys and tokens are replaced in their results, too |
+| Other programs | after a restart the app shows them no earlier jobs. Until then, their access to a job ends when it is deleted or is no longer among the jobs that are kept. Keys and tokens are replaced in their results, too |
 
 ## Three states
 
@@ -31,8 +31,13 @@ A job that was cut off has no `ended`, and nobody has checked its machine.
 | `jobs.unreadable-N` | a list that could not be read, tried again at every start |
 | `files/ID` | a download that is not saved yet, see below |
 | `files.notes` | copies into a folder that are not finished, and files that could not be deleted. Dealt with at the next start |
+| `jobs.deleted-ID` | an empty file for each job deleted while such a list is there, so that it does not come back with it. The name is all there is to read. Gone with the last such list |
 
 The first three are written beside themselves first and then moved into place.
+
+The entry of a running job is written at the start, after each step, when the job goes on after an answer, and before a step with an effect goes out. That step waits until it is written, at most two seconds. If writing takes longer, the step goes out and the app says so. A step stays in the entry until its outcome is known, also when the person adds an instruction meanwhile. One whose page did not open stays until the job ends or the person takes over and gives back. On a machine that is every step the person was asked about or the second model did not find harmless. The entry goes away once the list has the job with its end. Each entry has a random number, and the list that replaces it names that number: if the app ends before the entry is removed, the list counts. The number is also kept with the cut-off job itself, so that the list wins too if it can only be read at a later start. If an entry that no list names is there at a start, the app ended first: the job comes into the list as **Outcome unclear** with that step, or as **Failed** if no step was on its way, and the person is told to check before repeating anything.
+
+What cannot be read is never taken as empty and never removed, so the next start may find more than the last one did. One record counts for each job, whichever is read first: the end of a job wins over a record from while it was open or running, and a job that was archived or deleted stays so.
 
 A downloaded file (`src/app/files.ts`) is encrypted with AES-256-GCM, with a key of its own that the Keychain seals and that stands at the start of the file. It is written in parts, each bound to its place, so that a file that was cut or changed is not saved. It goes once it is saved, when its job is deleted or falls out of the list, and 30 days after it arrived. While a list of jobs cannot be read, only the age counts, and the files of a job that is deleted still go.
 
@@ -41,8 +46,6 @@ Order: the entry is written first, then the file is removed, when saving and whe
 What the machine says about a download is not trusted: names, types and addresses have a longest length, and what was announced under an id stays. Each file has to come at 256 KB a second or faster, and all that is fetched before one answer shares ten minutes.
 
 A program that runs with your own rights on this Mac could swap the folder or the file while a file is being saved. During a job, a download lies on the disk of its machine like everything else the browser keeps, and goes with it.
-
-The entry of a running job is written at the start, after each step, when the job goes on after an answer, and before a step with an effect goes out. That step waits until it is written, at most two seconds. On a machine that is every step the person was asked about or the second model did not find harmless. The entry goes away once the list has the job with its end. If it is there at a start, the app ended first: the job comes into the list as **Outcome unclear** with that step, or as **Failed** if no step was on its way, and the person is told to check before repeating anything.
 
 Versions before 0.4.0 kept no list. Lists of 0.4.0 have no times and no models and are read as they are.
 

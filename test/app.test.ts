@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
@@ -332,6 +332,20 @@ test("another program hands over a job: allowed by the person, approved by the p
   assert.match((await win.textContent("#proof"))!, /Quotes from the pages.*HangarDive test page.*Steps with an effect.*Clicked “Pay invoice”.*Carried out.*Confirmed by the website: .*Paid 1/s); assert.doesNotMatch((await win.textContent("#proof"))!, /money/); await shot("proof");
   assert.match(jobs.at(-1)!, /saved login “Shop”.*Added later: Only one invoice\nAdded later: Be quick/s);
   assert.equal((await call("list_jobs")).length, 1);
+  // The access ends when the job is no longer among the last 30 that the app keeps.
+  const run = () => win.evaluate(async () => { const h = (window as any).hangardive; await h.start("pay"); await h.stop((await h.state()).id); while (!["stopped", "failed"].includes((await h.state()).status)) await new Promise((ok) => setTimeout(ok, 20)); });
+  for (let i = 0; i < 30; i++) await run();
+  assert.deepEqual(await call("list_jobs"), []); assert.match(await call("get_result", { job: j.job }), /no such job/);
+  // Deleting another one does not open it again.
+  await win.evaluate(async () => { const h = (window as any).hangardive; await h.remove((await h.past())[3].id); });
+  assert.deepEqual(await call("list_jobs"), []); assert.match(await call("get_result", { job: j.job }), /no such job/);
+  // Archiving the oldest job waits behind a write while a new job starts: it does not drop out meanwhile, and it is archived when the app says so.
+  await app.evaluate(({ safeStorage }) => { const g = globalThis as any, real = safeStorage.encryptStringAsync; g.seal = real; safeStorage.encryptStringAsync = async (t: string) => { await new Promise((ok) => setTimeout(ok, 1500)); return real.call(safeStorage, t); }; });
+  await run();
+  const archived = await win.evaluate(async () => { const h = (window as any).hangardive, oldest = (await h.past()).at(-1).id, done = h.archive(oldest).then(() => "", (e: Error) => e.message); await h.start("pay"); return { said: await done, held: (await h.past()).some((x: any) => x.id === oldest && x.archived) }; });
+  assert.deepEqual(archived, { said: "", held: true });
+  await app.evaluate(({ safeStorage }) => { safeStorage.encryptStringAsync = (globalThis as any).seal; });
+  await win.evaluate(async () => { const h = (window as any).hangardive; await h.stop((await h.state()).id); while (!["stopped", "failed"].includes((await h.state()).status)) await new Promise((ok) => setTimeout(ok, 20)); for (const past of await h.past()) await h.remove(past.id); await h.remove((await h.state()).id); });
   await app.evaluate(() => { (globalThis as any).asked = []; }); p.kill(); server.closeAllConnections(); server.close();
 });
 test("everything allowed in the browser: the warning, Touch ID, then a payment without a question and without the second model", async () => {
@@ -538,16 +552,32 @@ test("a job that ran when the app was killed is in the list afterwards, and that
   const gone = new Promise((ok) => app.process().once("exit", ok)); app.process().kill("SIGKILL"); await gone; await launch();
   const list = win.locator("#jobs > div"); await list.first().locator("button").first().click(); await status(/^Failed: HangarDive was closed before it could keep the end of this job/);
   assert.match((await win.textContent("#steps"))!, /HangarDive was closed/); assert.deepEqual(entries(), []);
+  assert.match((await win.textContent("#ended"))!, /Nobody checked whether the VM was deleted/);      // and nobody saw it happen
   // The next list that is written says it, and only the first time.
   await start("pay"); await status(/Waiting for approval/); await win.click("#stop"); await win.waitForFunction(() => /keeps your jobs on this Mac, encrypted/.test(document.getElementById("kept")!.textContent!)); assert.deepEqual(entries(), []);
   await app.close(); await launch(); await start("pay"); await status(/Waiting for approval/); await win.click("#stop"); await status(/^Stopped/); await win.waitForTimeout(500); assert.equal(await says(), "");
   await win.evaluate(async () => { const h = (window as any).hangardive; for (const p of await h.past()) await h.remove(p.id); const now = await h.state(); if (now) await h.remove(now.id); });
 });
+test("writing the running job down takes long: the job does not wait, and the person is told until it is written", async () => {
+  const says = () => win.evaluate(() => (window as any).hangardive.kept()), run = () => win.evaluate(async () => { const h = (window as any).hangardive; await h.start("pay"); await h.stop((await h.state()).id); });
+  await run(); await status(/^Stopped/); await run(); await status(/^Stopped/); await win.waitForTimeout(500);
+  await app.evaluate(({ safeStorage }) => { const g = globalThis as any, real = safeStorage.encryptStringAsync; g.seal = real; safeStorage.encryptStringAsync = async (t: string) => { await new Promise((ok) => setTimeout(ok, 2500)); return real.call(safeStorage, t); }; });
+  // A write of the list is ahead of the step's: done first, it does not take the warning back.
+  await win.evaluate(async () => { const h = (window as any).hangardive; void h.remove((await h.past()).at(-1).id); await h.start("pay"); });
+  await win.waitForFunction(() => /Saving takes long/.test(document.getElementById("kept")!.textContent!)); await win.waitForTimeout(1500); assert.match(await says(), /Saving takes long/);
+  await app.evaluate(({ safeStorage }) => { safeStorage.encryptStringAsync = (globalThis as any).seal; });
+  await win.waitForFunction(() => !/Saving takes long/.test(document.getElementById("kept")!.textContent!)); await win.click("#stop"); await status(/^Stopped/);
+  await win.evaluate(async () => { const h = (window as any).hangardive; for (const past of await h.past()) await h.remove(past.id); await h.remove((await h.state()).id); });
+});
 test("an ended job can be archived: it leaves the list, is found by search, outlives a restart and can be deleted", async () => {
   let list = win.locator("#jobs > div"), away = win.locator("#archived > div");
   await start("pay"); await status(/Waiting for approval/); assert.ok(await win.isHidden("#put-away")); assert.ok(await win.isHidden("#archive-box"));
   await assert.rejects(win.evaluate(async () => { const h = (window as any).hangardive; await h.archive((await h.state()).id); }), /still runs/);
-  await win.click("#stop"); await status(/^Stopped/); await win.click("#put-away"); await win.waitForSelector("#hello", { state: "visible" }); await win.waitForFunction(() => !document.querySelector("#jobs > div"));
+  await win.click("#stop"); await status(/^Stopped/); while (!existsSync(join(data, "jobs"))) await win.waitForTimeout(50);
+  // If it cannot be stored, nothing moves and the person is told.
+  mkdirSync(join(data, "jobs.new")); await win.click("#put-away"); await win.waitForFunction(() => /was not archived, as the list could not be saved/.test(document.getElementById("models")!.textContent!));
+  assert.equal(await list.count(), 1); assert.ok(await win.isHidden("#archive-box")); rmSync(join(data, "jobs.new"), { recursive: true });
+  await win.click("#put-away"); await win.waitForSelector("#hello", { state: "visible" }); await win.waitForFunction(() => !document.querySelector("#jobs > div"));
   assert.equal(await win.textContent("#archive-box summary"), "Archive (1)"); await win.click("#archive-box summary"); await shot("archive");
   await win.fill("#find", "nothing like this"); assert.equal(await away.count(), 0); await win.fill("#find", "INVOICE"); assert.equal(await away.count(), 1); await win.fill("#find", "");
   await app.close(); await launch(); await win.waitForSelector("#archive-box:not([hidden])"); list = win.locator("#jobs > div"); away = win.locator("#archived > div"); assert.equal(await list.count(), 0);

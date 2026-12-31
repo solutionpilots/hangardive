@@ -4,7 +4,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, test } from "node:test";
+import { describe } from "node:test";
 import { gunzipSync } from "node:zlib";
 import { DesktopJob, SIGN_IN } from "../src/core/desktop.ts";
 import { loopWith, type Brain, type End, type Hands } from "../src/core/loop.ts";
@@ -16,6 +16,7 @@ import { startReader } from "../src/platform/read-mac.ts";
 import type { Mode } from "../src/core/rules.ts";
 import { ModelError, type Patience } from "../src/core/models.ts";
 import { type Step, cell, composes, latin, settles, terminal, dialogOf, find, judgeStep, look, nearly, numbered, phrases, presses, keepsPassword, readStep, switched, type Focus, type Reader, type Seen } from "../src/core/screen.ts";
+import { test } from "./part.ts";
 
 type Words = Record<string, [number, number]>;             // text → its middle
 const seen = (w: Words): Seen => ({ width: 1280, height: 800, words: Object.entries(w).flatMap(([t, [x, y]], line) => { let at = x - t.length * 4; return t.split(" ").map((s): Seen["words"][number] => { const r: Seen["words"][number] = [s, line, at, y - 7, s.length * 8 - 2, 14]; at += s.length * 8 + 3; return r; }); }) });
@@ -140,6 +141,12 @@ test("a step that needs a yes is written down before it goes out, and taken back
     keys = () => t.keys(); await t.until("waiting"); t.job.reply(t.job.state.ask!.id, true); await t.job.finished;
     assert.deepEqual(kept, [["Clicked “Do not Save”", ""], ...(changed ? [["", ""]] : [])]); assert.equal(t.keys(), changed ? "" : "left@500,440");
   }
+});
+test("a step on its way is still known after a further instruction, and no longer once it is out", async () => {
+  const during: string[] = [];
+  const t = setup([["click 500 440"], ["done ok"], ["done ok"]], { screen: LOSE, onInput: () => { t.job.instruct("and then close it"); during.push(t.job.openStep); } });
+  await t.until("waiting"); t.job.reply(t.job.state.ask!.id, true); await t.job.finished;
+  assert.deepEqual(during, ["Clicked “Do not Save”"]); assert.equal(t.job.openStep, "");
 });
 test("the screen changed between the question and the step: it does not happen, the engine looks again", async () => {
   const t = setup([["click 500 440", "type \"lost\""], ["done looked again"]], { screen: LOSE }); await t.until("waiting");

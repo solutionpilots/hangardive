@@ -219,7 +219,7 @@ export class DesktopJob extends Work {
         this.going = told(s, l); if (!await this.out(events, before)) return unsent();
         this.echo = s.act!.do === "enter" && this.focus.typed ? written(seen, this.focus.typed) : [];
       }
-      this.misses = 0; this.focus = l.focus; this.ran = !!l.term && (s.act!.do === "enter" || s.act!.do === "type" && s.act!.text.endsWith("\n")); onDisk = false; this.note(told(s, l));
+      this.misses = 0; this.focus = l.focus; this.ran = !!l.term && (s.act!.do === "enter" || s.act!.do === "type" && s.act!.text.endsWith("\n")); onDisk = false; this.settle(); this.note(told(s, l));
       this.emit("time", { step: line, read: t1 - t0, check: t2 - t1, again: t3 - t2, input: performance.now() - t3 } satisfies Times);
       return "";
     } finally {
