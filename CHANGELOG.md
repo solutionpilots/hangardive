@@ -3,11 +3,11 @@
 ## Unreleased
 
 - Templates: save a job with fields such as {provider} and start it again with its place and models. It can name the columns of a table as the result, and the app marks what is missing. Three examples come with the app.
-- A workspace can ask before text goes to a new website. The question shows the website and the whole text; allow it once, for the job, or for good in the list “May receive text”. It is off at first, under Settings, Workspaces. The app cannot see where scripts or redirects send a text
 - A job shows the tokens and the estimated cost of its two models, and pauses after 500 requests or at a limit in money that you set.
 
 ## 0.4.0 (2026-12-31)
 
+- A workspace can ask before text goes to a new website. The question shows the website and the whole text; allow it once, for the job, or for good in the list “May receive text”. It is off at first, under Settings, Workspaces. The app cannot see where scripts or redirects send a text
 - An answer from the browser shows where it comes from: up to three short quotes with their address. The app looks each one up in the text it got from the pages, and if there is none, the answer says so. Steps with an effect, such as sending or ordering, stand below: carried out, confirmed by the website with its words, or open. Other programs get the same with the result
 - A copy of the browser’s machine that stayed behind after a crash is deleted at the next start, unless something still uses it or that cannot be told. Settings, Machines shows what takes space, what you can remove, and copies that are still there
 - Bank and card numbers in the text of a page are hidden from the models: IBANs and card numbers are replaced before a model gets the page, and you still see them. It is a help, not a guarantee, pictures can still show them. For jobs that need such a number, switch it off under Settings, Workspaces

@@ -17,8 +17,8 @@ export const INSTRUCTION_LIMIT = 4000;
 export const CALLS = 500;
 const atLimit = (limit: number, more: number) => `This job reached its limit of ${limit} model ${limit === 1 ? "call" : "calls"}. Continue allows ${more} more.`;
 /** What a job needs to know about a model to count its cost. `price`: USD per million tokens, asked each time, as the person may have entered it meanwhile. Null: nobody knows it. `read` and `write`: of tokens from and into a cache, where known.
- *  `sends`: the provider says the cost of each request. `now`: the model that takes this one's role by now, as the person may have chosen another. */
-export type Priced = { name: string; price: () => { input: number; output: number; read?: number; write?: number } | null; sends?: boolean; now?: () => Priced };
+ *  `sends`: the provider says the cost of each request. `id`: provider, address and name together, as one name can stand for another model elsewhere. `now`: the model that takes this one's role by now, as the person may have chosen another. */
+export type Priced = { name: string; price: () => { input: number; output: number; read?: number; write?: number } | null; sends?: boolean; id?: string; now?: () => Priced };
 const UNPRICED: Priced = { name: "this model", price: () => null };
 export const usd = (x: number) => `$${x.toFixed(2)}`;
 const atMoney = (limit: number, cost: number, more: number) => `This job reached its limit of ${usd(limit)}: about ${usd(cost)} by estimate. Continue allows ${usd(more)} more.`;
@@ -130,7 +130,7 @@ export abstract class Work extends EventEmitter {
       const unknown = this.blind ?? (of.sends || of.price() ? null : of), cost = used.acts.cost + used.checks.cost, more = this.extra.money!;
       if (unknown) this.stopAt(noPrice(unknown.name, this.money), () => {
         this.blind = null;
-        const now = unknown.now?.() ?? unknown; if (now.name !== unknown.name || now.price()) return;      // another model: the person hears of it before it is asked
+        const now = unknown.now?.() ?? unknown; if ((now.id ?? now.name) !== (unknown.id ?? unknown.name) || now.price()) return;      // another model: the person hears of it before it is asked
         this.money = null; this.note(`The limit in money no longer holds for this job: no price is known for ${unknown.name}.`);
       });
       if (cost >= this.money - 1e-9) this.stopAt(atMoney(this.money, cost, more), () => { this.money! += more; });

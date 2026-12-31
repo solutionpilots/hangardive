@@ -326,8 +326,15 @@ test("what a request took is read from every style of answer, and estimated and 
   let how = "usage"; const got: any[] = [];
   const s = createServer(async (q, r) => {
     let raw = ""; for await (const b of q) raw += b; const x = JSON.parse(raw); got.push(x);
-    if (how === "504") { r.writeHead(504, { "content-type": "application/json" }); return r.end("{}"); }
-    if (how === "401") { r.writeHead(401, { "content-type": "application/json" }); return r.end("{}"); }
+    if (/^\d+$/.test(how)) { r.writeHead(Number(how), { "content-type": "application/json" }); return r.end("{}"); }
+    if (how.startsWith("broke")) {
+      // The stream says what it took, mostly nothing yet, and breaks off.
+      const none = how === "broke 0/0", events = q.url!.endsWith("/v1/messages")
+        ? [{ type: "message_start", message: { id: "m", type: "message", role: "assistant", model: "m", content: [], stop_reason: null, usage: { input_tokens: none ? 0 : 5, output_tokens: none ? 0 : 1 } } }, { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }, { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "x".repeat(40) } }]
+        : [{ id: "c", object: "chat.completion.chunk", choices: [{ index: 0, delta: { content: "x".repeat(40) } }] }, { id: "c", object: "chat.completion.chunk", choices: [], usage: { prompt_tokens: 0, completion_tokens: 0, cost: 0 } }];
+      r.writeHead(200, { "content-type": "text/event-stream" }); r.write(events.map((o: any) => `${o.type ? `event: ${o.type}\n` : ""}data: ${JSON.stringify(o)}\n\n`).join("")); return void setTimeout(() => r.destroy(), 30);
+    }
+    if (how === "zero") { r.writeHead(200, { "content-type": "text/event-stream" }); return r.end([{ id: "c", object: "chat.completion.chunk", choices: [{ index: 0, delta: { content: "{}" }, finish_reason: "stop" }] }, { id: "c", object: "chat.completion.chunk", choices: [], usage: { prompt_tokens: 0, completion_tokens: 0 } }].map((o) => `data: ${JSON.stringify(o)}\n\n`).join("")); }
     if (how === "strict" && x.stream_options) { r.writeHead(400, { "content-type": "application/json" }); return r.end(JSON.stringify({ error: { message: "Unrecognized request argument: stream_options" } })); }
     const usage = how !== "silent" && how !== "strict", send = (...all: any[]) => { r.writeHead(200, { "content-type": "text/event-stream" }); r.end(all.map((o) => `${o.type ? `event: ${o.type}\n` : ""}data: ${JSON.stringify(o)}\n\n`).join("")); };
     if (q.url === "/api/chat") return r.end(JSON.stringify({ model: "m", message: { content: "{}" }, done: true, done_reason: "stop", ...(usage ? { prompt_eval_count: 11, eval_count: 3 } : {}) }) + "\n");
@@ -354,8 +361,19 @@ test("what a request took is read from every style of answer, and estimated and 
   told.length = 0; const stop = new AbortController(); await write({ provider: p("chat"), key: "", model: "m", spend }, { ...one, image: { type: "image/jpeg", base64: "AAAA" } }, () => stop.abort(), stop.signal, 2000); assert.deepEqual(told, [{ input: 1800, output: 1, guessed: true }]);
   // A gateway that gives up may still have passed the request on: it is not free.
   how = "504"; told.length = 0; await assert.rejects(ask(p("chat"), "", "m", one, 2000, undefined, spend)); await assert.rejects(write({ provider: p("anthropic"), key: "", model: "m", spend }, one, () => {}, none, 2000)); assert.deepEqual(told, Array(2).fill({ input: 200, output: 0, guessed: true }));
-  // A request the provider turned down cost nothing.
-  how = "401"; told.length = 0; await assert.rejects(ask(p("chat"), "", "m", one, 2000, undefined, spend)); await assert.rejects(write({ provider: p("anthropic"), key: "", model: "m", spend }, one, () => {}, none, 2000)); assert.deepEqual(told, Array(2).fill({ input: 0, output: 0 }));
+  // Free is only what surely never reached the model: a request the provider turned down, or one that got no connection.
+  const both = async () => { told.length = 0; await assert.rejects(ask(p("chat"), "", "m", one, 2000, undefined, spend)); await assert.rejects(write({ provider: p("anthropic"), key: "", model: "m", spend }, one, () => {}, none, 2000)); return told; };
+  for (how of ["400", "401", "403", "404", "429"]) assert.deepEqual(await both(), Array(2).fill({ input: 0, output: 0 }), how);
+  for (how of ["408", "409", "499", "500"]) assert.deepEqual(await both(), Array(2).fill({ input: 200, output: 0, guessed: true }), how);
+  const gone = createServer(); await new Promise<void>((ok) => gone.listen(0, "127.0.0.1", ok)); const port = (gone.address() as any).port; await new Promise((ok) => gone.close(ok));
+  told.length = 0; for (const style of ["chat", "anthropic", "ollama"] as const) await assert.rejects(ask({ ...p(style), url: `http://127.0.0.1:${port}/v1` }, "", "m", one, 2000, undefined, spend)); assert.deepEqual(told, Array(3).fill({ input: 0, output: 0 }));
+  // A stream that breaks off is never free, also if it said so.
+  const cut = async (style: Style) => { told.length = 0; await write({ provider: p(style), key: "", model: "m", spend }, one, () => {}, none, 2000).catch(() => {}); return told; };
+  how = "broke 0/0"; assert.deepEqual(await cut("chat"), [{ input: 200, output: 10, guessed: true }]); assert.deepEqual(await cut("anthropic"), [{ input: 200, output: 10, guessed: true }]);
+  how = "broke after a count"; assert.deepEqual(await cut("anthropic"), [{ input: 5, output: 10, guessed: true }]);
+  // Zero for a request that was answered is no count either.
+  how = "zero"; assert.deepEqual(await took("chat"), Array(2).fill({ input: 200, output: 1, guessed: true }));
+  how = "401";
   // A server that does not know the question about usage is asked again without it. Both requests count.
   how = "strict"; assert.deepEqual(await took("chat"), [{ input: 0, output: 0 }, { input: 200, output: 1, guessed: true }, { input: 200, output: 1, guessed: true }]);   // the second question knows it
 });

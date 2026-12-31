@@ -1002,3 +1002,19 @@ test("a website taken off the list while a step waits at a limit: the step does 
   known.length = 0; await t.on(); assert.deepEqual([t.asked, t.commits(), t.job.state.status], [[], 0, "paused"]);
   await t.on(); assert.deepEqual(t.asked, [BOTH]);                         // planned again: now the website is asked about
 });
+test("the same model name at another provider or address is another model: the limit in money stays over the change", { timeout: 8000 }, async (c) => {
+  const role = (id: string, url: string) => ({ model: "a/m", key: "", provider: { id, name: id, style: "chat" as const, url, models: ["a/m"] } });
+  const local = role("p", "http://127.0.0.1:4000/v1");
+  for (const other of [role("q", "http://127.0.0.1:4000/v1"), role("p", "https://openrouter.ai/api/v1")]) {
+    let chosen = local, t!: ReturnType<typeof setup>, sent = 0;
+    const planner: Planner = async () => {
+      const took = counted(() => chosen, (m) => ({ name: m.model, sends: m.provider.url.includes("openrouter.ai"), price: () => (m.provider.id === "q" ? { input: 2, output: 0 } : null) }), (of) => t.job.spend("acts", of)).spend!()!;
+      sent++; took({ input: 1_000_000, output: 0, cost: 2 }); return sent < 3 ? { id: 1 } : { done: "Read." };
+    };
+    t = setup({ view: { elements: [{ id: 1, label: "Pay", role: "button", type: "", href: "" }] } }, planner, undefined, undefined, 0, { mode: "all", money: 1 }); c.after(() => t.job.stop());
+    await t.until("paused"); assert.match(t.job.state.notice, /^No price is known for a\/m,/);
+    chosen = other; t.job.goOn(); await t.until("running"); while (t.job.state.status === "running") await once(t.job, "state");
+    assert.deepEqual([t.job.state.status, sent, t.job.state.notice], ["paused", 1, "This job reached its limit of $1.00: about $2.00 by estimate. Continue allows $1.00 more."], other.provider.url);
+    t.job.stop(); await t.job.finished;
+  }
+});
