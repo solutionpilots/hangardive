@@ -33,7 +33,7 @@ echo "Installing the browser"
 install() { HD_BIN=$B scripts/provision.sh "$W/setup" HANGARDIVE-PROVISIONED-OK "$W/setup-failed.log" --disk "$W/next.part/base.raw" --seed "$W/seed.iso" --seconds 5400; }
 code=0; install || code=$?
 # Once more by itself, with a fresh disk from the same download.
-if [ $code = 75 ]; then echo "Preparing the disk again"; disk; echo "Installing the browser again"; code=0; install || code=$?; fi
+if [ $code = 75 ]; then echo "Preparing the disk again"; rm -f "$W/setup-failed.log"; disk; echo "Installing the browser again"; code=0; install || code=$?; fi
 [ $code = 0 ] || exit $code
 [ -s "$W/next.part/base.raw.efi" ]; sync
 # From here on it is whole, and nothing but a crash stops the rest.

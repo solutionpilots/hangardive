@@ -516,6 +516,25 @@ test("a machine that cannot be read is not called deleted, and a newer ready des
   assert.doesNotMatch((await win.textContent("#models"))!, /gone after the job/);
 });
 
+test("a desktop that could not be built offers its log in the settings, and the browser its own on the start page", async () => {
+  // The scripts that would load and install a system fail at once, and leave a log as the real ones do.
+  await app.evaluate(({ shell }) => {
+    const g = globalThis as any, get = (process as any).getBuiltinModule, cp = get("node:child_process"), real = cp.spawn; g.opened = [];
+    cp.spawn = (file: string, args: string[], o: object) => { const name = /make-(image|desktop)\.sh$/.exec(args?.[0] ?? "")?.[1]; return real(file, name ? ["-c", `${g.quiet ? "" : `echo broken > "$HD_WORK/${name === "image" ? "setup" : "desktop"}-failed.log";`} echo The disk had an error. >&2; exit 1`] : args, o); };
+    get("node:module").syncBuiltinESMExports(); shell.openPath = async (p: string) => { g.opened.push(p); return ""; };
+  });
+  const opened = () => app.evaluate(() => (globalThis as any).opened as string[]), failed = () => win.waitForFunction(() => /The disk had an error/.test(document.querySelector("#setup-text")!.textContent!) && !(document.querySelector("#build") as HTMLElement).hidden);
+  assert.equal(await win.isVisible("#setup-log"), false); await win.click("#build"); await failed(); await win.waitForSelector("#setup-log", { state: "visible" }); await shot(win, "setup-failed");
+  await win.click("#setup-log"); await until(async () => (await opened()).length === 1); assert.deepEqual(await opened(), [join(work, "setup-failed.log")]);
+  await win.evaluate(() => (window as any).hangardive.getDesktop().catch(() => {})); const w = app.waitForEvent("window"); await win.evaluate(() => (window as any).hangardive.settings("machines")); settings = await w;
+  await settings.waitForSelector("#machine-log", { state: "visible" }); assert.match((await settings.textContent("#machine-status p"))!, /The disk had an error/); await shot(settings, "machines-failed");
+  await settings.click("#machine-log"); await until(async () => (await opened()).length === 2); assert.equal((await opened())[1], join(work, "desktop-failed.log"));
+  // A try that did not get as far as the VM has no log. The one from before is not offered for it.
+  await app.evaluate(() => { (globalThis as any).quiet = true; }); await win.click("#build"); await win.waitForSelector("#setup-log", { state: "hidden" }); await failed(); assert.equal(await win.isVisible("#setup-log"), false);
+  await win.evaluate(() => (window as any).hangardive.getDesktop().catch(() => {})); await settings.waitForSelector("#machine-log", { state: "hidden" }); assert.match((await settings.textContent("#machine-status p"))!, /The disk had an error/);
+  await settings.close();
+});
+
 test("a damaged settings file never opens what the person had closed for the browser", async () => {
   const path = join(data, "settings.json"), db = { to: "10.9.8.7", ports: "443", inside: false }, now = async () => { await launch(); await open(); const r = await settings.evaluate(async () => { const s = (window as any).settings; return { browser: (await s.machines()).ok.browser, notice: (await s.get()).ok.notice }; }); await app.close(); return r; };
   await app.close(); const file = JSON.parse(readFileSync(path, "utf8"));

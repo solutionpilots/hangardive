@@ -7,7 +7,8 @@
 - Jobs that have ended can be deleted from the list, with × beside their name
 - Finish, which ends a job after its answer and deletes its machine, is easy to find now: beside the arrow for sending, and in the list of jobs. Stop is in the same places. A virtual machine that no longer answers is ended by force
 - You can write the next jobs while one runs. They wait under Next and start one after the other. What is typed for one job stays with it when you look at another
-- If setting up the browser’s machine fails, Show Log opens what the machine wrote
+- If setting up the browser’s machine or the Linux desktop fails, Show Log opens what the machine wrote, for the desktop under Settings, Machines
+- Installation disks use the same cache mode as the other disks
 - The arrow in the lists to choose from no longer sticks to the edge
 - A new version is offered, in the window and under Settings, Updates: Download & Install or Skip, and a restart once it is loaded. Nothing is loaded by itself anymore
 - Help, Report a Problem shows what we need to know about a problem, with the lines of the log that say most, and opens the form on GitHub filled in. Or it saves a file. The app itself sends nothing
