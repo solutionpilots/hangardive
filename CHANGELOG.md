@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Templates: save a job with fields such as {provider} and start it again with its place and models. It can name the columns of a table as the result, and the app marks what is missing. Three examples come with the app.
 - A computer that exists already can be connected over VNC, under Settings, Machines: a real one, or a virtual machine that another program runs. It is not isolated and cannot be reset, so HangarDive says so before the first connection, every step of the agent asks you, and nothing is allowed for the rest of a job. If the connection is lost before the answer is there, the job pauses. It repeats nothing by itself. Connections that are not encrypted are named as that. Other programs cannot use such a computer. See [Connected computers](docs/guide/computers.md)
 - A job shows the tokens and the estimated cost of its two models, and pauses after 500 requests or at a limit in money that you set.
 - What a job downloads in the browser stands with the answer, with name, type, size and website, and **Save…** brings it to a folder you choose, marked as downloaded from the internet. Nothing reaches your folders without your click. A PDF that a page only shows is not listed. The browser machine is built again after this update

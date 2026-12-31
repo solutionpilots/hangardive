@@ -1,4 +1,5 @@
 // The two models of a job: one proposes the next step, the other judges each step. Both only ever return data.
+import { CUT } from "./templates.ts";
 import { ask, decide, hasForm, isLocal, isShare, modelError, type Provider, type Question, type Typed, type Spend } from "./models.ts";
 import type { Action, Facts, Outcome, View } from "./guest.ts";
 import type { Priced } from "./work.ts";
@@ -106,7 +107,7 @@ If "text_goes_on" is true, "text" stops early and does not change when you scrol
     signal.throwIfAborted();                               // a late answer must not leave a note either
     const { more = [], quotes, ...first } = v && typeof v === "object" ? v : {};
     if (!hasForm(first, "step", "id", "text", "note") || !Array.isArray(more) || !STEPS.includes(v.step) || typeof v.text !== "string" || !Number.isInteger(v.id) || typeof v.note !== "string") return { help: "The model did not answer in the requested form.", ...got };
-    if (v.step === "done") { const t = v.note.trim().slice(0, 12000); if (t) { answered.push(hide(v.note.trim()).slice(0, 12000)); if (answered.length > 3) answered.shift(); } const said = claims(quotes); return { done: t || "The agent says it is finished, but gave no answer.", ...(said.length ? { quotes: said } : {}), ...got }; }
+    if (v.step === "done") { const all = v.note.trim(), t = all.length > 12000 ? `${all.slice(0, 12000)}\n\n${CUT}` : all; if (t) { answered.push(hide(v.note.trim()).slice(0, 12000)); if (answered.length > 3) answered.shift(); } const said = claims(quotes); return { done: t || "The agent says it is finished, but gave no answer.", ...(said.length ? { quotes: said } : {}), ...got }; }
     if (v?.step === "help") return { help: String(v.note || "The agent cannot go on by itself.").slice(0, 300), ...got };
     const note = hide(v.note.trim()).slice(0, 3000);          // it may have read a number in a picture
     if (note && !found.includes(note)) { found.push(note); while (found.length > 40 || found.length > 1 && found.join("").length > 30000) found.shift(); }
