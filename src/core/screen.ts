@@ -22,7 +22,7 @@ export type Focus = { label: string; near: string; typed: string; field?: string
 
 const VERBS: Record<string, string> = { doubleclick: "double", double_click: "double", dblclick: "double", rightclick: "click", right_click: "click", mouse_move: "move", hover: "move", key: "press", hotkey: "press", keypress: "press", sleep: "wait", write: "type" };
 const KEYS: Record<string, string> = { cmd: "super", command: "super", meta: "super", win: "super", option: "alt", opt: "alt", control: "ctrl", ctl: "ctrl", return: "enter", ret: "enter", esc: "escape", bksp: "backspace", del: "delete", forwarddelete: "delete", pgup: "pageup", page_up: "pageup", pgdn: "pagedown", page_down: "pagedown", arrowleft: "left", arrowright: "right", arrowup: "up", arrowdown: "down", spacebar: "space", minus: "-", equal: "=", equals: "=", plus: "+" };
-const MODIFIERS = ["ctrl", "alt", "shift", "super"];
+export const MODIFIERS = ["ctrl", "alt", "shift", "super"];
 const KNOWN = /^([a-z0-9`\-=[\]\\;',./+]|f([1-9]|1[0-2])|enter|tab|space|backspace|escape|super|shift|alt|ctrl|home|end|pageup|pagedown|delete|left|right|up|down)$/;
 const keyName = (k: string) => { const n = k.toLowerCase().replace(/^right(?=.)/, ""); return KEYS[n] ?? n; };
 const unquote = (t: string) => (/^(["'])[^]*\1$/.test(t) && t.length > 1 ? t.slice(1, -1).replace(/\\([^])/g, (all, c) => ({ n: "\n", t: "\t", '"': '"', "'": "'", "\\": "\\" })[c as string] ?? all) : t);

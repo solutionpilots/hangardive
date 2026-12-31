@@ -60,4 +60,5 @@ test("a file changed by hand is told, and a password never goes to another addre
 });
 test("two cards saved at the same time do not get the same name, and a test counts once", async () => {
   const { desk } = setup(); await desk.test(far); const both = await Promise.allSettled([desk.save(far), desk.save(far)]); assert.deepEqual(both.map((r) => r.status).sort(), ["fulfilled", "rejected"]); assert.equal(desk.places().length, 1);
+  await desk.test({ ...far, host: "10.0.0.8", name: "Two" }); await desk.save({ ...far, host: "10.0.0.8", name: "Two" }); const names = await Promise.allSettled(desk.view().computers.map((c) => desk.save({ ...c, port: String(c.port), name: "Same" }))); assert.deepEqual(names.map((r) => r.status), ["fulfilled", "rejected"]);
 });

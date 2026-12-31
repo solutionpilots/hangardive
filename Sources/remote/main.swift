@@ -61,7 +61,7 @@ private final class Remote {
     private let rfb: Rfb, hand: Hand
     private let state = NSCondition()
     // Under `state`: the newest whole picture, and the size the screen has right now.
-    private var shown: Canvas, seq: UInt32 = 0, size: (Int, Int), covered = 0, stop = 0, ending = false, lost = false
+    private var shown: Canvas, seq: UInt32 = 0, size: (Int, Int), granted = 0, stop = 0, ending = false, lost = false
     // The first picture of the screen as it is laid out now. nil: it has just got another size, and nobody has seen it yet. Nothing goes out for an older one.
     private var layout: UInt32? = 1
     private let drawing = NSLock()
@@ -74,7 +74,7 @@ private final class Remote {
         try Here.check(line, port, local: r.local ?? false)
         rfb = try Rfb(line)
         try rfb.greet(password)
-        while try !rfb.update() {}                          // the first whole picture
+        repeat { _ = try rfb.update() } while rfb.owed      // the first whole picture
         hand = Hand { try line.write($0) }
         shown = rfb.canvas; seq = 1; size = (shown.width, shown.height)
         rfb.resized = { [unowned self] w, h in state.lock(); size = (w, h); layout = nil; state.broadcast(); state.unlock() }
@@ -84,12 +84,12 @@ private final class Remote {
         Thread.detachNewThread { [self] in
             do {
                 while true {
-                    let began = ContinuousClock.now, was = (rfb.canvas.width, rfb.canvas.height), changed = try rfb.update()
+                    let began = ContinuousClock.now, changed = try rfb.update()
                     let c = rfb.canvas
                     state.lock()
-                    covered = rfb.covered
-                    // Right after a new size the picture is still empty. It comes with the next update.
-                    if was == (c.width, c.height), changed || layout == nil { shown = c; seq &+= 1; if layout == nil { layout = seq } }
+                    granted = rfb.granted
+                    // Right after a new size the picture is empty, or there only in part. It is shown once all of it has come.
+                    if !rfb.owed, changed || layout == nil { shown = c; seq &+= 1; if layout == nil { layout = seq } }
                     state.broadcast()
                     state.unlock()
                     // A film on the other screen must not fill the network: 30 pictures a second are enough.
@@ -125,26 +125,30 @@ private final class Remote {
             inputs.async { [self] in
                 do {
                     if let held = r.held { try hand.take(held) } else { try hand.release() }
-                    guard rfb.line.arrived(within: 5000, unless: isEnding) else { throw Fail("lost", "The connection to the computer was lost.") }
-                    hand.landed()
+                    try land()
                     Wire.json(["id": r.id, "ok": true])
-                } catch { Wire.no(r.id, error); drop(error) }
+                } catch { Wire.no(r.id, error); if !(error is Cancelled) { drop(error) } }
             }
         default: Wire.no(r.id, Fail("input", "Unknown command."))
         }
     }
 
     private func isEnding() -> Bool { state.lock(); defer { state.unlock() }; return ending }
+    /// Waits until the other side has everything. Stop does not wait for that, and it is no lost connection either: `end` still needs it, to let go of the keys.
+    private func land() throws {
+        guard rfb.line.arrived(within: 5000, unless: isEnding) else { throw isEnding() ? Cancelled() : Fail("lost", "The connection to the computer was lost.") }
+        hand.landed()
+    }
 
     /// Asks for the whole screen as it is now. Twice, as the first answer may have been on its way already.
     private func renew() -> Bool {
         let end = Date(timeIntervalSinceNow: 5)
         for _ in 0..<2 {
-            state.lock(); let (w, h) = size, need = covered + w * h; state.unlock()
-            guard (try? rfb.ask(all: true, w, h)) != nil else { return false }
+            state.lock(); let (w, h) = size; state.unlock()
+            guard let need = try? rfb.again(w, h) else { return false }
             state.lock()
-            while !lost, !ending, covered < need || layout == nil, Date() < end { state.wait(until: end) }
-            let ok = covered >= need && layout != nil
+            while !lost, !ending, granted < need || layout == nil, Date() < end { state.wait(until: end) }
+            let ok = granted >= need && layout != nil
             state.unlock()
             guard ok else { return false }
         }
@@ -176,8 +180,8 @@ private final class Remote {
         var pixels = c.pixels
         if (w, h) != (c.width, c.height) {
             var small = [UInt32](repeating: 0, count: w * h)
-            let ok = pixels.withUnsafeMutableBytes { from in small.withUnsafeMutableBytes { to in
-                var a = vImage_Buffer(data: from.baseAddress, height: vImagePixelCount(c.height), width: vImagePixelCount(c.width), rowBytes: c.width * 4)
+            let ok = pixels.withUnsafeBytes { from in small.withUnsafeMutableBytes { to in     // only read, so that no copy of the large one is made
+                var a = vImage_Buffer(data: UnsafeMutableRawPointer(mutating: from.baseAddress!), height: vImagePixelCount(c.height), width: vImagePixelCount(c.width), rowBytes: c.width * 4)
                 var b = vImage_Buffer(data: to.baseAddress, height: vImagePixelCount(h), width: vImagePixelCount(w), rowBytes: w * 4)
                 return vImageScale_ARGB8888(&a, &b, nil, vImage_Flags(kvImageHighQualityResampling)) == kvImageNoError
             } }
@@ -213,7 +217,7 @@ private final class Remote {
                 _ = try now()
                 switch e.t {
                 case "text":
-                    let shift = hand.held.keys.contains("shift")
+                    let shift = hand.isDown("shift")
                     for c in e.text! { _ = try full(); sent = true; try hand.type(c); usleep(2000) }
                     try hand.key("shift", shift)
                 case "key": _ = try full(); sent = true; try hand.key(e.key!.lowercased(), e.down!); usleep(2000)
@@ -229,8 +233,7 @@ private final class Remote {
                     if e.t == "wheel" { try hand.wheel(e.dx!, e.dy!) { _ = try full(); usleep(5000) } }
                 }
             }
-            guard rfb.line.arrived(within: 5000, unless: isEnding) else { throw Fail("lost", "The connection to the computer was lost.") }
-            hand.landed()
+            try land()
             Wire.json(["id": r.id, "ok": true])
         } catch {
             if error is Resized { try? hand.release() }

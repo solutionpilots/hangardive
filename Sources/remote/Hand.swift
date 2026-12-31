@@ -8,8 +8,10 @@ struct Action: Decodable {
     var button, key, text: String?
     var down: Bool?
 }
+/// A key with the sign that went out when it was pressed: only that one lets it go again, whatever Shift does meanwhile.
+struct Pressed: Codable, Equatable { let name: String, code: Int }
 /// What a lost connection leaves pressed. The next one lets it go first.
-struct Held: Codable { var keys: [String] = [], buttons: [String] = [], x = 0, y = 0 }
+struct Held: Codable { var keys: [Pressed] = [], buttons: [String] = [], x = 0, y = 0 }
 
 final class Hand {
     private let send: ([UInt8]) throws -> Void
@@ -61,13 +63,19 @@ final class Hand {
     }
 
     func key(_ name: String, _ down: Bool) throws {
-        if held.keys.contains(name) == down { return }
+        if let k = held.keys.first(where: { $0.name == name }) { if !down { try letGo(k) }; return }
+        guard down else { return }
         // With Shift held the sign that comes out is named, as other VNC programs do.
-        let code = held.keys.contains("shift") ? Self.upper[name] ?? Self.codes[name]! : Self.codes[name]!
-        if down { held.keys.append(name) } else if !loose.keys.contains(name) { loose.keys.append(name) }      // before it goes out: if that fails, nobody knows
-        try send([4, down ? 1 : 0, 0, 0] + big32(code))
-        if !down { held.keys.removeAll { $0 == name } }
+        let k = Pressed(name: name, code: isDown("shift") ? Self.upper[name] ?? Self.codes[name]! : Self.codes[name]!)
+        held.keys.append(k)                                  // before it goes out: if that fails, nobody knows
+        try send([4, 1, 0, 0] + big32(k.code))
     }
+    private func letGo(_ k: Pressed) throws {
+        if !loose.keys.contains(k) { loose.keys.append(k) }
+        try send([4, 0, 0, 0] + big32(k.code))
+        held.keys.removeAll { $0 == k }
+    }
+    func isDown(_ name: String) -> Bool { held.keys.contains { $0.name == name } }
     func type(_ c: Character) throws {
         let (name, shift) = Self.stroke(c)!
         try key("shift", shift)
@@ -93,11 +101,11 @@ final class Hand {
         for (n, bit) in [(abs(y), y < 0 ? 8 : 16), (abs(x), x < 0 ? 32 : 64)] { for _ in 0..<n { try go(); try pointer(bit); try pointer() } }
     }
     func release() throws {
-        for k in held.keys.reversed() { try key(k, false) }
+        for k in held.keys.reversed() { try letGo(k) }
         if !held.buttons.isEmpty { let was = held.buttons; loose.buttons += was.filter { !loose.buttons.contains($0) }; held.buttons = []; do { try pointer() } catch { held.buttons = was; throw error } }
     }
     func take(_ from: Held) throws {
-        held = from; held.keys = from.keys.filter { Self.codes[$0] != nil }; held.buttons = from.buttons.filter { Self.bits[$0] != nil }
+        held = from; held.keys = from.keys.filter { Self.codes[$0.name] == $0.code || Self.upper[$0.name] == $0.code }; held.buttons = from.buttons.filter { Self.bits[$0] != nil }
         try release()
     }
 }

@@ -340,7 +340,7 @@ async function startOn(what: string, roles: Roles, client: Caller | null, machin
 let current: { job: Work; using: { roles: Roles } } | null = null;
 const active = () => (current && current.job === job && busy() ? current.using.roles : null);
 /** For the agent, with the job on a connected computer. */
-const ON_REAL = "This is a real computer that belongs to the person, not a machine that can be reset. The person confirms each of your steps one by one, also moving the pointer and scrolling. So take the shortest way and no step that is not needed. Only the characters of a US keyboard can be typed.";
+const ON_REAL = "This is a real computer that belongs to the person, not a machine that can be reset. The person confirms each of your steps one by one, also moving the pointer and scrolling. So take the shortest way and no step that is not needed. Each Enter and each Tab in a text is asked about on its own. Press one key at a time, with ctrl, alt, shift or super where needed. Only the characters of a US keyboard can be typed.";
 /** A job in words for these two models. What the person or the program adds later belongs to the job from then on. */
 function startWords(what: string, roles: Roles, by: Caller | null, space: Workspace, desktop?: Desktop, far?: Far): Work {
   const client = by ? titled(by) : "";

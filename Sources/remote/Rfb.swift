@@ -10,8 +10,9 @@ struct Canvas {
     private(set) var changed = false
     static let most = 16384, area = 24_000_000      // a 6K display has 20 million
 
+    static func fits(_ w: Int, _ h: Int) throws { guard w > 0, h > 0, w <= most, h <= most, w * h <= area else { throw Fail("server", "The screen of this computer has a size that HangarDive cannot use: \(w) by \(h).") } }
     mutating func resize(_ w: Int, _ h: Int) throws {
-        guard w > 0, h > 0, w <= Self.most, h <= Self.most, w * h <= Self.area else { throw Fail("server", "The screen of this computer has a size that HangarDive cannot use: \(w) by \(h).") }
+        try Self.fits(w, h)
         if w == width && h == height { return }
         width = w; height = h; pixels = [UInt32](repeating: 0, count: w * h); changed = true
     }
@@ -37,6 +38,30 @@ struct Canvas {
     }
 }
 
+/// Which pixels have come since the whole screen was asked for. Pixel by pixel, as a computer may send one half twice and the other never.
+struct Cover {
+    private var there: [UInt8] = [], width = 0
+    private(set) var left = 0                                // so many are missing
+    mutating func begin(_ w: Int, _ h: Int) { there = [UInt8](repeating: 0, count: w * h); width = w; left = w * h }
+    mutating func end() { there = []; left = 0 }
+    mutating func add(_ x: Int, _ y: Int, _ w: Int, _ h: Int) {
+        guard left > 0, w > 0 else { return }
+        there.withUnsafeMutableBufferPointer { p in for r in y..<(y + h) { let row = p.baseAddress! + r * width + x; for i in 0..<w where row[i] == 0 { row[i] = 1; left -= 1 } } }
+    }
+    /// A part of the screen was copied: the copy is as new as where it came from.
+    mutating func copy(_ sx: Int, _ sy: Int, _ x: Int, _ y: Int, _ w: Int, _ h: Int) {
+        guard left > 0, w > 0 else { return }
+        there.withUnsafeMutableBufferPointer { p in
+            for i in 0..<h {
+                let r = sy < y ? h - 1 - i : i, to = p.baseAddress! + (y + r) * width + x
+                for i in 0..<w where to[i] == 0 { left -= 1 }
+                memmove(to, p.baseAddress! + (sy + r) * width + sx, w)
+                for i in 0..<w where to[i] == 0 { left += 1 }
+            }
+        }
+    }
+}
+
 private let unreadable = Fail("server", "The computer sent a picture that cannot be read.")
 /// The packed bytes of a rectangle, unpacked only as far as they are asked for, so that a small message cannot fill the memory. One zlib stream for the whole connection, as ZRLE wants it.
 final class Unpacker {
@@ -44,10 +69,11 @@ final class Unpacker {
     private let line: Line
     private var packed: [UInt8] = [], used = 0, left = 0, full = false
     private var out = [UInt8](repeating: 0, count: 1 << 16), at = 0, end = 0
+    private(set) var made = 0                                // so many bytes came out of this rectangle
     init(_ line: Line) throws { self.line = line; guard inflateInit_(&z, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else { throw Fail("server", "The picture cannot be unpacked.") } }
     deinit { inflateEnd(&z) }
 
-    func begin(_ count: Int) { left = count; packed = []; used = 0; at = 0; end = 0; full = false }
+    func begin(_ count: Int) { left = count; packed = []; used = 0; at = 0; end = 0; made = 0; full = false }
     /// False: there is nothing left of this rectangle.
     private func fill() throws -> Bool {
         while true {
@@ -66,7 +92,7 @@ final class Unpacker {
             z.next_in = nil; z.avail_in = 0
             guard state == Z_OK || state == Z_BUF_ERROR, n > 0 || full || used > before else { throw unreadable }
             full = n == out.count
-            if n > 0 { at = 0; end = n; return true }
+            if n > 0 { at = 0; end = n; made += n; return true }
         }
     }
     func one() throws -> Int {
@@ -149,10 +175,15 @@ final class Rfb {
     private let unpacker: Unpacker
     /// Told at once when the size of the screen changes, before anything else is read.
     var resized: (Int, Int) -> Void = { _, _ in }
-    /// How many pixels the computer has sent so far. With that somebody who asks for the whole screen knows when it is there.
-    private(set) var covered = 0
+    private var cover = Cover(), wish = 0, serving = 0
+    private let wishes = NSLock()
+    /// Every wish up to this number has got its whole new screen.
+    private(set) var granted = 0
     private var work = 0                                     // what one update has cost so far
-    private var owed = false                                 // the whole screen was asked for and has to come
+    /// The screen is new or has another size, and it is not all there yet.
+    private(set) var owed = false
+    private var coming = false                               // the first part of it is there
+    private var resizedNow = false                           // in this update, perhaps there and back again
     private var others = (count: 0, bytes: 0)                // messages without a picture, since the last one with it
     init(_ line: Line) throws { self.line = line; unpacker = try Unpacker(line) }
 
@@ -198,20 +229,27 @@ final class Rfb {
         try demand()
     }
     func ask(all: Bool, _ w: Int, _ h: Int) throws { try line.write([3, all ? 0 : 1, 0, 0, 0, 0] + big16(w) + big16(h)) }
-    private func demand() throws { owed = true; line.within(20, "The computer does not send its screen."); try ask(all: true, canvas.width, canvas.height) }
+    private func demand() throws { owed = true; coming = false; cover.begin(canvas.width, canvas.height); line.within(20, "The computer does not send its screen."); try ask(all: true, canvas.width, canvas.height) }
+    /// From another thread: the whole screen once more. Counts only what comes in updates that begin after this. The number goes into `granted` once all of it is there.
+    func again(_ w: Int, _ h: Int) throws -> Int { wishes.lock(); wish += 1; let mine = wish; wishes.unlock(); try ask(all: true, w, h); return mine }
 
     /// Reads up to the end of the next update. True: something looks different. It may take long until a message begins, but not until it ends.
     func update() throws -> Bool {
         while true {
             if !owed { line.within(nil) }
             let kind = try line.u8()
-            if !owed || kind == 0 { line.within(30, "The computer stopped in the middle of a picture.") }
+            if !owed { line.within(30, "The computer stopped in the middle of a picture.") }
             if kind == 0 {
-                owed = false; others = (0, 0); work = 0
+                others = (0, 0); work = 0
+                wishes.lock(); let asked = wish; wishes.unlock()
+                if asked != serving { serving = asked; cover.begin(canvas.width, canvas.height) }
                 _ = try line.u8()
-                let n = try line.u16(), before = (canvas.width, canvas.height)
+                let n = try line.u16(); resizedNow = false
+                // Time for the whole screen, once. An answer without anything in it, or many small ones, win no more.
+                if owed && !coming && n > 0 { coming = true; line.within(30, "The computer stopped in the middle of a picture.") }
                 for _ in 0..<n { try rectangle() }
-                if before == (canvas.width, canvas.height) { try ask(all: false, canvas.width, canvas.height) } else { try demand() }
+                if resizedNow { try demand() } else { try ask(all: false, canvas.width, canvas.height) }
+                if cover.left == 0 { owed = false; granted = serving; cover.end() }
                 let changed = canvas.changed
                 canvas.seen()
                 return changed
@@ -236,12 +274,14 @@ final class Rfb {
         if kind == -223 {
             if w == canvas.width && h == canvas.height { return }
             try costs(w * h)
+            try Canvas.fits(w, h)
+            resized(w, h)                                    // first: from now on nothing may go out for the old one
             try canvas.resize(w, h)
-            return resized(w, h)
+            resizedNow = true; cover.end()
+            return
         }
         try canvas.check(x, y, w, h)
         try costs(w * h + 64)
-        covered += w * h
         switch kind {
         case 0:
             guard w > 0 else { return }
@@ -250,16 +290,18 @@ final class Rfb {
                 let p = [UInt32](unsafeUninitializedCapacity: w) { to, n in b.withUnsafeBytes { from in for i in 0..<w { to[i] = from.loadUnaligned(fromByteOffset: i * 4, as: UInt32.self) & 0xff_ffff } }; n = w }
                 p.withUnsafeBufferPointer { canvas.row(x, y + r, $0.baseAddress!, w) }
             }
+            cover.add(x, y, w, h)
         case 1:
             let sx = try line.u16(), sy = try line.u16()
             try canvas.check(sx, sy, w, h)
-            canvas.copy(sx, sy, x, y, w, h)
+            canvas.copy(sx, sy, x, y, w, h); cover.copy(sx, sy, x, y, w, h)
         case 16:
             let n = try line.u32()
             guard n <= Zrle.most(w, h) + 65536 else { throw unreadable }
             try costs(n / 4)
             unpacker.begin(n)
             try Zrle.draw(unpacker, x, y, w, h, &canvas)
+            try costs(unpacker.made / 4); cover.add(x, y, w, h)
         default: throw Fail("server", "The computer sends its picture in a way that HangarDive does not know (\(kind)).")
         }
     }

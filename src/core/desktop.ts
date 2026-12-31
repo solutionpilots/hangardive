@@ -4,7 +4,7 @@ import type { Input, Outcome, Screen } from "./guest.ts";
 import type { Extra, Judge } from "./job.ts";
 import { CUT, STALE, type Brain, type StartBrain } from "./loop.ts";
 import type { HostInput, Link, Machine, Picture, ScreenSize } from "./machine.ts";
-import { cell, COMPOSED, composes, differs, find, hasPassword, judgeStep, keepsPassword, look, nearly, numbered, placed, presses, readStep, settles, shows, SHOWS, switched, terminal, TYPES, written, type Box, type Focus, type Looked, type Reader, type Seen, type Step } from "./screen.ts";
+import { cell, COMPOSED, composes, differs, find, hasPassword, judgeStep, keepsPassword, look, MODIFIERS, nearly, numbered, placed, presses, readStep, settles, shows, SHOWS, switched, terminal, TYPES, written, type Box, type Focus, type Looked, type Reader, type Seen, type Step } from "./screen.ts";
 import { typable, Work } from "./work.ts";
 import { CONTINUE } from "./models.ts";
 
@@ -75,7 +75,7 @@ export class DesktopJob extends Work {
   private offline = "";                                    // why its connection is gone
   private linking = false;
   private newest = 0;                                      // the number of its last picture
-  private unseen: { seq: number; at: number; did: string } | null = null;      // the last step there. If the connection breaks before a picture after it has come, or within two seconds, nobody knows what it did
+  private unseen: { seq: number; at: number; did: string }[] = [];      // the last steps there. If the connection breaks before a picture after them has come, or within two seconds, nobody knows what they did
   private flying = "";                                     // the step that is going out right now
   private cuts = 0;                                        // how often the connection was lost
   private backAt = -Infinity;                              // when the screen was shown again
@@ -111,13 +111,15 @@ export class DesktopJob extends Work {
     if (this.offline) { this.offline = why; return; }      // while it was coming back
     this.offline = why; this.round++; if (this.state.status === "open") return this.stop();
     if (this.state.status === "starting") return;          // the next picture fails, and the job with it
-    const u = this.unseen, open = [u && (this.newest <= u.seq || performance.now() - u.at < 2000) ? u.did : "", this.flying].filter((d, i, all) => d && all.indexOf(d) === i);
-    if (open.length && !this.half) this.half = nobodyKnows(this.going = open.join(", then: "));
+    const open = [...this.open().map((u) => u.did), this.flying].filter((d, i, all) => d && d !== all[i - 1] && all[i + 1] !== d.replace(/^Began: /, "")), more = open.length - 5;
+    if (open.length && !this.half) this.half = nobodyKnows(this.going = `${more > 0 ? `${more} step${more > 1 ? "s" : ""} before, then: ` : ""}${open.slice(-5).join(", then: ")}`);
     const notice = `${why} The computer keeps running. Continue connects again.`;
     if (this.back) { this.typed = []; this.held = null; this.letGo(); return this.set({ status: "paused", ask: null, help: "", notice }); }
     if (this.wanted === "takeover") this.wanted = null;    // there is nothing to take over any more
     this.pause(notice);
   }
+  /** The steps that no newer picture has followed yet, or that are too fresh to say so. */
+  private open() { return this.unseen.filter((u) => this.newest <= u.seq || performance.now() - u.at < 2000); }
   /** Connects again and shows the screen. The job stays paused: the person looks first. */
   private async reconnect(): Promise<boolean> {
     if (this.linking) return false;
@@ -125,7 +127,7 @@ export class DesktopJob extends Work {
     try {
       await this.machine.link!.again(); const { cuts } = this, p = await this.machine.frame(); if (this.over) return false;
       if (cuts !== this.cuts) throw new Error(this.offline);
-      this.offline = ""; this.unseen = null; this.backAt = performance.now(); this.size = p; this.show(p, null); this.set({ notice: LOOK }); return true;
+      this.offline = ""; this.unseen = []; this.backAt = performance.now(); this.size = p; this.show(p, null); this.set({ notice: LOOK }); return true;
     } catch (e) { this.offline = (e as Error).message; if (!this.over) this.set({ notice: `${this.offline} Continue tries again.` }); return false; }
     finally { this.linking = false; }
   }
@@ -204,7 +206,7 @@ export class DesktopJob extends Work {
   private done() { return [...this.state.steps.filter((s) => s.kind !== "person").slice(-20).map((s) => (s.kind === "answer" ? `# you already answered: ${s.text.slice(0, 1500)}` : s.text)), "# the person may have changed something on the screen since, look at it first"]; }
 
   /** Also at what a step did that may have arrived, or went out only partly. */
-  protected looked() { this.half = ""; this.leaving = false; this.unseen = null; }
+  protected looked() { this.half = ""; this.leaving = false; this.unseen = []; }
 
   /** Several steps for one line, each with a check of its own. */
   private async each(lines: string[], gone: () => boolean) {
@@ -222,6 +224,7 @@ export class DesktopJob extends Work {
     const several = presses(line); if (several) return this.each(several, gone);
     let s = readStep(line);
     if (typeof s === "string") return this.miss(s);
+    if (this.real && s.events.filter((e) => e.t === "key" && e.down && !MODIFIERS.includes(e.key)).length > 1) return this.miss("Only one key at a time can be pressed here, with ctrl, alt, shift or super.");
     // On a real computer each Enter and each Tab is a step of its own: it can send something, or lead to another field.
     if (this.real && s.act?.do === "type" && /[\n\t]/.test(s.act.text)) { const c = COMPOSED.exec(s.act.text); return c ? this.miss(`“${c[0]}” cannot be typed here: ${ONLY_US}.`) : this.each(s.act.text.split(/([\n\t])/).filter(Boolean).map((t) => (t === "\n" ? "press enter" : t === "\t" ? "press tab" : `type "${t.replace(/["\\]/g, "\\$&")}"`)), gone); }
     if (s.ms) await this.rest(s.ms, gone);
@@ -402,7 +405,7 @@ export class DesktopJob extends Work {
   private async out(events: HostInput[], on: ScreenSize) {
     this.leaving = true; if (this.real) this.flying = this.going;
     // Any other error means that nobody knows whether it arrived: `leaving` stays. The job ends with that, or the person looks first. An instruction does not answer it.
-    try { await this.machine.input(events, on); if (this.real && this.going) this.unseen = { seq: this.newest, at: performance.now(), did: this.going }; this.leaving = false; this.tapped = performance.now(); return true; }
+    try { await this.machine.input(events, on); if (this.real && this.going) this.unseen = [...this.open(), { seq: this.newest, at: performance.now(), did: this.going }]; this.leaving = false; this.tapped = performance.now(); return true; }
     catch (e) { this.partly = !!(e as { partial?: boolean }).partial; if (!this.partly && (e as Error).message !== RESIZED) { if (this.going && !(this.real && this.half)) this.half = nobodyKnows(this.going); throw e; } this.leaving = false; this.letLoose(); return false; }
     finally { this.flying = ""; }
   }

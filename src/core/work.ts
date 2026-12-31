@@ -208,7 +208,7 @@ export abstract class Work extends EventEmitter {
     if (this.held) this.typed.push({ ...this.held, t: "up", buttons: 0 } as Input);
     this.held = null;
     const { round } = this;
-    void this.sendInput().then(() => this.settle()).then(() => {
+    void this.sendInput().then(() => (round === this.round ? this.settle() : undefined)).then(() => {
       const back = this.back;
       this.giving = false;
       if (round !== this.round || this.over || !back || this.state.status !== "takeover") return;      // a connection that was lost meanwhile has paused the job

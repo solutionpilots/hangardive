@@ -1285,6 +1285,10 @@ describe("a connected computer", { concurrency: true }, () => {
     await t.until("waiting"); say(t); await once(t.job, "state"); await t.until("waiting"); say(t); await t.until("paused"); t.job.stop(); await t.job.finished;
     assert.equal(t.job.state.status, "unclear"); assert.match(t.job.state.unclear!, /600, 300.*, then: Pressed pagedown/);
   });
+  test("all steps that no picture has followed are named, and two keys at once are not pressed", async () => {
+    const t = real([["press escape", "move 600 300", "press pagedown", 'done "ok"']]); for (let i = 0; i < 2; i++) { await t.until("waiting"); say(t); await once(t.job, "state"); } await t.until("waiting"); await sleep(2100); t.drop(); t.job.stop(); await t.job.finished; assert.match(t.job.state.unclear!, /^Pressed escape, then: .*600, 300$/);
+    const u = real([["press enter+tab"], ["press ctrl+shift+s"]]); await u.until("waiting"); assert.match(u.answers[0], /one key at a time/); assert.equal(u.sent.length, 0); u.job.stop(); await u.job.finished;
+  });
   test("text with Enter and Tab in it is asked for piece by piece, and nothing of it goes out if one sign cannot be typed", async () => {
     const t = real([['type "a \\"b\\"\\tc\\n"', 'done "ok"']], { screen: WRITER }), asked: string[] = [];
     for (let i = 0; i < 4; i++) { await t.until("waiting"); const { act } = t.job.state.ask!; asked.push("text" in act ? act.text! : act.do); assert.equal(t.sent.length, i); say(t); await once(t.job, "state"); }

@@ -75,14 +75,14 @@ export function computerDesk(file: string, o: { crypt: Crypt; connect: (to: () =
         if (!agreed.has(key) && !(same && await secret(old!).then(() => true, () => false))) { if (!await confirm(name, to)) throw new Error("Not connected."); agreed.add(key); }
         const password = typed || await secret(old!);
         const m = testing = o.connect(async () => ({ ...to, password, local: isHere(to.host) }), o.guard); m.link!.checked.catch(() => {});
-        try { const p = await m.frame(); await m.link!.checked; tested = { id, at: at(to), password }; return { picture: p.jpeg.toString("base64"), width: p.width, height: p.height }; }
+        try { await m.link!.checked; const p = await m.frame(); tested = { id, at: at(to), password }; return { picture: p.jpeg.toString("base64"), width: p.width, height: p.height }; }
         finally { m.end(); await m.gone; testing = null; }
       } finally { busy = false; }
     },
     /** Another name is saved at once. Anything else only as it was just tested. */
     async save(x: Entered) {
       const { id, old, to, name, same, typed } = await entered(x); idle(id);
-      if (old && same && !typed) save(list.map((c) => (c === old ? { ...c, name } : c)));
+      if (old && same && !typed) { free(name, id); if (get(id) !== old) throw new Error("The list changed meanwhile. Try again."); save(list.map((c) => (c === old ? { ...c, name } : c))); }
       else {
         const t = tested, password = typed || (same ? await secret(old!) : "");
         if (!t || t.id !== id || t.at !== at(to) || t.password !== password) throw new Error("Test the connection first.");

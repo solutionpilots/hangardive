@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { promisify } from "node:util";
+import { constants, deflateRawSync } from "node:zlib";
 import { connectTo, type Guard } from "../src/platform/remote-mac.ts";
 import type { Place } from "../src/platform/place.ts";
 import { fakeVnc, type FakeOptions } from "./fake-vnc.ts";
@@ -14,9 +15,9 @@ const bin = mkdtempSync(join(tmpdir(), "remote-")), place = { bin } as Place, op
 const FILES = ["Line", "Here", "Rfb", "Hand", "main"].map((f) => `Sources/remote/${f}.swift`);
 before(() => { execFileSync("swiftc", ["-O", "-swift-version", "5", ...FILES, "-lz", "-o", join(bin, "hangardive-remote")]); });
 after(() => { for (const s of open) s.close(); rmSync(bin, { recursive: true, force: true }); });
-async function meet(o: FakeOptions & { with?: string; look?: Guard["check"] } = {}) {
+async function meet(o: FakeOptions & { with?: string; look?: Guard["check"]; patience?: number } = {}) {
   const server = await fakeVnc(o); open.push(server); let asked = 0;
-  const c = connectTo(place, async () => { asked++; return { host: "127.0.0.1", port: server.port, password: o.with ?? "secret12" }; }, () => ({ check: o.look ?? (async () => ""), end: () => {} })); open.push({ close: c.end });
+  const c = connectTo(place, async () => { asked++; return { host: "127.0.0.1", port: server.port, password: o.with ?? "secret12" }; }, () => ({ check: o.look ?? (async () => ""), end: () => {} }), o.patience); open.push({ close: c.end });
   return { server, c, asked: () => asked };
 }
 const until = async (f: () => boolean, ms = 3000) => { for (const end = Date.now() + ms; !f();) { if (Date.now() > end) throw new Error("it never came"); await new Promise((r) => setTimeout(r, 5)); } };
@@ -94,6 +95,21 @@ test("a computer that has the screen drawn a thousand times over is left", async
   const { server, c } = await meet(); await c.link.checked; let said = ""; c.link.dropped((w) => { said = w; });
   const one = Buffer.alloc(16); one.writeUInt16BE(320, 4); one.writeUInt16BE(200, 6); one.writeInt32BE(1, 8); server.write(Buffer.concat([Buffer.from([0, 0, 3, 232]), ...Array<Buffer>(1000).fill(one)])); await until(() => !!said); assert.match(said, /far too much/); c.end(); await c.gone;
 });
+test("what a small part of the picture unpacks to counts as work, also if nothing is drawn from it", async () => {
+  const { server, c } = await meet(); await c.link.checked; let said = ""; c.link.dropped((w) => { said = w; });
+  const much = deflateRawSync(Buffer.concat([Buffer.from([1, 1, 2, 3]), Buffer.alloc(65000)]), { finishFlush: constants.Z_SYNC_FLUSH }), parts = [Buffer.from([0, 0, 3, 232])];
+  for (let i = 0; i < 1000; i++) { const body = i ? much : Buffer.concat([Buffer.from([0x78, 1]), much]), head = Buffer.alloc(16); head.writeUInt16BE(1, 4); head.writeUInt16BE(1, 6); head.writeInt32BE(16, 8); head.writeUInt32BE(body.length, 12); parts.push(head, body); }
+  server.write(Buffer.concat(parts)); await until(() => !!said); assert.match(said, /far too much/); c.end(); await c.gone;
+});
+test("after a new size an answer without a picture in it does not count: nothing goes out until the screen is really there", async () => {
+  const { server, c } = await meet(), p = await c.frame(); await c.link.checked; server.empty(true); server.resize(400, 300); await new Promise((r) => setTimeout(r, 300));
+  const q = await c.frame({ after: p.seq, waitMs: 200 }); assert.deepEqual([q.seq, q.width], [p.seq, 320]); for (const on of [p, { width: 400, height: 300 }]) await assert.rejects(c.input([{ t: "text", text: "a" }], on), /screen size changed/); assert.equal(server.heard.length, 0);
+  server.empty(false); const n = await c.frame({ after: p.seq, waitMs: 3000 }); assert.deepEqual([n.width, n.height], [400, 300]); await c.input([{ t: "text", text: "a" }], n); await until(() => server.heard.length === 2);
+});
+test("the check for this Mac needs every part of the screen anew, and an end", async () => {
+  const a = await meet({ look: async (frame) => { a0.half(); await frame(); return ""; } }), a0 = a.server; await assert.rejects(a.c.link.checked, /does not send a new picture/); await until(() => !a0.open());
+  const b = await meet({ look: () => new Promise(() => {}), patience: 200 }); await assert.rejects(b.c.link.checked, /could not check in time/); await until(() => !b.server.open());
+});
 test("the check for this Mac gets a picture that was asked for anew", async () => {
   let seqs: number[] = []; const { server, c } = await meet({ look: async (frame) => { const before = server.full(); server.quiet(0x123456); const p = await frame(); assert.ok(server.full() >= before + 2); seqs.push(p.seq); return ""; } });
   await c.link.checked; assert.ok(seqs[0] > 1, "what the server had not told by itself is in it"); c.end(); await c.gone;
@@ -103,6 +119,11 @@ test("Stop lets go of what is pressed and disconnects, also in the middle of a l
   const going = c.input([{ t: "key", down: true, key: "shift" }, { t: "down", x: 1, y: 1, button: "left" }, { t: "pause", ms: 20000 }, { t: "text", text: "never" }], size); going.catch(() => {});
   await until(() => server.heard.some((h) => "mask" in h && h.mask === 1)); const t = Date.now(); c.end(); await assert.rejects(going); await c.gone; assert.ok(Date.now() - t < 1500);
   await until(() => !server.open()); assert.deepEqual(server.heard.slice(-2), [{ down: false, key: 0xffe1 }, { mask: 0, x: 1, y: 1 }]);
+});
+test("Stop also lets go while the other side has not taken everything yet", async () => {
+  const { server, c } = await meet(), size = { width: 320, height: 200 }; await c.frame(); await c.input([{ t: "key", down: true, key: "shift" }], size); server.deaf(true);
+  let done = 0; const many = Array.from({ length: 20000 }, (_, i) => ({ t: "move" as const, x: i % 320, y: 1 })), going: Promise<unknown>[] = []; for (let i = 0; i < 40 && done === i; i++) { going.push(c.input(many, size).then(() => { done++; }, () => {})); await new Promise((r) => setTimeout(r, 150)); }
+  assert.ok(done < going.length, "it waits for the other side"); c.end(); await new Promise((r) => setTimeout(r, 200)); server.deaf(false); await c.gone; await until(() => !server.open()); assert.ok(server.heard.some((h) => "key" in h && !h.down && h.key === 0xffe1));
 });
 test("release stops what is on its way", async () => {
   const { server, c } = await meet(); await c.frame(); const going = c.input([{ t: "down", x: 1, y: 1, button: "left" }, { t: "pause", ms: 20000 }], { width: 320, height: 200 }); going.catch(() => {});
@@ -115,6 +136,11 @@ test("a lost connection is told once, before what is on its way fails; the next 
   await assert.rejects(c.frame(), /connection/); assert.equal(asked(), 1); assert.equal(server.heard.length, 1);
   await c.link.again(); assert.equal(asked(), 2); await until(() => server.heard.length === 2); assert.deepEqual(server.heard[1], { down: false, key: 0xffe9 });
   const q = await c.frame({ after: p.seq }); assert.ok(q.seq > p.seq); c.end(); await c.gone;
+});
+test("what was pressed is let go also after several lost connections, with the sign it was pressed with", async () => {
+  let checks = 0; const { server, c } = await meet({ look: async (frame) => { if (++checks === 2) { server.drop(); await new Promise((r) => setTimeout(r, 100)); } await frame(); return ""; } }), p = await c.frame(); await c.link.checked;
+  await c.input([{ t: "key", down: true, key: "shift" }, { t: "key", down: true, key: "b" }], p); server.drop(); await until(() => !server.open()); for (let i = 0, lost = false; i < 500 && !lost; i++) { lost = await c.frame().then(() => false, () => true); await new Promise((r) => setTimeout(r, 5)); }
+  await assert.rejects(c.link.again()); assert.equal(server.heard.length, 2); await c.link.again(); await until(() => server.heard.length === 4); assert.deepEqual(server.heard.slice(2), [{ down: false, key: 0x42 }, { down: false, key: 0xffe1 }]); c.end(); await c.gone;
 });
 test("no way back: again says why, and can be tried once more", async () => {
   const { server, c } = await meet(); await c.frame(); await c.link.checked; server.close(); await until(() => !server.open()); let lost = false; c.link.dropped(() => { lost = true; }); await until(() => lost).catch(() => {});
