@@ -180,6 +180,8 @@ function show(s) {
   if (!live || s.status === "starting") { $("screen").hidden = true; $("screen").removeAttribute("src"); }
   $("ended").textContent = open ? `The ${s.machine ? "machine" : "page"} stays open for 15 minutes${ahead.keep ? "" : ", or until a waiting job starts,"} so you can ask more.${ahead.keep && !ahead.paused && !ahead.unclear.length && ahead.jobs.some((q) => !q.problem) ? " Then the next job starts." : ""} Finish ${s.machine?.keep ? "shuts it down" : `deletes the ${s.machine ? "copy" : "VM"}`} now.` : s && !live ? `${text}. ${after(s.machine)}` : ""; $("finish").hidden = !open; $("finish").title = s?.machine?.keep ? "End the job and shut down the machine" : "End the job and delete its virtual machine"; body.toggle("open", open); $("back").hidden = live || s?.machine?.trouble !== "unclean"; if (other || shownAnswer !== end) { shownAnswer = end; $("result").replaceChildren(...rich(end)); $("proof").replaceChildren(...proof(end ? s.proof : null)); $("copy").textContent = "Copy"; } $("copy").hidden = !end;
   $("unclear").hidden = !check; $("unclear-step").textContent = check ? s.unclear ?? "" : ""; $("unclear-end").hidden = !check || !ahead.unclear.some((u) => u.id === s.id);
+  // A button of its own for each job: a press, also with the keyboard, that began on the one before never counts for a job that came forward meanwhile.
+  if (check && $("checked").dataset.job !== s.id) { const b = $("checked").cloneNode(true), { id } = s; b.dataset.job = id; b.onclick = () => window.hangardive.checked(id); $("checked").replaceWith(b); }
   if (s?.ask?.id !== (ask ?? undefined)) question(s?.ask ?? null);
   $("ask").hidden = !s?.ask;
   $("paused").querySelector(".end p").textContent = `The agent then looks at the ${s?.machine ? "screen" : "page"} again.`;
@@ -410,7 +412,7 @@ $("yes").onclick = async () => {
   try { await window.hangardive.reply(id, true, $("for-job").checked); } catch (e) { $("counts").textContent = e.message.replace(/^.*?Error: /, ""); }
   if (ask === id) $("yes").disabled = false;               // not confirmed: the question stays open
 };
-$("pause").onclick = () => window.hangardive.pauseQueue(!ahead.paused); $("checked").onpointerdown = () => { pressedFor = chosen; }; $("checked").onclick = (e) => { if (!e.detail || pressedFor === chosen) void window.hangardive.checked(chosen); };      // never the job that came forward meanwhile
+$("pause").onclick = () => window.hangardive.pauseQueue(!ahead.paused);
 $("keep-page").onchange = () => window.hangardive.keepPage($("keep-page").value === "keep").catch(said);
 window.hangardive.onQueue(queue); void window.hangardive.queue().then(queue);
 window.hangardive.onPast(jobs);
