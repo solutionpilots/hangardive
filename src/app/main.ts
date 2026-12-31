@@ -16,9 +16,10 @@ import { Attention } from "./attention.ts";
 import { Panel, type Click, type Shown } from "./panel.ts";
 import { readInput } from "./input.ts";
 import { BOTH, Bridge, mayAdd, type Caller } from "./bridge.ts";
+import { Queue, type Waiting } from "./queue.ts";
 import type { Check } from "../mcp/tools.ts";
 import { granted, jobText, type Workspace } from "../core/workspaces.ts";
-import { allOf, allowClient, allowIn, answerOffer, autoUpdate, choices, chooseRole, extra, isAllowed, keyless, known, lock, lookForModels, machineChannels, mayAll, offer, openSettings, panelWanted, poses, priced, spaceNamed, spaceOf, spacesShown, settingsWindow, tellSettings, unlock, modelFor, rolesChosen, rolesForJob, settingsChannels, startSettings, updateChannels, addRefused, offers } from "./settings.ts";
+import { allOf, allowClient, allowIn, answerOffer, autoUpdate, choices, chooseRole, extra, isAllowed, keyless, known, lock, lookForModels, keepPage, keepsPage, machineChannels, mayAll, offer, openSettings, panelWanted, poses, priced, spaceNamed, spaceOf, spacesShown, settingsWindow, tellSettings, unlock, modelFor, rolesChosen, rolesForJob, settingsChannels, startSettings, updateChannels, addRefused, offers } from "./settings.ts";
 import { Updates } from "./updates.ts";
 import { jobList, newest, type Listed } from "./history.ts";
 import { openReport, startReport } from "./report.ts";
@@ -100,7 +101,7 @@ const busy = () => !!job && !ENDED.includes(job.state.status);
 /** Where new versions are. Only a build made for release has this file; one from the source could not check them. */
 const feed = () => { const f = join(root, "update-feed"); return process.env.HANGARDIVE_TEST_FEED ?? (app.isPackaged && existsSync(f) ? readFileSync(f, "utf8").trim() : ""); };
 /** While a job runs, a machine is open or something is being built, nothing restarts the app. */
-const occupied = () => busy() || preparing || queue.length > 0 || setup.state === "building" || renewing || !!desk?.pending();
+const occupied = () => busy() || preparing || queue.list.length > 0 || setup.state === "building" || renewing || !!desk?.pending();
 const update = () => ({ phase: updates?.state.phase ?? "off", version: updates?.state.version ?? "", text: updates?.state.text ?? "", trouble: updates?.trouble ?? false, waits: occupied() });
 function restart() { if (closing || updates.state.phase !== "ready") return; if (occupied()) throw new Error("Something is still running. The new version is installed when you quit HangarDive."); closing = true; updates.install(); }
 /** From the moment the app is on its way out no new job begins, also none from another program. */
@@ -182,7 +183,7 @@ function changed() {
   if (!busy() || job?.state.status === "open") lock();
   keepAwake();
   send("state", shown()); send("update", update());
-  tray.setTitle(program || job?.state.ask || job?.state.help ? " 1" : "");
+  tray.setTitle(program || job?.state.ask || job?.state.help || queue.waits && queue.unclear.length ? " 1" : "");
   void next();
   const mine = job, pause = job?.state.pause;                // an open menu stays with the job and the pause it was made for
   tray.setContextMenu(Menu.buildFromTemplate([
@@ -246,33 +247,35 @@ async function clicked(id: string, what: Click): Promise<boolean> {
   return true;
 }
 
-/** Jobs of the person that wait for the one before them. They start one after the other, as they were written. `problem`: this one could not start and lets the others pass. */
-type Waiting = { id: string; what: string; agreed: string; machine?: string; space: string; on: string; problem: string };
-let queue: Waiting[] = [], loggingOut = false, moving = false, direct = 0, numbered = 0;
+/** Jobs of the person that wait for the one before them. */
+const queue = new Queue();
+/** `starting`: a job is on its way to the one slot, whoever it comes from. `moving`: the next one from the queue is. */
+let loggingOut = false, moving = false, starting = 0;
 const fromQueue = new WeakSet<Work>();
-const queueShown = () => queue.map(({ id, what, on, problem }) => ({ id, title: what, on, problem }));
+const queueShown = () => ({ jobs: queue.list.map(({ id, what, on, problem }) => ({ id, title: what, on, problem })), paused: queue.paused, keep: keepsPage(), unclear: queue.unclear.map(({ id, title, step }) => ({ id, title, step })) });
 const tellQueue = () => { send("queue", queueShown()); send("update", update()); };
-const queued = () => queue.some((q) => !q.problem);
-/** Is there a job that has not given its answer yet, or one about to start? */
-const taken = () => preparing || moving || direct > 0 || busy() && job!.state.status !== "open";
-function enqueue(w: Omit<Waiting, "id" | "problem">) {
-  if (queue.length >= 30) throw new Error("There are 30 jobs waiting already.");
-  queue.push({ ...w, id: `next ${++numbered}`, problem: "" }); tellQueue(); void next();
-}
+/** Has the job of the moment not made room for the next one of the person yet? With its answer it does, unless they want its page to stay. */
+const working = () => busy() && (job!.state.status !== "open" || keepsPage());
+/** Does a job work, or is one about to start? */
+const taken = () => preparing || moving || starting > 0 || working();
+/** After every change of the queue by the person. */
+const requeued = () => { changed(); tellQueue(); };
 /** Takes a job out of the queue and gives back its words and where it was meant to run. */
-function unqueue(id: unknown) { const q = queue.find((o) => o.id === id); if (!q || q === going) return null; queue = queue.filter((o) => o !== q); tellQueue(); return { what: q.what, on: q.on, place: q.machine ?? (q.space ? `space:${q.space}` : "") }; }
-let going: Waiting | null = null, begins = false;            // `begins`: the job that is being made right now comes from the queue
+function unqueue(id: unknown) { const q = queue.take(id); if (!q) return null; requeued(); return { what: q.what, on: q.on, place: q.machine ?? (q.space ? `space:${q.space}` : "") }; }
+/** Nothing is wrong with the job: it is just not its turn any more. */
+class Later extends Error {}
+let begins = false;                                         // the job that is being made right now comes from the queue
 async function next() {
-  if (closing || loggingOut || taken() || !queued()) return;
-  moving = true;
-  const n = going = queue.find((q) => !q.problem)!;
+  if (closing || loggingOut || taken() || !queue.first) return;
+  moving = true; let n: Waiting | null = null;
   try {
     // The machine of the job before is given back first.
     if (job && !busy()) { await job.finished.catch(() => {}); await dropped; }
+    n = queue.first; if (!n) return;                         // paused or taken out meanwhile
     const roles = await rolesForJob(n.space); if (n.agreed !== terms(roles)) throw new Error("The models changed since you wrote this job. Send it again.");
-    await startOn(n.what, roles, null, n.machine, n.space, undefined, true); queue = queue.filter((q) => q !== n);
-  } catch (e) { if (!closing && !loggingOut && !(busy() && job!.state.status !== "open") && !preparing) n.problem = (e as Error).message; }        // another program was faster: it waits on
-  finally { moving = false; going = null; tellQueue(); send("state", shown()); setImmediate(() => void next()); }
+    await startOn(n.what, roles, null, n.machine, n.space, undefined, n); queue.take(n.id);
+  } catch (e) { if (n && !(e instanceof Later) && !closing && !loggingOut && !working()) n.problem = (e as Error).message; }        // paused, moved down, or the page is needed after all: it waits on
+  finally { moving = false; tellQueue(); send("state", shown()); setImmediate(() => void next()); }
 }
 
 let bridge: Bridge | null = null;
@@ -304,13 +307,15 @@ async function archive(id: unknown) {
 }
 let preparing = false;      // the one job slot is taken while the machine of a job is still being prepared
 const free = () => { if (closing) throw new Error("HangarDive is closing."); if (busy() || preparing) throw new Error("Another job is still running."); };
+/** The program that started a job. */
+const from = new WeakMap<Work, Caller>();
 /** The one job of the moment takes its place; `make` creates it. */
 function begin(make: () => Work): Work {
   free();
   const now = make();                                       // if this fails, the list stays as it is
   past = trim(job ? [listed(job), ...past] : past, 1);      // the new job takes a place
   job = now; if (begins) fromQueue.add(now);
-  now.on("state", changed);
+  now.on("state", () => { if (now.state.status === "unclear") { const l = now.listed(); queue.ended({ id: l.id, title: l.title, step: l.unclear ?? "", by: from.get(now) ?? null }); tellQueue(); } changed(); });
   last = null; now.on("screen", (s) => { if (job === now) { last = s; panel.picture(s); } send("screen", s); });
   // It runs from here on. If a window cannot be told, that must not look as if no job had started: a program would start it again.
   try { send("past", past); changed(); } catch (e) { console.error("a window was not told about the new job:", (e as Error).message); }
@@ -318,9 +323,10 @@ function begin(make: () => Work): Work {
 }
 const noImage = () => (!renewing && imageState(place) !== "ready" ? "The VM is not set up yet. The person can do this in the app." : "");
 /** Why no job of another program can start now, or "". A job that has given its answer makes room, but the page of the person's own job is not taken away. */
-function full(): string {
+function full(client: Caller): string {
   if (closing) return "HangarDive is closing."; if (loggingOut) return "The Mac is shutting down.";
-  if (queued()) return "The person has more jobs waiting. Try again later.";
+  const no = queue.refuses(client); if (no) return no;
+  if (moving || starting) return "Another job is still running.";
   if (job?.state.status === "open") return job.state.client ? "" : "The person still has the page of their last job open. Try again in a few minutes.";
   return busy() || preparing ? "Another job is still running." : "";
 }
@@ -357,22 +363,28 @@ const linger = () => (process.env.HANGARDIVE_TEST_PAGE ? Number(process.env.HANG
 /** The machine of the last job has been given back. */
 let dropped: Promise<unknown> = Promise.resolve();
 const CHANGED = "The models or the permission changed meanwhile. Try again.";
-/** The one way a job in words starts. The slot is taken before anything is prepared. */
-async function startOn(what: string, roles: Roles, client: Caller | null, machine?: string, space = "", still: (at: Workspace) => boolean = () => true, waited = false): Promise<Work> {
-  const no = client ? full() : ""; if (no) throw new Error(no);
+/** The one way a job in words starts, whoever it comes from. The slot is taken before anything is prepared. `waited`: its place in the queue. */
+async function startOn(what: string, roles: Roles, client: Caller | null, machine?: string, space = "", still?: (at: Workspace) => boolean, waited?: Waiting): Promise<Work> {
+  const no = client ? full(client) : ""; if (no) throw new Error(no);
+  starting++; try { return await startNow(what, roles, client, machine, space, still, waited); } finally { starting--; setImmediate(() => void next()); }
+}
+async function startNow(what: string, roles: Roles, client: Caller | null, machine: string | undefined, space: string, still: (at: Workspace) => boolean = () => true, waited?: Waiting): Promise<Work> {
+  /** The person may have paused the queue, changed its order or taken this job out meanwhile. Asked before the page of the last job goes away, and again right before the start. */
+  const turn = () => { if (waited && queue.first !== waited) throw new Later(); };
+  turn(); if (waited && working()) throw new Later();
   // A job that has given its answer makes room.
   if (job?.state.status === "open") {
     const last = job; last.stop(); await last.finished; await dropped;
   }
   const at = spaceOf(space); if (!at) throw new Error("This workspace was deleted.");       // never another one instead
-  free(); let desktop: Desktop | undefined;
-  if (machine) { preparing = true; try { desktop = await prepare(machine); } finally { preparing = false; setImmediate(() => void next()); } }
+  free(); turn(); let desktop: Desktop | undefined;
+  if (machine) { preparing = true; try { desktop = await prepare(machine); } finally { preparing = false; } }
   // Making room and preparing take a moment. What another program was allowed must still be so, and the models must still be the chosen ones, at the same addresses.
   try {
     const chosen = await rolesForJob(space), now = spaceOf(space); if (!now || !still(now) || terms(chosen) !== terms(roles)) throw new Error(CHANGED);
-    if (loggingOut) throw new Error("The Mac is shutting down."); if (client && queued()) throw new Error("The person has more jobs waiting. Try again later.");
-    begins = waited; try { return startWords(what, chosen, client, now, desktop); } finally { begins = false; }
-  } catch (e) { desktop?.stop.abort(); void desktop?.lease.then((l) => l.drop(), () => {}); setImmediate(() => void next()); throw e; }
+    if (loggingOut) throw new Error("The Mac is shutting down."); turn(); const no = client ? queue.refuses(client) : ""; if (no) throw new Error(no);
+    begins = !!waited; try { return startWords(what, chosen, client, now, desktop); } finally { begins = false; }
+  } catch (e) { desktop?.stop.abort(); await desktop?.lease.then((l) => l.drop(), () => {}); throw e; }      // given back before another job may ask for the same machine
 }
 /** The models of the running job. The person can choose others in the window meanwhile; they count from the next step on. */
 let current: { job: Work; using: { roles: Roles } } | null = null;
@@ -395,7 +407,7 @@ function startWords(what: string, roles: Roles, by: Caller | null, space: Worksp
     catch (e) { machine?.end(); stop.abort(); void lease.then((l) => l.drop(), () => {}); throw e; }
     dropped = now.finished.then(() => lease.then((l) => l.drop(), () => {})).then(keepList);                // a job that never started its machine. Then whether the copy is gone is written down
   } else now = start(what, plan, second, !process.env.HANGARDIVE_TEST_PAGE, client, mode, space);
-  current = { job: now, using }; chose.set(now, using);
+  current = { job: now, using }; chose.set(now, using); if (by) from.set(now, by);
   return now;
 }
 
@@ -455,7 +467,7 @@ function check(client: Caller, machine: string, space: string): Check {
   if (machine && space) throw new Error(BOTH);
   let at: ReturnType<typeof named>; try { at = named(client, machine, space); } catch (e) { return no("unknown_name", (e as Error).message); }
   const there = at.space ? may(at.space, " in this workspace") : null; if (there) return there;
-  const why = full(); if (why) return no("busy", why);
+  const why = full(client); if (why) return no("busy", why);
   const missing = at.machine ? desk.store.hinders(at.machine, job?.state.status === "open" && on.get(job)?.spec.id === at.machine) : { busy: false, why: noImage() };
   if (missing?.why) return no(missing.busy ? "busy" : "not_ready", missing.why);
   return { can_start: true, reason: "ready", why: "A job could start now. start_job checks everything again." };
@@ -508,11 +520,20 @@ else {
   app.on("activate", show);
   app.on("window-all-closed", () => {});
   let quitting = false, done = false, leaving = false;
+  /** Quitting loses the jobs that wait, so the person is asked first. Never while the Mac logs out or shuts down: that would hold it up. */
+  let quits: AbortController | null = null;
+  async function sureToQuit() {
+    if (quits) return; const mine = quits = new AbortController(), n = queue.list.length;
+    if (win?.isMinimized()) win.restore(); show(); if (!win!.isVisible()) await new Promise<void>((ok) => { win!.once("show", ok); win!.once("closed", ok); });
+    const r = mine.signal.aborted || !win ? null : await dialog.showMessageBox(win, { type: "question", message: n === 1 ? "A job is still waiting. Quit anyway?" : `${n} jobs are still waiting. Quit anyway?`, detail: `${n === 1 ? "It is" : "They are"} gone after you quit.${busy() ? " The job that runs now is stopped." : ""}`, buttons: ["Quit", "Cancel"], defaultId: 1, cancelId: 1, signal: mine.signal }).catch(() => null);
+    quits = null; if (r?.response === 0 && !mine.signal.aborted) { closing = true; app.quit(); }
+  }
   // The person can call off a logout. If the app is then still here, Quit stops and waits for things again.
   const stayed = () => { leaving = false; if (loggingOut) { loggingOut = false; void next(); } };
   app.on("browser-window-focus", stayed);
   app.on("will-quit", () => { void stopBuilding(); bridge?.close(); });
   app.on("before-quit", (e) => {
+    if (!leaving && !closing && queue.list.length) { e.preventDefault(); void sureToQuit(); return; }
     if (!leaving) closing = true;
     if (leaving || done || (!quitting && !busy() && !desk?.pending() && !isBuilding() && !saving)) return;
     e.preventDefault();
@@ -553,6 +574,8 @@ else {
       { role: "help", submenu: [{ label: "Report a Problem…", click: () => openReport() }, { type: "separator" }, { label: "Solution Pilots Website", click: () => void shell.openExternal(HOME) }] },
     ]));
     handle("state", shown); handle("queue", queueShown); handle("unqueue", unqueue);
+    handle("queue-move", (id: unknown, up: unknown) => { queue.move(id, up === true); requeued(); }); handle("queue-pause", (on: unknown) => { queue.paused = on === true; requeued(); });
+    handle("queue-checked", (id: unknown) => { queue.checked(id); requeued(); }); handle("queue-keep", async (on: unknown) => { try { await keepPage(on); } finally { requeued(); } });
     handle("past", () => past); handle("kept", aboutList); handle("remove", remove); handle("archive", archive);
     // Jobs without a model, for the app's own tests.
     if (process.env.HANGARDIVE_TEST_PAGE) handle("start", (kind: unknown) => { kind === "upload" ? start("Upload three invoices on the test page", uploads) : start("Pay the invoice on the test page", planner); });
@@ -580,8 +603,8 @@ else {
       const roles = await rolesForJob(space);
       if (agreed !== terms(roles)) throw new Error("the models changed");          // the person agreed to others
       const on = machine && !space ? String(machine) : undefined;
-      if (!taken() && !queued()) { direct++; try { await startOn(what, roles, null, on, space); return false; } finally { direct--; setImmediate(() => void next()); } }
-      enqueue({ what, agreed, machine: on, space, on: on ? desk.store.get(on).name : space ? spaceOf(space)!.name : "" }); return true;
+      if (!taken() && !queue.waits && !queue.stopped) { await startOn(what, roles, null, on, space); return false; }
+      queue.add({ what, agreed, machine: on, space, on: on ? desk.store.get(on).name : space ? spaceOf(space)!.name : "" }); requeued(); return true;
     });
     handle("role", async (which: unknown, role: unknown, fresh: unknown, place: unknown) => {
       const running = fresh === true ? null : active(), at = current;
@@ -604,7 +627,7 @@ else {
     handle("answer-offer", async (id: unknown) => { try { await answerOffer(id); return ""; } catch (e) { return (e as Error).message; } });
     handle("stop", (id: unknown) => { if (id === undefined || job?.state.id === id) job?.stop(); });      // a late press never ends the job after it
     powerMonitor.on("suspend", leave); powerMonitor.on("resume", comeBack);
-    powerMonitor.on("shutdown", () => { leaving = loggingOut = true; job?.stop(); setTimeout(stayed, 60000); });      // logging out: a machine that keeps its disk is shut down by its own program, macOS waits for that
+    powerMonitor.on("shutdown", () => { leaving = loggingOut = true; quits?.abort(); job?.stop(); setTimeout(stayed, 60000); });      // logging out: a machine that keeps its disk is shut down by its own program, macOS waits for that
     powerMonitor.on("lock-screen", () => { locked = true; checking?.end.abort(); if (program?.box) { program.box.abort(); program.box = null; } look(); });
     powerMonitor.on("unlock-screen", () => { locked = false; attention.again(); unlocked(); look(); });
     handle("resume", (id: unknown, pause: unknown) => { if (job && job.state.id === id) job.goOn(Number(pause)); });

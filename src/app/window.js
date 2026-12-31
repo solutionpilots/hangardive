@@ -49,18 +49,31 @@ function state(s) {
 const drafts = new Map(); let sending = "", meant = "";       // meant: the running job that the words in the field were written for
 function view(id) { if (id === chosen) return; drafts.set(chosen, [$("what").value, meant]); chosen = id; [$("what").value, meant] = drafts.get(id) ?? ["", ""]; }
 /** The job before has not given its answer yet: a new one waits for it. */
-const waits = () => !over(cur) && cur.status !== "open" || next.some((q) => !q.problem);
-let next = [];
-function queue(list) {
-  next = list; $("next-title").hidden = !list.length;
-  $("next").replaceChildren(...list.map((q) => {
+const waits = () => !over(cur) && (cur.status !== "open" || ahead.keep) || ahead.paused || ahead.unclear.length > 0 || ahead.jobs.some((q) => !q.problem);
+let ahead = { jobs: [], paused: false, keep: false, unclear: [] };
+function queue(now) {
+  ahead = now; const list = now.jobs, at = $("next").contains(document.activeElement) ? document.activeElement.dataset.does : "";
+  $("next-head").hidden = !list.length && !now.paused && !now.unclear.length; $("keep").hidden = !list.length; $("keep-page").value = now.keep ? "keep" : "";
+  $("next-title").textContent = now.paused ? "Next, paused" : "Next"; $("pause").textContent = now.paused ? "Continue" : "Pause"; $("pause").hidden = !list.length && !now.paused;
+  // One after the other: each step has to be looked at by itself. In words of its own, as the job may not be in the list any more.
+  const u = now.unclear[0]; if ($("checks-first").dataset.id !== (u?.id ?? "")) {
+    $("checks-first").dataset.id = u?.id ?? ""; $("checks-first").replaceChildren(); if (u) {
+      const p = document.createElement("p"), s = document.createElement("p"), b = document.createElement("button");
+      p.textContent = `Stopped. Nobody knows whether the last step of “${u.title.slice(0, 80)}” happened${u.step ? ":" : "."}`; s.textContent = u.step; b.textContent = "Checked, Continue"; b.onclick = () => window.hangardive.checked(u.id); $("checks-first").append(p, s, b);
+    }
+  }
+  $("next").replaceChildren(...list.map((q, i) => {
     const d = document.createElement("div"), b = document.createElement("button"), t = document.createElement("span"), x = document.createElement("button"); d.role = "listitem";
     t.textContent = q.title; b.append(t); b.title = `${q.title.slice(0, 300)}\n\nClick to change it`; if (q.on || q.problem) { const s = document.createElement("small"); s.textContent = q.problem || `On ${q.on}`; s.className = q.problem ? "bad" : ""; t.append(s); }
     b.onclick = async () => { if ($("what").readOnly) return; view(""); draw(); if ($("what").value.trim()) return said(new Error("Send or delete the text here first. Then this job can be changed.")); $("what").readOnly = true; const was = await window.hangardive.unqueue(q.id).finally(() => { $("what").readOnly = false; }); if (!was) return; view(""); $("what").value = was.what; chosenName = was.on; choosePlace(was.place); };
     x.className = "remove"; x.textContent = "×"; x.title = "Remove"; x.setAttribute("aria-label", `Remove ${q.title.slice(0, 80)}`); x.onclick = () => window.hangardive.unqueue(q.id);
-    d.append(b, x); return d;
+    const order = document.createElement("div"); order.className = "order"; order.hidden = list.length < 2;
+    for (const [up, sign] of [[true, "▴"], [false, "▾"]]) { const o = document.createElement("button"); o.textContent = sign; o.title = up ? "Move up" : "Move down"; o.setAttribute("aria-label", `${o.title}: ${q.title.slice(0, 80)}`); o.dataset.does = `${q.id} ${up}`; o.disabled = up ? !i : i === list.length - 1; o.onclick = () => window.hangardive.moveQueued(q.id, up); order.append(o); }
+    d.append(b, order, x); return d;
   }));
-  go();
+  // The keyboard stays with the job that was moved, on the other arrow once it is at the end.
+  if (at) { const o = [...$("next").querySelectorAll(".order button")].find((o) => o.dataset.does === at); (o?.disabled ? [...o.parentElement.children].find((e) => !e.disabled) : o)?.focus(); }
+  draw();
 }
 function jobs(list) { past = list; draw(); }
 /** Earlier jobs that could not be read or saved. */
@@ -177,8 +190,10 @@ function show(s) {
   $("busy").hidden = !live || !["starting", "running", "stopping"].includes(s.status); $("busy-text").textContent = s?.status === "starting" ? "Starting the virtual machine" : s?.status === "stopping" ? "Ending" : `Working${working()}`;
   $("page").textContent = s?.page || (s?.machine?.name ?? "");
   if (!live || s.status === "starting") { $("screen").hidden = true; $("screen").removeAttribute("src"); }
-  $("ended").textContent = open ? `The ${s.machine ? "machine" : "page"} stays open for 15 minutes, or until a waiting job starts, so you can ask more. Finish ${s.machine?.keep ? "shuts it down" : `deletes the ${s.machine ? "copy" : "VM"}`} now.` : s && !live ? `${text}. ${after(s.machine, s.times?.started && !s.times.ended)}` : ""; $("finish").hidden = !open; $("finish").title = s?.machine?.keep ? "End the job and shut down the machine" : "End the job and delete its virtual machine"; body.toggle("open", open); $("back").hidden = live || s?.machine?.trouble !== "unclean"; if (other || shownAnswer !== end) { shownAnswer = end; $("result").replaceChildren(...rich(end)); $("proof").replaceChildren(...proof(end ? s.proof : null)); $("copy").textContent = "Copy"; } $("copy").hidden = !end; $("put-away").hidden = !s || live || !!s.archived;
-  $("unclear").hidden = !check; $("unclear-step").textContent = check ? s.unclear ?? "" : "";
+  $("ended").textContent = open ? `The ${s.machine ? "machine" : "page"} stays open for 15 minutes${ahead.keep ? "" : ", or until a waiting job starts,"} so you can ask more.${ahead.keep && !ahead.paused && !ahead.unclear.length && ahead.jobs.some((q) => !q.problem) ? " Then the next job starts." : ""} Finish ${s.machine?.keep ? "shuts it down" : `deletes the ${s.machine ? "copy" : "VM"}`} now.` : s && !live ? `${text}. ${after(s.machine, s.times?.started && !s.times.ended)}` : ""; $("finish").hidden = !open; $("finish").title = s?.machine?.keep ? "End the job and shut down the machine" : "End the job and delete its virtual machine"; body.toggle("open", open); $("back").hidden = live || s?.machine?.trouble !== "unclean"; if (other || shownAnswer !== end) { shownAnswer = end; $("result").replaceChildren(...rich(end)); $("proof").replaceChildren(...proof(end ? s.proof : null)); $("copy").textContent = "Copy"; } $("copy").hidden = !end; $("put-away").hidden = !s || live || !!s.archived;
+  $("unclear").hidden = !check; $("unclear-step").textContent = check ? s.unclear ?? "" : ""; $("unclear-end").hidden = !check || !ahead.unclear.some((u) => u.id === s.id);
+  // A button of its own for each job: a press, also with the keyboard, that began on the one before never counts for a job that came forward meanwhile.
+  if (check && $("checked").dataset.job !== s.id) { const b = $("checked").cloneNode(true), { id } = s; b.dataset.job = id; b.onclick = () => window.hangardive.checked(id); $("checked").replaceWith(b); }
   $("used").textContent = used(s?.used);
   if (s?.ask?.id !== (ask ?? undefined)) question(s?.ask ?? null);
   $("ask").hidden = !s?.ask;
@@ -419,6 +434,8 @@ pressed($("yes"), () => ask, async () => {
   try { await window.hangardive.reply(id, true, $("for-job").checked); } catch (e) { $("counts").textContent = e.message.replace(/^.*?Error: /, ""); }
   if (ask === id) $("yes").disabled = false;               // not confirmed: the question stays open
 });
+$("pause").onclick = () => window.hangardive.pauseQueue(!ahead.paused);
+$("keep-page").onchange = () => window.hangardive.keepPage($("keep-page").value === "keep").catch(said);
 window.hangardive.onQueue(queue); void window.hangardive.queue().then(queue);
 window.hangardive.onPast(jobs);
 window.hangardive.past().then(jobs); window.hangardive.onKept(kept); window.hangardive.kept().then(kept); window.hangardive.state().then(state);
