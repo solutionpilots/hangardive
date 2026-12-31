@@ -149,7 +149,8 @@ JS = r"""
   // The button that Enter presses in this field.
   const main = e => { const f = e.form; return f ? [...formFields(f)].find(x => x.type === 'submit' || x.type === 'image') || null : null; };
   // Why this step cannot be done with this element, or ''.
-  const unfit = (e, act) => { const b = act.do === 'enter' ? main(e) : e.type === 'submit' || e.type === 'image' ? e : null;
+  const unfit = (e, act) => { if (act.do === 'attach') return !e.matches('input[type=file]') ? 'this is not a field for a file: attach works only with an element of the type "file"' : e.webkitdirectory ? 'this field takes a whole folder' : '';
+    const b = act.do === 'enter' ? main(e) : e.type === 'submit' || e.type === 'image' ? e : null;
     if (['click', 'confirm', 'enter'].includes(act.do) && (b || act.do === 'enter') && e.form && [...formFields(e.form)].some(x => filled.has(x)) && method(e.form, b) !== 'post') return 'this form would put the login into the address; the person has to sign in';
     const outer = act.do === 'click' || act.do === 'confirm' ? above(e, 'button') : null;
     if (outer && outer !== e && outer.form && outer.type !== 'button') return 'it lies inside another button; click that one';
@@ -198,8 +199,9 @@ JS = r"""
       t += (last && last !== p ? '\n' : ' ') + n.data.slice(from, to).replace(/\s+/g, ' ').trim(); last = p; }
     return t.trim().slice(0, most).toWellFormed(); };
   globalThis.hangardive = {
-    view(most = 400, chars = 12000) { const far = e => { const r = e.getBoundingClientRect(); return Math.max(0, r.top - innerHeight, -r.bottom); };
-      let found = every(sel).filter(seen);
+    view(most = 400, chars = 12000, attach = false) { const far = e => { const r = e.getBoundingClientRect(); return Math.max(0, r.top - innerHeight, -r.bottom); };
+      // With files to attach, a file field counts also where the page hides it behind a button of its own.
+      let found = every(sel).filter(e => seen(e) || attach && e.matches('input[type=file]'));
       // Too many: those near what is on the screen, still in the order of the page.
       if (found.length > most) { const near = new Set(found.map(e => [far(e), e]).sort((a, b) => a[0] - b[0]).slice(0, most).map(x => x[1])); found = found.filter(e => near.has(e)); }
       const out = found.map(e => { if (!ids.has(e)) { ids.set(e, next); nodes.set(next++, new WeakRef(e)); }
@@ -216,7 +218,7 @@ JS = r"""
     scroll(d, id = 0) { const e = id && nodes.get(id) && nodes.get(id).deref(), q = e && region(e, d) || scroller(d); if (!q) return false; q.scrollBy({ top: d * q.clientHeight * 0.8, behavior: 'instant' }); return true; },
     look(id, act = { do: 'click' }) { const e = nodes.get(id) && nodes.get(id).deref();
       if (!e || !e.isConnected) return { gone: 'the element is no longer there' };
-      if (!seen(e) || !hit(e)) return { gone: 'the element is hidden or covered' };
+      if (act.do !== 'attach' && (!seen(e) || !hit(e))) return { gone: 'the element is hidden or covered' };      // nothing is clicked for a file
       const no = unfit(e, act); if (no) return { gone: no }; const f = facts(e);
       // What decides about this step, if it was cut: the element, the entry of a list, or the button that Enter presses.
       const says = act.do === 'choose' ? lists(e).find(o => choice(o) === act.text) : act.do === 'enter' ? main(e) : e;
@@ -224,6 +226,8 @@ JS = r"""
       if (act.do === 'choose') f.choice = says.value.toWellFormed();      // what the page gets, not only what it shows
       if (act.do === 'login') { f.choice = part(e); f.submits_to = e.form ? target(e.form, main(e)) : ''; f.signin = signin(e.form); }
       if (act.do === 'click' && main(e) === e) f.signin = signin(e.form);
+      // Which files the field holds counts: a change between question and step is a change of the page.
+      if (act.do === 'attach') { f.submits_to = e.form && method(e.form, main(e)) !== 'dialog' ? target(e.form, main(e)) : ''; f.same = JSON.stringify([f.same, e.multiple, [...e.files].map(x => [x.name, x.size, x.lastModified])]); }
       if (act.do === 'enter') { const b = main(e); f.choice = b ? label(b) : ''; f.submits_to = e.form ? target(e.form, b) : ''; f.same = JSON.stringify([f.same, e.form ? JSON.parse(sends(e.form, b))[1] : '']); f.signin = signin(e.form); }
       if (f.signin) f.alone = alone(e.form);
       // Only for who wants to be asked before text goes to a new website: where it goes, and what.
@@ -244,7 +248,10 @@ JS = r"""
       if (Date.now() > until) return { gone: 'the permission expired' };   // last check, however long the way here took
       if (f.gone) return f; if (f.disabled) return { gone: 'the element is disabled' };
       if (JSON.stringify(f) !== expected) return { gone: 'the page changed' };
-      return perform(nodes.get(id).deref(), act); } };
+      const e = nodes.get(id).deref();
+      // Only the browser can put a file into a field, see `choose_files`.
+      return act.do === 'attach' ? { into: { multiple: e.multiple, holds: [...e.files].map(x => x.name) } } : perform(e, act); },
+    node(id) { const e = nodes.get(id) && nodes.get(id).deref(); return e && e.isConnected ? e : null; } };
 })()
 """
 
@@ -416,7 +423,7 @@ class Browser:
             (x, y), row = got["at"], around; self.on_top = self.on_top and got["open"]
         return [x, y]
 
-    def embedded(self):
+    def embedded(self, attach=False):
         """What the embedded pages show that can be seen. One that cannot be read is left out."""
         out, until = [], time.monotonic() + FRAMES_S
         try: rows = self.inner()
@@ -426,7 +433,7 @@ class Browser:
             if len(out) == 12 or time.monotonic() > until: break
             try:
                 if self.place(row, rows, 0.5, 0.5) is None: continue
-                shown = self.on_top; v = self.read(row, "hangardive.view(60, 1500)")
+                shown = self.on_top; v = self.read(row, "hangardive.view(60, 1500, true)" if attach else "hangardive.view(60, 1500)")
             except Refused: continue
             if v["elements"] or v["text"]: out.append((not shown, self.numbers[row[:2]][0], v))
         return [(n, v, away) for away, n, v in sorted(out, key=lambda o: o[0])]      # those on the screen first
@@ -441,7 +448,7 @@ class Browser:
     def look_inside(self, n, id, act, doc):
         row, rows = self.find(n, doc)
         facts = self.read(row, f"hangardive.look({id}, {json.dumps(act)})")
-        if "gone" in facts: return facts, doc
+        if "gone" in facts or act["do"] == "attach": return facts, doc      # nothing is clicked there, so the field need not be seen
         at = self.read(row, f"hangardive.where({id})")
         if not at or self.place(row, rows, *at, move=True) is None: return {"gone": "the element is hidden or covered"}, doc
         return facts, doc
@@ -455,6 +462,16 @@ class Browser:
             if "exceptionDetails" in out: raise Refused("the embedded page could not be read")
             return out["result"].get("value"), doc
         except Exception as e: raise Unsure(str(e) or type(e).__name__)
+
+    def choose_files(self, id, files, session, context, expires):
+        """Puts files into a file field, the way the browser's own dialog does. Sent at most once."""
+        thing = self.call("Runtime.evaluate", {"expression": f"hangardive.node({id})", "contextId": context}, session)["result"].get("objectId")
+        if not thing: raise Refused("the element is no longer there")
+        if time.monotonic() > expires: raise Refused("the permission expired")
+        try: self.call("DOM.setFileInputFiles", {"objectId": thing, "files": files}, session)
+        except Refused as e:
+            if str(e).startswith("browser: "): raise          # its own answer: nothing was put in
+            raise Unsure(str(e))
 
     def attach(self):
         for _ in range(100):
@@ -547,6 +564,11 @@ def event(e, w, h):
     return "Input.dispatchMouseEvent", {**p, "type": kind, "button": button, "buttons": int(e.get("buttons", 0)), "clickCount": int(e.get("clicks", 0))}
 
 
+def upload_folder(folder):
+    """Beside the downloads, so inside the profile, too."""
+    return folder and os.path.join(os.path.dirname(folder), "hd-uploads")
+
+
 def download_folder(args):
     """Inside the profile of the browser, never a folder of whoever runs this: the tests run the guest on the Mac itself."""
     return next((os.path.join(a.split("=", 1)[1], "hd-downloads") for a in args if a.startswith("--user-data-dir=")), None)
@@ -556,6 +578,7 @@ class Executor:
     def __init__(self, browser, folder=None):
         self.b, self.ready, self.used, self.folder = browser, None, set(), folder
         self.followed = {}                               # (page, link) clicked, with the number of downloads there were before
+        self.uploads, self.given, self.fields = upload_folder(folder), {}, {}     # where attached files arrive, which is where, and what each field got
 
     def downloads(self):
         all = [{k: v for k, v in d.items() if k != "of"} for d in self.b.downloads.values()]      # `of` is for on_its_way only
@@ -565,6 +588,34 @@ class Executor:
         """Whether the download that a click on this link of this page started is still running: a second click would fetch the file twice."""
         since = self.followed.get((doc, href))
         return since is not None and any(d["of"] == hash(href) and d["state"] == "running" for d in list(self.b.downloads.values())[since:])
+
+    def give(self, m):
+        """A part of a file the person attached. The host sends one only after their yes to the website that gets it."""
+        if not self.uploads: raise Refused("this browser takes no files")
+        data = base64.b64decode(str(m["data"]), validate=True)
+        try:
+            if "token" not in m:
+                name = str(m["name"])
+                if name in ("", ".", "..") or "/" in name or "\0" in name: raise Refused("this is not the name of a file")
+                token = secrets.token_hex(16); folder = os.path.join(self.uploads, token)
+                os.makedirs(folder, mode=0o700); path = os.path.join(folder, name)
+                open(path, "xb").close()
+                self.given[token] = path
+            else: token = str(m["token"]); path = self.given[token]
+            if len(data) > PART or os.path.getsize(path) != int(m["at"]): raise Refused("the file did not arrive in order")
+            with open(path, "ab") as f: f.write(data)
+        except OSError: raise Refused("the file cannot be written")
+        return {"token": token}
+
+    def put(self, ready, path, out, expires):
+        """The second half of `attach`: the field was looked at and is as approved. What it holds already from here stays, if it takes several."""
+        n, id = divmod(ready[1], SPAN)
+        if n:
+            row, _ = self.b.find(n, ready[2]); session, context = row[2], self.b.numbers[row[:2]][1]
+        else: session, context = self.b.session, self.b.world[1]
+        keep = [p for p in self.fields.get((ready[2], ready[1]), []) if os.path.basename(p) in out["holds"] and os.path.basename(p) != os.path.basename(path)] if out["multiple"] else []
+        self.b.choose_files(id, keep + [path], session, context, expires)
+        self.fields[(ready[2], ready[1])] = keep + [path]
 
     def handle(self, m):
         do = m.get("do")
@@ -580,9 +631,11 @@ class Executor:
                 with open(os.path.join(self.b.folder, d["id"]), "rb") as f:
                     f.seek(int(m["at"])); return {"data": base64.b64encode(f.read(PART)).decode()}
             except OSError: raise Refused("the file cannot be read")
+        if do == "give": return self.give(m)
         if do == "view":
-            v, doc = self.b.run("hangardive.view()"); v["frames"] = []
-            for n, f, away in self.b.embedded():
+            attach = m.get("attach") is True
+            v, doc = self.b.run("hangardive.view(400, 12000, true)" if attach else "hangardive.view()"); v["frames"] = []
+            for n, f, away in self.b.embedded(attach):
                 v["frames"].append({"page": f["page"], "text": f["text"]})
                 v["elements"] += [{**e, "id": n * SPAN + e["id"], "frame": f["page"], **({"away": True} if away else {})} for e in f["elements"]]
             return {**v, "doc": doc, "asked": self.b.asked, **(self.downloads() if self.b.downloads else {})}
@@ -634,7 +687,7 @@ class Executor:
         if do == "prepare":
             self.ready = None
             act = m.get("act", {"do": "click"})
-            if act["do"] not in ("click", "type", "choose", "enter", "login", "confirm") or not isinstance(act.get("text", ""), str): raise Refused("unknown step")
+            if act["do"] not in ("click", "type", "choose", "enter", "login", "confirm", "attach") or not isinstance(act.get("text", ""), str): raise Refused("unknown step")
             if act["do"] == "confirm" and any(q.get("cut") and q["text"][:200] == visible(act["text"])[:200] for q in self.b.asked): raise Refused("the question of the page is too long to be answered with OK")
             # json.dumps writes ASCII only, so it is safe inside the expression
             n, id = divmod(int(m["id"]), SPAN)
@@ -654,6 +707,10 @@ class Executor:
             self.used.add(action)
             act = ready[5]
             if act["do"] == "login": act = {**act, "text": str(m["text"])}       # arrives with the permission, never before it
+            path = None
+            if act["do"] == "attach":
+                path = self.given.get(str(m["text"]))           # the upload that arrived for this step
+                if not path or os.path.basename(path) != act["text"]: raise Refused("the file has not arrived")
             self.b.asked, self.b.accept = [], (visible(act["text"]), time.monotonic() + 5) if act["do"] == "confirm" else None
             expected = json.dumps(json.dumps(ready[3], ensure_ascii=False, separators=(",", ":")))
             expires = min(ready[4] + COMMIT_S, time.monotonic() + float(m.get("within", 60000)) / 1000)      # an approved sign-in may end earlier
@@ -666,6 +723,7 @@ class Executor:
             finally: self.b.accept = None                # an OK belongs to this step only
             if not isinstance(out, dict): raise Unsure("no answer from the step")
             if "gone" in out: raise Refused(out["gone"])
+            if path: self.put(ready, path, out["into"], expires)
             if act["do"] == "click" and ready[3].get("href"): self.followed[(ready[2], ready[3]["href"])] = before
             if out.get("tab"): self.b.new_tab()          # or the next look would still show the old page
             return {"done": action, "note": "the page did not ask this question" if unasked else str(out.get("note", ""))}

@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { Bridge, mayAdd } from "../src/app/bridge.ts";
+import { TOOLS } from "../src/mcp/tools.ts";
 
 test("without the app the MCP server says so, and keeps running", async () => {
   for (const node of [[process.execPath, "src/mcp/server.ts"], ["scripts/hangardive-mcp"]]) {
@@ -239,5 +240,19 @@ test("another program learns of the files of a job only what the job says of the
     await ask("start_job", { task: "x" }); const r = await ask("get_result", { job: "j" });
     assert.deepEqual(r.files, files); assert.doesNotMatch(JSON.stringify(r), /bank\.example/); assert.match(r.files_note, /saved by the person/); assert.equal(r.files_missing, undefined);
   (state as any).filesUnsure = true; files.length = 0; assert.match((await ask("get_result", { job: "j" })).files_missing, /may be missing/); s.destroy();
+  } finally { bridge.close(); rmSync(folder, { recursive: true, force: true }); }
+});
+test("another program cannot attach files: no tool takes one, and a task that brings one is not started", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "b-")), got: unknown[][] = [];
+  assert.ok(TOOLS.every((t) => t.inputSchema.additionalProperties === false && !Object.keys(t.inputSchema.properties).some((k) => /file|attach|path/i.test(k))));
+  const bridge = new Bridge(folder, { allowed: async () => "yes", mayAll: () => false, start: async (...a: unknown[]) => { got.push(a); return jobNamed("j") as any; } });
+  try {
+    await new Promise((ok) => setTimeout(ok, 100));
+    const s = connect(bridge.path), lines = createInterface({ input: s })[Symbol.asyncIterator]();
+    const ask = async (args: object) => { s.write(JSON.stringify({ id: 1, tool: "start_job", client: "Tester", args }) + "\n"); return JSON.parse(String((await lines.next()).value)); };
+    for (const more of [{ files: ["/etc/hosts"] }, { attach: "/etc/hosts" }, { attached: [{ id: "f", name: "hosts", size: 1 }] }]) assert.ok((await ask({ task: "x", ...more })).error, JSON.stringify(more));
+    assert.equal(got.length, 0);
+    assert.equal((await ask({ task: "x" })).error, undefined); assert.equal(got[0]!.length, 6, "what starts a job takes no files");
+    s.destroy();
   } finally { bridge.close(); rmSync(folder, { recursive: true, force: true }); }
 });

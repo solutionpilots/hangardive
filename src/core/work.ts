@@ -64,6 +64,7 @@ export abstract class Work extends EventEmitter {
   protected ended = new AbortController();                 // stops model calls together with the job
   protected allowed = new Map<string, { label: string; left: number }>();
   protected receiving = new Set<string>();                 // websites that may get text for the rest of the job
+  protected handed = new Map<string, string>();            // files that a website got with the person's yes, and the line that says so
   protected back: (() => void) | null = null;              // set while the person is in control
   protected handedBack: Promise<void> = Promise.resolve();
   protected taken: () => void = () => {};
@@ -188,7 +189,7 @@ export abstract class Work extends EventEmitter {
     this.set({ status: "stopping", ask: null, help: "" });
     this.end();
     await this.gone;
-    this.allowed.clear(); this.receiving.clear(); this.letGo();
+    this.allowed.clear(); this.receiving.clear(); this.handed.clear(); this.letGo();
     this.set({ status, why, allowed: [], times: { ...this.state.times!, ended: Date.now() }, ...(unclear === undefined ? {} : { unclear }) });
     this.outside = this.state.proof && this.forModels(this.state.proof); this.outsideNames = new Map((this.state.files ?? []).map((f) => [f.id, this.forModels(f.name)])); this.kept = this.hidden();
     this.numbers?.clear(); this.veil.clear();              // others may keep a finished job for its result, but not what it filled in
@@ -216,7 +217,7 @@ export abstract class Work extends EventEmitter {
   filesForPrograms() {
     return (this.state.files ?? []).filter((f) => !f.why).map((f) => { const name = this.kept ? this.outsideNames.get(f.id) ?? "" : this.forModels(f.name); return { name, type: /\.([^. <>]{1,16})$/.exec(name)?.[1]?.toLowerCase() ?? "", bytes: f.size, saved: !!f.saved }; });     // the type is read from the name as it goes out
   }
-  private hidden(): State { const s = this.state, v = (t: string) => this.veil.over(t); return structuredClone({ ...s, title: v(s.title), why: v(s.why), answer: v(s.answer), ...(s.unclear === undefined ? {} : { unclear: v(s.unclear) }), ...(s.proof ? { proof: this.veil.over(s.proof) } : {}), ...(s.files ? { files: s.files.map((f) => ({ ...f, name: v(f.name), site: v(f.site) })) } : {}), steps: s.steps.map((x) => ({ ...x, text: v(x.text), ...(x.proof ? { proof: this.veil.over(x.proof) } : {}) })) }); }
+  private hidden(): State { const s = this.state, v = (t: string) => this.veil.over(t); return structuredClone({ ...s, ...(s.attached ? { attached: s.attached.map((f) => ({ ...f, name: v(f.name) })) } : {}), title: v(s.title), why: v(s.why), answer: v(s.answer), ...(s.unclear === undefined ? {} : { unclear: v(s.unclear) }), ...(s.proof ? { proof: this.veil.over(s.proof) } : {}), ...(s.files ? { files: s.files.map((f) => ({ ...f, name: v(f.name), site: v(f.site) })) } : {}), steps: s.steps.map((x) => ({ ...x, text: v(x.text), ...(x.proof ? { proof: this.veil.over(x.proof) } : {}) })) }); }
 
   /** A model may take long. A lost VM or Stop does not wait for it. */
   protected orLost<T>(p: Promise<T>): Promise<T> { return Promise.race([p, this.lost.then((e) => { throw e; })]); }
@@ -368,9 +369,11 @@ export abstract class Work extends EventEmitter {
   }
 
   /** The one place that lets a step happen: approved for the job, harmless, or the person says yes. `here`: it stays where it is and sends nothing. `has`: a saved login, which always asks. `plain`: nothing a second model could say more about. */
-  protected async approve(facts: Facts, act: Action, takes: number, verdict: Verdict, { here, plain, ...login }: { here: boolean; plain?: boolean; has?: Ask["has"] }): Promise<boolean> {
-    this.needed = this.state.mode !== "all" || "has" in login; this.level = null;
-    if (this.state.mode === "all" && !("has" in login)) return (this.acting = true);
+  /** `file`: the step gives a website a file of the person. `given`: that website has had it with their yes. */
+  protected async approve(facts: Facts, act: Action, takes: number, verdict: Verdict, { here, plain, file, ...login }: { here: boolean; plain?: boolean; has?: Ask["has"]; file?: NonNullable<Ask["file"]> & { given: boolean } }): Promise<boolean> {
+    const first = !!file && !file.given;                   // asked whatever else is allowed
+    this.needed = this.state.mode !== "all" || "has" in login || first; this.level = null;
+    if (this.state.mode === "all" && !("has" in login) && !first) return (this.acting = true);
     if (this.state.mode === "ask" && !verdict.reasons.length) verdict.reasons.push("You want to be asked about every step");
     if (verdict.quiet && this.state.mode === "usual" && !("has" in login)) { this.needed = false; return (this.acting = true); }
     const same = verdict.group ?? sameAction(facts, act), known = verdict.repeat ? this.allowed.get(same) : undefined;
@@ -398,11 +401,12 @@ export abstract class Work extends EventEmitter {
     // Level 1: no rule objects, and the second model finds it harmless and, unless it only shows something, part of the job.
     const tired = this.free >= MOST;
     if (second?.level === "harmless" && (second.covered || shows) && !verdict.reasons.length && !tired) { this.free++; this.needed = false; return (this.acting = true); }
+    if (file?.given && fits) return (this.acting = true);
     if (second?.level === "severe") { verdict.heavy = true; verdict.repeat = false; }
     if (tired) verdict.reasons.push(`${MOST} steps in a row without a question`);
     this.free = 0;
     this.askedFor = same;
-    return (this.acting = await this.question({ facts: this.veil.over(facts), act, second: second?.why ?? "", ...login, ...verdict }, takes));
+    return (this.acting = await this.question({ facts: this.veil.over(facts), act, second: second?.why ?? "", ...login, ...(file ? { file: { name: file.name, size: file.size } } : {}), ...verdict }, takes));
   }
   /** Asks the person and waits for the answer. No, if the job went on without it. */
   protected async question(ask: Omit<Ask, "id">, takes: number): Promise<boolean> {
@@ -463,11 +467,11 @@ export abstract class Work extends EventEmitter {
   }
   /** Passwords and codes that were filled in, taken out of what the person wrote and of what was done before a model gets it. */
   hide<T>(x: T): T { return this.veil.own(x); }
-  protected listAllowed() { this.set({ allowed: [...[...this.allowed.values()].map((a) => a.label), ...[...this.receiving].map((site) => `Text to ${site}`)] }); }
+  protected listAllowed() { this.set({ allowed: [...[...this.allowed.values()].map((a) => a.label), ...[...this.receiving].map((site) => `Text to ${site}`), ...this.handed.values()] }); }
   /** Takes back every approval for the rest of the job, also for a click that has not left yet. */
   forget() {
-    if (this.over || !this.allowed.size && !this.receiving.size) return;
-    this.allowed.clear(); this.receiving.clear();
+    if (this.over || !this.allowed.size && !this.receiving.size && !this.handed.size) return;
+    this.allowed.clear(); this.receiving.clear(); this.handed.clear();
     if (this.acting) this.recalled = true;
     this.listAllowed();
   }

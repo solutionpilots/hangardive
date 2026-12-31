@@ -2,7 +2,7 @@
 import "./packaged.ts";
 import { app, autoUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, powerSaveBlocker, safeStorage, session, shell, Tray, type IpcMainInvokeEvent } from "electron";
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { randomUUID } from "node:crypto";
 import { isLocal, isNew, passedTo, reaches, sees } from "../core/models.ts";
@@ -28,8 +28,9 @@ import { guardDialogs, onPrompt } from "../platform/prompts.ts";
 import { Updates } from "./updates.ts";
 import { jobList, newest, type Crypt, type Listed, type Origin } from "./history.ts";
 import { fileStore } from "./files.ts";
+import { attachments, type Attach } from "./attach.ts";
 import { quarantine } from "../platform/quarantine.ts";
-import { risky, safeName, type JobFile } from "../core/files.ts";
+import { risky, safeName, type Attached, type JobFile } from "../core/files.ts";
 import { openReport, startReport } from "./report.ts";
 import { templateList } from "./templates.ts";
 import { EXAMPLES, damaged, fields, fromJob, jobFor, missingIn, readTemplate, type Asks, type From, type Template } from "../core/templates.ts";
@@ -101,7 +102,7 @@ function show() {
     win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     win.webContents.on("will-navigate", (e) => e.preventDefault());
     for (const e of ["focus", "blur", "show", "hide", "minimize", "restore"] as const) win.on(e as "focus", look);
-    win.on("closed", () => { voice?.cancel(); win = null; look(); });               // the job keeps running, Stop stays in the menu bar
+    win.on("closed", () => { voice?.cancel(); copies?.letGo(); win = null; look(); });               // the job keeps running, Stop stays in the menu bar
     for (const e of ["render-process-gone", "did-start-loading"] as const) win.webContents.on(e as "did-start-loading", () => voice?.cancel());
     win.once("ready-to-show", () => (background ? win?.showInactive() : win?.show()));
     void win.loadFile(page);
@@ -187,6 +188,8 @@ const crypt: Crypt = { ready: () => safeStorage.isAsyncEncryptionAvailable(), se
 const store = () => (stored ??= jobList(app.getPath("userData"), crypt)); let stored: ReturnType<typeof jobList> | undefined;
 /** What browser jobs downloaded, held until the person saves it. */
 const files = () => (filed ??= fileStore(join(app.getPath("userData"), "files"), crypt, quarantine)); let filed: ReturnType<typeof fileStore> | undefined, loaded = false;
+/** Copies of the files a person attached to jobs. */
+const attached = () => (copies ??= attachments(join(app.getPath("userData"), "attached"), crypt)); let copies: Attach | undefined;
 /** Copies that no job in the list has any more, or that are too old, go. Only once the list is read, and only by age while a part of it cannot be read. */
 const tidy = () => {
   if (!loaded) return;
@@ -299,7 +302,7 @@ const queue = new Queue();
 /** `starting`: a job is on its way to the one slot, whoever it comes from. `moving`: the next one from the queue is. */
 let loggingOut = false, moving = false, starting = 0;
 const fromQueue = new WeakSet<Work>();
-const queueShown = () => ({ jobs: queue.list.map(({ id, what, on, problem, tpl }) => ({ id, title: what, on, problem, ...(tpl ? { template: { name: tpl.t.name, fields: fields(tpl.t.text), values: tpl.values } } : {}) })), paused: queue.paused, keep: keepsPage(), unclear: queue.unclear.map(({ id, title, step }) => ({ id, title, step })) });
+const queueShown = () => ({ jobs: queue.list.map(({ id, what, on, problem, tpl, files }) => ({ id, title: what, on, problem, ...(files ? { files: files.length } : {}), ...(tpl ? { template: { name: tpl.t.name, fields: fields(tpl.t.text), values: tpl.values } } : {}) })), paused: queue.paused, keep: keepsPage(), unclear: queue.unclear.map(({ id, title, step }) => ({ id, title, step })) });
 const tellQueue = () => { send("queue", queueShown()); send("update", update()); };
 /** Has the job of the moment not made room for the next one of the person yet? With its answer it does, unless they want its page to stay. */
 const working = () => busy() && (job!.state.status !== "open" || keepsPage());
@@ -307,8 +310,12 @@ const working = () => busy() && (job!.state.status !== "open" || keepsPage());
 const taken = () => preparing || moving || starting > 0 || working();
 /** After every change of the queue by the person. */
 const requeued = () => { changed(); tellQueue(); };
-/** Takes a job out of the queue and gives back its words and where it was meant to run. */
-function unqueue(id: unknown) { const q = queue.take(id); if (!q) return null; requeued(); return { what: q.what, on: q.on, place: q.machine ?? (q.space ? `space:${q.space}` : "") }; }
+/** Takes a job out of the queue and gives back its words and where it was meant to run. `change`: the person changes it, so its files go back into the field, too. */
+function unqueue(id: unknown, change?: unknown) {
+  const q = queue.take(id); if (!q) return null;
+  if (q.files) { if (change === true) attached().back(q.files); else attached().drop(q.files.map((f) => f.id)); }
+  requeued(); return { what: q.what, on: q.on, place: q.machine ?? (q.space ? `space:${q.space}` : ""), ...(change === true && q.files ? { files: q.files } : {}) };
+}
 /** Nothing is wrong with the job: it is just not its turn any more. */
 class Later extends Error {}
 let begins = false;                                         // the job that is being made right now comes from the queue
@@ -346,6 +353,24 @@ async function savedFile(id: unknown, file: string) {
   send("past", pastShown());
   // First the entry, then the file: if the app ends in between, the list still says what is true.
   await running; if (await onDisk()) void files().drop(file);
+}
+const ONLY_BROWSER = "Files can be attached only to jobs in the browser. Remove them, or run the job in the browser.";
+/** Copies the files at these places for the job that is being written. `held`: the ones in the field already. */
+async function attachFiles(paths: unknown, held: unknown) {
+  const list = (Array.isArray(paths) ? paths : []).slice(0, 100), real = list.filter((p): p is string => typeof p === "string" && isAbsolute(p));
+  const out = await attached().add(real, (Array.isArray(held) ? held : []).map(String));
+  if (real.length < list.length) out.no.push("Only files on this Mac can be attached.");
+  if (!win) attached().letGo();                             // the window was closed meanwhile: nobody sees them
+  return out;
+}
+let picking = false;
+async function pickFiles(held: unknown) {
+  if (picking || !win) return { files: [], no: [] };
+  picking = true;
+  try {
+    const from = await dialog.showOpenDialog(win, { buttonLabel: "Attach", message: "Attach copies of files to the job", properties: ["openFile", "multiSelections", "noResolveAliases"] });
+    return from.canceled ? { files: [], no: [] } : await attachFiles(from.filePaths, held);
+  } finally { picking = false; }
 }
 let handing = false;                                        // one question about files at a time
 /** Saves files of a job into a folder the person chooses: nothing there is replaced, and nothing is opened. Returns what to tell them, or "". */
@@ -414,11 +439,11 @@ function full(client: Caller): string {
   return busy() || preparing ? "Another job is still running." : "";
 }
 /** Jobs in words begin with an empty page and may use the network. The two test jobs, and jobs in the app's own tests, stay on the test page without any. */
-function start(title: string, plan: Planner, second: Judge | null = null, online = false, client = "", mode: Mode = "usual", space = spaceOf("")!): Work {
+function start(title: string, plan: Planner, second: Judge | null = null, online = false, client = "", mode: Mode = "usual", space = spaceOf("")!, held?: Attached[]): Work {
   free(); const missing = noImage(); if (missing) throw new Error(missing);
   const dial = dialFor(space.browser);                      // as it is now, for the whole job
   return begin(() => {
-    const made: Job = new Job(title, () => startVm(place, online ? new Relay((h, ok, port) => made.contacted(ok ? h : `${h.includes(":") ? `[${h}]` : h}:${port}`, ok), dial) : undefined), plan, undefined, undefined, second, online, { ...extra(space.id, space), client, mode, linger: linger(), keepStep: () => keepRunning(made), files: files() }); within.set(made, space);
+    const made: Job = new Job(title, () => startVm(place, online ? new Relay((h, ok, port) => made.contacted(ok ? h : `${h.includes(":") ? `[${h}]` : h}:${port}`, ok), dial) : undefined), plan, undefined, undefined, second, online, { ...extra(space.id, space), client, mode, linger: linger(), keepStep: () => keepRunning(made), files: files(), ...(held?.length ? { attached: attached().of(held) } : {}) }); within.set(made, space);
     // A frozen VM is rare and hard to provoke. Its kernel's last words are kept; pages are never in there.
     made.on("frozen", () => { try { copyFileSync(join(place.work, "console.log"), join(place.work, `frozen-${Date.now()}.log`)); } catch { /* no log */ } });
     return made;
@@ -452,11 +477,11 @@ const linger = () => (process.env.HANGARDIVE_TEST_PAGE ? Number(process.env.HANG
 let dropped: Promise<unknown> = Promise.resolve();
 const CHANGED = "The models or the permission changed meanwhile. Try again.";
 /** The one way a job in words starts, whoever it comes from. The slot is taken before anything is prepared. `waited`: its place in the queue. `to`: the address of a connected computer, as the person agreed to it. */
-async function startOn(what: string, roles: Roles, client: Caller | null, machine?: string, space = "", still?: (at: Workspace) => boolean, waited?: Waiting, to = "", tpl?: From): Promise<Work> {
+async function startOn(what: string, roles: Roles, client: Caller | null, machine?: string, space = "", still?: (at: Workspace) => boolean, waited?: Waiting, to = "", tpl?: From, held = waited?.files): Promise<Work> {
   const no = client ? full(client) : ""; if (no) throw new Error(no);
-  starting++; try { return await startNow(what, roles, client, machine, space, still, waited, to, tpl); } finally { starting--; setImmediate(() => void next()); }
+  starting++; try { return await startNow(what, roles, client, machine, space, still, waited, to, tpl, held); } finally { starting--; setImmediate(() => void next()); }
 }
-async function startNow(what: string, roles: Roles, client: Caller | null, machine: string | undefined, space: string, still: (at: Workspace) => boolean = () => true, waited?: Waiting, to = "", tpl?: From): Promise<Work> {
+async function startNow(what: string, roles: Roles, client: Caller | null, machine: string | undefined, space: string, still: (at: Workspace) => boolean = () => true, waited?: Waiting, to = "", tpl?: From, held?: Attached[]): Promise<Work> {
   /** The person may have paused the queue, changed its order or taken this job out meanwhile. Asked before the page of the last job goes away, and again right before the start. */
   const turn = () => { if (waited && queue.first !== waited) throw new Later(); };
   turn(); if (waited && working()) throw new Later();
@@ -476,7 +501,7 @@ async function startNow(what: string, roles: Roles, client: Caller | null, machi
     // Compared after the last wait: nothing comes between this and the job, which takes its words from the workspace as it is now.
     if (tpl && tpl.added !== addedBy(space, machine)) throw new Error("What the workspace adds to a job changed since you filled this in. Open the job to look again.");
     if (loggingOut) throw new Error("The Mac is shutting down."); turn(); const no = client ? queue.refuses(client) : ""; if (no) throw new Error(no);
-    begins = !!waited; try { return startWords(what, chosen, client, now, desktop, far, tpl); } finally { begins = false; }
+    begins = !!waited; try { return startWords(what, chosen, client, now, desktop, far, tpl, held); } finally { begins = false; }
   } catch (e) { desktop?.stop.abort(); await desktop?.lease.then((l) => l.drop(), () => {}); throw e; }      // given back before another job may ask for the same machine
 }
 const asksAt = (space: string, machine?: string): Asks => (machine ? { mode: desk.store.get(machine).mode, newSites: false } : { mode: spaceOf(space)!.mode, newSites: spaceOf(space)!.newSites });
@@ -488,13 +513,13 @@ const stricter = (a: Asks, b: Asks): Asks => { const order: Mode[] = ["ask", "us
 const rolesOf = async (space: string, t?: Template): Promise<Roles> => (t ? { acts: await modelFor(t.acts), checks: await modelFor(t.checks) } : rolesForJob(space));
 /** Starts a job of the person now, or lines it up behind the others: true. */
 /** `replaces`: a waiting job that was filled in again. It keeps its turn. */
-async function launch(what: string, roles: Roles, machine: string | undefined, space: string, tpl?: From, replaces?: string, to = ""): Promise<boolean> {
-  const waiting = () => ({ what, agreed: terms(roles), tpl, machine, space, to, on: machine ? (isComputer(machine) ? computers : desk.store).get(machine).name : space ? spaceOf(space)!.name : "" });
+async function launch(what: string, roles: Roles, machine: string | undefined, space: string, tpl?: From, replaces?: string, to = "", held?: Attached[]): Promise<boolean> {
+  const waiting = () => ({ what, agreed: terms(roles), tpl, machine, space, to, ...(held?.length ? { files: held } : {}), on: machine ? (isComputer(machine) ? computers : desk.store).get(machine).name : space ? spaceOf(space)!.name : "" });
   if (replaces) {
     if (!queue.list.some((q) => q.id === replaces)) throw new Error("That job has started meanwhile.");
     queue.list = queue.list.map((q) => (q.id === replaces ? { ...waiting(), id: q.id, problem: "" } : q)); requeued(); return true;
   }
-  if (!taken() && !queue.waits && !queue.stopped) { await startOn(what, roles, null, machine, space, undefined, undefined, to, tpl); return false; }
+  if (!taken() && !queue.waits && !queue.stopped) { await startOn(what, roles, null, machine, space, undefined, undefined, to, tpl, held); return false; }
   queue.add(waiting()); requeued(); return true;
 }
 
@@ -575,7 +600,7 @@ const active = () => (current && current.job === job && busy() ? current.using.r
 /** For the agent, with the job on a connected computer. */
 const ON_REAL = "This is a real computer that belongs to the person, not a machine that can be reset. The person confirms each of your steps one by one, also moving the pointer and scrolling. So take the shortest way and no step that is not needed. Each Enter and each Tab in a text is asked about on its own. Press one key at a time, with ctrl, alt, shift or super where needed. Only the characters of a US keyboard can be typed.";
 /** A job in words for these two models. What the person or the program adds later belongs to the job from then on. */
-function startWords(what: string, roles: Roles, by: Caller | null, at_: Workspace, desktop?: Desktop, far?: Far, tpl?: From): Work {
+function startWords(what: string, roles: Roles, by: Caller | null, at_: Workspace, desktop?: Desktop, far?: Far, tpl?: From, held?: Attached[]): Work {
   const space = tpl && !desktop ? { ...at_, ...stricter(tpl.asks, { mode: at_.mode, newSites: at_.newSites }) } : at_;
   const client = by ? titled(by) : "";
   // Another program gets "Everything allowed" only if the person said so for it, too.
@@ -596,7 +621,7 @@ function startWords(what: string, roles: Roles, by: Caller | null, at_: Workspac
     try { now = begin(() => { const made = new parts.DesktopJob(what, () => (machine = later(lease.then((l) => { if (stop.signal.aborted) { l.drop(); throw new Error("stopped"); } return l.start(run); }), () => stop.abort())), parts.loopWith(() => counts("acts"), () => limits(spec.network, refused)), undefined, undefined, second, () => parts.startReader(place), { words: extra().words, calls: extra().calls, money: extra().money, client, mode, linger: linger(), keepStep: () => keepRunning(made) }); on.set(made, { spec, name: spec.name, keep: spec.after === "keep", trouble: () => got?.trouble() ?? "" }); return made; }); }
     catch (e) { machine?.end(); stop.abort(); void lease.then((l) => l.drop(), () => {}); throw e; }
     dropped = now.finished.then(() => lease.then((l) => l.drop(), () => {})).then(keepList);                // a job that never started its machine. Then whether the copy is gone is written down
-  } else now = start(what, plan, second, !process.env.HANGARDIVE_TEST_PAGE, client, mode, space);
+  } else now = start(what, plan, second, !process.env.HANGARDIVE_TEST_PAGE, client, mode, space, held);
   current = { job: now, using }; chose.set(now, using); if (by) from.set(now, by);
   ran.set(now, { place: desktop ? desktop.spec.id : far ? far.computer.id : space.id ? `space:${space.id}` : "", using, templated: !!tpl });
   return now;
@@ -723,7 +748,7 @@ else {
   // The person can call off a logout. If the app is then still here, Quit stops and waits for things again.
   const stayed = () => { leaving = false; if (loggingOut) { loggingOut = false; void next(); } };
   app.on("browser-window-focus", stayed);
-  app.on("will-quit", () => { void stopBuilding(); bridge?.close(); });
+  app.on("will-quit", () => { void stopBuilding(); bridge?.close(); try { copies?.clear(); } catch { /* at the next start */ } });      // no job lives longer than the app
   app.on("before-quit", (e) => {
     voice?.cancel();      // nothing is sent once the app is on its way out
     if (!leaving && !closing && queue.list.length) { e.preventDefault(); void sureToQuit(); return; }
@@ -744,6 +769,7 @@ else {
     guardDialogs(dialog); onPrompt(() => voice?.interrupt());      // before any dialog of the app
     const damaged = startSettings(); if (damaged === null) return app.quit();
     try { files().recover(); } catch (e) { console.error("old copies of files were not removed:", (e as Error).message); }
+    try { attached().clear(); } catch (e) { console.error("copies of attached files were not removed:", (e as Error).message); }
     void inLine(() => store().load()).then(({ jobs: l, lost }) => { past = trim([...past, ...l.filter((j) => !past.some((p) => p.id === j.id))]); send("past", pastShown()); if (lost) { unread = "Some earlier jobs could not be read. HangarDive tries again at the next start."; tellKept(); } loaded = true; tidy(); setInterval(tidy, 3600000).unref(); }).catch(() => {});
     panel = new Panel(place.bin, { drawn: (id) => attention.drawn(id), click: clicked, lost: (id) => { attention.close(id); look(); } }); locked = powerMonitor.getSystemIdleState(3600) === "locked";
     settingsChannels(place, () => { send("models", null); send("machines", null); if (job) send("state", shown()); look(); });
@@ -808,7 +834,7 @@ else {
         return { ...all, voice: voiceWhere(), acts: as(r.acts), checks: as(r.checks), mode: at.mode, newSites: at.newSites, agreed: terms(r), text: [sees(r.acts, r.checks), ...all.warnings].join(" ") }; }
       catch (e) { return { ...choices(null, space), voice: voiceWhere(), missing: true, mode: at.mode, newSites: at.newSites, agreed: "", text: (e as Error).message }; }
     });
-    handle("job", async (text: unknown, agreed: unknown, machine: unknown) => {
+    handle("job", async (text: unknown, agreed: unknown, machine: unknown, ids?: unknown) => {
       const space = spaceIn(machine), to = isComputer(machine) ? computers.address(machine) : "";      // a connected computer: the one it is now
       const what = String(text).trim().slice(0, 4000);
       if (!what) throw new Error("no job");
@@ -816,8 +842,11 @@ else {
       const roles = await rolesForJob(space);
       if (agreed !== terms(roles)) throw new Error("the models changed");          // the person agreed to others
       const on = machine && !space ? String(machine) : undefined;
-      return launch(what, roles, on, space, undefined, undefined, to);
+      if (on && Array.isArray(ids) && ids.length) throw new Error(ONLY_BROWSER);
+      const held = attached().take(ids);
+      try { return await launch(what, roles, on, space, undefined, undefined, to, held); } catch (e) { attached().back(held); throw e; }      // the job did not start: the files stay in the field
     });
+    handle("attach-pick", pickFiles); handle("attach-drop", attachFiles); handle("attach-remove", (id: unknown) => attached().remove(id));
     handle("role", async (which: unknown, role: unknown, fresh: unknown, place: unknown) => {
       const running = fresh === true ? null : active(), at = current;
       if (running && at) {

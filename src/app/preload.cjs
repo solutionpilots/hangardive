@@ -1,8 +1,10 @@
-const { contextBridge, ipcRenderer } = require("electron");
+const { contextBridge, ipcRenderer, webUtils } = require("electron");
 contextBridge.exposeInMainWorld("hangardive", {
   state: () => ipcRenderer.invoke("state"),
   start: (kind) => ipcRenderer.invoke("start", kind),
-  job: (text, shown, machine) => ipcRenderer.invoke("job", text, shown, machine),
+  job: (text, shown, machine, files) => ipcRenderer.invoke("job", text, shown, machine, files),
+  attachPick: (held) => ipcRenderer.invoke("attach-pick", held), attachRemove: (id) => ipcRenderer.invoke("attach-remove", id),
+  attachDrop: (files, held) => ipcRenderer.invoke("attach-drop", files.map((f) => webUtils.getPathForFile(f)), held),      // the page gets no path
   machines: () => ipcRenderer.invoke("machines"),
   onMachines: (f) => ipcRenderer.on("machines", () => f()),
   getDesktop: () => ipcRenderer.invoke("get-desktop"),
@@ -17,7 +19,7 @@ contextBridge.exposeInMainWorld("hangardive", {
   onImage: (f) => ipcRenderer.on("image", (_, s) => f(s)),
   instruct: (text, id) => ipcRenderer.invoke("instruct", text, id),
   queue: () => ipcRenderer.invoke("queue"),
-  unqueue: (id) => ipcRenderer.invoke("unqueue", id),
+  unqueue: (id, change) => ipcRenderer.invoke("unqueue", id, change),
   moveQueued: (id, up) => ipcRenderer.invoke("queue-move", id, up), pauseQueue: (on) => ipcRenderer.invoke("queue-pause", on),
   checked: (id) => ipcRenderer.invoke("queue-checked", id), keepPage: (on) => ipcRenderer.invoke("queue-keep", on),
   onQueue: (f) => ipcRenderer.on("queue", (_, q) => f(q)),

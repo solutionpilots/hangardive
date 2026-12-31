@@ -304,6 +304,56 @@ class Test(unittest.TestCase):
             with self.assertRaisesRegex(x.Refused, "no longer there"): ex.handle(old)
         finally: b.proc.kill(); b.proc.wait(); web.shutdown()
 
+    @unittest.skipUnless(os.environ.get("CHROMIUM"), "needs CHROMIUM")
+    def test_an_attached_file_arrives_in_parts_and_goes_into_the_approved_field_only(self):
+        read = "<script>onchange = async (e) => { if (e.target.type == 'file') { const all = []; for (const f of e.target.files) all.push(f.name + '=' + await f.text()); document.getElementById('out').textContent = 'Got ' + all.join(', '); } }</script><p id=out>Nothing</p>"
+        pages = {
+            "/": "<input type=file id=f aria-label=Invoice hidden><button onclick=f.click()>Choose</button><input aria-label=Name><form action=/send><input type=file multiple aria-label=Several></form><input type=file webkitdirectory aria-label=Whole><iframe src=http://localhost:%d/frame></iframe>" + read,
+            "/frame": "<input type=file aria-label=Inside>" + read}
+        class Web(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                t = pages.get(self.path, ""); self.send_response(200); self.send_header("content-type", "text/html"); self.end_headers(); self.wfile.write((t % ((self.server.server_port,) * t.count("%d"))).encode())
+            def log_message(self, *_): pass
+        def then(e, base, view):
+            v = view(lambda v: {"Choose", "Inside"} <= {x["label"] for x in v["elements"]})
+            self.assertNotIn("Invoice", [x["label"] for x in v["elements"]], "hidden, and no file to attach")
+            def listed(): return e.handle({"do": "view", "attach": True})
+            v = listed(); field = lambda label: next(x["id"] for x in v["elements"] if x["label"] == label)
+            self.assertEqual(next(x["type"] for x in v["elements"] if x["label"] == "Invoice"), "file")
+            def prepare(label, name): return e.handle({"do": "prepare", "doc": v["doc"], "id": field(label), "act": {"do": "attach", "text": name}})
+            def commit(ready, token): return e.handle({"do": "commit", "nonce": ready["nonce"], "action": str(time.monotonic()), "text": token})
+            def give(name, *parts):
+                m = {"do": "give", "name": name}; at = 0
+                for part in parts:
+                    token = e.handle({**m, "at": at, "data": base64.b64encode(part).decode()})["token"]; m = {"do": "give", "token": token}; at += len(part)
+                return token
+            for label, why in (("Name", "not a field for a file"), ("Choose", "not a field for a file"), ("Whole", "a whole folder")):
+                with self.assertRaisesRegex(x.Refused, why): prepare(label, "a.txt")
+            for name in ("../a.txt", "a/b", "..", ""):
+                with self.assertRaisesRegex(x.Refused, "not the name of a file"): give(name, b"x")
+            with self.assertRaisesRegex(x.Refused, "not arrived"): commit(prepare("Invoice", "a.txt"), "nothing")
+            other = give("b.txt", b"bee")
+            with self.assertRaisesRegex(x.Refused, "not arrived"): commit(prepare("Invoice", "a.txt"), other)      # another file than the approved one
+            token = give("a.txt", b"first,", b"second")
+            with self.assertRaisesRegex(x.Refused, "in order"): e.handle({"do": "give", "token": token, "at": 3, "data": ""})
+            self.assertIn("Nothing", e.handle({"do": "view"})["text"])
+            ready = prepare("Invoice", "a.txt"); self.assertEqual(ready["facts"]["page"], base)
+            self.assertTrue(commit(ready, token)["done"]); view(lambda v: "Got a.txt=first,second" in v["text"])
+            # A field that takes several keeps what it got before. One that takes one does not.
+            for name, text in (("a.txt", b"A"), ("b.txt", b"B")):
+                t = give(name, text); commit(prepare("Several", name), t)
+            view(lambda v: "Got a.txt=A, b.txt=B" in v["text"])
+            self.assertEqual(prepare("Several", "a.txt")["facts"]["submits_to"], base + "send")
+            # The field got another file between question and step.
+            ready = prepare("Invoice", "a.txt")
+            e.b.call("Runtime.evaluate", {"expression": "const d = new DataTransfer(); d.items.add(new File(['mine'], 'page.txt')); document.getElementById('f').files = d.files"}, e.b.session)
+            with self.assertRaisesRegex(x.Refused, "the page changed"): commit(ready, give("a.txt", b"again"))
+            # In a part of the page from another website: that website is the one that gets it.
+            v = listed(); ready = prepare("Inside", "a.txt")
+            self.assertEqual((ready["facts"]["page"], ready["facts"]["top"]), (base.replace("127.0.0.1", "localhost") + "frame", base))
+            self.assertTrue(commit(ready, give("a.txt", b"inside"))["done"]); view(lambda v: any("Got a.txt=inside" in f["text"] for f in v["frames"]))
+        self.browse(Web, then)
+
     def test_reading_gives_up_before_the_host_does(self):
         b = Fake(lambda kind, n: "Cannot find context with specified id"); began = time.monotonic()
         self.assertFalse(ask(x.Executor(b), {"do": "view"})[0]["ok"]); self.assertLess(time.monotonic() - began, 4)

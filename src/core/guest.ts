@@ -18,14 +18,14 @@ export type Facts = {
   texts?: [string, string][]; more?: boolean;              // the same, for a step that sends a form: what was entered in its fields, as it goes out. Without passwords and saved logins. more: that is not all of it
   signin?: string;                                         // names the form if it only signs in and this step fills it in or sends it
 };
-export type View = { title: string; page: string; query: string; doc: string; text: string; cut?: boolean; sight?: string; loading?: boolean; frames?: { page: string; text: string }[]; asked?: { kind: string; text: string; answer: string; cut?: boolean }[]; logins?: { name: string; has?: string[] }[]; actions?: { n: number; step: string }[]; downloads?: Download[]; more?: number; files?: string[]; above: boolean; below: boolean;   // above, below: there is more to scroll to. cut: the text goes on. sight: of a long page, the text the window shows right now. actions: what the agent did in this job that has an effect
+export type View = { title: string; page: string; query: string; doc: string; text: string; cut?: boolean; sight?: string; loading?: boolean; frames?: { page: string; text: string }[]; asked?: { kind: string; text: string; answer: string; cut?: boolean }[]; logins?: { name: string; has?: string[] }[]; actions?: { n: number; step: string }[]; downloads?: Download[]; more?: number; files?: string[]; attached?: { name: string; type: string; size: string }[]; above: boolean; below: boolean;   // above, below: there is more to scroll to. cut: the text goes on. sight: of a long page, the text the window shows right now. actions: what the agent did in this job that has an effect
   elements: { id: number; label: string; role: string; type: string; href: string; frame?: string; away?: boolean; more?: boolean;   // frame: the embedded page it is in. away: that one is covered or outside the window right now. more: it stands in a part of the page, such as a list, that goes on below
     disabled?: boolean; secret?: boolean; checked?: boolean; value?: string; options?: string[] }[] };
 /** What to do with an element. Typing replaces what the field holds; choosing takes one entry of a list by its name;
  *  opening goes to the address in `text` and needs no element.
  *  Enter presses the key in a field. Login fills in the part of the saved login named in `text` that belongs there; what it is, only the Mac knows.
- *  Confirm is a click whose question on the page, exactly `text`, gets an OK. Only on a machine: press is the shortcut in `text`, drag goes to the place in `text`. */
-export type Action = { do: "click" | "enter" } | { do: "type" | "choose" | "open" | "login" | "confirm" | "press" | "drag" | "scroll" | "move"; text: string };
+ *  Confirm is a click whose question on the page, exactly `text`, gets an OK. Attach puts the file named `text`, which the person attached to the job, into a file field. Only on a machine: press is the shortcut in `text`, drag goes to the place in `text`. */
+export type Action = { do: "click" | "enter" } | { do: "type" | "choose" | "open" | "login" | "confirm" | "attach" | "press" | "drag" | "scroll" | "move"; text: string };
 /** In `same` the guest gives a box as a value and a yes or no, and any other field as a text. */
 export const ticks = (same: string) => { try { return (JSON.parse(same) as unknown[]).filter((x) => Array.isArray(x) && Array.isArray(x[1]) && x[1].length === 2 && x[1][1] === true).length; } catch { return 0; } };
 /** A picture of the page, and where the wanted element sits in it, as fractions of width and height. */
@@ -73,6 +73,7 @@ export class Guest {
   /** Resolves once the channel is closed, for whatever reason. */
   readonly lost = new Promise<Error>((r) => (this.tellLost = r));
   sites = false;                                           // the facts say who gets text by a step, and which
+  fileFields = false;                                      // the job has files to attach: file fields are listed also where the page hides them
   private out: Writable;
   private timeoutMs: number;
 
@@ -140,7 +141,7 @@ export class Guest {
   }
 
   async view(): Promise<View> {
-    const v = await this.ask({ do: "view" });
+    const v = await this.ask({ do: "view", ...(this.fileFields ? { attach: true } : {}) });
     if (!v.ok) throw new Error(v.why);
     this.at = { doc: String(v.doc), page: String(v.page), query: String(v.query ?? "") };
     const { downloads, more, files, ...page } = v;          // `files` is for the models, and only the job says it
@@ -164,6 +165,13 @@ export class Guest {
     const r = await this.ask({ do: "fetch", id, at });
     if (typeof r.data === "string" && r.data.length > Math.ceil(PART / 3) * 4) { this.close(TOO_MUCH); throw this.closed!; }
     return r.ok && typeof r.data === "string" && r.data.length % 4 === 0 && /^[A-Za-z0-9+/]*={0,2}$/.test(r.data) ? Buffer.from(r.data, "base64") : null;
+  }
+
+  /** A part of an attached file on its way into the VM, only after the person's yes. `token`: "" for the first part, which names the file. Returns what stands for this upload. */
+  async give(token: string, name: string, at: number, data: Buffer): Promise<string> {
+    const r = await this.ask({ do: "give", ...(token ? { token } : { name }), at, data: data.toString("base64") });
+    if (!r.ok || typeof r.token !== "string" || !/^[\w-]{1,64}$/.test(r.token)) throw new Error(`the file did not reach the VM: ${String(r.why ?? "no answer").slice(0, 200)}`);
+    return r.token;
   }
 
   async screen(target: { doc: string; id: number } | null = null): Promise<Screen> {
@@ -217,8 +225,8 @@ export class Guest {
     if (typeof yes === "string") return { result: "changed", why: yes };
     if (yes !== true) return { result: "refused" };
     let text: string | undefined;
-    if (act.do === "login") {
-      if (!fill) return { result: "changed", why: "there are no saved logins" };
+    if (act.do === "login" || act.do === "attach") {
+      if (!fill) return { result: "changed", why: act.do === "login" ? "there are no saved logins" : "no files are attached" };
       try { text = await fill(facts); } catch (e) { return { result: "changed", why: (e as Error).message }; }
     }
     const now = await this.ask({ do: "prepare", doc, id, act: sent });

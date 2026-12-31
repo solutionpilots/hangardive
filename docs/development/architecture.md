@@ -75,6 +75,8 @@ What `spend` returns hears once what the request took. `models.ts` reads that fr
 
 The executor has the browser save downloads inside its profile, under a name the browser makes up, and says in `view` what there is. The app asks for the list with `files` and for a finished one with `fetch`, 256 KiB at a time, so that no folder is shared. The size of a part fits into one line in either direction. `core/files.ts` cleans the name, decides what is fetched and what is listed as missing, and `app/files.ts` holds the files encrypted and writes them out when the person asks. Nothing else writes a downloaded file to the Mac.
 
+A file the person attached goes the other way. Only for such a job `view` also lists file fields a page hides, and the planner has the step `attach`. `Job.hand` asks before a website gets a file, once for each file and the origin of the frame that has the field. After the yes the app sends the copy with `give`, in parts of 256 KiB, and `commit` puts it into the field with `DOM.setFileInputFiles`, only if the facts of the field are still the approved ones.
+
 ## Jobs on a machine
 
 `src/core/desktop.ts` runs a job on a machine that is only known as a picture (see [Machines](machines.md)). It shares `work.ts` with the job in the browser: questions, approvals, takeover, pause, later instructions, stop. For each line of the engine:

@@ -25,7 +25,8 @@ const site = (address: string) => { try { const u = new URL(address); if (/^http
 export function receivers(f: Facts, act: Action): string[] {
   if (act.do === "open") return [site(f.href)];
   // An entry of a list can have a value without showing a name.
-  if (act.do === "login" || act.do === "type" && !act.text || act.do === "choose" && !act.text && !f.choice) return [];
+  // A file has its own question, with the website.
+  if (act.do === "attach" || act.do === "login" || act.do === "type" && !act.text || act.do === "choose" && !act.text && !f.choice) return [];
   const enters = act.do === "type" || act.do === "choose", to = enters ? f.goes : f.goes ?? f.submits_to;
   if (!enters) {
     if (!to) return [];

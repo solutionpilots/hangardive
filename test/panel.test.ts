@@ -88,6 +88,13 @@ test("the question about a new website names every receiver and shows the whole 
   assert.equal(await allows({ ask: { ...one, act: { do: "type", text: "Hello" } } }), true); assert.equal(await page.textContent("#yes"), "Allow Once"); assert.match((await page.textContent("#facts"))!, /TextHello/);
   assert.equal(await allows({ ask: { ...one, act: { do: "type", text: text.repeat(3) } } }), false);
 });
+test("the small window names the file and the website before a file is given, and only the big one when not all of it fits", async () => {
+  const file = (name: string) => ({ ...ask({ type: "file", role: "input", label: "Invoice", page: "https://forms.other.example/x", top: "https://shop.example/upload" }, { do: "attach", text: name }), file: { name, size: 1500 }, reasons: ["Uploading"] });
+  assert.equal(await allows({ ask: file("invoice.pdf") }), true);
+  assert.equal(await page.textContent("#question"), "Give “invoice.pdf” to forms.other.example?"); assert.equal(await page.textContent("#yes"), "Give File");
+  assert.match((await page.textContent("#facts"))!, /Fileinvoice\.pdfSize2 KBWebsiteforms\.other\.example, embedded in shop\.example/);
+  assert.equal(await allows({ ask: file(`${"long name ".repeat(60)}.pdf`) }), false);
+});
 test("the big window: allowed for the job says what that covers, and with everything allowed it says that nothing asks about new websites", async () => {
   const win = await browser.newPage();
   try {

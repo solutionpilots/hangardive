@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- You can give a new job in the browser files with **+** or by dropping them onto the field, up to 10 and 100 MB. Before a website gets one, the app asks with the file name and the website. The browser machine is built again after this update
 - Templates: save a job with fields such as {provider} and start it again with its place and models. It can name the columns of a table as the result, and the app marks what is missing. Three examples come with the app.
 - A computer that exists already can be connected over VNC, under Settings, Machines: a real one, or a virtual machine that another program runs. It is not isolated and cannot be reset, so HangarDive says so before the first connection, every step of the agent asks you, and nothing is allowed for the rest of a job. If the connection is lost before the answer is there, the job pauses. It repeats nothing by itself. Connections that are not encrypted are named as that. Other programs cannot use such a computer. See [Connected computers](docs/guide/computers.md)
 - A job shows the tokens and the estimated cost of its two models, and pauses after 500 requests or at a limit in money that you set.
