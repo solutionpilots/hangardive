@@ -68,8 +68,8 @@ export class Veil {
   clear() { this.known.clear(); this.raw.clear(); }
   add(value: string, name: string) {
     this.on = true;
-    if (value.trim()) this.raw.set(value.trim(), `<${name}>`);
     const user = name === "user name";      // it never takes the place of a password that is the same
+    if (value.trim() && !(user && this.raw.has(value.trim()))) this.raw.set(value.trim(), `<${name}>`);
     for (const v of [value, ...(user ? [] : [value.toUpperCase()]), visible(value).normalize("NFKC").replace(/\s+/g, " ").trim(), encodeURIComponent(value), new URLSearchParams([["", value]]).toString().slice(1), Buffer.from(value).toString("base64")]) if (v && !(user && this.known.has(v))) this.known.set(v, `<${name}>`);
   }
   /** A short one counts only as a whole word, or half of a page would go. */

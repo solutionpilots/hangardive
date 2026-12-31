@@ -27,6 +27,8 @@ test("one-time codes: the examples of RFC 6238", () => {
 test("the veil hides a password in capitals, too, also one that is the user name as well; a user name only as it is", () => {
   const v = new Veil(); v.add("straße-7", "password"); v.add("maximal", "user name"); assert.equal(v.over("STRASSE-7 Straße-7 straße-7 maximal Maximal"), "<password> <password> <password> <user name> Maximal");
   for (const names of [["user name", "password"], ["password", "user name"]]) { const w = new Veil(); for (const n of names) w.add("same-one", n); assert.equal(w.over("same-one SAME-ONE"), "<password> <password>", names.join()); }
+  // Also in an address that is encoded twice, and in the words of the person, where a user name may stay.
+  for (const names of [["user name", "password"], ["password", "user name"]]) { const w = new Veil(); for (const n of names) w.add("my pass&word", n); const t = "https://a.example/?p=my%2520pass%2526word"; assert.equal(w.over(t), "https://a.example/?p=<password>", names.join()); assert.equal(w.own(t), "https://a.example/?p=<password>", names.join()); }
 });
 test("the veil hides secrets everywhere, also inside addresses", () => {
   const v = new Veil(), x = { a: ["my p@ss word!", 1], b: { c: "https://a.example/?q=my%20p%40ss%20word!&r=my+p%40ss+word!" } }; assert.equal(v.over(x), x);
