@@ -6,13 +6,14 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { after, test } from "node:test";
+import { after } from "node:test";
 import { buildDesktop, buildImage, desktopLog, desktopState, finishImage, imageBuilt, imageDue, imageState, installed, left, loaded, renewImage, setupLog, sweepBuilds, type Progress } from "../src/platform/image-mac.ts";
 import { startMachine as startReal, sweepHelpers } from "../src/platform/machine-mac.ts";
 import { Machines } from "../src/platform/machines.ts";
 import { alive, inUse } from "../src/platform/owner.ts";
 import { startVm } from "../src/platform/vm-mac.ts";
 import { machines, startMachine, type Fake } from "./fake-machine.ts";
+import { test } from "./part.ts";
 
 const start = (o: Parameters<typeof startMachine>[1]) => startMachine(null, o);
 const last = () => machines.at(-1)!;

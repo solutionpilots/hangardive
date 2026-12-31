@@ -10,7 +10,6 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { Duplex } from "node:stream";
-import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
 import { readSaved } from "../src/app/saved.ts";
@@ -21,6 +20,7 @@ import { DEFAULTS } from "../src/core/models.ts";
 import { readTarget } from "../src/core/reach.ts";
 import { judge } from "../src/core/rules.ts";
 import { granted, jobText, loginsIn, readWorkspace } from "../src/core/workspaces.ts";
+import { test } from "./part.ts";
 
 const db = readTarget("db.example.com:443"), whole = { id: "a", name: "Accounting", browser: { mode: "only", only: [db] }, mode: "all", words: ["falcon"], instructions: "Begin at login.example.", logins: { "1": "ask", "2": "alone" }, stay: true, remember: true, hide: false, newSites: true, receivers: ["https://shop.example"], models: null, others: [{ id: "c", agreed: "x", reach: { mode: "only", only: [db] } }] };
 
