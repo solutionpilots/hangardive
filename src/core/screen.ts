@@ -1,7 +1,8 @@
 // Steps on a machine that is only known as a picture: what one line of the engine means, the facts about it that can be read on the screen, and the rules for them.
 import type { Action, Facts } from "./guest.ts";
 import type { HostInput } from "./machine.ts";
-import { HEAVY, judge, promises, visible, type Verdict } from "./rules.ts";
+import { HEAVY, judge, latin, promises, visible, type Verdict } from "./rules.ts";
+export { latin };
 
 /** What the text recognition found: [text, line, x, y, width, height], in pixels. */
 export type Seen = { width: number; height: number; words: [string, number, number, number, number, number][] };
@@ -100,9 +101,6 @@ export function phrases(s: Seen): Phrase[] {
   return out;
 }
 /** For comparing what was read with what the model wrote. */
-const CYRILLIC = "АВЕКМНОРСТУХаеорсухіІЈѕЅ", GREEK = "ΑΒΕΖΗΙΚΜΝΟΡΤΥΧο", ALIKE = new Map([...CYRILLIC + GREEK].map((c, i) => [c, "ABEKMHOPCTYXaeopcyxiIJsSABEZHIKMNOPTYXo"[i]]));
-/** Apple's text recognition returns OK with a Cyrillic O now and then. Then nobody finds the button, and a dialog is not seen as one. A real word in these alphabets has letters without a double. */
-export const latin = (t: string) => { const all = [...t.replace(/[^\p{L}]/gu, "")]; return all.some((c) => ALIKE.has(c)) && all.every((c) => ALIKE.has(c) || /\p{Script=Latin}/u.test(c)) ? [...t].map((c) => ALIKE.get(c) ?? c).join("") : t; };
 export const plain = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 type Line = { text: string; x: number; y: number };
 /** The lines with this text. */
@@ -224,7 +222,9 @@ const NAMES: Record<string, string> = { "ctrl+s": "Save the document in front to
 /** The only keys nobody checks: they move, select or open a menu, in every program. In a dialog even an arrow or Escape decides something, there only Tab is left. In a terminal ctrl and a letter are commands. */
 export const SHOWS = /^(super|escape|tab|shift\+tab|alt\+f2|(ctrl\+)?(shift\+)?(up|down|left|right|home|end|pageup|pagedown)|ctrl\+[acf])$/;
 
-export type Looked = { facts: Facts; before: Focus; focus: Focus; box: Box | null; free: boolean; writes: boolean; runs: boolean; files: boolean; term: Terminal | null; opens: boolean; menu: boolean; doc: "text" | "menu" | ""; said: { dialog: string; near: string; lines: string[]; buttons: string[] }; harmless: boolean; writesTo: string; shows: boolean; unsure: string; busy?: boolean };
+export type Looked = { facts: Facts; before: Focus; focus: Focus; box: Box | null; free: boolean; writes: boolean; runs: boolean; files: boolean; term: Terminal | null; opens: boolean; menu: boolean; doc: "text" | "menu" | ""; said: { dialog: string; near: string; lines: string[]; buttons: string[] }; harmless: boolean; writesTo: string; shows: boolean; unsure: string; more: boolean; busy?: boolean };
+/** So much text of a screen goes to the second model. With `more` on it the person is asked. */
+export const MOST_TEXT = 12000;
 const level = (all: Phrase[], p: Phrase) => all.filter((q) => Math.abs(middle(q)[1] - middle(p)[1]) < 12);
 /** The bar that lists the windows, by the menu at its left end. */
 const isBar = (q: Phrase) => q.x < 40 && /^\W*(applications|menu|anwendungen|menü)(?!\p{L})/iu.test(q.text);
@@ -300,7 +300,7 @@ export function look(s: Step, seen: Seen, focus: Focus, behind: Seen | null = nu
   const open = (s.at ? dialogs.find((d) => !d.files && inside(d.box, s.at!)) ?? dialogs.find((d) => d.files) : dialogs[0]) ?? null;
   const dialog = !s.at && open?.runs && focus.where === "other" ? null : open;
   const runs = s.at ? !!dialog?.runs : focus.where === "run" || focus.where !== "other" && (!!dialog?.runs || !dialog && !!starters.length);
-  const f: Facts = { ...facts(""), dialog: dialog?.text ?? "", screen: all.map((p) => p.text).join("\n").slice(0, 3000), window: windowOf(all, s.at) };
+  const text = all.map((p) => p.text).join("\n"), f: Facts = { ...facts(""), dialog: dialog?.text ?? "", screen: text.slice(0, MOST_TEXT), window: windowOf(all, s.at) };
   const paper = dialogs.length ? null : documentOf(all, seen.width), mine = !!paper && !!focus.doc && Math.abs(focus.doc[0] - paper.x) < 6 && Math.abs(focus.doc[1] - paper.y) < 6;
   // What was there before a list may have opened is not in that list.
   const listed = (at: [number, number], label: string) => !!focus.popup && !!label && !focus.popup.some((p) => bare(p.text).slice(0, 120) === label && inside({ x: p.x - 24, y: p.y - 10, w: p.w + 48, h: p.h + 20 }, at));
@@ -345,7 +345,7 @@ export function look(s: Step, seen: Seen, focus: Focus, behind: Seen | null = nu
   const over = /^(delete|backspace)$/.test(s.keys ?? "") && !edits && focus.text ? textAt(all, focus.text.at, "", seen.width) : null, unsure = over && over.others === focus.text!.others ? over.title : ""; if (unsure) f.label = "Delete a character or the selected text, if the document has the keyboard";
   // A field for a message has a button that sends it, or stands outside of a document. The head of a table has neither.
   const sends = all.some((p) => p.text.split(" ").length <= 3 && /^(send|reply|post|submit|senden|antworten|absenden)(?!\p{L})/iu.test(bare(p.text))), writesTo = sends || !mine ? `${focus.near} ${focus.label}` : "";
-  return { facts: f, before: focus, focus: next, box, free, writes, runs, files: !!dialog?.files, term, opens, menu, doc, said, harmless, writesTo, unsure, shows: !!(act.do === "press" && SHOWS.test(s.keys!) && !term || starts || edits || doc === "text" && act.do === "click" || act.do === "type" && !!dialog?.files && !act.text.includes("\n")) };
+  return { facts: f, before: focus, focus: next, box, free, writes, runs, files: !!dialog?.files, term, opens, menu, doc, said, harmless, writesTo, unsure, more: text.length > MOST_TEXT, shows: !!(act.do === "press" && SHOWS.test(s.keys!) && !term || starts || edits || doc === "text" && act.do === "click" || act.do === "type" && !!dialog?.files && !act.text.includes("\n")) };
 }
 
 const EXTRA: [string, boolean, RegExp][] = [
@@ -478,6 +478,7 @@ export function judgeStep(l: Looked, s: Step, own: string[] = [], job = ""): Ver
   for (const w of own) if (visible(w).trim() && visible(texts).includes(visible(w).trim().toLowerCase())) add(`your word “${w}”`);
   if (l.term?.who && !l.runs && !alone && v.reasons.join() === "Running a command" && programs[0] && programs.every((p) => p === programs[0])) { v.repeat = true; v.group = `“${programs[0]}” of ${l.term.who} in this terminal`; }
   if (l.unsure && v.reasons.join() === "Deleting text") { v.repeat = true; v.group = `deleting text in “${l.unsure}”`; }
+  if (l.more) { add("More text on the screen than can be checked"); delete v.group; }
   v.quiet = !v.reasons.length && started && (act.do === "enter" || act.do === "type" && act.text.endsWith("\n"));
   return v;
 }

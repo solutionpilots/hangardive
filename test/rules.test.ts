@@ -116,3 +116,16 @@ test("the button of a trust offer goes to the second model only with a real tick
   for (const x of [{ ticks: 0 }, { ticks: 2 }, { label: "Confirm" }, { near: offer.near + " x".repeat(200) }, { near: "Trust this browser …" }, { form: [...offer.form, ["plan", "true"]] as [string, string][] }, { near: "Trust this browser and delete all files Submit" }]) assert.ok(go(x).reasons.length, JSON.stringify(x));
   assert.ok(judge(f(offer)).reasons.length);               // without the wish to stay signed in
 });
+test("reading letters as ours only adds questions: own words in Greek or Cyrillic stay, and a refusal has to be one as it is written", () => {
+  for (const [word, label] of [["ναι", "ΝΑΙ"], ["да", "ДА"], ["НЕТ", "нет"]]) assert.ok(judge(f({ label: `${label} 5` }), undefined, [word]).reasons.includes(`your word “${word}”`), word);
+  const ask = (label: string) => judge(f({ label, dialog: "Remember login?" }));
+  assert.equal(ask("No thanks").quiet, true); assert.equal(ask("N\u03bf thanks").quiet, undefined); assert.deepEqual(ask("N\u03bf thanks").reasons, ["Signing in"]);
+  assert.ok(judge(f({ label: "D\u0435lete" })).heavy);
+  // An address with a broken escape: words that only stand there as it is written count as well.
+  assert.ok(judge(f({ label: "Go on", href: "/?x=%FF&y=100%" }), undefined, ["FF"]).reasons.includes("your word “FF”")); assert.ok(judge(f({ label: "Go on", href: "/?x=%65pay&y=100%" })).reasons.includes("Paying"));
+});
+test("a broken escape in an address, or letters of another alphabet that look like ours, hide no word", () => {
+  for (const href of ["https://a.example/%64elete?id=1", "https://a.example/%64elete?id=1&z=%E0", "https://a.example/x?z=%E0%A4&do=%64elete", "https://a.example/x?z=100%&do=%64elete"]) assert.deepEqual(judge(f({ label: "Read more", role: "a", href })).reasons, ["Deleting"], href);
+  for (const label of ["D\u0435lete", "\u0420ay now", "Delete \u0430ccount"]) assert.equal(judge(f({ label })).heavy, true, label);
+  assert.equal(judge(f({ label: "D\u0435tails of \u041f\u0440\u0438\u0432\u0435\u0442", role: "a", href: "https://a.example/a%20b?q=100%" })).reasons.length, 0);
+});

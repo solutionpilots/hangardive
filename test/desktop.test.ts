@@ -566,6 +566,7 @@ function check(line: string, screen: Words = EDITOR, focus: Partial<Focus> = {},
 }
 const asks = (line: string, why: RegExp | null, screen?: Words, focus?: Partial<Focus>, heavy = false) => { const { v } = check(line, screen, focus); if (why) assert.match(v.reasons.join(), why, line); else assert.deepEqual(v.reasons, [], line); assert.equal(v.heavy, heavy, line); };
 test("a soft hyphen in what was read hides no word from the rules on a machine", () => {
+  asks("click 300 300", /Paying/, { "Pay%20a%20b%20c%20d%20e%20f%FF": [300, 300] }, {}, true);      // read piece by piece it has too many words for a button, as written it is one
   assert.equal(check("click 300 300", { "De\u00adlete": [300, 300] }).v.heavy, true); assert.deepEqual(check("click 300 300", { "Open Fal\u00adcon": [300, 300] }, {}, ["falcon"]).v.reasons, ["your word “falcon”"]);
 });
 const FILES: Words = { "Save As": [640, 100], "Name:": [300, 140], "note.txt": [400, 140], Trash: [250, 220], Documents: [250, 250], Cancel: [900, 100], Save: [980, 100] };
@@ -1004,4 +1005,9 @@ test("after an answer the machine stays: a later question goes on with it", asyn
 test("while the answer stands, the picture of the machine goes on", async () => {
   const t = setup([["done first"]], { linger: 60000 }); let shown = 0; while (t.job.state.status !== "open") await new Promise((r) => setTimeout(r, 5));
   await new Promise((r) => setTimeout(r, 100)); t.job.on("screen", () => shown++); t.show(EDITOR); for (let n = 0; n < 200 && !shown; n++) await new Promise((r) => setTimeout(r, 5)); assert.ok(shown > 0); t.job.stop(); await t.job.finished;
+});
+test("much text on the screen goes to the second model, and more than it can get always asks", () => {
+  const full = (n: number): Seen => ({ width: 1280, height: 9000, words: Array.from({ length: n }, (_, i): Seen["words"][number] => [`Row${i}abcdefghijklmno`, i, 300, 20 + i * 14, 160, 10]) }), step = readStep("click 380 25") as Step;
+  const some = look(step, full(400), NOTHING), all = look(step, full(900), NOTHING); assert.match(some.facts.screen!, /Row399a/); assert.equal(some.more, false); assert.ok(!judgeStep(some, step).reasons.some((r) => /More text/.test(r)));
+  assert.equal(all.more, true); const v = judgeStep(all, step); assert.ok(v.reasons.includes("More text on the screen than can be checked")); assert.equal(v.repeat, false);
 });

@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- A short failure of the model no longer ends a job: with too many requests, an error at the provider, no answer in time or a lost connection the agent asks again up to five times, with growing pauses. If that does not help, or waiting cannot, as with a refused key, the job pauses, keeps its machine and says why. Continue then tries again, also with another model. Programs that wait for the job hear of it at once
 - The Linux desktop is built from one fixed version of Debian, whose checksum the app knows, so another file on the server is refused. While it is built it also gets the newer packages Debian has. The ready desktop counts as old after this update and is built again for the next new machine. The machines you have stay as they are
+- A short failure of the model no longer ends a job: with too many requests, an error at the provider, no answer in time or a lost connection the agent asks again up to five times, with growing pauses. If that does not help, or waiting cannot, as with a refused key, the job pauses, keeps its machine and says why. Continue then tries again, also with another model. Programs that wait for the job hear of it at once
 - If a job ends while a step is on its way, such as an order or a payment, nobody knows whether it happened. The job now ends as Outcome unclear and no longer as Failed or Stopped. The app shows that step and asks you to check it. Programs that hand over jobs get `unclear` as a status of its own, with the advice not to simply start the job again
 - Other programs can give a job an id of their own, `request_id`. If the answer gets lost and they ask again, they get the same job and no second one starts. This counts until you quit the app
 - The two chosen models are still chosen after a restart. Before, the choice was gone at every start unless both models ran on your Mac
@@ -21,6 +21,18 @@
 - If no login is saved for a website, you can enter one right in the job. It goes into your Keychain, and the agent goes on with it at once
 - Logins from Apple’s Passwords app can be imported from the file it exports. You choose which ones
 - Saved logins can be edited: name, websites and, for those in the Keychain, user name, password and setup key
+
+Safety:
+
+- If you take back **Signs in without asking** while a job signs in, the rest of that sign-in asks you
+- An approved sign-in also ends when the agent goes on to something else before the form was sent
+- A password or code that was filled in is hidden from the models in your own instructions and in the history, too
+- Settings that lost how much jobs ask, or your words that always ask, count as damaged, and jobs ask
+- Two workspaces with the same name in the settings file count as damage, too, and the sign-ins that were kept stay
+- A broken escape in an address, or letters of another alphabet that look like ours, no longer hide a word from the rules
+- What the virtual machine adds to the description of an element is left out
+- On a machine the second model gets up to 12,000 characters of the screen instead of 3,000. With more on it, the step asks
+- Another program that names a machine, workspace or login in a wrong way gets an error, instead of a job in another place
 
 ## 0.3.1 (2026-12-30)
 

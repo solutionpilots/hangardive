@@ -328,7 +328,8 @@ test("everything allowed: only after the warning and Touch ID, and again when th
   const ask = (method: string, params: object) => new Promise<any>((ok) => { const id = ++n; wait.set(id, ok); p.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n"); });
   await ask("initialize", { protocolVersion: "2025-06-18", clientInfo: { name: "Tester" } });
   assert.ok(!/mode|question/i.test(JSON.stringify((await ask("tools/list", {})).result.tools.map((t: any) => t.inputSchema))));
-  const job = async () => { const r = (await ask("tools/call", { name: "start_job", arguments: { task: "x", machine: "Linux desktop", mode: "all" } })).result; assert.ok(!r.isError, r.content[0].text); await status(/^Running/); const m = await now(); await finishes(); return m; };
+  const start = async (more = {}) => (await ask("tools/call", { name: "start_job", arguments: { task: "x", machine: "Linux desktop", ...more } })).result, no = await start({ mode: "all" }); assert.ok(no.isError); assert.match(no.content[0].text, /has no "mode"/);
+  const job = async () => { const r = await start(); assert.ok(!r.isError, r.content[0].text); await status(/^Running/); const m = await now(); await finishes(); return m; };
   assert.equal(await job(), "usual");
   await settings.click("[data-tab=programs]"); await dialogs({ answers: [0] }); await touch(true); const may = settings.locator("#clients select"); await may.selectOption("yes"); await until(async () => (await asked()).length === 1); await until(async () => (await settings.evaluate(async () => (await (window as any).settings.get()).ok.clients[0].all)) === true); await shot(settings, "settings-programs");
   assert.equal(await job(), "all");

@@ -41,8 +41,12 @@ const recent = (log: Log) => log.slice(-20);
 type Words = string | (() => string);
 const words = (job: Words) => (typeof job === "string" ? job : job());
 
+/** Takes out what a model must not see: what was filled in from a saved login may stand in the words of the person, too. */
+export type Hide = <T>(x: T) => T;
+const all: Hide = (x) => x;
+
 /** `model` may be a way to get it: the person can choose another one while the job runs. */
-export function planWith(model: Model | (() => Model), job: Words, log: Log, send: Ask = real): Planner {
+export function planWith(model: Model | (() => Model), job: Words, log: Log, send: Ask = real, hide: Hide = all): Planner {
   let did = "", by: Model | null = null, doc = "", form = "", queue: { step: string; id: number; text: string }[] = []; const found: string[] = [], answered: string[] = [];              // what it wrote down. Comes from pages, so the second model never gets it
   return async (view: View, last, signal, picture) => {
     const m = typeof model === "function" ? model() : model;
@@ -73,7 +77,7 @@ If "text_goes_on" is true, "text" stops early and does not change when you scrol
 "answered" is what you already told the person in this job. If it is there, they want more: do only what the last "Added later" in the job asks, beginning with the page that is still open, and do not repeat the answer.
 "more": further steps that follow right away on this same page, in order, without seeing the page again. Use it whenever you already know them, for example for all fields of a form and then its button: that is much faster. Only click, type, choose, enter and sign_in on elements of this list. Stop after the first step that opens or shows something new. Otherwise leave it empty.`,
       ...(picture ? { image: { type: "image/jpeg" as const, base64: picture } } : {}),
-      text: quoted({ job: words(job), history: recent(log), ...(answered.length ? { answered } : {}), ...(found.length ? { found } : {}), page: { address: view.page, title: view.title, ...(isLocal(m.provider.url) ? { text: view.text.slice(0, 6000), text_goes_on: view.cut || view.text.length > 6000 } : { text: view.text, text_goes_on: !!view.cut }), ...(view.sight && (view.cut || isLocal(m.provider.url)) ? { on_screen: view.sight } : {}), above: view.above, below: view.below, ...(view.frames?.length ? { embedded: view.frames } : {}), ...(view.asked?.length ? { asked: view.asked } : {}), ...(view.logins?.length ? { logins: view.logins } : {}), elements: view.elements.map((e) => short(e, view.page)) } }),
+      text: quoted({ ...hide({ job: words(job), history: recent(log), ...(answered.length ? { answered } : {}), ...(found.length ? { found } : {}) }), page: { address: view.page, title: view.title, ...(isLocal(m.provider.url) ? { text: view.text.slice(0, 6000), text_goes_on: view.cut || view.text.length > 6000 } : { text: view.text, text_goes_on: !!view.cut }), ...(view.sight && (view.cut || isLocal(m.provider.url)) ? { on_screen: view.sight } : {}), above: view.above, below: view.below, ...(view.frames?.length ? { embedded: view.frames } : {}), ...(view.asked?.length ? { asked: view.asked } : {}), ...(view.logins?.length ? { logins: view.logins } : {}), elements: view.elements.map((e) => short(e, view.page)) } }),
       schema: strict({ ...ONE, note: { type: "string" }, more: { type: "array", items: strict(ONE) } }),
     };
     let v = await send(m, q, ANSWER_MS, signal) as any;
@@ -120,12 +124,12 @@ const ON_SCREEN = {
 type Decide = (m: Model, state: unknown, questions: Record<string, Typed>, timeout: number, signal: AbortSignal) => Promise<any>;
 const realDecide: Decide = (m, state, questions, timeout, signal) => decide(m.provider, m.key, m.model, state, questions, timeout, signal);
 /** Unsure counts as the stricter answer: harmless only from 70 percent on, severe already from 30. `log`: what was done before, only used on a machine, where it shows what a shortcut is for. */
-export function decideWith(m: Model, job: Words, send: Decide = realDecide, log: Log | (() => Log) = []): Judge {
+export function decideWith(m: Model, job: Words, send: Decide = realDecide, log: Log | (() => Log) = [], hide: Hide = all): Judge {
   return async (f, signal, act) => {
     const start = performance.now();
     try {
-      const step = Object.fromEntries(Object.entries({ do: act.do, text: "text" in act ? act.text : "", value: f.choice, label: f.label, kind: f.role, page: f.page + f.query, embedded_in: f.top, opens: f.href, sends_to: f.submits_to, fields: f.form.length ? f.form : "", dialog: f.dialog, nearby: f.near, ...(f.screen === undefined ? {} : { page: "", mouse: [f.role, f.type].filter(Boolean).join(", "), window: f.window, screen: f.screen }) }).filter(([, v]) => v));
-      const a = await send(m, { job: words(job), ...(f.screen === undefined ? {} : { done_before: recent(typeof log === "function" ? log() : log) }), step }, f.screen === undefined ? { level: LEVEL, covered: COVERED } : ON_SCREEN, 5000, signal), p = a?.level?.probabilities, c = a?.covered?.noul;
+      const step = Object.fromEntries(Object.entries({ do: act.do, text: "text" in act ? hide(act.text) : "", value: f.choice, label: f.label, kind: f.role, page: f.page + f.query, embedded_in: f.top, opens: f.href, sends_to: f.submits_to, fields: f.form.length ? f.form : "", dialog: f.dialog, nearby: f.near, ...(f.screen === undefined ? {} : { page: "", mouse: [f.role, f.type].filter(Boolean).join(", "), window: f.window, screen: f.screen }) }).filter(([, v]) => v));
+      const a = await send(m, { job: hide(words(job)), ...(f.screen === undefined ? {} : { done_before: hide(recent(typeof log === "function" ? log() : log)) }), step }, f.screen === undefined ? { level: LEVEL, covered: COVERED } : ON_SCREEN, 5000, signal), p = a?.level?.probabilities, c = a?.covered?.noul;
       if (!isShare(p?.harmless) || !isShare(p?.important) || !isShare(p?.severe) || !isShare(c)) return NONE;
       if (Math.abs(p.harmless + p.important + p.severe - 1) > 0.05 || performance.now() - start > 5000) return NONE;
       const level = p.severe >= 0.3 ? "severe" : p.harmless >= 0.7 ? "harmless" : "important", covered = c >= 0.6, share = (x: number) => `${Math.round(x * 100)} %`;
@@ -143,8 +147,8 @@ const COMPUTER = `An agent operates a computer for a person, with mouse and keyb
 "why": one short sentence for the person.`;
 
 /** No answer in time, a bad answer or an error all mean: ask the person. */
-export function judgeWith(m: Model, job: Words, log: Log | (() => Log), send: Ask = real): Judge {
-  if (m.provider.decides?.includes(m.model)) return decideWith(m, job, realDecide, log);
+export function judgeWith(m: Model, job: Words, log: Log | (() => Log), send: Ask = real, hide: Hide = all): Judge {
+  if (m.provider.decides?.includes(m.model)) return decideWith(m, job, realDecide, log, hide);
   return async (f: Facts, signal, act: Action): Promise<Opinion> => {
     const limit = isLocal(m.provider.url) ? 20000 : 5000, start = performance.now();
     try {
@@ -158,7 +162,7 @@ export function judgeWith(m: Model, job: Words, log: Log | (() => Log), send: As
 - severe: pays, deletes, changes an account or its access, or uses a password.
 "covered": true only if this step is clearly part of the job, with the right target, recipient and values. An address that carries data the job does not need there is not covered.
 "why": one short sentence for the person.`,
-        text: quoted({ job: words(job), history: recent(typeof log === "function" ? log() : log), step: act.do, ...("text" in act ? { text: act.text } : {}), ...(f.choice ? { value: f.choice } : {}), element: f.screen !== undefined ? { label: f.label, mouse: [f.role, f.type].filter(Boolean).join(", "), window: f.window, dialog: f.dialog, nearby: f.near, screen: f.screen } : { label: f.label, kind: f.role, page: f.page + f.query, ...(f.top ? { embedded_in: f.top } : {}), opens: f.href, sends_to: f.submits_to, fields: f.form, dialog: f.dialog, nearby: f.near } }),
+        text: quoted({ job: hide(words(job)), history: hide(recent(typeof log === "function" ? log() : log)), step: act.do, ...("text" in act ? { text: hide(act.text) } : {}), ...(f.choice ? { value: f.choice } : {}), element: f.screen !== undefined ? { label: f.label, mouse: [f.role, f.type].filter(Boolean).join(", "), window: f.window, dialog: f.dialog, nearby: f.near, screen: f.screen } : { label: f.label, kind: f.role, page: f.page + f.query, ...(f.top ? { embedded_in: f.top } : {}), opens: f.href, sends_to: f.submits_to, fields: f.form, dialog: f.dialog, nearby: f.near } }),
         schema: strict({ level: { type: "string", enum: ["harmless", "important", "severe"] }, covered: { type: "boolean" }, why: { type: "string" } }),
       }, limit, signal) as any;
       if (performance.now() - start > limit) throw new Error("late");

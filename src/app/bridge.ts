@@ -8,6 +8,9 @@ import type { State } from "../core/job.ts";
 import { ENDED, INSTRUCTION_LIMIT, type Work } from "../core/work.ts";
 import { programName, TOOLS, type Request } from "../mcp/tools.ts";
 
+/** The longest names there can be. */
+const NAMES: Record<string, number> = { machine: 60, workspace: 60, login: 80 };
+
 /** Who hands over jobs. `id`: known by the key it got when the person connected it. "" for one that only says its name. */
 export type Caller = { name: string; id: string };
 export function mayAdd(who: Caller, machine: string | undefined, space: string | undefined, store: { get(id: string): { others: boolean } }, spaceOf: (id: string) => { others: { id: string }[] } | undefined) {
@@ -65,6 +68,12 @@ export class Bridge {
     const name = programName(r?.client), a = r?.args ?? {}, tool = TOOLS.find((t) => t.name === r?.tool);
     if (!tool) throw new Error("There is no such tool.");
     for (const k of tool.inputSchema.required) if (typeof a[k] !== "string" || !(a[k] as string).trim()) throw new Error(`"${k}" is missing.`);
+    // A wrong place must not turn into another one: neither the browser instead of a machine nor a name that was cut.
+    for (const [k, v] of Object.entries(a)) {
+      const all = tool.inputSchema.properties as Record<string, { type?: string }>, known = Object.hasOwn(all, k) ? all[k] : null; if (!known) throw new Error(`${r.tool} has no "${k.slice(0, 40)}".`);
+      if (known.type === "string" && v !== null && typeof v !== "string") throw new Error(`"${k}" has to be a text.`);
+      if (Object.hasOwn(NAMES, k) && typeof v === "string" && v.trim().length > NAMES[k]) throw new Error(`"${k}" is too long. A name has at most ${NAMES[k]} characters.`);
+    }
     if (r.tool === "send_instruction" && String(a.instruction).length > INSTRUCTION_LIMIT) throw new Error("An instruction can be at most 4,000 characters long.");
     const client = (typeof r.key === "string" && r.key ? this.desk.known?.(r.key) : null) ?? { name, id: "" }, own = JSON.stringify([client.id, client.name]);
     const gone = new AbortController(), end = () => gone.abort(); s.once("close", end); if (s.destroyed) end();
@@ -77,10 +86,10 @@ export class Bridge {
     if (r.tool === "list_jobs") return mine().map((j) => this.say(j.state));
     if (r.tool === "start_job") {
       const task = String(a.task).trim(); if (task.length > 4000) throw new Error("The job is longer than 4,000 characters.");
-      const machine = typeof a.machine === "string" ? a.machine.trim().slice(0, 60) : "", whole = !!machine && machine.toLowerCase() !== "browser", space = typeof a.workspace === "string" ? a.workspace.trim().slice(0, 60) : "";
+      const machine = typeof a.machine === "string" ? a.machine.trim() : "", whole = !!machine && machine.toLowerCase() !== "browser", space = typeof a.workspace === "string" ? a.workspace.trim() : "";
       if (whole && space) throw new Error("A machine has its own settings and takes no workspace.");
       // Saved logins belong to websites in the browser. On a machine the person signs in.
-      const login = typeof a.login === "string" && !whole ? a.login.trim().slice(0, 80) : "", words = task + (login ? `\nUse the saved login “${login}” where a sign-in is needed.` : "");
+      const login = typeof a.login === "string" && !whole ? a.login.trim() : "", words = task + (login ? `\nUse the saved login “${login}” where a sign-in is needed.` : "");
       const start = async () => {
         const j = await this.desk.start(words, client, agreed, machine, space, gone);
         this.from.set(j, own);
