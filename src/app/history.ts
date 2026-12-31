@@ -5,13 +5,14 @@ import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSyn
 import { basename, join } from "node:path";
 import { risky, safeName } from "../core/files.ts";
 import type { State, Tally } from "../core/job.ts";
+import { readLog, type Logged } from "../core/log.ts";
 import { readProof } from "../core/proof.ts";
 import type { Role } from "../core/models.ts";
 import { ENDED } from "../core/work.ts";
 
 /** Where a job of the person ran, by id, and with which models. `templated`: its words end with what a template added. */
 export type Origin = { place: string; acts: NonNullable<Role>; checks: NonNullable<Role>; templated: boolean };
-export type Listed = State & { machine?: { name: string; keep: boolean; trouble: string; real?: string }; space?: string; models?: { acts: string; checks: string }; archived?: boolean; cut?: string; origin?: Origin; checked?: boolean };
+export type Listed = State & Logged & { machine?: { name: string; keep: boolean; trouble: string; real?: string }; space?: string; models?: { acts: string; checks: string }; archived?: boolean; cut?: string; origin?: Origin; checked?: boolean };
 export type Crypt = { ready: () => Promise<boolean>; seal: (text: string) => Promise<Buffer>; open: (sealed: Buffer) => Promise<string> };
 /** Common forms of keys and tokens. It does not find every secret. */
 const KEYS = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)|\bBearer [\w.~+/-]{20,}=*|\b(sk-[\w-]{20,}|[sr]k_(live|test)_[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{50,}|glpat-[\w-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[\w-]{35}|eyJ[\w-]{8,}\.eyJ[\w-]{8,}\.[\w-]{8,})/g;
@@ -22,7 +23,7 @@ const hide = (_: string, v: unknown) => (typeof v === "string" ? v.replace(KEYS,
 export const masked = <T>(x: T): T => JSON.parse(JSON.stringify(x, hide));
 const CUT = "HangarDive was closed before it could keep the end of this job.";
 /** The running job as it is to be read if the app ends now. `step`: one with an effect that is on its way. */
-const cut = (j: Listed, step: string): Listed => ({ ...j, ask: null, help: "", notice: "", login: undefined, allowed: [], status: step ? "unclear" : "failed", why: `${CUT} Check what it did before you start it again`, unclear: step || undefined, steps: [...j.steps, { text: CUT, kind: "step" }] });
+const cut = (j: Listed, step: string): Listed => ({ ...j, ask: null, help: "", notice: "", login: undefined, allowed: [], status: step ? "unclear" : "failed", why: `${CUT} Check what it did before you start it again`, unclear: step || undefined, steps: [...j.steps, { text: CUT, kind: "step" }], ...(j.log ? { log: [...j.log, ...(step ? [{ at: Date.now(), what: "step" as const, text: `On its way, and nobody knows whether it happened: ${step}` }] : []), { at: Date.now(), what: "control" as const, text: CUT }] } : {}) });
 /** The files of a job. Only an id as the app makes them becomes a part of a file name. */
 function files(x: unknown) {
   const all = (Array.isArray(x) ? x : []).filter((f: any) => typeof f?.id === "string" && /^[\w-]+$/.test(f.id) && typeof f.name === "string" && Number.isSafeInteger(f.size) && f.size >= 0).slice(0, 300).map((f: any) => ({ id: f.id, name: f.name, size: f.size, site: typeof f.site === "string" ? f.site : "", ...(Number.isFinite(f.until) ? { until: f.until } : {}), ...(typeof f.why === "string" ? { why: f.why } : {}), ...(f.saved === true ? { saved: true } : {}), ...(risky(safeName(f.name)) ? { risky: true } : {}) }));
@@ -50,7 +51,7 @@ function read(j: any): Listed[] {
   const steps = (Array.isArray(j.steps) ? j.steps : []).filter((s: any) => typeof s?.text === "string" && kinds.includes(s.kind)).slice(-300).map((s: any) => ({ text: s.text, kind: s.kind, ...(s.kind === "answer" ? proof(s.proof) : {}) }));
   const role = (r: any) => (typeof r?.provider === "string" && typeof r.model === "string" ? { provider: r.provider, model: r.model } : null), from = role(j.origin?.acts), by = role(j.origin?.checks);
   const times = Object.fromEntries(["started", "answered", "ended"].flatMap((k) => (Number.isFinite(j.times?.[k]) ? [[k, j.times[k]]] : []))) as NonNullable<State["times"]>, { acts, checks } = j.models ?? {};
-  return [{ ...(typeof j.origin?.place === "string" && from && by ? { origin: { place: j.origin.place, acts: from, checks: by, templated: j.origin.templated === true } } : {}), ...(j.archived === true ? { archived: true } : {}), ...(j.status === "unclear" && j.checked === true ? { checked: true } : {}), ...(typeof j.cut === "string" && j.cut ? { cut: j.cut } : {}), ...(times.started ? { times } : {}), ...(typeof acts === "string" && typeof checks === "string" ? { models: { acts, checks } } : {}), id: j.id, title: text(j.title), status: j.status, page: "", ask: null, help: "", notice: "", why: text(j.why), allowed: [], hosts: [], answer: text(j.answer), ...(j.status === "unclear" ? { unclear: text(j.unclear) } : {}), ...proof(j.proof), ...used, ...files(j.files), ...attached(j.attached), ...(j.filesUnsure === true ? { filesUnsure: true } : {}), client: text(j.client), added: [], mode: ["ask", "usual", "all"].includes(j.mode) ? j.mode : "usual", steps, space: text(j.space), ...(j.machine ? { machine: { name: text(j.machine.name), keep: j.machine.keep === true, trouble: text(j.machine.trouble), ...(["local", "open"].includes(j.machine.real) ? { real: j.machine.real } : {}) } } : {}) }];
+  return [{ ...(typeof j.origin?.place === "string" && from && by ? { origin: { place: j.origin.place, acts: from, checks: by, templated: j.origin.templated === true } } : {}), ...(j.archived === true ? { archived: true } : {}), ...(j.status === "unclear" && j.checked === true ? { checked: true } : {}), ...(typeof j.cut === "string" && j.cut ? { cut: j.cut } : {}), ...(times.started ? { times } : {}), ...(typeof acts === "string" && typeof checks === "string" ? { models: { acts, checks } } : {}), id: j.id, title: text(j.title), status: j.status, page: "", ask: null, help: "", notice: "", why: text(j.why), allowed: [], hosts: [], answer: text(j.answer), ...(j.status === "unclear" ? { unclear: text(j.unclear) } : {}), ...proof(j.proof), ...used, ...files(j.files), ...attached(j.attached), ...(j.filesUnsure === true ? { filesUnsure: true } : {}), client: text(j.client), ...(j.noAll === true ? { noAll: true } : {}), added: [], mode: ["ask", "usual", "all"].includes(j.mode) ? j.mode : "usual", steps, ...readLog(j), space: text(j.space), ...(j.machine ? { machine: { name: text(j.machine.name), keep: j.machine.keep === true, trouble: text(j.machine.trouble), ...(["local", "open"].includes(j.machine.real) ? { real: j.machine.real } : {}) } } : {}) }];
 }
 /** What cannot be read is never taken as empty and never removed: the Keychain may only be out of reach for a moment. A list is put aside, an entry stays, and both are tried again at every start. */
 export function jobList(dir: string, crypt: Crypt, pause = 2000) {
@@ -99,11 +100,11 @@ export function jobList(dir: string, crypt: Crypt, pause = 2000) {
       else if (await crypt.ready()) {
         // A list is written before the entries it settles are removed. It names them, so that one left over does not count.
         try { if (!readdirSync(dir).some((n) => n.startsWith("jobs.running-") || ASIDE.test(n))) named.clear(); } catch { /* then all stay named */ }
-        for (const j of all) { const nr = wrote.get(j.id); if (nr && nr !== j.cut) named.add(nr); }
+        const ended = all.flatMap((j) => { const nr = wrote.get(j.id); return nr && nr !== j.cut ? [nr] : []; });
         // The entry of a deleted job goes after the list is written. The list names it, so that it does not count if it is left over.
-        const gone = typeof deleted === "string" ? wrote.get(deleted) : undefined, settled = [...named, ...(gone ? [gone] : [])];
+        const gone = typeof deleted === "string" ? wrote.get(deleted) : undefined, settled = [...new Set([...named, ...ended, ...(gone ? [gone] : [])])];
         await write(file, back.length || settled.length ? { jobs: all, holds: back.map((f) => basename(f)), settled } : all);
-        if (gone) named.add(gone);
+        for (const nr of settled) named.add(nr);             // only now: a list that was not written has settled nothing
         for (const j of all) if (!unread.has(entry(j.id))) try { drop(j.id); } catch { /* the list names it, so it does not count */ }
       }
       else if (!deleted || existsSync(file) || back.length) throw new Error("the Keychain is not available.");
@@ -112,8 +113,8 @@ export function jobList(dir: string, crypt: Crypt, pause = 2000) {
     if (typeof deleted === "string") try { drop(deleted); } catch { /* at a later start */ }
     clean();
   }
-  /** `lost`: an older list could not be read this time. */
-  async function load(): Promise<{ jobs: Listed[]; lost: boolean }> {
+  /** `lost`: an older list could not be read this time. `out`: jobs that were found, but are more than the list keeps. */
+  async function load(): Promise<{ jobs: Listed[]; lost: boolean; out?: Listed[] }> {
     const lists: Listed[][] = [], cuts: Listed[][] = [], entries: string[] = []; let lost = false, fresh = "", names: string[] = []; const held = new Set<string>();
     const take = (l: { jobs: Listed[]; settled: string[] }) => { lists.push(l.jobs); l.settled.forEach((n) => named.add(n)); };
     if (existsSync(file)) {
@@ -137,10 +138,10 @@ export function jobList(dir: string, crypt: Crypt, pause = 2000) {
     // What an entry says takes its place by when the job started: it can be left from long ago, and then it drops out like any other.
     const late = new Set(cuts.flat().map((j) => j.id)), from = found.filter((j) => late.has(j.id) && j.times?.started), order = found.filter((j) => !from.includes(j));
     for (const j of from) { const at = order.findIndex((o) => (o.times?.started ?? 0) < j.times!.started!); order.splice(at < 0 ? order.length : at, 0, j); }
-    const jobs = newest(order);
+    const jobs = newest(order), out = order.filter((j) => !jobs.includes(j));
     // With nothing left to take over there may still be the mark of a job whose entry is gone by now. A list that still holds such a job is written anew first.
     try { if (back.length || lists.some((l) => l.some((j) => marked.has(j.id)))) await save(jobs); else clean(); } catch { /* they stay until a save works */ }
-    return { jobs, lost };
+    return { jobs, lost, ...(out.length ? { out } : {}) };
   }
   return { load, save, running };
 }

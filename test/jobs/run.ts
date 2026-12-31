@@ -159,7 +159,7 @@ export async function runCase(c: Case, pair: Pair, o: { chromium?: string; desk?
     r.tried = steps; r.right = r.how === "done" && !off; r.claimed = r.how === "done" && !!off; r.why ||= [...new Set([s.why, off])].filter(Boolean).join("; ");
     if (r.right) r.why = "";
     return r;
-  } finally { clearTimeout(timer); clearInterval(watch); site?.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+  } finally { clearTimeout(timer); clearInterval(watch); site?.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 15, retryDelay: 200 }); }      // on a busy Mac the last processes of the browser write into it for some seconds more
 }
 
 const middle = (n: number[]) => { const s = [...n].sort((a, b) => a - b), h = s.length >> 1; return !s.length ? 0 : s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2; };

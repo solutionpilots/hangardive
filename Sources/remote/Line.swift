@@ -66,14 +66,15 @@ final class Line {
     /// By when everything that is read from now on has to be there, however slowly it comes. nil: a screen on which nothing happens may be silent as long as the connection lasts. Only for the thread that reads.
     func within(_ seconds: Int?, _ why: String = "The computer stopped in the middle of an answer.") { until = seconds.map { ContinuousClock.now + .seconds($0) }; late = why }
 
-    func read(_ count: Int) throws -> [UInt8] {
+    /// With MSG_PEEK it only waits for the first byte and leaves it there.
+    func read(_ count: Int, _ flags: Int32 = 0) throws -> [UInt8] {
         guard count > 0 else { return [] }
         var at = 0
         var why: Fail?
         let all = [UInt8](unsafeUninitializedCapacity: count) { buffer, done in
             while at < count {
                 if let until, ContinuousClock.now >= until { why = Fail("server", late); break }
-                let n = recv(fd, buffer.baseAddress! + at, count - at, 0)
+                let n = recv(fd, buffer.baseAddress! + at, count - at, flags)
                 if n > 0 { at += n; continue }
                 if n < 0 && (errno == EINTR || errno == EAGAIN) { continue }
                 why = n == 0 ? Fail("lost", "The computer closed the connection.") : Fail("lost", "The connection to the computer was lost.")
@@ -111,6 +112,11 @@ final class Line {
             if off() || ContinuousClock.now >= end { return false }
             usleep(500)
         }
+    }
+    /// Nothing is on its way that is known here: all that was sent has arrived, and nothing has come that was not read yet.
+    var silent: Bool {
+        var come: Int32 = 0, left: Int32 = 0, n = socklen_t(4)
+        return ioctl(fd, UInt(0x4004667f), &come) == 0 && come == 0 && getsockopt(fd, SOL_SOCKET, SO_NWRITE, &left, &n) == 0 && left == 0      // the first is FIONREAD, which Swift does not know
     }
     func close() { shutdown(fd, SHUT_RDWR) }
 }

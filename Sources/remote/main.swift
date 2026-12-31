@@ -15,7 +15,8 @@ private struct Request: Decodable {
     var held: Held?
     var on: UInt32?                                          // the picture an input is meant for
     var fresh, local: Bool?
-    enum CodingKeys: String, CodingKey { case id, command = "do", events, after, waitMs, width, height, port, host, password, held, on, fresh, local }
+    var maybe: [Action]?                                     // with "release": what a helper was sent that ended without a word, as events of a screen of width and height
+    enum CodingKeys: String, CodingKey { case id, command = "do", events, after, waitMs, width, height, port, host, password, held, on, fresh, local, maybe }
 }
 
 private enum Wire {
@@ -64,6 +65,8 @@ private final class Remote {
     private var shown: Canvas, seq: UInt32 = 0, size: (Int, Int), granted = 0, stop = 0, ending = false, lost = false
     // The first picture of the screen as it is laid out now. nil: it has just got another size, and nobody has seen it yet. Nothing goes out for an older one.
     private var layout: UInt32? = 1
+    // How long the screen is known to be as in `shown`. While a message is on its way it may look different by now.
+    private var receiving = false, known = ContinuousClock.now
     // A new size waits until the message on its way is out, and no input meant for the old one follows it. `aim`: the layout of the input on its way, nil for letting go, which always may. Only `inputs` changes it.
     private let gate = NSLock()
     private var aim: UInt32?
@@ -90,6 +93,7 @@ private final class Remote {
             try rfb.line.write(message(w, h))
         }
         line.ending = { [unowned self] in isEnding() }
+        rfb.receiving = { [unowned self] on in state.lock(); receiving = on; state.unlock() }
         rfb.resized = { [unowned self] w, h in gate.lock(); defer { gate.unlock() }; state.lock(); size = (w, h); layout = nil; state.broadcast(); state.unlock() }
     }
 
@@ -100,7 +104,8 @@ private final class Remote {
                     let began = ContinuousClock.now, changed = try rfb.update()
                     let c = rfb.canvas
                     state.lock()
-                    granted = rfb.granted
+                    granted = rfb.granted; receiving = false
+                    if !rfb.owed { known = max(known, rfb.asked) }
                     // Right after a new size the picture is empty, or there only in part. It is shown once all of it has come.
                     if !rfb.owed, changed || layout == nil { shown = c; seq &+= 1; if layout == nil { layout = seq } }
                     state.broadcast()
@@ -139,7 +144,9 @@ private final class Remote {
             state.lock(); stop += 1; state.broadcast(); state.unlock()
             inputs.async { [self] in
                 do {
-                    if let held = r.held { try hand.take(held) } else { try hand.release() }
+                    if let held = r.held { try hand.take(held) }
+                    if let maybe = r.maybe, let w = r.width, let h = r.height, w > 0, h > 0 { state.lock(); let s = size; state.unlock(); try hand.free(maybe, Double(s.0) / Double(w), Double(s.1) / Double(h)) }
+                    try hand.release()
                     try land()
                     Wire.json(["id": r.id, "ok": true])
                 } catch { Wire.no(r.id, error); if !(error is Cancelled) { drop(error) } }
@@ -171,12 +178,18 @@ private final class Remote {
         return true
     }
 
+    /// Under `state`: with nothing on its way, the picture is true up to now.
+    private func confirm() { let now = ContinuousClock.now; if !receiving, layout != nil, rfb.line.silent { known = now } }      // the time first: something may come while it looks
+
     private func frame(_ r: Request) {
+        let came = ContinuousClock.now
         if r.fresh == true, !renew() { return Wire.no(r.id, Fail("server", "The computer does not send a new picture, so HangarDive cannot check that it is not this Mac.")) }
         let end = Date(timeIntervalSinceNow: Double(min(60_000, max(0, r.waitMs ?? 0))) / 1000)
         state.lock()
+        confirm()
         while !lost, !ending, r.after == seq, Date() < end { state.wait(until: end) }
-        let canvas = shown, n = seq, gone = lost
+        confirm()
+        let canvas = shown, n = seq, gone = lost, old = max(0, Int(((came - known) / .milliseconds(1)).rounded(.up)))
         state.unlock()
         if gone { return Wire.no(r.id, Fail("lost", "The connection to the computer was lost.")) }
         drawing.lock()
@@ -188,7 +201,7 @@ private final class Remote {
         }
         let j = jpeg!
         if told != (j.width, j.height) { told = (j.width, j.height); Wire.json(["event": "size", "width": j.width, "height": j.height]) }
-        Wire.write(80, Data(big32(Int(r.id)) + big32(Int(j.seq))) + j.data)
+        Wire.write(80, Data(big32(Int(r.id)) + big32(Int(j.seq)) + big32(old)) + j.data)
     }
 
     private static func draw(_ c: Canvas) -> (Data, Int, Int)? {

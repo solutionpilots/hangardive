@@ -117,6 +117,27 @@ The answer waits for a download that is still coming in. One that stands still o
 
 A PDF that a page offers as a download becomes a file like any other. One that the page only opens is shown in the browser, where the agent can look at it, and is not listed: the browser does not hand its bytes to HangarDive, and HangarDive does not ask the website a second time. While a download runs, the agent cannot click the same link again. Jobs on a machine have no files yet, neither attached nor downloaded.
 
+## Activity
+
+**Activity**, at the bottom left, shows what happened in all jobs that are kept, the newest first and with times. **Activity** above a job shows only that one. You can filter by job and by kind, and search. A job says:
+
+- who started it, you, one of your schedules or another program, what was asked, with which template, and every later instruction
+- each step, with what else a click pressed, and what let it run: a rule of the app, the second model, your approval, or that everything was allowed. Scrolling a page several times is one line. Moving the pointer, scrolling and waiting on a machine are not listed. On a [connected computer](computers.md) moving and scrolling are, because each asks you
+- each question to you with its reasons, and your answer
+- which saved login was used on which website, by its name
+- the contacted sites and those that were refused
+- the files that were downloaded, with their website, and which ones you saved, not where to
+- the models, and every change of them
+- when you took over, gave back, paused or stopped, when the connection to a connected computer was lost and came back, the answers, and how the job ended
+
+What you click and type while you are in control is not recorded, only that you were. If the page shows it afterwards, the agent can repeat it in a step or an answer, and that is recorded. What a saved login filled in and common forms of keys are replaced. The app cannot recognise a password that you write into a job or an instruction yourself, so do not write one there.
+
+For [other programs](other-programs.md) you see each call: which program, which tool, when, and whether it was carried out. A name that does not exist or that you have not shared counts as not allowed. A program that asks again and again how a job is going is one line.
+
+The log of a job is part of it. It stays as long as the job, so for the last 30 and for archived ones, and is deleted with it. After that one line remains for 90 days: when a job went, why, and who had started it, not what it was. Gaps are marked, for example in a job from an earlier version, or if a very long job had more than 2,000 lines. It is a record for you, not a proof for others: whoever uses your account on this Mac can delete it.
+
+**Save as Text…** writes the log of the chosen job to a file. That file is not encrypted.
+
 ## Outcome unclear
 
 Sometimes a job ends while a step is on its way, for example because the machine stopped answering or you pressed **Stop** in that moment. Then nobody knows whether the step happened, and HangarDive does not repeat it. The job ends as **Outcome unclear** and shows that step. Look where it would show, such as your orders, your sent messages or your account, before you start the job again. Until you press **Checked, Continue**, the jobs under **Next** wait and new ones line up, and a program that handed over this job cannot start another one. HangarDive never repeats the job by itself.

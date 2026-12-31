@@ -30,6 +30,7 @@ contextBridge.exposeInMainWorld("hangardive", {
   scheduleRun: (id) => ipcRenderer.invoke("schedule-run", id), scheduleChecked: (id) => ipcRenderer.invoke("schedule-checked", id), scheduleSeen: () => ipcRenderer.invoke("schedule-seen"),
   onSchedules: (f) => ipcRenderer.on("schedules", () => f()),
   past: () => ipcRenderer.invoke("past"),
+  activity: (id) => ipcRenderer.invoke("activity", id),
   kept: () => ipcRenderer.invoke("kept"),
   onKept: (f) => ipcRenderer.on("kept", (_, s) => f(s)),
   onPast: (f) => ipcRenderer.on("past", (_, s) => f(s)),

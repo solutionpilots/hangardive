@@ -198,6 +198,10 @@ for (const mode of ["usual", "all", "ask"] as const) test(`in the mode "${mode}"
   assert.ok(t.sent("prepare").every((b) => (b.act as any).text === "invoice.pdf"));
   assert.ok(t.sent("view").every((b) => b.attach === true));
   assert.ok(t.job.state.steps.some((s) => s.text === "Attached “invoice.pdf” to “Invoice” on portal.example"), JSON.stringify(t.job.state.steps));
+  const log = t.job.listed().log!, of = (what: string) => log.filter((e) => e.what === what);      // the log names the file, the website and who decided, each time
+  assert.ok(of("instruction").some((e) => e.text === "Attached: “invoice.pdf”"));
+  assert.deepEqual(of("step").filter((e) => e.text.startsWith("Attached")).map((e) => [e.text, e.by]), Array(3).fill(["Attached “invoice.pdf” to “Invoice” on portal.example", "You allowed it"]));
+  assert.equal(of("approval").filter((e) => e.text.startsWith("Asked: Give “invoice.pdf” to https://portal.example?")).length, 3, JSON.stringify(of("approval")));
   assert.deepEqual(m.dropped, ["f1"], "the copies go with the job");
   assert.deepEqual(t.job.listed().attached, [{ id: "f1", name: "invoice.pdf", size: DATA.length }]);
 });
