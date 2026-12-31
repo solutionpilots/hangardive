@@ -7,7 +7,7 @@ The app has two paths. A job in the **browser** runs in a machine that holds not
 | Folder | What |
 |---|---|
 | `src/core` | jobs, rules, models, logins, the relay. Knows neither Electron nor macOS |
-| `src/app` | the Electron app and its windows: jobs, settings, the small window for questions, About |
+| `src/app` | the Electron app and its windows: jobs, settings, [Activity](storage.md#the-log), the small window for questions, About |
 | `src/platform` | what only macOS can do: start the VM, Touch ID, Keychain, 1Password, building the image |
 | `src/mcp` | the MCP server and its tools |
 | `guest` | runs inside the VM: the executor that controls Chromium, and the way to the relay |

@@ -43,10 +43,11 @@ const VERIFY = /authenticat|one.?time|(?<!\p{L})(code|otp|totp|verify|verificati
 const APP = /authenticator|(one.?time|verification|security|6.?digit) (code|password)|(?<!\p{L})t?otp(?!\p{L})|einmal(code|passwort|kennwort)|(bestätigungs|prüf|sicherheits)code/iu;
 const LOGIN_MS = 180000;                                    // one approved sign-in has to be finished by then
 /** What a job may use besides the page: saved logins with a way to read them, the person's own words that always ask, who sent it, and how much it asks. `release` opens a login the person has released for use without them, else false. `released`: whether it still is. `remember`: accept when a website offers to stay signed in. `kept`: sign-ins from the last job go in, and those of this one are kept. `linger`: how long the machine stays after an answer, so that the person can ask more. */
+/** `connected`: the program that sent it is known by its key, and does not only give itself that name. */
 /** `patience`: how long to wait for a model that does not answer. `hide`: no model gets bank and card numbers that stand in a page, except those in `given` and in the job itself, which the person wrote. */
 /** `receivers`: ask before text goes to a website that is not in `known`. `given`: what the person wrote for every job, so an address in it is theirs. */
 /** `keepStep`: a step with an effect is about to go out, or "" if it did not happen after all. The job waits until that is written down. */
-export type Extra = { patience?: Patience; hide?: { given: string }; receivers?: { known: () => string[]; given: string }; logins?: () => Login[]; read?: ReadPart; words?: string[]; client?: string; mode?: Mode; release?: (l: Login, signal: AbortSignal) => Promise<boolean>; released?: (l: Login) => boolean; linger?: number; remember?: boolean; kept?: Kept; keepStep?: (step: string) => Promise<unknown>; add?: { may: (site: string) => boolean; save: (site: string, x: NewLogin, still: () => boolean) => Promise<string> } };
+export type Extra = { patience?: Patience; hide?: { given: string }; receivers?: { known: () => string[]; given: string }; logins?: () => Login[]; read?: ReadPart; words?: string[]; client?: string; connected?: boolean; mode?: Mode; release?: (l: Login, signal: AbortSignal) => Promise<boolean>; released?: (l: Login) => boolean; linger?: number; remember?: boolean; kept?: Kept; keepStep?: (step: string) => Promise<unknown>; add?: { may: (site: string) => boolean; save: (site: string, x: NewLogin, still: () => boolean) => Promise<string> } };
 /** A login the person enters while a job waits for it. */
 export type NewLogin = { user: string; password: string; code: string };
 const SIGNS_IN = /log ?-?(in|on)\b|sign ?-?(in|on)\b|anmeld|einlogg|passw|kennwort|\baccount\b|\bkonto\b/i;
@@ -59,6 +60,7 @@ type SignIn = { login: Login; site: string; until: number; used: Set<Part>; form
 /** The page a sign-in form belongs to; the guest puts it before the colon. */
 const doc = (form: string) => form.split(":")[0];
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const SIGNING = "It belongs to the sign-in that was allowed";
 
 const short = (t: string, n = 80) => (t.length > n ? `${t.slice(0, clear(t, n - 1))}…` : t);
 function told(act: Action, label: string): string {
@@ -235,13 +237,14 @@ export class Job extends Work {
       const again = JSON.stringify([act, next.id]), times = tried.get(again) ?? 0;
       if (times >= SAME) { tried.clear(); await this.askForHelp(`The agent tried the same step ${SAME} times, and nothing on the page changed.`); continue; }
       this.target = { doc: view.doc, id: next.id };
-      this.effect = null; this.links = view.elements; this.guest.sites = !!this.extra.receivers && this.state.mode !== "all";
+      this.effect = null; this.by = ""; this.links = view.elements; this.guest.sites = !!this.extra.receivers && this.state.mode !== "all";
       last = await this.guest.act(view.doc, next.id, act, (f) => this.decide(f, act, takes), () => !this.recalled && takes === this.takes && this.relies.every((s) => this.known(s)) && (!this.leaning || this.valid(this.leaning)), (f) => this.fill(f, act), this.leaves);
       const did = told(this.forPerson(act), this.forPerson(view.elements.find((e) => e.id === next.id)?.label ?? "")), effect = this.effect as { sites: string[] | null } | null;
       // A page that did not open may have got the request all the same: that is a step nobody is certain of, not one that did not happen.
       const lost = last.result === "changed" && !!last.unsure && !!effect, but = lost ? ", but the page did not open" : last.why ? `, but ${this.forPerson(last.why)}` : "";
-      if (last.result === "done" || lost) { this.settle(lost ? did + but : ""); this.note(did + but); }
-      else if (effect && last.result === "changed") await this.keepStep("");
+      const what = act.do === "login" ? "login" : "step", full = did + (act.do === "login" ? ` “${this.forPerson(act.text)}”` : "") + (act.do === "open" ? "" : on(this.veil.over(view.page))) + but;      // for the log
+      if (last.result === "done" || lost) { this.settle(lost ? did + but : ""); this.note(did + but, { what, text: full, by: this.by }); }
+      else if (last.result === "changed") { this.jot(what, `Not carried out: ${full}`); if (effect) await this.keepStep(""); }
       if (last.result === "done") { tried.set(again, times + 1); if (act.do === "type") this.pages.wrote(this.forPerson(act.text)); }              // one that did not happen counts as a miss below
       if (last.result === "done" || last.unsure) { if (effect) this.pages.did(withoutPaths(act.do === "open" ? `Opened ${safeAddress(this.forPerson(act.text)) || "a page"}${but}` : did + but), last.result === "done" && !last.why, effect.sites); else this.pages.moved(); }
       const s = this.signIn;
@@ -365,7 +368,7 @@ export class Job extends Work {
     const value = await this.orLost(this.extra.read(s.login, part, AbortSignal.any([this.ended.signal, s.end.signal, AbortSignal.timeout(Math.max(0, s.until - Date.now()))])));
     if (!this.valid(s) || this.recalled) throw new Error(gone);
     if (!value) throw new Error("the saved login has no such part");
-    this.veil.add(value, { user: "user name", password: "password", code: "one-time code" }[part]);
+    this.veil.add(value, { user: "user name", password: "password", code: "one-time code" }[part]); this.veiled();
     // A quote below an earlier answer can be a piece of it, too.
     const left = this.pages.cover((t) => this.forPerson(t)); if (left) this.set({ ...(this.state.proof ? { proof: left(this.state.proof) } : {}), steps: this.state.steps.map((x) => (x.proof ? { ...x, proof: left(x.proof) } : x)) });
     return value;
@@ -402,16 +405,16 @@ export class Job extends Work {
       const l = matchLogin(this.extra.logins?.() ?? [], act.text, facts);
       if (typeof l === "string") return l;
       const s = this.signingIn(facts);
-      if (s?.login.id === l.id && !s.used.has(facts.choice as Part) && (this.state.mode === "all" || this.state.mode === "usual" && verdict.reasons.length === 1)) { this.leaning = s; s.form = facts.signin!; s.to = facts.submits_to; s.top = this.target!.doc; s.sent = false; return (this.acting = true); }
+      if (s?.login.id === l.id && !s.used.has(facts.choice as Part) && (this.state.mode === "all" || this.state.mode === "usual" && verdict.reasons.length === 1)) { this.leaning = s; s.form = facts.signin!; s.to = facts.submits_to; s.top = this.target!.doc; s.sent = false; this.by = SIGNING; return (this.acting = true); }
       login = l;
     }
     // The form of an approved sign-in goes out without another question, once for each time something was filled in. Who wants to be asked about everything is asked here, too.
     const s = this.state.mode !== "ask" && (act.do === "click" || act.do === "enter") && (facts.top === undefined || siteOf(facts.top) === siteOf(facts.page)) ? this.signingIn(facts) : null;
-    if (s?.filled && s.form === facts.signin && s.to === facts.submits_to && !facts.dialog && !facts.href && verdict.reasons.every((r) => /^(Using a password|Signing in|Sending|A button that only says .*)$/.test(r)) && /log ?in|log ?on|sign ?in|anmeld|einlogg|next|continue|weiter|submit|verify|bestätig/i.test(`${facts.label} ${facts.choice}`)) { s.filled = false; this.leaning = s; return (this.acting = true); }
+    if (s?.filled && s.form === facts.signin && s.to === facts.submits_to && !facts.dialog && !facts.href && verdict.reasons.every((r) => /^(Using a password|Signing in|Sending|A button that only says .*)$/.test(r)) && /log ?in|log ?on|sign ?in|anmeld|einlogg|next|continue|weiter|submit|verify|bestätig/i.test(`${facts.label} ${facts.choice}`)) { s.filled = false; this.leaning = s; this.by = SIGNING; return (this.acting = true); }
     const here = !facts.submits_to && (facts.top === undefined || siteOf(facts.top) === siteOf(facts.page)) && (!facts.href || /^https?:/.test(facts.href) && siteOf(facts.href) === siteOf(facts.page));
     // Choosing the one-time code belongs to a sign-in that is approved and holds one. The second model has no say in it.
     const way = this.signIn;
-    if (this.within && way?.sent && this.valid(way) && way.login.has?.includes("code") && !way.used.has("code") && here && !facts.dialog && APP.test(facts.label) && !SENDS.test(facts.label) && this.state.mode !== "ask") return (this.acting = true);
+    if (this.within && way?.sent && this.valid(way) && way.login.has?.includes("code") && !way.used.has("code") && here && !facts.dialog && APP.test(facts.label) && !SENDS.test(facts.label) && this.state.mode !== "ask") { this.by = SIGNING; return (this.acting = true); }
     // A released login goes in without the person, on its own website like every other one. If its store does not open it, they are asked.
     // With "Auto" their own words still count, and a job from another program asks: it got that far only with "Everything allowed".
     const free = () => this.state.mode === "all" || this.state.mode === "usual" && !this.extra.client && verdict.reasons.length === 1;
@@ -420,6 +423,7 @@ export class Job extends Work {
     const alone = now || !!login && free() && !!this.extra.release && await this.thisTurn((signal) => this.extra.release!(login, signal)).catch(() => false);
     if (this.over || takes !== this.takes) return false;
     const yes = alone ? (this.acting = free() && !this.recalled) : await this.approve(facts, act, takes, verdict, { here, ...(login ? { has: login.has ?? null } : {}) });
+    if (alone) this.by = now ? "You had just entered this login" : "This login signs in without asking";
     if (yes && login) { this.endSignIn(); this.leaning = this.signIn = { login, site: siteOf(facts.page), until: now ? entered!.until : Date.now() + LOGIN_MS, used: new Set(), form: facts.signin ?? "", to: facts.submits_to, top, sent: false, filled: false, alone: alone && !now, end: new AbortController() }; }
     if (yes && !login && matters(facts, act, reasons, this.level)) {
       // While the question was open the page can have changed: what it says by now is not the answer to this step.

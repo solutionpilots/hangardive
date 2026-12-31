@@ -161,7 +161,7 @@ function show(s) {
   const text = s ? word(s) + (s.why && !check ? `: ${s.why}` : "") : "No job yet";      // "Outcome unclear" says it, and the card says more
   if ($("status").textContent !== text) $("status").textContent = text;
   $("status").className = s?.ask || s?.help || check ? "waiting" : ""; $("from").textContent = [s?.machine && `On ${s.machine.name}`, s?.space && `In ${s.space}`, s?.client && `From ${s.client}`].filter(Boolean).join(" · ");
-  $("mode").hidden = !live; $("mode").value = s?.mode ?? "usual"; $("mode").className = s?.mode === "all" ? "all" : ""; $("mode").disabled = s?.status === "stopping";
+  $("job-activity").hidden = !s; $("mode").hidden = !live; $("mode").value = s?.mode ?? "usual"; $("mode").className = s?.mode === "all" ? "all" : ""; $("mode").disabled = s?.status === "stopping";
   $("screen").alt = s?.machine ? "Screen of the machine" : "Browser in the VM";
   $("goes").textContent = `Mouse and keyboard go to the ${s?.machine ? "machine" : "browser"} while you are in the live view. The agent waits.`;
   const list = $("steps"), steps = turn.steps, kept = JSON.stringify(before.map((t) => t.proof ?? 0)); if ($("earlier").children.length !== before.length || other || shownKept !== kept) { shownKept = kept; $("earlier").replaceChildren(...before.map(earlier)); list.replaceChildren(); } $("asked").textContent = turn.asked; if (other || steps.length < list.children.length || steps.length >= 300) list.replaceChildren();
@@ -389,6 +389,7 @@ $("new").onsubmit = async (e) => {
 };
 window.hangardive.onModels(models);
 $("open-settings").onclick = () => window.hangardive.settings();
+$("open-activity").onclick = () => window.hangardive.activity(); $("job-activity").onclick = () => window.hangardive.activity(drawn);
 addEventListener("focus", () => window.hangardive.look());   // Ollama may have started or got new models meanwhile
 void models();
 $("mode").onchange = async () => { try { await window.hangardive.mode($("mode").value, cur.id); } finally { draw(); } };   // back to what counts, if the person did not confirm

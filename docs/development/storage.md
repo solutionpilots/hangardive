@@ -9,6 +9,7 @@ There is one store for jobs, `src/app/history.ts`. Features that keep jobs or po
 | Protection | encrypted, the key is in the Keychain. Without it nothing is written as plain text: the app says that new jobs are only in memory, and tries again with the next change |
 | How long | the last 30 jobs across all workspaces, with no time limit. Archived jobs do not count and stay until they are deleted |
 | Deleting | the content is only with the job and goes with it. Backups the person makes, such as Time Machine, are not changed |
+| Log | each job has its own, in the same record: `log` in `src/core/log.ts`. See below |
 | Secrets | values that a saved login filled in and common forms of keys and tokens are replaced. Not every secret is found |
 | Other programs | after a restart the app shows them no earlier jobs. Until then, their access to a job ends when it is deleted or is no longer among the jobs that are kept. Keys and tokens are replaced in their results, too |
 
@@ -29,6 +30,8 @@ A job that was cut off has no `ended`, and nobody has checked its machine.
 | `jobs` | the list, written when a job gives an answer or ends, and when one is deleted |
 | `jobs.running-ID` | the job that runs, as it is to be read if the app ends now |
 | `jobs.unreadable-N` | a list that could not be read, tried again at every start |
+| `activity` | what belongs to no job: calls of other programs, and that a job went |
+| `activity.unreadable-N` | such a file that could not be read, tried again at every start and removed after 90 days |
 | `jobs.deleted-ID` | an empty file for each job deleted while such a list is there, so that it does not come back with it. The name is all there is to read. Gone with the last such list |
 
 Each is written beside itself first and then moved into place.
@@ -37,6 +40,16 @@ The entry of a running job is written at the start, after each step, when the jo
 
 What cannot be read is never taken as empty and never removed, so the next start may find more than the last one did. One record counts for each job, whichever is read first: the end of a job wins over a record from while it was open or running, and a job that was archived or deleted stays so.
 
-Versions before 0.4.0 kept no list. Lists of 0.4.0 have no times and no models and are read as they are.
+Versions before 0.4.0 kept no list. Lists of 0.4.0 have no times, no models and no log and are read as they are. **Activity** says so in place of what is missing.
+
+## The log
+
+`Work.jot` in `work.ts` adds a line with its time. It passes the veil first, and when a saved login fills something in, the lines before are gone through again. `by` says what let a step run. A job keeps its newest 2,000 lines and counts what it lost. Sites are counted apart, 500 contacted and 500 refused, so that a page that calls hundreds of them pushes nothing out.
+
+The log is not in `Work.state`, which goes to the window with every change, but only in `listed()`, which is what is written. It is written with the job. Lines that are no step, such as a question, its answer, a takeover or other models, now also write the entry of the running job. No step waits longer for that than for its entry.
+
+`src/app/activity.ts` keeps the rest in the file `activity`: 90 days, at most 5,000 lines. A program has its answer before its call is noted, and the file is written up to a second later. So a crash can lose the last second of it. Looking calls and refused ones that repeat within ten minutes become one line with a number. A line about a job that went has the id of the job, so that none is noted twice, and not its title. `look` puts both together by time when the window asks, up to 500 lines at once.
+
+There is no record that outlives the jobs, on purpose: deleting a job must delete what it was about.
 
 Templates and schedules are settings, not jobs. They need an encrypted file of their own, and a schedule only names a job here. If that job is gone, it cannot compare with it.

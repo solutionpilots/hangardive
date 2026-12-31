@@ -8,6 +8,7 @@ import type { State } from "../core/job.ts";
 import { unproven, type Proof } from "../core/proof.ts";
 import { ENDED, INSTRUCTION_LIMIT, type Work } from "../core/work.ts";
 import { programName, TOOLS, type Check, type Request } from "../mcp/tools.ts";
+import type { How } from "./activity.ts";
 import { masked } from "./history.ts";
 
 /** The longest names there can be. */
@@ -21,7 +22,11 @@ export function mayAdd(who: Caller, machine: string | undefined, space: string |
   }
   return !space || !!spaceOf(space)?.others.some((g) => g.id === who.id);
 }
+/** The person has not allowed this, as opposed to something that went wrong. */
+export class Denied extends Error {}
 export type Desk = {
+  /** For the log: a call has its answer. `at`: when it came. */
+  called?: (client: Caller, tool: string, how: How, at: number) => void;
   /** The program with this key, if there is one. */
   known?: (key: string) => Caller | null;
   /** Asks the person once per program. Resolves to the models it may hand over jobs to, or null. The question goes away when the program does. */
@@ -78,11 +83,15 @@ export class Bridge {
     s.on("data", (d) => { size = d.includes("\n") ? 0 : size + d.length; if (size > 100_000) s.destroy(); });
     createInterface({ input: s }).on("line", async (l) => {
       let r: Request; try { r = JSON.parse(l); } catch { return s.destroy(); }
-      try { const ok = await this.call(r, s); s.write(JSON.stringify({ id: r.id, ok }) + "\n"); } catch (e) { s.write(JSON.stringify({ id: r?.id, error: plain((e as Error).message) }) + "\n"); }
+      const at = Date.now(); let who: Caller = { name: programName(""), id: "" }, how: How = "done";
+      try { who = this.who(r); const ok = await this.call(r, s, who); s.write(JSON.stringify({ id: r.id, ok }) + "\n"); } catch (e) { how = e instanceof Denied ? "denied" : "failed"; s.write(JSON.stringify({ id: r?.id, error: plain((e as Error).message) }) + "\n"); }
+      // Only the name of a tool there is: any other text is what the program sent.
+      try { this.desk.called?.(who, TOOLS.find((t) => t.name === r?.tool)?.name ?? "an unknown tool", how, at); } catch (e) { console.error("a call was not logged:", (e as Error).message); }
     });
   }
-  private async call(r: Request, s: Socket): Promise<unknown> {
-    const name = programName(r?.client), a = r?.args ?? {}, tool = TOOLS.find((t) => t.name === r?.tool);
+  private who(r: Request): Caller { return (typeof r?.key === "string" && r.key ? this.desk.known?.(r.key) : null) ?? { name: programName(r?.client), id: "" }; }
+  private async call(r: Request, s: Socket, client: Caller): Promise<unknown> {
+    const a = r?.args ?? {}, tool = TOOLS.find((t) => t.name === r?.tool);
     if (!tool) throw new Error("There is no such tool.");
     for (const k of tool.inputSchema.required) if (typeof a[k] !== "string" || !(a[k] as string).trim()) throw new Error(`"${k}" is missing.`);
     // A wrong place must not turn into another one: neither the browser instead of a machine nor a name that was cut.
@@ -92,7 +101,7 @@ export class Bridge {
       if (Object.hasOwn(NAMES, k) && typeof v === "string" && v.trim().length > NAMES[k]) throw new Error(`"${k}" is too long. A name has at most ${NAMES[k]} characters.`);
     }
     if (r.tool === "send_instruction" && String(a.instruction).length > INSTRUCTION_LIMIT) throw new Error("An instruction can be at most 4,000 characters long.");
-    const client = (typeof r.key === "string" && r.key ? this.desk.known?.(r.key) : null) ?? { name, id: "" }, own = JSON.stringify([client.id, client.name]);
+    const own = JSON.stringify([client.id, client.name]);
     const gone = new AbortController(), end = () => gone.abort(); s.once("close", end); if (s.destroyed) end();
     try { return await this.answer(r, s, client, own, a, gone.signal); } finally { s.off("close", end); }
   }
@@ -102,7 +111,7 @@ export class Bridge {
       return { ...c, why: plain(c.why) };
     }
     const agreed = await this.desk.allowed(client, gone); if (s.destroyed) throw new Error("The program is gone.");      // nobody is left who wants this
-    if (!agreed) throw new Error("The person did not allow this program to hand over jobs.");
+    if (!agreed) throw new Denied("The person did not allow this program to hand over jobs.");
     const mine = () => this.jobs.filter((j) => this.from.get(j) === own && this.desk.kept?.(j.state.id) !== false);
     if (r.tool === "list_jobs") return mine().map((j) => this.say(j.state));
     if (r.tool === "start_job") {
@@ -122,12 +131,12 @@ export class Bridge {
     }
     const j = mine().find((x) => x.state.id === a.job); if (!j) throw new Error("There is no such job.");
     switch (r.tool) {
-      case "stop_job": j.stop(); return this.say(j.state);
+      case "stop_job": j.stop(`“${client.name}”`); return this.say(j.state);
       case "send_instruction":
-        if (this.desk.mayAdd?.(client, j) === false) throw new Error(`The person no longer allows this program to use the ${this.onMachine.has(j) ? "machine" : "workspace"} of this job.`);
+        if (this.desk.mayAdd?.(client, j) === false) throw new Denied(`The person no longer allows this program to use the ${this.onMachine.has(j) ? "machine" : "workspace"} of this job.`);
         // The person may have switched this job to "Everything allowed" for what it was then. What the program adds now is not covered by that.
         if (j.state.mode === "all" && !this.desk.mayAll(client, agreed, j)) j.setMode("usual", `${client.name} added an instruction`);
-        if (!j.instruct(String(a.instruction))) throw new Error("The job has already ended or takes no more instructions."); return this.say(j.state);
+        if (!j.instruct(String(a.instruction), client.name)) throw new Error("The job has already ended or takes no more instructions."); return this.say(j.state);
       case "wait_for_job": await this.quiet(j, Math.min(300, Math.max(1, Number(a.seconds) || 60)) * 1000, s); return this.say(j.state);
       case "get_result":
         if (!SETTLED.includes(j.state.status)) throw new Error("The job has not ended yet.");

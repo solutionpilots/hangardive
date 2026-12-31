@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'">
+<title>Activity</title>
+<link rel="stylesheet" href="activity.css">
+</head>
+<body>
+<header>
+  <select id="job" aria-label="Which jobs"><option value="">Everything</option></select>
+  <select id="what" aria-label="What to show">
+    <option value="">All kinds</option><option value="instruction">Instructions</option><option value="step">Steps</option><option value="approval">Approvals</option><option value="login">Saved logins</option><option value="site">Contacted sites</option><option value="model">Models</option><option value="control">Start, stop, take over</option><option value="answer">Answers</option><option value="program">Other programs</option><option value="gone">Deleted jobs</option><option value="gap">Gaps</option>
+  </select>
+  <input id="find" type="search" placeholder="Search" aria-label="Search the activity" spellcheck="false">
+  <button id="save" hidden>Save as Text…</button>
+</header>
+<p id="result" role="status"></p>
+<main><ol id="rows" aria-label="Activity, the newest first"></ol><p id="none" hidden>Nothing here.</p><button id="more" hidden></button></main>
+<p id="hint">This shows the jobs that are kept, the newest first. The log of a job goes with the job. What you type while you are in control is not recorded. Saved logins and common forms of keys are replaced, but not every secret can be found.</p>
+<script src="activity.js"></script>
+</body>
+</html>

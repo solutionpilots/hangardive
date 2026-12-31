@@ -40,6 +40,26 @@ The app is strict here, so a step can be open although it worked: words that sto
 
 Signing in and refusing or accepting cookies are not listed. Jobs on a machine have no quotes, because there is only a picture.
 
+## Activity
+
+**Activity**, at the bottom left, shows what happened in all jobs that are kept, the newest first and with times. **Activity** above a job shows only that one. You can filter by job and by kind, and search. A job says:
+
+- who started it, what was asked, and every later instruction
+- each step, and what let it run: a rule of the app, the second model, your approval, or that everything was allowed
+- each question to you with its reasons, and your answer
+- which saved login was used on which website, by its name
+- the contacted sites and those that were refused
+- the models, and every change of them
+- when you took over, gave back, paused or stopped, the answers, and how the job ended
+
+What you click and type while you are in control is not recorded, only that you were. What a saved login filled in and common forms of keys are replaced. The app cannot recognise a password that you write into a job or an instruction yourself, so do not write one there.
+
+For [other programs](other-programs.md) you see each call: which program, which tool, when, and whether it was carried out. A program that asks again and again how a job is going is one line.
+
+The log of a job is part of it. It stays as long as the job, so for the last 30 and for archived ones, and is deleted with it. After that one line remains for 90 days: when a job went, why, and who had started it, not what it was. Gaps are marked, for example in a job from an earlier version, or if a very long job had more than 2,000 lines. It is a record for you, not a proof for others: whoever uses your account on this Mac can delete it.
+
+**Save as Text…** writes the log of the chosen job to a file. That file is not encrypted.
+
 ## Outcome unclear
 
 Sometimes a job ends while a step is on its way, for example because the machine stopped answering or you pressed **Stop** in that moment. Then nobody knows whether the step happened, and HangarDive does not repeat it. The job ends as **Outcome unclear** and shows that step. Look where it would show, such as your orders, your sent messages or your account, before you start the job again.

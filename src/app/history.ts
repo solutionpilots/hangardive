@@ -4,10 +4,11 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { State } from "../core/job.ts";
+import { readLog, type Logged } from "../core/log.ts";
 import { readProof } from "../core/proof.ts";
 import { ENDED } from "../core/work.ts";
 
-export type Listed = State & { machine?: { name: string; keep: boolean; trouble: string }; space?: string; models?: { acts: string; checks: string }; archived?: boolean; cut?: string };
+export type Listed = State & Logged & { machine?: { name: string; keep: boolean; trouble: string }; space?: string; models?: { acts: string; checks: string }; archived?: boolean; cut?: string };
 export type Crypt = { ready: () => Promise<boolean>; seal: (text: string) => Promise<Buffer>; open: (sealed: Buffer) => Promise<string> };
 /** Common forms of keys and tokens. It does not find every secret. */
 const KEYS = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)|\bBearer [\w.~+/-]{20,}=*|\b(sk-[\w-]{20,}|[sr]k_(live|test)_[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{50,}|glpat-[\w-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[\w-]{35}|eyJ[\w-]{8,}\.eyJ[\w-]{8,}\.[\w-]{8,})/g;
@@ -18,7 +19,7 @@ const hide = (_: string, v: unknown) => (typeof v === "string" ? v.replace(KEYS,
 export const masked = <T>(x: T): T => JSON.parse(JSON.stringify(x, hide));
 const CUT = "HangarDive was closed before it could keep the end of this job.";
 /** The running job as it is to be read if the app ends now. `step`: one with an effect that is on its way. */
-const cut = (j: Listed, step: string): Listed => ({ ...j, ask: null, help: "", notice: "", login: undefined, allowed: [], status: step ? "unclear" : "failed", why: `${CUT} Check what it did before you start it again`, unclear: step || undefined, steps: [...j.steps, { text: CUT, kind: "step" }] });
+const cut = (j: Listed, step: string): Listed => ({ ...j, ask: null, help: "", notice: "", login: undefined, allowed: [], status: step ? "unclear" : "failed", why: `${CUT} Check what it did before you start it again`, unclear: step || undefined, steps: [...j.steps, { text: CUT, kind: "step" }], ...(j.log ? { log: [...j.log, ...(step ? [{ at: Date.now(), what: "step" as const, text: `On its way, and nobody knows whether it happened: ${step}` }] : []), { at: Date.now(), what: "control" as const, text: CUT }] } : {}) });
 /** How much a record says of its job: more if the job had ended, less if it was cut off, the least if it was written while the job was open. */
 const weight = (j: Listed) => (j.cut ? 1 : !j.times?.started || j.times.ended ? 2 : 0);
 /** One record for each job, from all that could be read, at this start or a later one: the one that says most, and of equal ones the first, which is the newest. A cut-off one that a list names does not count at all. A job that was deleted stays deleted, one that was archived stays archived. */
@@ -33,7 +34,7 @@ function read(j: any): Listed[] {
   if (!text(j?.id) || !ENDED.includes(j.status)) return [];
   const steps = (Array.isArray(j.steps) ? j.steps : []).filter((s: any) => typeof s?.text === "string" && kinds.includes(s.kind)).slice(-300).map((s: any) => ({ text: s.text, kind: s.kind, ...(s.kind === "answer" ? proof(s.proof) : {}) }));
   const times = Object.fromEntries(["started", "answered", "ended"].flatMap((k) => (Number.isFinite(j.times?.[k]) ? [[k, j.times[k]]] : []))) as NonNullable<State["times"]>, { acts, checks } = j.models ?? {};
-  return [{ ...(j.archived === true ? { archived: true } : {}), ...(typeof j.cut === "string" && j.cut ? { cut: j.cut } : {}), ...(times.started ? { times } : {}), ...(typeof acts === "string" && typeof checks === "string" ? { models: { acts, checks } } : {}), id: j.id, title: text(j.title), status: j.status, page: "", ask: null, help: "", notice: "", why: text(j.why), allowed: [], hosts: [], answer: text(j.answer), ...(j.status === "unclear" ? { unclear: text(j.unclear) } : {}), ...proof(j.proof), client: text(j.client), added: [], mode: ["ask", "usual", "all"].includes(j.mode) ? j.mode : "usual", steps, space: text(j.space), ...(j.machine ? { machine: { name: text(j.machine.name), keep: j.machine.keep === true, trouble: text(j.machine.trouble) } } : {}) }];
+  return [{ ...(j.archived === true ? { archived: true } : {}), ...(typeof j.cut === "string" && j.cut ? { cut: j.cut } : {}), ...(times.started ? { times } : {}), ...(typeof acts === "string" && typeof checks === "string" ? { models: { acts, checks } } : {}), id: j.id, title: text(j.title), status: j.status, page: "", ask: null, help: "", notice: "", why: text(j.why), allowed: [], hosts: [], answer: text(j.answer), ...(j.status === "unclear" ? { unclear: text(j.unclear) } : {}), ...proof(j.proof), client: text(j.client), added: [], mode: ["ask", "usual", "all"].includes(j.mode) ? j.mode : "usual", steps, ...readLog(j), space: text(j.space), ...(j.machine ? { machine: { name: text(j.machine.name), keep: j.machine.keep === true, trouble: text(j.machine.trouble) } } : {}) }];
 }
 /** What cannot be read is never taken as empty and never removed: the Keychain may only be out of reach for a moment. A list is put aside, an entry stays, and both are tried again at every start. */
 export function jobList(dir: string, crypt: Crypt, pause = 2000) {
@@ -84,8 +85,8 @@ export function jobList(dir: string, crypt: Crypt, pause = 2000) {
     } catch (e) { if (made) rmSync(path, { force: true }); throw e; }
     clean();
   }
-  /** `lost`: an older list could not be read this time. */
-  async function load(): Promise<{ jobs: Listed[]; lost: boolean }> {
+  /** `lost`: an older list could not be read this time. `out`: jobs that were found, but are more than the list keeps. */
+  async function load(): Promise<{ jobs: Listed[]; lost: boolean; out?: Listed[] }> {
     const lists: Listed[][] = [], cuts: Listed[][] = [], entries: string[] = []; let lost = false, fresh = "", names: string[] = []; const held = new Set<string>();
     const take = (l: { jobs: Listed[]; settled: string[] }) => { lists.push(l.jobs); l.settled.forEach((n) => named.add(n)); };
     if (existsSync(file)) {
@@ -105,9 +106,9 @@ export function jobList(dir: string, crypt: Crypt, pause = 2000) {
       cuts.push(l.jobs.map((j) => ({ ...j, cut: l.nr || n }))); entries.push(path); if (l.nr) l.jobs.forEach((j) => wrote.set(j.id, l.nr));
     }
     back = [...[...held].map((n) => join(dir, n)), ...entries];
-    const jobs = newest(merge([...cuts, ...lists].flat(), named, new Set(names.filter((n) => n.startsWith(MARK)).map((n) => n.slice(MARK.length)))));
+    const all = merge([...cuts, ...lists].flat(), named, new Set(names.filter((n) => n.startsWith(MARK)).map((n) => n.slice(MARK.length)))), jobs = newest(all), out = all.filter((j) => !jobs.includes(j));
     if (back.length) try { await save(jobs); } catch { /* they stay until a save works */ }
-    return { jobs, lost };
+    return { jobs, lost, ...(out.length ? { out } : {}) };
   }
   return { load, save, running };
 }

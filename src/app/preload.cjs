@@ -20,6 +20,7 @@ contextBridge.exposeInMainWorld("hangardive", {
   unqueue: (id) => ipcRenderer.invoke("unqueue", id),
   onQueue: (f) => ipcRenderer.on("queue", (_, q) => f(q)),
   past: () => ipcRenderer.invoke("past"),
+  activity: (id) => ipcRenderer.invoke("activity", id),
   kept: () => ipcRenderer.invoke("kept"),
   onKept: (f) => ipcRenderer.on("kept", (_, s) => f(s)),
   onPast: (f) => ipcRenderer.on("past", (_, s) => f(s)),

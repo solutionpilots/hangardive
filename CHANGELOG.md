@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Activity** shows what happened, with times: for one job or for all jobs that are kept. The steps with who or what let each one run, your approvals and refusals, saved logins by name, contacted sites, models, takeovers and how a job ended. It also shows which other program called which tool, and whether that was allowed. It can be filtered and searched, and the log of one job can be saved as text. Nothing you type while you are in control is recorded. The log is encrypted like the jobs and goes with its job; of a deleted job only the time and who had started it stay, for 90 days. Contacted sites are now kept with a job
 - A job that has ended can be moved to an archive below the list, which can be searched. Archived jobs stay until you delete them
 - A job that runs is written down, so it is still in the list if HangarDive ends before it does, with the step that was on its way. Keys and tokens of common forms are replaced in what is kept and in results for other programs. A program can no longer reach a job that is no longer among those kept
 

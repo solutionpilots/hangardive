@@ -15,12 +15,14 @@ import { limits } from "../core/reach.ts";
 import { Attention } from "./attention.ts";
 import { Panel, type Click, type Shown } from "./panel.ts";
 import { readInput } from "./input.ts";
-import { BOTH, Bridge, mayAdd, type Caller } from "./bridge.ts";
+import { BOTH, Bridge, Denied, mayAdd, type Caller } from "./bridge.ts";
 import type { Check } from "../mcp/tools.ts";
 import { granted, jobText, type Workspace } from "../core/workspaces.ts";
 import { allOf, allowClient, allowIn, answerOffer, autoUpdate, choices, chooseRole, extra, isAllowed, keyless, known, lock, lookForModels, machineChannels, mayAll, offer, openSettings, panelWanted, poses, spaceNamed, spaceOf, spacesShown, settingsWindow, tellSettings, unlock, modelFor, rolesChosen, rolesForJob, settingsChannels, startSettings, updateChannels, addRefused, offers } from "./settings.ts";
 import { Updates } from "./updates.ts";
-import { jobList, newest, type Listed } from "./history.ts";
+import { jobList, newest, type Crypt, type Listed } from "./history.ts";
+import { activityFile } from "./activity.ts";
+import { openActivity, startActivity, tellActivity } from "./activity-window.ts";
 import { openReport, startReport } from "./report.ts";
 import { machineDesk, openLog, type MachineDesk } from "./machines.ts";
 import { allowAll, reach, web } from "./mode.ts";
@@ -139,12 +141,12 @@ async function reply(ask: string, yes: boolean, forJob: boolean, from: "window" 
 /** What the list needs of a job. The words of the person are in the title and the steps already. */
 const listed = (j: Work): Listed => { const r = chose.get(j)?.roles, named = (m: Roles["acts"]) => `${m.provider.name}: ${m.model}`; return { ...j.listed(), ask: null, added: [], hosts: [], page: "", machine: where(j), space: spaceName(j), ...(r ? { models: { acts: named(r.acts), checks: named(r.checks) } } : {}) }; };
 /** The list outlives the app: written when a job gives an answer or ends, and when one is deleted. One write after the other, each with the list as it is by then. */
-let disk: Promise<unknown> = Promise.resolve(), saving: Promise<unknown> | null = null, written = "", noted: unknown;
+let disk: Promise<unknown> = Promise.resolve(), saving: Promise<unknown> | null = null, written = "", noted: unknown, marked: unknown;
 function inLine<T>(f: () => Promise<T>): Promise<T> { const p = disk.then(f), now: Promise<unknown> = p.catch(() => {}).then(() => { if (saving === now) saving = null; }); disk = saving = now; return p; }
 /** Jobs that are being archived: they have no place among the 30 any more, also while that still waits to be written. */
 const putting: unknown[] = [];
 /** The earlier jobs that are held: with the job of the moment the last 30, and every archived one. A job that has dropped out never comes back, and no program reaches it again. */
-const trim = (all: Listed[], taken = job ? 1 : 0) => newest(all, taken, (j) => putting.includes(j.id));
+const trim = (all: Listed[], taken = job ? 1 : 0) => { const kept = newest(all, taken, (j) => putting.includes(j.id)); for (const j of all) if (!kept.includes(j)) others().gone(j, "full"); return kept; };
 /** `without`: a job that is being deleted. `away`: one that is being archived. */
 const toKeep = (without: unknown = "", away: unknown = "") => { const s = job?.state; return newest([...(job && s && (!busy() || s.status === "open") ? [{ ...listed(job), status: s.status === "open" ? "done" as const : s.status }] : []), ...past].filter((j) => j.id !== without).map((j) => (j.id === away ? { ...j, archived: true } : j)), 0, (j) => putting.includes(j.id)); };
 /** What the list has to say about itself: jobs that could not be read or saved, and once that they are kept at all. */
@@ -153,7 +155,12 @@ let unread = "", unsaved = "", slow = "", news = "";
 let behind = 0, missing = "";
 const aboutList = () => unsaved || slow || unread || news;
 const tellKept = () => send("kept", aboutList());
-const store = () => (stored ??= jobList(app.getPath("userData"), { ready: () => safeStorage.isAsyncEncryptionAvailable(), seal: (text) => safeStorage.encryptStringAsync(text), open: async (sealed) => (await safeStorage.decryptStringAsync(sealed)).result })); let stored: ReturnType<typeof jobList> | undefined;
+const crypt: Crypt = { ready: () => safeStorage.isAsyncEncryptionAvailable(), seal: (text) => safeStorage.encryptStringAsync(text), open: async (sealed) => (await safeStorage.decryptStringAsync(sealed)).result };
+const store = () => (stored ??= jobList(app.getPath("userData"), crypt)); let stored: ReturnType<typeof jobList> | undefined;
+/** What "Activity" shows besides the jobs: calls of other programs, and jobs that are gone. It has its own line for writing, so that no step of a job waits for it. */
+const others = () => (noticed ??= activityFile(app.getPath("userData"), crypt, tellActivity)); let noticed: ReturnType<typeof activityFile> | undefined;
+/** The logs stay here: the window of the jobs does not need them, "Activity" asks for its lines itself. */
+const pastShown = () => past.map(({ log, lost, ...j }) => j), tellPast = () => { send("past", pastShown()); tellActivity(); };
 /** Writes the list and gives back what is in it now. */
 const saveList = async (without?: unknown, away?: unknown) => {
   const all = toKeep(without, away); await store().save(all, without === undefined ? false : String(without));
@@ -176,11 +183,11 @@ function keepRunning(j: Work) {
 function changed() {
   const s = job?.state;
   if (s && (!busy() || s.status === "open")) { const at = `${s.id} ${s.status} ${s.steps.length}`; if (at !== written) { written = at; keepList(); } }
-  else if (s && s.steps !== noted) { noted = s.steps; written = ""; void keepRunning(job!); }      // at the start, after each step, and when it goes on after an answer
+  else if (s && (s.steps !== noted || job!.logged !== marked)) { noted = s.steps; marked = job!.logged; written = ""; void keepRunning(job!); }      // at the start, after each step, when the person was asked or took over, and when it goes on after an answer
   if (checking && job?.state.ask?.id !== checking.ask) checking.end.abort();              // the question is gone
   if (!busy() || job?.state.status === "open") lock();
   keepAwake();
-  send("state", shown()); send("update", update());
+  send("state", shown()); send("update", update()); tellActivity();
   tray.setTitle(program || job?.state.ask || job?.state.help ? " 1" : "");
   void next();
   const mine = job;                                        // an open menu stays with the job it was made for
@@ -190,7 +197,7 @@ function changed() {
     ...(update().phase === "ready" && !update().waits ? [{ label: `Restart for Version ${update().version}`, click: () => { try { restart(); } catch { /* a job began meanwhile */ } } }] : []),
     { label: "Take Over", enabled: ["running", "waiting", "paused", "open"].includes(job?.state.status ?? ""), click: () => { if (job === mine) mine?.take(); show(); } },
     { label: "Continue", enabled: job?.state.status === "paused", click: () => { if (job === mine) mine?.resume(); } },
-    { label: job?.state.status === "open" ? "Finish Job" : "Stop Job", enabled: busy(), click: () => { if (job === mine) mine?.stop(); } },
+    { label: job?.state.status === "open" ? "Finish Job" : "Stop Job", enabled: busy(), click: () => { if (job === mine) mine?.stop("you"); } },
     { type: "separator" },
     { label: "Quit HangarDive", role: "quit" },
   ]));
@@ -277,11 +284,12 @@ let bridge: Bridge | null = null;
 async function remove(id: unknown) {
   if (job?.state.id === id && busy()) throw new Error("This job still runs. Stop it first.");
   // First on disk, then in the list: what is no longer shown is really gone, also if the app is closed at once.
+  const was = job?.state.id === id ? job!.state : past.find((p) => p.id === id);
   await inLine(async () => {
     try { await saveList(id); } catch (e) { throw new Error(`The job was not deleted, as the list could not be saved: ${(e as Error).message}`); }
     if (job?.state.id === id) { job = null; last = null; } past = past.filter((p) => p.id !== id); bridge?.forget(String(id));
   });
-  send("past", past); changed();
+  if (was) others().gone(was, "deleted"); tellPast(); changed();
 }
 /** Moves a job that has ended from the list to the archive, where it stays until it is deleted. */
 async function archive(id: unknown) {
@@ -297,7 +305,7 @@ async function archive(id: unknown) {
       if (job?.state.id === id) { past = [listed(job!), ...past]; job = null; last = null; }
       past = past.map((p) => (p.id === id ? { ...p, archived: true } : p));
     });
-  } finally { putting.splice(putting.indexOf(id), 1); past = trim(past); send("past", past); changed(); }
+  } finally { putting.splice(putting.indexOf(id), 1); past = trim(past); tellPast(); changed(); }
 }
 let preparing = false;      // the one job slot is taken while the machine of a job is still being prepared
 const free = () => { if (closing) throw new Error("HangarDive is closing."); if (busy() || preparing) throw new Error("Another job is still running."); };
@@ -310,7 +318,7 @@ function begin(make: () => Work): Work {
   now.on("state", changed);
   last = null; now.on("screen", (s) => { if (job === now) { last = s; panel.picture(s); } send("screen", s); });
   // It runs from here on. If a window cannot be told, that must not look as if no job had started: a program would start it again.
-  try { send("past", past); changed(); } catch (e) { console.error("a window was not told about the new job:", (e as Error).message); }
+  try { tellPast(); changed(); } catch (e) { console.error("a window was not told about the new job:", (e as Error).message); }
   return now;
 }
 const noImage = () => (!renewing && imageState(place) !== "ready" ? "The VM is not set up yet. The person can do this in the app." : "");
@@ -322,11 +330,11 @@ function full(): string {
   return busy() || preparing ? "Another job is still running." : "";
 }
 /** Jobs in words begin with an empty page and may use the network. The two test jobs, and jobs in the app's own tests, stay on the test page without any. */
-function start(title: string, plan: Planner, second: Judge | null = null, online = false, client = "", mode: Mode = "usual", space = spaceOf("")!): Work {
+function start(title: string, plan: Planner, second: Judge | null = null, online = false, client = "", mode: Mode = "usual", space = spaceOf("")!, connected = false): Work {
   free(); const missing = noImage(); if (missing) throw new Error(missing);
   const dial = dialFor(space.browser);                      // as it is now, for the whole job
   return begin(() => {
-    const made: Job = new Job(title, () => startVm(place, online ? new Relay((h, ok, port) => made.contacted(ok ? h : `${h.includes(":") ? `[${h}]` : h}:${port}`, ok), dial) : undefined), plan, undefined, undefined, second, online, { ...extra(space.id, space), client, mode, linger: linger(), keepStep: () => keepRunning(made) }); within.set(made, space);
+    const made: Job = new Job(title, () => startVm(place, online ? new Relay((h, ok, port) => made.contacted(ok ? h : `${h.includes(":") ? `[${h}]` : h}:${port}`, ok), dial) : undefined), plan, undefined, undefined, second, online, { ...extra(space.id, space), client, connected, mode, linger: linger(), keepStep: () => keepRunning(made) }); within.set(made, space);
     // A frozen VM is rare and hard to provoke. Its kernel's last words are kept; pages are never in there.
     made.on("frozen", () => { try { copyFileSync(join(place.work, "console.log"), join(place.work, `frozen-${Date.now()}.log`)); } catch { /* no log */ } });
     return made;
@@ -359,7 +367,7 @@ async function startOn(what: string, roles: Roles, client: Caller | null, machin
   const no = client ? full() : ""; if (no) throw new Error(no);
   // A job that has given its answer makes room.
   if (job?.state.status === "open") {
-    const last = job; last.stop(); await last.finished; await dropped;
+    const last = job; last.stop("the next job"); await last.finished; await dropped;
   }
   const at = spaceOf(space); if (!at) throw new Error("This workspace was deleted.");       // never another one instead
   free(); let desktop: Desktop | undefined;
@@ -374,6 +382,7 @@ async function startOn(what: string, roles: Roles, client: Caller | null, machin
 /** The models of the running job. The person can choose others in the window meanwhile; they count from the next step on. */
 let current: { job: Work; using: { roles: Roles } } | null = null;
 const active = () => (current && current.job === job && busy() ? current.using.roles : null);
+const modelsOf = (r: Roles) => { const named = (m: Roles["acts"]) => `${m.provider.name}: ${m.model}`; return `${named(r.acts)} acts, ${named(r.checks)} checks`; };
 /** A job in words for these two models. What the person or the program adds later belongs to the job from then on. */
 function startWords(what: string, roles: Roles, by: Caller | null, space: Workspace, desktop?: Desktop): Work {
   const client = by ? titled(by) : "";
@@ -386,10 +395,11 @@ function startWords(what: string, roles: Roles, by: Caller | null, space: Worksp
     const { lease, parts, spec, stop } = desktop;
     let machine: Machine | undefined, refused = false, got: Lease | undefined; void lease.then((l) => { got = l; }, () => {});
     const run: Start = (o) => desktop.start({ ...o, seen: (target, ok) => { refused ||= !ok; now?.contacted(target, ok); } });
-    try { now = begin(() => { const made = new parts.DesktopJob(what, () => (machine = later(lease.then((l) => { if (stop.signal.aborted) { l.drop(); throw new Error("stopped"); } return l.start(run); }), () => stop.abort())), parts.loopWith(() => using.roles.acts, () => limits(spec.network, refused)), undefined, undefined, second, () => parts.startReader(place), { words: extra().words, client, mode, linger: linger(), keepStep: () => keepRunning(made) }); on.set(made, { spec, name: spec.name, keep: spec.after === "keep", trouble: () => got?.trouble() ?? "" }); return made; }); }
+    try { now = begin(() => { const made = new parts.DesktopJob(what, () => (machine = later(lease.then((l) => { if (stop.signal.aborted) { l.drop(); throw new Error("stopped"); } return l.start(run); }), () => stop.abort())), parts.loopWith(() => using.roles.acts, () => limits(spec.network, refused)), undefined, undefined, second, () => parts.startReader(place), { words: extra().words, client, connected: !!by?.id, mode, linger: linger(), keepStep: () => keepRunning(made) }); on.set(made, { spec, name: spec.name, keep: spec.after === "keep", trouble: () => got?.trouble() ?? "" }); return made; }); }
     catch (e) { machine?.end(); stop.abort(); void lease.then((l) => l.drop(), () => {}); throw e; }
     dropped = now.finished.then(() => lease.then((l) => l.drop(), () => {})).then(keepList);                // a job that never started its machine. Then whether the copy is gone is written down
-  } else now = start(what, plan, second, !process.env.HANGARDIVE_TEST_PAGE, client, mode, space);
+  } else now = start(what, plan, second, !process.env.HANGARDIVE_TEST_PAGE, client, mode, space, !!by?.id);
+  now.jot("control", `Runs ${desktop ? `on “${desktop.spec.name}”` : `in the browser${space.id ? `, workspace “${space.name}”` : ""}`}`); now.jot("model", modelsOf(roles));
   current = { job: now, using }; chose.set(now, using);
   return now;
 }
@@ -429,12 +439,12 @@ async function permitted(who: Caller, id: string, gone: AbortSignal): Promise<st
 function named(client: Caller, machine: string, space: string): { machine?: string; space: string } {
   if (space && space.toLowerCase() !== "default") {
     const w = spaceNamed(space), open = client.id ? spacesShown().filter((s) => spaceOf(s.id)!.others.some((g) => g.id === client.id)).map((s) => `“${s.name}”`) : [];
-    if (!w?.others.some((g) => client.id && g.id === client.id)) throw new Error(`There is no workspace with this name that you may use. ${open.length ? `You may use ${open.join(", ")}.` : client.id ? "The person can allow one in the app, under Settings, Workspaces." : "For that, the person connects your program with the button in the app, under Settings, Other programs."}`);
+    if (!w?.others.some((g) => client.id && g.id === client.id)) throw new Denied(`There is no workspace with this name that you may use. ${open.length ? `You may use ${open.join(", ")}.` : client.id ? "The person can allow one in the app, under Settings, Workspaces." : "For that, the person connects your program with the button in the app, under Settings, Other programs."}`);
     return { space: w.id };
   }
   // By name only. "Browser" is the engine that needs no machine. A machine takes jobs from other programs only if the person said so for it.
   if (!machine || machine.toLowerCase() === "browser") return { space: "" };
-  const own = desk.store.shared(machine); if (!own) throw new Error("There is no machine with this name that other programs may use. The person can allow one in the app, under Settings, Machines.");
+  const own = desk.store.shared(machine); if (!own) throw new Denied("There is no machine with this name that other programs may use. The person can allow one in the app, under Settings, Machines.");
   return { machine: own, space: "" };
 }
 /** Whether a job of this program could start now, in the order in which `start` finds out. It only looks: no question, no key, no machine. Who is not allowed yet learns that and nothing else. */
@@ -509,20 +519,21 @@ else {
   app.on("will-quit", () => { void stopBuilding(); bridge?.close(); });
   app.on("before-quit", (e) => {
     if (!leaving) closing = true;
-    if (leaving || done || (!quitting && !busy() && !desk?.pending() && !isBuilding() && !saving)) return;
+    if (leaving || done || (!quitting && !busy() && !desk?.pending() && !isBuilding() && !saving && !others().open())) return;
     e.preventDefault();
     if (quitting) return;                                    // asked again: it still waits
     quitting = true;
     const running = busy() ? job : null;
-    running?.stop();
-    void Promise.all([running?.finished, desk.close(), stopBuilding()]).then(() => Promise.race([saving, new Promise((r) => setTimeout(r, 3000))])).finally(() => { done = true; app.quit(); });
+    running?.stop("HangarDive, which was quit");
+    void Promise.all([running?.finished, desk.close(), stopBuilding()]).then(() => Promise.race([Promise.all([saving, others().flush()]), new Promise((r) => setTimeout(r, 3000))])).finally(() => { done = true; app.quit(); });
   });
   void app.whenReady().then(() => {
     const drawn = nativeImage.createFromPath(join(root, "assets/menuTemplate.png")); drawn.setTemplateImage(true);     // black on clear, macOS colours it
     tray = new Tray(drawn); tray.setToolTip("HangarDive");
     app.dock?.setIcon(join(root, "assets/icon.png"));
     const damaged = startSettings(); if (damaged === null) return app.quit();
-    void inLine(() => store().load()).then(({ jobs: l, lost }) => { past = trim([...past, ...l.filter((j) => !past.some((p) => p.id === j.id))]); send("past", past); if (lost) { unread = "Some earlier jobs could not be read. HangarDive tries again at the next start."; tellKept(); } }).catch(() => {});
+    void inLine(() => store().load()).then(({ jobs: l, lost, out }) => { for (const j of out ?? []) others().gone(j, "full"); past = trim([...past, ...l.filter((j) => !past.some((p) => p.id === j.id))]); tellPast(); if (lost) { unread = "Some earlier jobs could not be read. HangarDive tries again at the next start."; tellKept(); } }).catch(() => {});
+    void others().load(); startActivity(() => [...(job ? [listed(job)] : []), ...past], others);
     panel = new Panel(place.bin, { drawn: (id) => attention.drawn(id), click: clicked, lost: (id) => { attention.close(id); look(); } }); locked = powerMonitor.getSystemIdleState(3600) === "locked";
     settingsChannels(place, () => { send("models", null); send("machines", null); if (job) send("state", shown()); look(); });
     desk = machineDesk(place, app.getPath("userData"), { driver, window: () => settingsWindow() ?? win, changed: () => { send("machines", null); send("update", update()); tellSettings("machines"); }, progress: (now) => { send("far", now); tellSettings("far", now); } });
@@ -548,7 +559,7 @@ else {
       { role: "help", submenu: [{ label: "Report a Problem…", click: () => openReport() }, { type: "separator" }, { label: "Solution Pilots Website", click: () => void shell.openExternal(HOME) }] },
     ]));
     handle("state", shown); handle("queue", queueShown); handle("unqueue", unqueue);
-    handle("past", () => past); handle("kept", aboutList); handle("remove", remove); handle("archive", archive);
+    handle("activity", (id: unknown) => openActivity(typeof id === "string" ? id : "")); handle("past", pastShown); handle("kept", aboutList); handle("remove", remove); handle("archive", archive);
     // Jobs without a model, for the app's own tests.
     if (process.env.HANGARDIVE_TEST_PAGE) handle("start", (kind: unknown) => { kind === "upload" ? start("Upload three invoices on the test page", uploads) : start("Pay the invoice on the test page", planner); });
     finishImage(place); setup.state = imageState(place);
@@ -589,7 +600,7 @@ else {
           if (r.response !== 0) return;
         }
         if (current !== at || !active() || at.using.roles !== running) throw new Error("The job or its models changed meanwhile. Try again.");
-        at.using.roles = next;
+        at.using.roles = next; at.job.jot("model", `You chose other models. From the next step on ${modelsOf(next)}`);
       }
       const home = running && at ? within.get(at.job)?.id ?? "" : spaceIn(place); if (!running || spaceOf(home)) await chooseRole(which, role, home);      // of a deleted workspace only the job goes on
     });
@@ -597,9 +608,9 @@ else {
     handle("settings", openSettings);
     handle("offer", offer);
     handle("answer-offer", async (id: unknown) => { try { await answerOffer(id); return ""; } catch (e) { return (e as Error).message; } });
-    handle("stop", (id: unknown) => { if (id === undefined || job?.state.id === id) job?.stop(); });      // a late press never ends the job after it
+    handle("stop", (id: unknown) => { if (id === undefined || job?.state.id === id) job?.stop("you"); });      // a late press never ends the job after it
     powerMonitor.on("suspend", leave); powerMonitor.on("resume", comeBack);
-    powerMonitor.on("shutdown", () => { leaving = loggingOut = true; job?.stop(); setTimeout(stayed, 60000); });      // logging out: a machine that keeps its disk is shut down by its own program, macOS waits for that
+    powerMonitor.on("shutdown", () => { leaving = loggingOut = true; job?.stop("the Mac, which shuts down"); setTimeout(stayed, 60000); });      // logging out: a machine that keeps its disk is shut down by its own program, macOS waits for that
     powerMonitor.on("lock-screen", () => { locked = true; checking?.end.abort(); if (program?.box) { program.box.abort(); program.box = null; } look(); });
     powerMonitor.on("unlock-screen", () => { locked = false; attention.again(); unlocked(); look(); });
     handle("resume", () => job?.resume());
@@ -641,7 +652,7 @@ else {
     });
     handle("forget", () => job?.forget());
     handle("instruct", (text: unknown, id: unknown) => job?.state.id === id && job!.instruct(String(text)));
-    if (process.platform === "darwin") bridge = new Bridge(join(app.getPath("userData"), "mcp"), { allowed, known, check,
+    if (process.platform === "darwin") bridge = new Bridge(join(app.getPath("userData"), "mcp"), { allowed, known, check, called: (who, tool, how, at) => others().called(titled(who), !!who.id, tool, how, at),
       kept: (id) => job?.state.id === id || past.some((p) => p.id === id),
       mayAdd: (who, j) => mayAdd(who, on.get(j)?.spec.id, within.get(j)?.id, desk.store, spaceOf),
       mayAll: (who, agreed, j) => { const w = within.get(j), now = w?.id ? spaceOf(w.id) : undefined; return w?.id ? !!now && now.others.some((g) => g.id === who.id && mayAll(who, g.agreed, now)) : mayAll(who, agreed); }, start: async (task, client, agreed, machine, space, gone) => {
@@ -649,7 +660,7 @@ else {
       if (deal(roles, spaceOf("")!) !== agreed || !isAllowed(client, agreed)) throw new Error(changed);
       const to = named(client, machine, space);
       if (to.space) {
-        const yes = await permitted(client, to.space, gone); if (!yes || gone.aborted) throw new Error("The person did not allow this program to use this workspace.");
+        const yes = await permitted(client, to.space, gone); if (!yes || gone.aborted) throw new Denied("The person did not allow this program to use this workspace.");
         const mine = await rolesForJob(to.space), now = spaceOf(to.space); if (!now || !granted(now, client.id, yes) || deal(mine, now) !== yes) throw new Error(changed);
         return startOn(task, mine, client, undefined, to.space, (at) => granted(at, client.id, yes) && deal(mine, at) === yes);
       }

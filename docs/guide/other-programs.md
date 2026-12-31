@@ -37,6 +37,8 @@ HangarDive has to be open. The first time a program hands over a job, the app as
 
 **Outcome unclear.** A job that ends while a step is on its way, so that nobody knows whether it happened, gets the status `unclear`, not `failed`, and with a `hint` for the program: an order, a message or a payment may already have gone out, so it should not simply start the job again but ask you to check. The app shows you the step, see [Jobs](jobs.md#outcome-unclear). A page that only does not open does not end the job: the agent is told that the website may have got the request, and goes on.
 
+**What you can see afterwards.** [Activity](jobs.md#activity) lists each call for 90 days, up to the last 5,000 lines: the program, whether it is connected with the button or only gives itself this name, the tool, the time, and whether it was carried out, not allowed or failed for another reason. What a program sent is not in this list. A job and its instructions stand in the log of the job.
+
 **No second start.** A program can lose the answer to `start_job` and ask again. If it gives a `request_id`, a text of its own choice with at most 200 characters and a new one for each new job, no second job starts:
 
 - The same id with the same job, login, machine and workspace returns the job that was started with it, however it is going.

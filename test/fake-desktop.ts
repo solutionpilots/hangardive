@@ -43,6 +43,7 @@ export class DesktopJob extends EventEmitter {
   give() { this.set({ status: "running" }); }
   pause(why: string) { this.set({ status: "paused", notice: why }); }
   resume() { this.set({ status: "running", notice: "" }); }
+  jot() {}
   input() {}
   inputLost() {}
   reply() { return false; }
