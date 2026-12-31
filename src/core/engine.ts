@@ -4,8 +4,9 @@ import type { Action, Facts, Outcome, View } from "./guest.ts";
 import type { Judge, Opinion, Planner, Previous, Step } from "./job.ts";
 
 export type Model = { provider: Provider; model: string; key: string };
-type Ask = (m: Model, q: Question, timeout: number, signal: AbortSignal) => Promise<unknown>;
-const real: Ask = async (m, q, timeout, signal) => {
+export type Ask = (m: Model, q: Question, timeout: number, signal: AbortSignal) => Promise<unknown>;
+/** Asks the model itself. Whoever counts the calls wraps it. */
+export const real: Ask = async (m, q, timeout, signal) => {
   try { return (await ask(m.provider, m.key, m.model, q, timeout, signal)).value; }
   catch (e) { throw modelError(m.provider.name, e, m.key); }
 };
