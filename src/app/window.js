@@ -90,14 +90,20 @@ function line(j) {
 }
 function draw() {
   const all = [...(cur ? [cur] : []), ...past.filter((p) => p.id !== cur?.id)];
-  $("jobs-title").hidden = !all.length;
+  const open = all.filter((j) => !j.archived), away = all.filter((j) => j.archived), find = $("find").value.trim().toLowerCase();
+  $("jobs-title").hidden = !open.length; $("archive-box").hidden = !away.length; $("archive-box").querySelector("summary").textContent = `Archive (${away.length})`;
   const needs = !over(cur) && chosen !== cur.id && (cur.ask || cur.help); $("calls").hidden = !needs; if (needs) $("calls").querySelector("p").textContent = `“${cur.title.slice(0, 80)}” needs you`;
-  const now = all.map(line), box = $("jobs"); for (const id of lines.keys()) if (!all.some((j) => j.id === id)) lines.delete(id);
-  // Rows that stay are not touched: one that is moved while its button is pressed would not hear the click.
-  for (const d of [...box.children]) if (!now.includes(d)) d.remove();
-  now.forEach((d, i) => { if (box.children[i] !== d) box.insertBefore(d, box.children[i] ?? null); });
+  for (const id of lines.keys()) if (!all.some((j) => j.id === id)) lines.delete(id);
+  listRows($("jobs"), open); listRows($("archived"), away.filter((j) => !find || [j.title, j.answer, ...j.steps.map((s) => s.text)].some((t) => t.toLowerCase().includes(find))));
   show(all.find((j) => j.id === chosen) ?? null);
 }
+/** Rows that stay are not touched: one that is moved while its button is pressed would not hear the click. */
+function listRows(box, list) {
+  const now = list.map(line);
+  for (const d of [...box.children]) if (!now.includes(d)) d.remove();
+  now.forEach((d, i) => { if (box.children[i] !== d) box.insertBefore(d, box.children[i] ?? null); });
+}
+$("find").oninput = () => draw();
 /** The thread in parts: a question after an answer begins a new one. */
 function turns(s) {
   let turn = { asked: s?.title ?? "", steps: [], answer: "" }; const before = [];
@@ -165,7 +171,7 @@ function show(s) {
   $("busy").hidden = !live || !["starting", "running", "stopping"].includes(s.status); $("busy-text").textContent = s?.status === "starting" ? "Starting the virtual machine" : s?.status === "stopping" ? "Ending" : `Working${working()}`;
   $("page").textContent = s?.page || (s?.machine?.name ?? "");
   if (!live || s.status === "starting") { $("screen").hidden = true; $("screen").removeAttribute("src"); }
-  $("ended").textContent = open ? `The ${s.machine ? "machine" : "page"} stays open for 15 minutes, or until a waiting job starts, so you can ask more. Finish ${s.machine?.keep ? "shuts it down" : `deletes the ${s.machine ? "copy" : "VM"}`} now.` : s && !live ? `${text}. ${after(s.machine)}` : ""; $("finish").hidden = !open; $("finish").title = s?.machine?.keep ? "End the job and shut down the machine" : "End the job and delete its virtual machine"; body.toggle("open", open); $("back").hidden = live || s?.machine?.trouble !== "unclean"; if (other || shownAnswer !== end) { shownAnswer = end; $("result").replaceChildren(...rich(end)); $("proof").replaceChildren(...proof(end ? s.proof : null)); $("copy").textContent = "Copy"; } $("copy").hidden = !end;
+  $("ended").textContent = open ? `The ${s.machine ? "machine" : "page"} stays open for 15 minutes, or until a waiting job starts, so you can ask more. Finish ${s.machine?.keep ? "shuts it down" : `deletes the ${s.machine ? "copy" : "VM"}`} now.` : s && !live ? `${text}. ${after(s.machine)}` : ""; $("finish").hidden = !open; $("finish").title = s?.machine?.keep ? "End the job and shut down the machine" : "End the job and delete its virtual machine"; body.toggle("open", open); $("back").hidden = live || s?.machine?.trouble !== "unclean"; if (other || shownAnswer !== end) { shownAnswer = end; $("result").replaceChildren(...rich(end)); $("proof").replaceChildren(...proof(end ? s.proof : null)); $("copy").textContent = "Copy"; } $("copy").hidden = !end; $("put-away").hidden = !s || live || !!s.archived;
   $("unclear").hidden = !check; $("unclear-step").textContent = check ? s.unclear ?? "" : "";
   if (s?.ask?.id !== (ask ?? undefined)) question(s?.ask ?? null);
   $("ask").hidden = !s?.ask;
@@ -385,6 +391,8 @@ addEventListener("focus", () => window.hangardive.look());   // Ollama may have 
 void models();
 $("mode").onchange = async () => { try { await window.hangardive.mode($("mode").value, cur.id); } finally { draw(); } };   // back to what counts, if the person did not confirm
 $("forget").onclick = () => window.hangardive.forget();
+// The job on show leaves the list, and the start page comes.
+$("put-away").onclick = async () => { try { await window.hangardive.archive(drawn); } catch (e) { return said(e); } view(""); draw(); void models(); };
 $("for-job").onchange = () => { $("counts").textContent = $("for-job").checked ? `The same step${cur?.machine ? "" : " on the same page"} then works without asking, also with other files, texts or recipients.` : "Counts for this one time only."; };
 // The job that was shown when the button went down: another one may have come forward since.
 let pressedFor = "";

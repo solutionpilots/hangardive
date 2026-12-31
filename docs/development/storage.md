@@ -7,7 +7,7 @@ There is one store for jobs, `src/app/history.ts`. Features that keep jobs or po
 | What | the person's words, steps, answers, times, outcome, workspace or machine, program and the two models. No pictures and no whole pages. Steps and answers can quote a page |
 | On by default | yes. The app says so once |
 | Protection | encrypted, the key is in the Keychain. Without it nothing is written as plain text: the app says that new jobs are only in memory, and tries again with the next change |
-| How long | the last 30 jobs across all workspaces, with no time limit |
+| How long | the last 30 jobs across all workspaces, with no time limit. Archived jobs do not count and stay until they are deleted |
 | Deleting | the content is only with the job and goes with it. Backups the person makes, such as Time Machine, are not changed |
 | Secrets | values that a saved login filled in and common forms of keys and tokens are replaced. Not every secret is found |
 | Other programs | after a restart the app shows them no earlier jobs. Until then, deleting a job ends their access to it. Keys and tokens are replaced in their results, too |

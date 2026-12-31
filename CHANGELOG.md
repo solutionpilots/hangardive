@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A job that has ended can be moved to an archive below the list, which can be searched. Archived jobs stay until you delete them
 - A job that runs is written down, so it is still in the list if HangarDive ends before it does, with the step that was on its way. Keys and tokens of common forms are replaced in what is kept and in results for other programs
 
 ## 0.4.0 (2026-12-31)

@@ -20,7 +20,7 @@ import type { Check } from "../mcp/tools.ts";
 import { granted, jobText, type Workspace } from "../core/workspaces.ts";
 import { allOf, allowClient, allowIn, answerOffer, autoUpdate, choices, chooseRole, extra, isAllowed, keyless, known, lock, lookForModels, machineChannels, mayAll, offer, openSettings, panelWanted, poses, spaceNamed, spaceOf, spacesShown, settingsWindow, tellSettings, unlock, modelFor, rolesChosen, rolesForJob, settingsChannels, startSettings, updateChannels, addRefused, offers } from "./settings.ts";
 import { Updates } from "./updates.ts";
-import { jobList, type Listed } from "./history.ts";
+import { jobList, newest, type Listed } from "./history.ts";
 import { openReport, startReport } from "./report.ts";
 import { machineDesk, openLog, type MachineDesk } from "./machines.ts";
 import { allowAll, reach, web } from "./mode.ts";
@@ -39,7 +39,7 @@ const root = join(import.meta.dirname, "../..");
 const place = placeFor(root, app.getPath("userData"));
 const page = join(import.meta.dirname, "window.html");
 const background = process.argv.includes("--background");
-let win: BrowserWindow | null = null, tray: Tray, job: Work | null = null, past: State[] = [], note: Notification | null = null;
+let win: BrowserWindow | null = null, tray: Tray, job: Work | null = null, past: Listed[] = [], note: Notification | null = null;
 let desk: MachineDesk, updates: Updates;
 /** Which saved machine a job runs on, for the window. Jobs in the browser have none. */
 const on = new WeakMap<Work, { spec: Lease["spec"]; name: string; keep: boolean; trouble: Lease["trouble"] }>();
@@ -141,7 +141,7 @@ const listed = (j: Work): Listed => { const r = chose.get(j)?.roles, named = (m:
 /** The list outlives the app: written when a job gives an answer or ends, and when one is deleted. One write after the other, each with the list as it is by then. */
 let disk: Promise<unknown> = Promise.resolve(), saving: Promise<unknown> | null = null, written = "", noted: unknown;
 function inLine<T>(f: () => Promise<T>): Promise<T> { const p = disk.then(f), now: Promise<unknown> = p.catch(() => {}).then(() => { if (saving === now) saving = null; }); disk = saving = now; return p; }
-const toKeep = (without: unknown = "") => { const s = job?.state; return [...(job && s && (!busy() || s.status === "open") ? [{ ...listed(job), status: s.status === "open" ? "done" as const : s.status }] : []), ...past].filter((j) => j.id !== without).slice(0, 30); };
+const toKeep = (without: unknown = "") => { const s = job?.state; return newest([...(job && s && (!busy() || s.status === "open") ? [{ ...listed(job), status: s.status === "open" ? "done" as const : s.status }] : []), ...past].filter((j) => j.id !== without)); };
 /** What the list has to say about itself: jobs that could not be read or saved, and once that they are kept at all. */
 let unread = "", unsaved = "", news = "";
 const aboutList = () => unsaved || unread || news;
@@ -267,13 +267,19 @@ async function remove(id: unknown) {
   });
   send("past", past); changed();
 }
+/** Moves a job that has ended from the list to the archive, where it stays until it is deleted. Nothing is lost if saving fails: it is tried again. */
+function archive(id: unknown) {
+  if (job?.state.id === id) { if (busy()) throw new Error("This job still runs. Finish or stop it first."); past = [listed(job!), ...past]; job = null; last = null; }
+  past = past.map((p) => (p.id === id ? { ...p, archived: true } : p));
+  keepList(); send("past", past); changed();
+}
 let preparing = false;      // the one job slot is taken while the machine of a job is still being prepared
 const free = () => { if (closing) throw new Error("HangarDive is closing."); if (busy() || preparing) throw new Error("Another job is still running."); };
 /** The one job of the moment takes its place; `make` creates it. */
 function begin(make: () => Work): Work {
   free();
   const now = make();                                       // if this fails, the list stays as it is
-  if (job) { past = [listed(job), ...past].slice(0, 30); }
+  if (job) { past = newest([listed(job), ...past]); }
   job = now; if (begins) fromQueue.add(now);
   now.on("state", changed);
   last = null; now.on("screen", (s) => { if (job === now) { last = s; panel.picture(s); } send("screen", s); });
@@ -490,7 +496,7 @@ else {
     tray = new Tray(drawn); tray.setToolTip("HangarDive");
     app.dock?.setIcon(join(root, "assets/icon.png"));
     const damaged = startSettings(); if (damaged === null) return app.quit();
-    void inLine(() => store().load()).then(({ jobs: l, lost }) => { past = [...past, ...l.filter((j) => !past.some((p) => p.id === j.id))].slice(0, 30); send("past", past); if (lost) { unread = "Some earlier jobs could not be read. HangarDive tries again at the next start."; tellKept(); } }).catch(() => {});
+    void inLine(() => store().load()).then(({ jobs: l, lost }) => { past = newest([...past, ...l.filter((j) => !past.some((p) => p.id === j.id))]); send("past", past); if (lost) { unread = "Some earlier jobs could not be read. HangarDive tries again at the next start."; tellKept(); } }).catch(() => {});
     panel = new Panel(place.bin, { drawn: (id) => attention.drawn(id), click: clicked, lost: (id) => { attention.close(id); look(); } }); locked = powerMonitor.getSystemIdleState(3600) === "locked";
     settingsChannels(place, () => { send("models", null); send("machines", null); if (job) send("state", shown()); look(); });
     desk = machineDesk(place, app.getPath("userData"), { driver, window: () => settingsWindow() ?? win, changed: () => { send("machines", null); send("update", update()); tellSettings("machines"); }, progress: (now) => { send("far", now); tellSettings("far", now); } });
@@ -516,7 +522,7 @@ else {
       { role: "help", submenu: [{ label: "Report a Problem…", click: () => openReport() }, { type: "separator" }, { label: "Solution Pilots Website", click: () => void shell.openExternal(HOME) }] },
     ]));
     handle("state", shown); handle("queue", queueShown); handle("unqueue", unqueue);
-    handle("past", () => past); handle("kept", aboutList); handle("remove", remove);
+    handle("past", () => past); handle("kept", aboutList); handle("remove", remove); handle("archive", archive);
     // Jobs without a model, for the app's own tests.
     if (process.env.HANGARDIVE_TEST_PAGE) handle("start", (kind: unknown) => { kind === "upload" ? start("Upload three invoices on the test page", uploads) : start("Pay the invoice on the test page", planner); });
     finishImage(place); setup.state = imageState(place);

@@ -6,10 +6,12 @@ import type { State } from "../core/job.ts";
 import { readProof } from "../core/proof.ts";
 import { ENDED } from "../core/work.ts";
 
-export type Listed = State & { machine?: { name: string; keep: boolean; trouble: string }; space?: string; models?: { acts: string; checks: string } };
+export type Listed = State & { machine?: { name: string; keep: boolean; trouble: string }; space?: string; models?: { acts: string; checks: string }; archived?: boolean };
 export type Crypt = { ready: () => Promise<boolean>; seal: (text: string) => Promise<Buffer>; open: (sealed: Buffer) => Promise<string> };
 /** Common forms of keys and tokens. It does not find every secret. */
 const KEYS = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)|\bBearer [\w.~+/-]{20,}=*|\b(sk-[\w-]{20,}|[sr]k_(live|test)_[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{50,}|glpat-[\w-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[\w-]{35}|eyJ[\w-]{8,}\.eyJ[\w-]{8,}\.[\w-]{8,})/g;
+/** The last 30 and every archived job. The newest come first. */
+export const newest = <T extends { archived?: boolean }>(all: T[]): T[] => { let n = 0; return all.filter((j) => j.archived || ++n <= 30); };
 const hide = (_: string, v: unknown) => (typeof v === "string" ? v.replace(KEYS, "<key>") : v);
 /** The same, with keys and tokens replaced: for what is written to disk or given to another program. */
 export const masked = <T>(x: T): T => JSON.parse(JSON.stringify(x, hide));
@@ -22,7 +24,7 @@ function read(j: any): Listed[] {
   if (!text(j?.id) || !ENDED.includes(j.status)) return [];
   const steps = (Array.isArray(j.steps) ? j.steps : []).filter((s: any) => typeof s?.text === "string" && kinds.includes(s.kind)).slice(-300).map((s: any) => ({ text: s.text, kind: s.kind, ...(s.kind === "answer" ? proof(s.proof) : {}) }));
   const times = Object.fromEntries(["started", "answered", "ended"].flatMap((k) => (Number.isFinite(j.times?.[k]) ? [[k, j.times[k]]] : []))) as NonNullable<State["times"]>, { acts, checks } = j.models ?? {};
-  return [{ ...(times.started ? { times } : {}), ...(typeof acts === "string" && typeof checks === "string" ? { models: { acts, checks } } : {}), id: j.id, title: text(j.title), status: j.status, page: "", ask: null, help: "", notice: "", why: text(j.why), allowed: [], hosts: [], answer: text(j.answer), ...(j.status === "unclear" ? { unclear: text(j.unclear) } : {}), ...proof(j.proof), client: text(j.client), added: [], mode: ["ask", "usual", "all"].includes(j.mode) ? j.mode : "usual", steps, space: text(j.space), ...(j.machine ? { machine: { name: text(j.machine.name), keep: j.machine.keep === true, trouble: text(j.machine.trouble) } } : {}) }];
+  return [{ ...(j.archived === true ? { archived: true } : {}), ...(times.started ? { times } : {}), ...(typeof acts === "string" && typeof checks === "string" ? { models: { acts, checks } } : {}), id: j.id, title: text(j.title), status: j.status, page: "", ask: null, help: "", notice: "", why: text(j.why), allowed: [], hosts: [], answer: text(j.answer), ...(j.status === "unclear" ? { unclear: text(j.unclear) } : {}), ...proof(j.proof), client: text(j.client), added: [], mode: ["ask", "usual", "all"].includes(j.mode) ? j.mode : "usual", steps, space: text(j.space), ...(j.machine ? { machine: { name: text(j.machine.name), keep: j.machine.keep === true, trouble: text(j.machine.trouble) } } : {}) }];
 }
 /** A list that cannot be read is never thrown away: the Keychain may only be out of reach for a moment. It is put aside, tried again at every start, and comes back into the list. */
 export function jobList(dir: string, crypt: Crypt, pause = 2000) {
@@ -73,7 +75,7 @@ export function jobList(dir: string, crypt: Crypt, pause = 2000) {
       const l = await open(path); if (l) { cuts.push(l.jobs); entries.push(path); } else lost = true;
     }
     back = [...[...held].map((n) => join(dir, n)), ...entries];
-    const ids = new Set<string>(), jobs = [...cuts, ...lists].flat().filter((j) => !ids.has(j.id) && ids.add(j.id)).slice(0, 30);
+    const ids = new Set<string>(), jobs = newest([...cuts, ...lists].flat().filter((j) => !ids.has(j.id) && ids.add(j.id)));
     if (back.length) try { await save(jobs); } catch { /* they stay until a save works */ }
     return { jobs, lost };
   }

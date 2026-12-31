@@ -528,3 +528,14 @@ test("a job that ran when the app was killed is in the list afterwards, and that
   await app.close(); await launch(); await start("pay"); await status(/Waiting for approval/); await win.click("#stop"); await status(/^Stopped/); await win.waitForTimeout(500); assert.equal(await says(), "");
   await win.evaluate(async () => { const h = (window as any).hangardive; for (const p of await h.past()) await h.remove(p.id); const now = await h.state(); if (now) await h.remove(now.id); });
 });
+test("an ended job can be archived: it leaves the list, is found by search, outlives a restart and can be deleted", async () => {
+  let list = win.locator("#jobs > div"), away = win.locator("#archived > div");
+  await start("pay"); await status(/Waiting for approval/); assert.ok(await win.isHidden("#put-away")); assert.ok(await win.isHidden("#archive-box"));
+  await assert.rejects(win.evaluate(async () => { const h = (window as any).hangardive; await h.archive((await h.state()).id); }), /still runs/);
+  await win.click("#stop"); await status(/^Stopped/); await win.click("#put-away"); await win.waitForSelector("#hello", { state: "visible" }); await win.waitForFunction(() => !document.querySelector("#jobs > div"));
+  assert.equal(await win.textContent("#archive-box summary"), "Archive (1)"); await win.click("#archive-box summary"); await shot("archive");
+  await win.fill("#find", "nothing like this"); assert.equal(await away.count(), 0); await win.fill("#find", "INVOICE"); assert.equal(await away.count(), 1); await win.fill("#find", "");
+  await app.close(); await launch(); await win.waitForSelector("#archive-box:not([hidden])"); list = win.locator("#jobs > div"); away = win.locator("#archived > div"); assert.equal(await list.count(), 0);
+  await win.click("#archive-box summary"); await away.first().locator("button").first().click(); await status(/^Stopped/); assert.ok(await win.isHidden("#put-away"));
+  await away.first().hover(); await away.first().locator(".remove").click(); await win.waitForFunction(() => document.getElementById("archive-box")!.hidden); assert.equal(existsSync(join(data, "jobs")), false);
+});

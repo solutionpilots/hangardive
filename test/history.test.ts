@@ -97,6 +97,12 @@ test("a list of version 0.4.0 is read as it was written", async () => {
     } finally { p.end(); }
   }
 });
+test("archived jobs stay beside the last 30, however old", async () => {
+  const p = place(); try {
+    await p.start().save([...Array.from({ length: 31 }, (_, i) => job(`x${i}`)), { ...job("kept"), archived: true }, { ...job("y"), archived: "yes" } as any]);
+    const { jobs } = await p.start().load(); assert.equal(jobs.length, 31); assert.deepEqual(jobs.filter((j) => j.archived).map((j) => j.id), ["kept"]); assert.equal(jobs.at(-1)!.id, "kept"); assert.ok(!jobs.some((j) => j.id === "x30"));
+  } finally { p.end(); }
+});
 test("times and models come back, and only those that have the right form", async () => {
   const p = place(), times = { started: 1000, answered: 2000, ended: 3000 }, models = { acts: "P: a", checks: "Q: b" }; try {
     await p.start().save([{ ...job("a"), times, models }, { ...job("b"), times: { started: "now" }, models: { acts: 1 } }]);

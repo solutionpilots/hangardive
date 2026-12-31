@@ -13,6 +13,7 @@
   <div id="next" role="list" aria-labelledby="next-title"></div>
   <h2 id="jobs-title" hidden>Jobs</h2>
   <div id="jobs"></div>
+  <details id="archive-box" hidden><summary></summary><input id="find" type="search" placeholder="Search the archive" aria-label="Search the archive" spellcheck="false"><div id="archived"></div></details>
   <p id="kept" role="status" hidden></p>
   <div id="update" role="status" hidden><p></p><div><button id="update-skip" hidden>Skip</button><button id="update-go" class="go">Restart</button></div></div>
   <button id="open-settings" class="item"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 5h6M12 5h2M2 11h2M8 11h6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="10" cy="5" r="1.9" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="6" cy="11" r="1.9" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>Settings</button>
@@ -32,7 +33,7 @@
           <p id="busy" hidden><span></span><b id="busy-text"></b></p>
           <div id="result" role="region" aria-label="Answer"></div>
           <div id="proof" class="proof" role="region" aria-label="Where the answer comes from"></div>
-          <div id="after"><p id="ended"></p><button id="back" hidden>Review Restore Points</button><button id="copy" hidden>Copy</button></div>
+          <div id="after"><p id="ended"></p><button id="back" hidden>Review Restore Points</button><button id="copy" hidden>Copy</button><button id="put-away" hidden>Archive</button></div>
           <section class="card" id="unclear" aria-label="Check the last step" hidden>
             <h2>Check whether this happened</h2>
             <p id="unclear-step"></p>
