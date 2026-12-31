@@ -10,10 +10,10 @@ export type When = { day: number; time: string };
 export type How = "done" | "same" | "stopped" | "failed" | "unclear" | "interrupted";
 /** `agreed`: what the person confirmed, see `mayDo`. Only times after `since` count, and `done` is the date of the newest one that was dealt with.
  *  `stopped`: why it starts no more until it is saved again. `hold`: a run the person has to look at, as nobody knows whether its last step happened ("unclear"), or how it ended ("closed").
- *  `run`: the one that waits in line or runs. `ok`: the job of the last successful run, to compare the next result with. */
+ *  `run`: the one that waits in line or runs. `for`: the date and time by the clock of the Mac that it is for, as text, so that no time zone makes another day of it. `ok`: the job of the last successful run, to compare the next result with. */
 export type Schedule = When & {
   id: string; template: string; title: string; values: Record<string, string>; agreed: string; paused: boolean; since: number; done: string; ok: string;
-  stopped?: string; hold?: { job: string; why: "unclear" | "closed"; step: string }; run?: { at: number; state: "waiting" | "running"; job?: string };
+  stopped?: string; hold?: { job: string; why: "unclear" | "closed"; step: string }; run?: { at: number; for: string; state: "waiting" | "running"; job?: string };
   last?: { at: number; how: How; job: string; why: string }; skipped?: { at: number; why: string };
 };
 
@@ -29,6 +29,9 @@ export const MOST_SCHEDULES = 30;
 const two = (n: number) => String(n).padStart(2, "0");
 /** The date by the clock of the Mac. A time is known by it, so that no clock and no time zone brings the same one twice. */
 export const dateOf = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`; };
+export const textOf = (ms: number) => { const d = new Date(ms); return `${dateOf(ms)} ${two(d.getHours())}:${two(d.getMinutes())}`; };
+/** The other way round, in the time zone the Mac has now: the day is the same one everywhere. */
+export const dayOf = (text: string) => { const [y, m, d, h, min] = text.split(/\D/).map(Number); return new Date(y!, m! - 1, d, h, min).getTime(); };
 /** The time of the schedule in the week `days` away from `from`, if that day is the right one. A time that summer time skips comes an hour later. */
 function on(w: When, from: number, days: number): number | null {
   const d = new Date(from), [h, m] = w.time.split(":").map(Number), t = new Date(d.getFullYear(), d.getMonth(), d.getDate() + days, h, m);
@@ -59,7 +62,8 @@ export class Unanswered {
     if (answers !== this.answers || s.status === "takeover" || s.status === "running" && step !== this.last) this.since = 0;
     this.answers = answers; this.last = step;
     if (needs && !this.since) this.since = now;
-    return needs && now - this.since >= ANSWER;
+    // Also when it is asleep or has just been taken up again: it does not go on once the time is over.
+    return !!this.since && now - this.since >= ANSWER;
   }
 }
 
@@ -67,18 +71,18 @@ export class Unanswered {
 export const atMost = (mode: Mode): Mode => (mode === "all" ? "usual" : mode);
 
 /** Why nothing starts by itself at this moment, or "". */
-export const notNow = (s: { closing: boolean; updating: boolean; building: boolean; unclear: number; waiting: number }): string =>
-  s.updating ? "HangarDive was being updated." : s.closing ? "HangarDive was closing." : s.building ? "The VM was being set up."
-    : s.unclear ? "The outcome of a job was unclear and not checked yet." : s.waiting >= 30 ? "Too many jobs were waiting." : "";
+export const notNow = (s: { closing: boolean; updating: boolean; building: boolean; unclear: number; waiting: number; unread?: boolean }): string =>
+  s.updating ? "HangarDive was being updated." : s.closing ? "HangarDive was closing." : s.building ? "The VM was being set up." : s.unread ? "The earlier jobs were not read yet."
+    : s.unclear ? "The outcome of a job was unclear and not checked yet. Open that job and press Checked, Continue." : s.waiting >= 30 ? "Too many jobs were waiting." : "";
 
 /** Everything a run does, and what it may do without asking. The person confirms exactly this when they save: any change needs their yes again.
- *  `models`: both, with their addresses. `logins`: those set to sign in without asking. `words`: the ones that always ask. */
-export function mayDo(t: Template, values: Record<string, unknown>, models: string, w: Workspace, logins: { id: string; name: string; sites: string[] }[], words: string[]): string {
+ *  `models`: both, with their addresses. `logins`: those set to sign in without asking, `version` stands for what is in them. `words`: the ones that always ask. */
+export function mayDo(t: Template, values: Record<string, unknown>, models: string, w: Workspace, logins: { id: string; name: string; sites: string[]; version: string }[], words: string[]): string {
   const { placeName: _, ...template } = t, sorted = (list: string[]) => [...list].sort();
   return createHash("sha256").update(JSON.stringify([
     template, Object.entries(values).sort(([a], [b]) => (a < b ? -1 : 1)), models,
     [w.browser, atMost(w.mode), w.newSites, sorted(w.receivers), w.instructions, w.remember, w.stay, w.hide],
-    [...logins].sort((a, b) => (a.id < b.id ? -1 : 1)).map((l) => [l.id, l.name, l.sites]), sorted(words),
+    [...logins].sort((a, b) => (a.id < b.id ? -1 : 1)).map((l) => [l.id, l.name, l.sites, l.version]), sorted(words),
   ])).digest("hex");
 }
 
@@ -91,7 +95,7 @@ export function readSchedule(x: any): Schedule {
   is(!!x.values && typeof x.values === "object" && !Array.isArray(x.values) && Object.entries(x.values).length <= 40 && Object.values(x.values).every((v) => typeof v === "string" && v.length <= 4000));
   is(x.stopped === undefined || text(x.stopped));
   is(x.hold === undefined || text(x.hold?.job) && ["unclear", "closed"].includes(x.hold.why) && text(x.hold.step));
-  is(x.run === undefined || time(x.run?.at) && ["waiting", "running"].includes(x.run.state) && (x.run.job === undefined || text(x.run.job)));
+  is(x.run === undefined || time(x.run?.at) && /^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(x.run.for) && ["waiting", "running"].includes(x.run.state) && (x.run.job === undefined || text(x.run.job)));
   is(x.last === undefined || time(x.last?.at) && HOWS.includes(x.last.how) && text(x.last.job) && text(x.last.why));
   is(x.skipped === undefined || time(x.skipped?.at) && text(x.skipped.why));
   const { id, template, title, values, day, agreed, paused, since, done, ok, stopped, hold, run, last, skipped } = x;

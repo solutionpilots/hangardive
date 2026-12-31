@@ -8,7 +8,7 @@ export type Template = { id: string; name: string; text: string; place: string; 
 /** How much a job asks, as the person saw it before Start. */
 export type Asks = { mode: Mode; newSites: boolean };
 /** A job from a template: the template as it was at Start, what was filled in, and how much it asks. `day`: only if the date is not that of the start. `schedule`: the one that started it, nobody may be there then. */
-export type From = { t: Template; values: Record<string, unknown>; asks: Asks; added: string; day?: Date; schedule?: string };
+export type From = { t: Template; values: Record<string, unknown>; asks: Asks; added: string; day?: Date; schedule?: string; run?: number };
 export const MOST = 100, LONGEST_JOB = 4000;
 /** A place that cannot be read. It never counts as the browser. */
 export const DAMAGED = "?";

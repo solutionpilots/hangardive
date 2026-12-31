@@ -7,7 +7,8 @@ let templates = [], editing = "", shownAs = "", looks = 0, saving = false, liste
 const plain = (x) => x.message.replace(/^.*?Error: /, "");
 const problem = (x) => { $("s-problem").textContent = x ? plain(x) : ""; };
 function page(id, title) { for (const p of ["s-list", "s-edit"]) $(p).hidden = p !== id; $("s-title").textContent = title; problem(); }
-const button = (words, click) => { const b = document.createElement("button"); b.type = "button"; b.textContent = words; b.onclick = async () => { try { await click(b); await list(); } catch (x) { problem(x); } }; return b; };
+/** `then`: the list is drawn anew afterwards, unless the button leads elsewhere. */
+const button = (words, click, then = list) => { const b = document.createElement("button"); b.type = "button"; b.textContent = words; b.onclick = async () => { try { await click(b); await then(); } catch (x) { problem(x); } }; return b; };
 const when = (t) => new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(t);
 
 function entry(s) {
@@ -27,8 +28,8 @@ function entry(s) {
   const job = s.hold?.job || s.last?.job;
   if (job && past.some((j) => j.id === job)) li.append(button("Show Job", () => { view(job); draw(); dialog.close(); }));
   // The run comes to the front, as a job from a template does: its question is behind this dialog otherwise.
-  const run = button("Run Now", async () => { if (sending) return; hush(); sending = "job"; try { await window.hangardive.scheduleRun(s.id); dialog.close(); } finally { sending = ""; } }); run.disabled = !!(s.stopped || s.hold || s.run); li.append(run);
-  li.append(button(s.paused ? "Resume" : "Pause", () => window.hangardive.schedulePause(s.id, !s.paused)), button("Change", () => edit(s)));
+  const run = button("Run Now", async () => { if (sending) return; hush(); sending = "job"; try { await window.hangardive.scheduleRun(s.id); dialog.close(); } finally { sending = ""; } }); run.disabled = !!(s.paused || s.stopped || s.hold || s.run); li.append(run);
+  li.append(button(s.paused ? "Resume" : "Pause", () => window.hangardive.schedulePause(s.id, !s.paused)), button("Change", () => edit(s), () => {}));
   // A second press deletes: nothing is lost by one click.
   const gone = document.createElement("button"); gone.type = "button"; gone.textContent = "Delete";
   gone.onclick = async () => { if (gone.textContent === "Delete") return void (gone.textContent = "Really Delete?"); try { await window.hangardive.scheduleRemove(s.id); await list(); } catch (x) { problem(x); } };

@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ANSWER, ASLEEP, atMost, due, LATE, mayDo, nextRun, notNow, Unanswered } from "../src/core/schedule.ts";
 import { jobFor, sameResult } from "../src/core/templates.ts";
+import { jobList } from "../src/app/history.ts";
+import { wordsOf } from "../src/app/queue.ts";
 import { scheduler, type Doors } from "../src/app/schedules.ts";
 import type { Workspace } from "../src/core/workspaces.ts";
 
@@ -72,13 +74,14 @@ test("Auto at most, and what a schedule may do changes with anything the person 
   assert.deepEqual([atMost("all"), atMost("usual"), atMost("ask")], ["usual", "usual", "ask"]);
   const t = { id: "t1", name: "Bills", text: "Get {what}", place: "", placeName: "Browser", acts: { provider: "p", model: "a" }, checks: { provider: "p", model: "b" }, want: "", columns: [] };
   const w: Workspace = { id: "", name: "Default", browser: { mode: "internet", only: [] }, mode: "usual", words: [], instructions: "", logins: {}, stay: false, remember: false, hide: true, newSites: false, receivers: ["b.example", "a.example"], models: null, others: [] };
-  const login = { id: "l1", name: "Shop", sites: ["https://a.example"] }, base = () => mayDo(t, { what: "x" }, "models", w, [login], ["pay", "buy"]);
+  const login = { id: "l1", name: "Shop", sites: ["https://a.example"], version: "a" }, base = () => mayDo(t, { what: "x" }, "models", w, [login], ["pay", "buy"]);
   assert.equal(base(), mayDo({ ...t, placeName: "Renamed" }, { what: "x" }, "models", { ...w, mode: "all", receivers: ["a.example", "b.example"], name: "Other" }, [login], ["buy", "pay"]), "nothing that counts is different");
   for (const other of [
     mayDo({ ...t, text: "Send {what}" }, { what: "x" }, "models", w, [login], ["pay", "buy"]), mayDo(t, { what: "y" }, "models", w, [login], ["pay", "buy"]), mayDo(t, { what: "x" }, "others", w, [login], ["pay", "buy"]),
     mayDo(t, { what: "x" }, "models", { ...w, mode: "ask" }, [login], ["pay", "buy"]), mayDo(t, { what: "x" }, "models", { ...w, stay: true }, [login], ["pay", "buy"]), mayDo(t, { what: "x" }, "models", { ...w, browser: { mode: "all", only: [] } }, [login], ["pay", "buy"]),
     mayDo(t, { what: "x" }, "models", { ...w, receivers: [] }, [login], ["pay", "buy"]), mayDo(t, { what: "x" }, "models", { ...w, instructions: "Order it." }, [login], ["pay", "buy"]),
     mayDo(t, { what: "x" }, "models", w, [], ["pay", "buy"]), mayDo(t, { what: "x" }, "models", w, [login, { ...login, id: "l2" }], ["pay", "buy"]), mayDo(t, { what: "x" }, "models", w, [login], ["pay"]),
+    mayDo(t, { what: "x" }, "models", w, [{ ...login, version: "b" }], ["pay", "buy"]),
   ]) assert.notEqual(other, base());
 });
 
@@ -94,10 +97,10 @@ test("a result is the same only if the words are, or the rows of the table in an
 
 /** A Keychain that can be switched off, a list of waiting runs as the app has one, and a clock. */
 function place(start = at(1, 1)) {
-  const dir = mkdtempSync(join(tmpdir(), "h-")), key = { there: true }, clock = { now: start };
+  const dir = mkdtempSync(join(tmpdir(), "h-")), key = { there: true }, clock = { now: start }, stall = { seal: null as Promise<void> | null };
   const need = () => { if (!key.there) throw new Error("no key"); };
   const flip = (b: Buffer) => Buffer.from(b.map((x) => x ^ 90));
-  const crypt = { ready: async () => key.there, seal: async (t: string) => { need(); return flip(Buffer.from(t)); }, open: async (b: Buffer) => { need(); return flip(b).toString(); } };
+  const crypt = { ready: async () => key.there, seal: async (t: string) => { await stall.seal; need(); return flip(Buffer.from(t)); }, open: async (b: Buffer) => { need(); return flip(b).toString(); } };
   const line: { id: string; day: number; onDisk: any }[] = [], alerts: string[] = [], doors = { no: "", fail: "", wrong: "" };
   const file = () => JSON.parse(flip(readFileSync(join(dir, "schedules"))).toString()) as any[];
   const hooks: Doors = {
@@ -107,7 +110,7 @@ function place(start = at(1, 1)) {
     notNow: () => doors.no, alert: (why) => alerts.push(why), changed: () => {},
   };
   const open = () => scheduler(dir, crypt, hooks, () => clock.now);
-  return { dir, key, clock, line, alerts, doors, file, open, end: () => rmSync(dir, { recursive: true, force: true }) };
+  return { dir, key, clock, stall, crypt, line, alerts, doors, file, open, end: () => rmSync(dir, { recursive: true, force: true }) };
 }
 const invoice = { template: "t1", title: "Invoice", values: { provider: "Acme" }, day: MONDAY, time: "09:00" };
 type P = ReturnType<typeof place>;
@@ -115,9 +118,11 @@ async function tried(f: (p: P, s: ReturnType<P["open"]>, id: string) => Promise<
   const p = place(); try { const s = p.open(); const id = await s.save(invoice, "yes-1"); await f(p, s, id); } finally { p.end(); }
 }
 const one = async (s: ReturnType<P["open"]>) => (await s.all())[0]!;
+const runAt = async (s: ReturnType<P["open"]>, id: string) => (await s.all()).find((x) => x.id === id)!.run?.at ?? 0;
+const begin = async (s: ReturnType<P["open"]>, id: string) => { const run = await runAt(s, id); assert.equal(await s.begins(id, run), true); return run; };
 /** The run goes the way the app takes it: it begins, it has a job, the job ends. */
 async function run(s: ReturnType<P["open"]>, id: string, job: string, end: object = {}, find: (id: string) => any = () => undefined) {
-  assert.equal(await s.begins(id), true); await s.started(id, job);
+  await begin(s, id); await s.started(id, job);
   await s.ended({ id: job, title: "Invoice", status: "done", why: "", answer: "An answer", ...end }, find);
 }
 
@@ -127,7 +132,7 @@ test("a due run is on disk before it lines up, once, with the scheduled day", ()
   p.clock.now = at(1, 4, 8, 59); await s.tick(); assert.equal(p.line.length, 0);
   p.clock.now = at(1, 4); await s.tick(); await s.tick();
   assert.equal(p.line.length, 1); assert.equal(p.line[0]!.day, at(1, 4));
-  assert.deepEqual(p.line[0]!.onDisk.run, { at: at(1, 4), state: "waiting" }, "written before it lined up");
+  assert.deepEqual(p.line[0]!.onDisk.run, { at: at(1, 4), for: "2027-01-04 09:00", state: "waiting" }, "written before it lined up");
   assert.equal((await one(s)).next, at(1, 11)); assert.equal((await one(s)).id, id);
 }));
 
@@ -162,13 +167,13 @@ test("after sleep nothing starts for a time that passed, and a waiting run from 
   s.wake(); await s.tick(); assert.equal(p.line.length, 0); assert.equal((await one(s)).skipped!.at, at(1, 4));
   p.clock.now = at(1, 11); await s.tick(); assert.equal(p.line.length, 1);
   // Waiting behind another job for a while, then a short sleep: it keeps its turn.
-  p.clock.now = at(1, 11, 10); s.sleep(); p.clock.now = at(1, 11, 10, 1); s.wake(); assert.equal(p.line.length, 1);
+  s.behind((await one(s)).id); p.clock.now = at(1, 11, 10); s.sleep(); p.clock.now = at(1, 11, 10, 1); s.wake(); assert.equal(p.line.length, 1);
   s.sleep(); p.clock.now = at(1, 13); s.wake(); assert.equal(p.line.length, 0, "it is off the list at once");
   await s.tick(); const now = await one(s); assert.equal(now.run, undefined); assert.equal(now.skipped!.at, at(1, 11));
 }));
 
 test("a run that waits blocks the next one of the same schedule, also for Run Now", () => tried(async (p, s, id) => {
-  p.clock.now = at(1, 4); await s.tick(); await s.begins(id); await s.started(id, "j1");
+  p.clock.now = at(1, 4); await s.tick(); await begin(s, id); await s.started(id, "j1");
   p.clock.now = at(1, 11); await s.tick();
   assert.equal(p.line.length, 1); assert.match((await one(s)).skipped!.why, /still waiting or running/);
   await assert.rejects(s.runNow(id), /still waiting or running/);
@@ -190,7 +195,7 @@ test("after an unclear outcome nothing starts until the person has looked, also 
 test("what was waiting or running when the app ended is never started again", () => tried(async (p, s, id) => {
   const other = await s.save({ ...invoice, title: "Other" }, "yes"), third = await s.save({ ...invoice, title: "Third" }, "yes");
   p.clock.now = at(1, 4); await s.tick(); assert.equal(p.line.length, 3);
-  for (const [x, job] of [[other, "j2"], [third, "j3"]]) { await s.begins(x!); await s.started(x!, job!); }
+  for (const [x, job] of [[other, "j2"], [third, "j3"]]) { await begin(s, x!); await s.started(x!, job!); }
   p.line.length = 0; p.clock.now = at(1, 4, 9, 2);
   const again = p.open(); await again.tick(); assert.equal(p.line.length, 0);
   const [a, b, c] = await again.all();
@@ -208,7 +213,7 @@ test("a schedule that cannot run stops with the reason and takes nothing else", 
   p.doors.fail = ""; p.clock.now = at(1, 11); await s.tick(); assert.equal(p.line.length, 0); await assert.rejects(s.runNow(id), /deleted/);
   await s.save({ ...invoice, id }, "yes-2"); assert.equal((await one(s)).stopped, undefined); p.clock.now = at(1, 18); await s.tick(); assert.equal(p.line.length, 1);
   // Changed while it waits in line: it leaves the line.
-  p.doors.wrong = "The template changed. Open the schedule and save it again."; await s.recheck("t1"); assert.equal(p.line.length, 0); assert.equal((await one(s)).stopped, p.doors.wrong); assert.equal(await s.begins(id), false);
+  p.doors.wrong = "The template changed. Open the schedule and save it again."; await s.recheck("t1"); assert.equal(p.line.length, 0); assert.equal((await one(s)).stopped, p.doors.wrong); assert.equal(await s.begins(id, at(1, 18)), false);
 }));
 
 test("an update or quitting starts nothing, and after a few minutes the run counts as missed", () => tried(async (p, s) => {
@@ -220,14 +225,14 @@ test("an update or quitting starts nothing, and after a few minutes the run coun
 test("pause, change and delete take a waiting run out of the line, and resuming starts nothing old", () => tried(async (p, s, id) => {
   p.clock.now = at(1, 4); await s.tick(); await s.pause(id, true); assert.equal(p.line.length, 0); assert.equal((await one(s)).run, undefined); assert.equal((await one(s)).next, 0);
   p.clock.now = at(1, 11, 9, 1); await s.tick(); await s.pause(id, false); await s.tick(); assert.equal(p.line.length, 0); assert.equal((await one(s)).next, at(1, 18));
-  p.clock.now = at(1, 18); await s.tick(); await s.save({ ...invoice, id, time: "10:00" }, "yes-2"); assert.equal(p.line.length, 0); assert.equal((await one(s)).next, at(1, 18, 10));
-  p.clock.now = at(1, 18, 10); await s.tick(); await s.remove(id); assert.equal(p.line.length, 0); assert.deepEqual(await s.all(), []);
+  p.clock.now = at(1, 18); await s.tick(); await s.save({ ...invoice, id, time: "10:00" }, "yes-2"); assert.equal(p.line.length, 0); assert.equal((await one(s)).next, at(1, 25, 10), "the 18th was dealt with already");
+  p.clock.now = at(1, 25, 10); await s.tick(); await s.remove(id); assert.equal(p.line.length, 0); assert.deepEqual(await s.all(), []);
   assert.ok(existsSync(join(p.dir, "schedules")));
 }));
 
 test("taken off the list by the person, or not yet its turn", () => tried(async (p, s, id) => {
-  p.clock.now = at(1, 4); await s.tick(); await s.begins(id); await s.back(id); assert.equal((await one(s)).run!.state, "waiting");
-  await s.dropped(id); assert.equal((await one(s)).run, undefined); assert.match((await one(s)).skipped!.why, /list/); assert.equal(await s.begins(id), false);
+  p.clock.now = at(1, 4); await s.tick(); await begin(s, id); await s.back(id); assert.equal((await one(s)).run!.state, "waiting");
+  await s.dropped(id); assert.equal((await one(s)).run, undefined); assert.match((await one(s)).skipped!.why, /list/); assert.equal(await s.begins(id, at(1, 4)), false);
 }));
 
 test("the same result as the last successful run is said, and only then", () => tried(async (p, s, id) => {
@@ -241,3 +246,92 @@ test("the same result as the last successful run is said, and only then", () => 
   // A new answer and one that did not finish are told, the same one is not.
   assert.deepEqual(p.alerts, ["A scheduled job has an answer", "A scheduled job did not finish", "A scheduled job has an answer"]);
 }));
+
+test("the last look before the job: not paused, changed or deleted, as confirmed, and not while that is being written", () => tried(async (p, s, id) => {
+  const goes = async (day: number) => { p.clock.now = at(1, day); await s.tick(); return begin(s, id); };
+  let run = await goes(4);
+  assert.equal(s.lastLook(id, run, "yes-1"), ""); assert.equal(s.lastLook(id, run, "other"), "changed");
+  const paused = s.pause(id, true); assert.equal(s.lastLook(id, run, "yes-1"), "wait"); await paused;
+  assert.equal(s.lastLook(id, run, "yes-1"), "gone"); assert.equal(p.line.length, 0); await s.pause(id, false);
+  run = await goes(11); await s.save({ ...invoice, id, time: "10:00" }, "yes-1"); assert.equal(s.lastLook(id, run, "yes-1"), "gone", "only the time changed"); assert.equal(p.line.length, 0);
+  p.clock.now = at(1, 25, 10); await s.tick(); run = await begin(s, id); await s.remove(id); assert.equal(s.lastLook(id, run, "yes-1"), "gone"); assert.equal(p.line.length, 0);
+}));
+
+test("sleep while a run is being saved or prepared: it is missed, never started after", () => tried(async (p, s, id) => {
+  let go!: () => void; p.stall.seal = new Promise<void>((r) => (go = r));
+  p.clock.now = at(1, 4); const ticked = s.tick(); for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+  s.sleep(); p.clock.now = at(1, 4, 11); s.wake(); p.stall.seal = null; go(); await ticked;
+  assert.equal(p.line.length, 0); assert.match((await one(s)).skipped!.why, /asleep/); assert.equal((await one(s)).run, undefined);
+  // While it is prepared, also a short sleep.
+  p.clock.now = at(1, 11); await s.tick(); const run = await begin(s, id); s.sleep(); p.clock.now = at(1, 11, 9, 1); s.wake();
+  assert.equal(s.lastLook(id, run, "yes-1"), "gone"); await s.idle(); assert.match((await one(s)).skipped!.why, /asleep/);
+}));
+
+test("a run that could not start within a few minutes is missed, unless it waited behind another job", () => tried(async (p, s, id) => {
+  p.clock.now = at(1, 4); await s.tick(); p.clock.now += LATE + 1000; let run = await begin(s, id);
+  assert.equal(s.lastLook(id, run, "yes-1"), "gone"); await s.idle(); assert.match((await one(s)).skipped!.why, /in time/);
+  p.clock.now = at(1, 11); await s.tick(); s.behind(id); p.clock.now = at(1, 11, 12); run = await begin(s, id); assert.equal(s.lastLook(id, run, "yes-1"), "");
+}));
+
+test("each schedule is looked at with the time of that moment, however long the one before took", () => tried(async (p, s) => {
+  await s.save({ ...invoice, title: "Other" }, "yes"); let go!: () => void; p.stall.seal = new Promise<void>((r) => (go = r));
+  p.clock.now = at(1, 4); const ticked = s.tick(); for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+  p.clock.now = at(1, 4, 9, 6); p.stall.seal = null; go(); await ticked;
+  assert.equal(p.line.length, 0); for (const x of await s.all()) assert.equal(x.skipped!.at, at(1, 4));
+}));
+
+test("a run never loses its place in the line: Run Now is off while paused, and a change counts only once it is saved", () => tried(async (p, s, id) => {
+  await s.pause(id, true); await assert.rejects(s.runNow(id), /Resume/); assert.equal(p.line.length, 0); assert.equal((await one(s)).run, undefined); await s.pause(id, false);
+  await s.runNow(id); p.key.there = false;
+  await assert.rejects(s.pause(id, true), /Keychain/); assert.equal(p.line.length, 1); assert.equal((await one(s)).run!.state, "waiting"); assert.equal((await one(s)).paused, false);
+  // It cannot be written down that it begins: then it does not, and it is not left waiting for a place it no longer has.
+  assert.equal(await s.begins(id, await runAt(s, id)), false); assert.equal((await one(s)).run, undefined); assert.match((await one(s)).skipped!.why, /Keychain/);
+}));
+
+test("a planned time that falls into a run is skipped and shown, also if the run ended before the next look", () => tried(async (p, s, id) => {
+  p.clock.now = at(1, 4, 8, 59); await s.runNow(id); await begin(s, id); await s.started(id, "j1");
+  p.clock.now = at(1, 4) + 10000; await s.ended({ id: "j1", title: "Invoice", status: "done", why: "", answer: "An answer" }, () => undefined);
+  p.clock.now += 10000; await s.tick(); assert.equal(p.line.length, 1);
+  assert.equal((await one(s)).skipped!.at, at(1, 4)); assert.match((await one(s)).skipped!.why, /still waiting or running/);
+}));
+
+test("the same date never runs twice, in no time zone and after no edit", () => tried(async (p, s, id) => {
+  p.clock.now = at(1, 4); await s.tick(); await run(s, id, "j1");
+  p.clock.now = at(1, 4, 9, 1); await s.save({ ...invoice, id, values: { provider: "Other" } }, "yes-2");
+  process.env.TZ = "Europe/London";
+  try { p.clock.now = new Date(2027, 0, 4, 9, 0).getTime(); await s.tick(); assert.equal(p.line.length, 1); assert.equal(new Date((await one(s)).next).getDate(), 11); }
+  finally { process.env.TZ = "Europe/Vienna"; }
+}));
+
+test("the date a run is told is the one it was planned for, also after the time zone changed while it waited", () => {
+  const t = { id: "t1", name: "Bills", text: "Get last month's bills", place: "", placeName: "Browser", acts: { provider: "p", model: "a" }, checks: { provider: "p", model: "b" }, want: "", columns: [] };
+  const planned = new Date(2027, 1, 1, 0, 15), words = jobFor(t, {}, planned);
+  const waits = (schedule?: string) => ({ id: "next 1", problem: "", what: words, agreed: "", space: "", to: "", on: "", tpl: { t, values: {}, day: schedule ? planned : undefined, seen: "", added: "", asks: { mode: "usual" as const, newSites: false }, ...(schedule ? { schedule } : {}) } });
+  process.env.TZ = "Europe/London";
+  try { assert.match(wordsOf(waits("s1")), /Today is 2027-02-01\./); assert.ok(!wordsOf(waits()).includes("2027-02-01"), "a job of the person is told the day it starts"); }
+  finally { process.env.TZ = "Europe/Vienna"; }
+});
+
+test("a run that was cut off holds its schedule, however the list calls the job", () => tried(async (p, s, id) => {
+  p.clock.now = at(1, 4); await s.tick(); await begin(s, id); await s.started(id, "j1");
+  const again = p.open(); await again.all(); await again.settle(() => ({ status: "failed", cut: "n1" }));
+  assert.equal((await one(again)).hold!.why, "closed"); assert.equal(p.alerts.length, 1);
+  p.clock.now = at(1, 11); await again.tick(); assert.equal(p.line.length, 1); assert.match((await one(again)).skipped!.why, /checked/);
+}));
+
+test("that the person has looked at an unclear job is kept with it", () => tried(async (p) => {
+  const job = (id: string, checked?: boolean) => ({ id, title: id, status: "unclear", page: "", ask: null, help: "", notice: "", why: "", allowed: [], hosts: [], answer: "", client: "", added: [], mode: "usual", steps: [], space: "", ...(checked ? { checked } : {}) }) as any;
+  await jobList(p.dir, p.crypt).save([job("a", true), job("b")]);
+  assert.deepEqual((await jobList(p.dir, p.crypt).load()).jobs.map((j) => !!j.checked), [true, false]);
+}));
+
+test("24 hours are looked at before anything goes on, also right after sleep", () => {
+  const u = new Unanswered(), step = {}, s = (status: string, notice = "") => ({ status, notice, steps: [step] }), now = at(1, 4);
+  u.look(s("waiting"), 0, now); u.look(s("paused", ASLEEP), 0, now + HOUR);
+  assert.equal(u.look(s("paused", ASLEEP), 0, now + ANSWER), true, "before it is taken up again");
+  assert.equal(u.look(s("running"), 0, now + ANSWER + 1), true, "before the next model call");
+});
+
+test("nothing starts by itself before the earlier jobs are read", () => {
+  assert.match(notNow({ closing: false, updating: false, building: false, unclear: 0, waiting: 0, unread: true }), /not read/);
+});

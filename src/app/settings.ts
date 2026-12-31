@@ -181,10 +181,11 @@ export const extra = (space = "", at = spaceOf(space)!, given = releasedIn(space
   if (signal.aborted || !may()) return false;
   keep(l.id, secret); return true;
 } }; };
-/** For a schedule, which the person confirms once: the logins a job there uses without asking, and the words that always ask. */
+/** For a schedule, which the person confirms once: the logins a job there uses without asking, and the words that always ask.
+ *  `version` changes with what the app holds of a login. What is changed in 1Password itself is not seen here. */
 export const unasked = (space: string) => {
   const at = spaceOf(space)!, released = releasedIn(space);
-  return { logins: more.logins.filter((l) => at.logins[l.id] === "alone" && released.some((r) => r.id === l.id)).map(({ id, name, sites }) => ({ id, name, sites })), words: [...more.words, ...at.words] };
+  return { logins: more.logins.flatMap(({ id, name, sites, source, ref }) => { const r = released.find((r) => r.id === id); return r && at.logins[id] === "alone" ? [{ id, name, sites, version: hashed(JSON.stringify([source, ref, r.data])) }] : []; }), words: [...more.words, ...at.words] };
 };
 const isClient = (who: Caller) => (c: More["clients"][number]) => c.name === who.name && (c.id ?? "") === who.id;
 /** Whether this program may use "Everything allowed", in this workspace. */

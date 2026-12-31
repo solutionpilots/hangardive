@@ -514,3 +514,10 @@ test("one provider that cannot be read takes neither the others with it nor the 
   const good = { id: "p", name: "P", style: "chat", url: "https://p.example", models: ["m"] }, m = { provider: "p", model: "m" };
   for (const bad of [{ ...good, id: "q", style: "later" }, 7, { ...good, name: "Twice" }]) { const r = readSaved(JSON.stringify({ settings: { providers: [good, bad], acts: m, checks: m }, keys: {}, more: {} })); assert.deepEqual([r.settings.providers.map((p) => p.name), r.settings.acts, r.settings.checks], [["P"], m, m]); assert.ok(r.lost.includes("the providers and the chosen models")); }
 });
+
+test("what a schedule is confirmed with covers what is in a released login, not only its name", async (t) => {
+  const login = { id: "1", name: "Shop", sites: ["https://shop.example"], source: "keychain", ref: "a" };
+  const held = async (data: string) => { plant({ logins: [login], released: [{ id: "1", data }] }); const s = await launch(); t.after(s.lock); s.loadSettings(); return s.unasked("").logins[0]!; };
+  const before = await held("b25l"), after = await held("dHdv");
+  assert.deepEqual([after.id, after.name, after.sites], [before.id, before.name, before.sites]); assert.ok(before.version); assert.notEqual(after.version, before.version);
+});
