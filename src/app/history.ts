@@ -65,11 +65,11 @@ export function jobList(dir: string, crypt: Crypt, pause = 2000) {
     try { const x = JSON.parse(await crypt.open(readFileSync(path))), all = Array.isArray(x) ? x : x?.jobs; return Array.isArray(all) ? { jobs: all.flatMap(read), holds: texts(x?.holds).filter((n) => ASIDE.test(n)), settled: texts(x?.settled), nr: typeof x?.nr === "string" ? x.nr : "" } : null; } catch { return null; }
   }
   /** What the written list holds goes, and then the marks of deleted jobs, except where an entry is still there. What cannot be removed is tried again.
-   *  `list`: an empty list is removed first, as a mark goes only once no list holds its job. */
+   *  `list`: an empty list is removed first, as a mark goes only once no list holds its job. So no mark goes while there is a list that could not be read. */
   const clean = (list = () => {}) => {
     back = back.filter((p) => { try { rmSync(p, { force: true }); return false; } catch { return true; } });
     list();
-    if (!older()) for (const n of readdirSync(dir)) if (n.startsWith(MARK) && !existsSync(entry(n.slice(MARK.length)))) try { rmSync(join(dir, n), { force: true }); } catch { /* next time */ }
+    if (!block && !older()) for (const n of readdirSync(dir)) if (n.startsWith(MARK) && !existsSync(entry(n.slice(MARK.length)))) try { rmSync(join(dir, n), { force: true }); } catch { /* next time */ }
   };
   /** The entry of a job that runs. Only an id as the app makes them becomes a part of a file name. */
   const entry = (id: string) => (/^[\w-]+$/.test(id) ? `${file}.running-${id}` : "");
