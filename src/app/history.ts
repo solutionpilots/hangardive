@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { risky, safeName } from "../core/files.ts";
-import type { State } from "../core/job.ts";
+import type { State, Tally } from "../core/job.ts";
 import { readProof } from "../core/proof.ts";
 import { ENDED } from "../core/work.ts";
 
@@ -37,9 +37,11 @@ function merge(all: Listed[], named: Set<string>, deleted: Set<string>): Listed[
 function read(j: any): Listed[] {
   const text = (v: unknown) => (typeof v === "string" ? v : ""), proof = (x: unknown) => { const p = readProof(x); return p ? { proof: p } : {}; }, kinds = ["step", "person", "answer"];
   if (!text(j?.id) || !ENDED.includes(j.status)) return [];
+  const whole = (n: unknown) => Number.isInteger(n) && (n as number) >= 0, tally = (x: any): Tally | null => (whole(x?.calls) && whole(x.tokens) && whole(x.unpriced) && whole(x.guessed) && typeof x.cost === "number" && x.cost >= 0 ? { calls: x.calls, tokens: x.tokens, cost: x.cost, unpriced: x.unpriced, guessed: x.guessed, ...(whole(x.most) && x.most ? { most: x.most } : {}) } : null);
+  const spent = [tally(j.used?.acts), tally(j.used?.checks)], used = spent[0] && spent[1] ? { used: { acts: spent[0], checks: spent[1] } } : {};
   const steps = (Array.isArray(j.steps) ? j.steps : []).filter((s: any) => typeof s?.text === "string" && kinds.includes(s.kind)).slice(-300).map((s: any) => ({ text: s.text, kind: s.kind, ...(s.kind === "answer" ? proof(s.proof) : {}) }));
   const times = Object.fromEntries(["started", "answered", "ended"].flatMap((k) => (Number.isFinite(j.times?.[k]) ? [[k, j.times[k]]] : []))) as NonNullable<State["times"]>, { acts, checks } = j.models ?? {};
-  return [{ ...(j.archived === true ? { archived: true } : {}), ...(typeof j.cut === "string" && j.cut ? { cut: j.cut } : {}), ...(times.started ? { times } : {}), ...(typeof acts === "string" && typeof checks === "string" ? { models: { acts, checks } } : {}), id: j.id, title: text(j.title), status: j.status, page: "", ask: null, help: "", notice: "", why: text(j.why), allowed: [], hosts: [], answer: text(j.answer), ...(j.status === "unclear" ? { unclear: text(j.unclear) } : {}), ...proof(j.proof), ...files(j.files), ...(j.filesUnsure === true ? { filesUnsure: true } : {}), client: text(j.client), added: [], mode: ["ask", "usual", "all"].includes(j.mode) ? j.mode : "usual", steps, space: text(j.space), ...(j.machine ? { machine: { name: text(j.machine.name), keep: j.machine.keep === true, trouble: text(j.machine.trouble) } } : {}) }];
+  return [{ ...(j.archived === true ? { archived: true } : {}), ...(typeof j.cut === "string" && j.cut ? { cut: j.cut } : {}), ...(times.started ? { times } : {}), ...(typeof acts === "string" && typeof checks === "string" ? { models: { acts, checks } } : {}), id: j.id, title: text(j.title), status: j.status, page: "", ask: null, help: "", notice: "", why: text(j.why), allowed: [], hosts: [], answer: text(j.answer), ...(j.status === "unclear" ? { unclear: text(j.unclear) } : {}), ...proof(j.proof), ...used, ...files(j.files), ...(j.filesUnsure === true ? { filesUnsure: true } : {}), client: text(j.client), added: [], mode: ["ask", "usual", "all"].includes(j.mode) ? j.mode : "usual", steps, space: text(j.space), ...(j.machine ? { machine: { name: text(j.machine.name), keep: j.machine.keep === true, trouble: text(j.machine.trouble) } } : {}) }];
 }
 /** What cannot be read is never taken as empty and never removed: the Keychain may only be out of reach for a moment. A list is put aside, an entry stays, and both are tried again at every start. */
 export function jobList(dir: string, crypt: Crypt, pause = 2000) {

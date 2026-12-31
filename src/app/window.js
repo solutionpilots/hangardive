@@ -133,6 +133,11 @@ function earlier(t) {
   if (t.steps.length) { const f = document.createElement("details"), h = document.createElement("summary"), l = document.createElement("ol"), n = t.steps.filter((x) => x.kind !== "person").length; h.textContent = `${n} ${n === 1 ? "step" : "steps"}`; l.className = "steps"; l.append(...t.steps.map((x) => item(x.text, x.kind === "person" ? "person" : ""))); f.append(h, l); d.append(f); }
   const p = document.createElement("div"); p.className = "proof"; p.append(...proof(t.proof)); d.append(r, p); return d;
 }
+/** What the two models of a job took so far, a line each. All requests count, also those in vain. Every amount is an estimate. */
+const many = (n) => (n < 1000 ? `${n}` : n < 1e6 ? `${(n / 1000).toFixed(1)}k` : `${(n / 1e6).toFixed(1)}M`);
+const cost = (t) => (t.unpriced >= t.calls ? "cost unknown" : `${t.cost > 0 && t.cost < 0.005 ? "under $0.01" : `${t.most ? "at most" : "about"} $${t.cost.toFixed(2)}`}${t.unpriced ? `, cost unknown for ${t.unpriced} ${t.unpriced === 1 ? "call" : "calls"}` : ""}`);
+const took = (who, t) => (t.calls ? `${who}: ${t.calls} ${t.calls === 1 ? "call" : "calls"}${t.tokens ? `, ${t.guessed ? "about " : ""}${many(t.tokens)} tokens` : ""}, ${cost(t)}` : "");
+const used = (u) => (u ? [took("Agent", u.acts), took("Checker", u.checks)].filter(Boolean).join("\n") : "");
 const word = (s) => (s.help ? "Needs you" : WORDS[s.status]);
 /** What is left of a job that has ended: the browser's machine, a copy, or the machine itself. */
 /** `cut`: HangarDive ended before the job did, so nobody saw what became of its machine. */
@@ -216,6 +221,7 @@ function show(s) {
   $("unclear").hidden = !check; $("unclear-step").textContent = check ? s.unclear ?? "" : ""; $("unclear-end").hidden = !check || !ahead.unclear.some((u) => u.id === s.id);
   // A button of its own for each job: a press, also with the keyboard, that began on the one before never counts for a job that came forward meanwhile.
   if (check && $("checked").dataset.job !== s.id) { const b = $("checked").cloneNode(true), { id } = s; b.dataset.job = id; b.onclick = () => window.hangardive.checked(id); $("checked").replaceWith(b); }
+  $("used").textContent = used(s?.used);
   if (s?.ask?.id !== (ask ?? undefined)) question(s?.ask ?? null);
   $("ask").hidden = !s?.ask;
   $("paused").querySelector(".end p").textContent = `The agent then looks at the ${s?.machine ? "screen" : "page"} again.`;
@@ -314,8 +320,14 @@ const key = (down) => (e) => {
 };
 $("stage").addEventListener("keydown", key(true));
 $("stage").addEventListener("keyup", key(false));
-$("take").onclick = $("help-take").onclick = () => window.hangardive.take();
-$("resume").onclick = () => window.hangardive.resume();
+/** A button that answers counts for what `on` named when it was pressed, not for what came up before it was let go. A click with no press at all comes from assistive technology and counts for what is there. */
+function pressed(button, on, then) {
+  let seen = null;
+  button.onpointerdown = button.onkeydown = (e) => { if (e.repeat) return e.preventDefault(); if (e.type !== "keydown" || e.key === "Enter" || e.key === " ") seen = on(); };
+  button.onclick = (e) => { const was = seen ?? (e.detail ? null : on()); seen = null; if (was !== null && was === on()) void then(); };
+}
+for (const id of ["take", "help-take"]) pressed($(id), () => cur?.id ?? null, () => window.hangardive.take());
+pressed($("resume"), () => (cur ? `${cur.id} ${cur.pause}` : null), () => window.hangardive.resume(cur.id, cur.pause));
 $("give").onclick = give;
 $("paste").onclick = async () => { flush(); $("stage").focus(); $("paste").disabled = true; await window.hangardive.paste().catch(() => {}); $("paste").disabled = false; };      // keys typed meanwhile still count
 $("login").onsubmit = async (e) => {
@@ -442,13 +454,13 @@ $("for-job").onchange = () => { const to = cur?.ask?.to; if (to) $("yes").textCo
 let pressedFor = "";
 $("finish").onpointerdown = $("stop").onpointerdown = () => { pressedFor = cur?.id ?? ""; };
 $("finish").onclick = $("stop").onclick = (e) => { if (running() && (!e.detail || pressedFor === cur.id)) void window.hangardive.stop(cur.id); };
-$("no").onclick = () => window.hangardive.reply(ask, false);
-$("yes").onclick = async () => {
+pressed($("no"), () => ask, () => window.hangardive.reply(ask, false));
+pressed($("yes"), () => ask, async () => {
   const id = ask;
   $("yes").disabled = true;
   try { await window.hangardive.reply(id, true, $("for-job").checked); } catch (e) { $("counts").textContent = e.message.replace(/^.*?Error: /, ""); }
   if (ask === id) $("yes").disabled = false;               // not confirmed: the question stays open
-};
+});
 $("pause").onclick = () => window.hangardive.pauseQueue(!ahead.paused);
 $("keep-page").onchange = () => window.hangardive.keepPage($("keep-page").value === "keep").catch(said);
 window.hangardive.onQueue(queue); void window.hangardive.queue().then(queue);

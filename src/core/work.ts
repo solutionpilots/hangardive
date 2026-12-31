@@ -4,7 +4,8 @@ import { EventEmitter } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import type { Action, Facts, Input, Outcome } from "./guest.ts";
-import type { Ask, Extra, Judge, Opinion, State, Status } from "./job.ts";
+import type { Ask, Extra, Judge, Opinion, State, Status, Tally } from "./job.ts";
+import type { Usage } from "./models.ts";
 import { Veil } from "./logins.ts";
 import type { Proof } from "./proof.ts";
 import { Numbers } from "./numbers.ts";
@@ -13,6 +14,16 @@ import { MODES, sameAction, type Mode, type Verdict } from "./rules.ts";
 export const UNANSWERED = "Nobody answered for 30 minutes.";
 export const TAKEN = "the person took over";
 export const INSTRUCTION_LIMIT = 4000;
+/** So many requests to models a job may make, both models together, before the person is asked, if they set nothing else. */
+export const CALLS = 500;
+const atLimit = (limit: number, more: number) => `This job reached its limit of ${limit} model ${limit === 1 ? "call" : "calls"}. Continue allows ${more} more.`;
+/** What a job needs to know about a model to count its cost. `price`: USD per million tokens, asked each time, as the person may have entered it meanwhile. Null: nobody knows it. `read` and `write`: of tokens from and into a cache, where known.
+ *  `sends`: the provider says the cost of each request. `id`: provider, address and name together, as one name can stand for another model elsewhere. `now`: the model that takes this one's role by now, as the person may have chosen another. */
+export type Priced = { name: string; price: () => { input: number; output: number; read?: number; write?: number } | null; sends?: boolean; id?: string; now?: () => Priced };
+const UNPRICED: Priced = { name: "this model", price: () => null };
+export const usd = (x: number) => `$${x.toFixed(2)}`;
+const atMoney = (limit: number, cost: number, more: number) => `This job reached its limit of ${usd(limit)}: about ${usd(cost)} by estimate. Continue allows ${usd(more)} more.`;
+const noPrice = (name: string, limit: number) => `No price is known for ${name}, so the limit of ${usd(limit)} cannot be kept. Enter its price under Settings, Models, then press Continue. Without a price, Continue goes on with the limit of model calls only.`;
 /** "unclear": nobody knows whether the last step happened. It is not "failed", which reads as if nothing had happened. */
 export const ENDED: Status[] = ["done", "stopped", "failed", "unclear"];
 const MOST = 50;                                           // then an approval for the job is asked for again
@@ -81,6 +92,8 @@ export abstract class Work extends EventEmitter {
   protected abstract end(): void;
   /** What was allowed for a while no longer is. */
   protected letGo() {}
+  /** A step waited at a limit and goes on. */
+  protected waited() {}
   /** The person was in control and has given back: they have seen what was there. */
   protected looked() {}
   /** The agent has stopped and the person can begin. */
@@ -93,6 +106,47 @@ export abstract class Work extends EventEmitter {
     this.judge = second;
     this.numbers = extra.hide ? new Numbers(() => [extra.hide!.given, title, ...this.state.added]) : null;
     this.parkMs = parkMs;
+    this.limit = extra.calls ?? CALLS;
+    this.money = extra.money ?? null;
+  }
+
+  private limit: number;                                   // of model calls, raised only by `goOn`
+  private money: number | null;                            // the same in USD, null if there is none
+  private blind: Priced | null = null;                     // a request whose cost nobody knows: with a limit in money the person hears of it
+  private full = "";                                       // what the job says while it is paused at a limit
+  private lift = () => {};                                 // what Continue does about it
+  /** Paused at a limit, so only Continue goes on. */
+  get atLimit() { return !!this.full && this.state.status === "paused" && this.state.notice === this.full; }
+  private pauses = 0;                                      // the number of the last pause: Continue counts only for that one
+  private checking = false;                                // a step is with the second model
+  protected waits = false;                                 // and waits at a limit: what is planned stays, unless the person does something
+  private stopAt(notice: string, lift: () => void): never { this.lift = lift; this.pause(this.full = notice); throw new Error(notice); }
+  /** Every request to a model of this job is counted here right before it goes out. At a limit none goes out: the job pauses, and this throws.
+   *  What it returns takes in what the request took. */
+  spend(which: "acts" | "checks", of: Priced = UNPRICED): (u: Usage) => void {
+    const none: Tally = { calls: 0, tokens: 0, cost: 0, unpriced: 0, guessed: 0 }, used = this.state.used ?? { acts: none, checks: none };
+    const step = this.extra.calls ?? CALLS;
+    if (used.acts.calls + used.checks.calls >= this.limit) this.stopAt(atLimit(this.limit, step), () => { this.limit += step; });
+    if (this.money !== null) {
+      const unknown = this.blind ?? (of.sends || of.price() ? null : of), cost = used.acts.cost + used.checks.cost, more = this.extra.money!;
+      if (unknown) this.stopAt(noPrice(unknown.name, this.money), () => {
+        this.blind = null;
+        const now = unknown.now?.() ?? unknown; if ((now.id ?? now.name) !== (unknown.id ?? unknown.name) || now.price()) return;      // another model: the person hears of it before it is asked
+        this.money = null; this.note(`The limit in money no longer holds for this job: no price is known for ${unknown.name}.`);
+      });
+      if (cost >= this.money - 1e-9) this.stopAt(atMoney(this.money, cost, more), () => { this.money! += more; });
+    }
+    this.set({ used: { ...used, [which]: { ...used[which], calls: used[which].calls + 1 } } });
+    return (u) => this.took(which, of, u);
+  }
+  private took(which: "acts" | "checks", of: Priced, { input, output, cost, guessed, read = 0, write = 0 }: Usage) {
+    const used = this.state.used!, was = used[which], price = of.price(), tokens = input + output, sent = of.sends ? cost : undefined;
+    // A cache price nobody knows is taken at its upper limit: a read as other input, a write at twice that.
+    const counted = price ? ((input - read - write) * price.input + read * (price.read ?? price.input) + write * (price.write ?? 2 * price.input) + output * price.output) / 1e6 : null;
+    const known = sent ?? counted ?? (tokens ? null : 0), most = sent === undefined && !!price?.input && (!!read && price.read === undefined || !!write && price.write === undefined);
+    if (known === null && this.money !== null) this.blind = of;
+    this.set({ used: { ...used, [which]: { ...was, tokens: was.tokens + tokens, cost: was.cost + (known ?? 0), unpriced: was.unpriced + (known === null ? 1 : 0), guessed: was.guessed + (guessed && tokens ? 1 : 0), ...(most ? { most: (was.most ?? 0) + 1 } : {}) } } });
+    if (this.kept) this.kept = { ...this.kept, used: this.state.used };       // a request may end after the job
   }
 
   /** What happened so far, for the person. */
@@ -193,9 +247,10 @@ export abstract class Work extends EventEmitter {
 
   /** The person takes mouse and keyboard. The agent does nothing until they hand back. */
   take() { if (this.state.status !== "starting") this.hold("takeover", ""); }
-  /** The agent does nothing until `resume`. An open question goes away; afterwards it looks again and asks anew. */
+  /** The agent does nothing until `resume`, or at the limit of model calls until `goOn`. An open question goes away; afterwards it looks again and asks anew. */
   pause(why: string) { this.hold("paused", why); }
   resume() {
+    if (this.atLimit) return;                              // waking up, unlocking and the like do not end this one
     if (this.wanted === "paused") this.wanted = null;
     if (this.over || this.state.status !== "paused") return;
     const back = this.back!;
@@ -203,9 +258,20 @@ export abstract class Work extends EventEmitter {
     this.set({ status: "running", notice: "" });
     back();
   }
+  /** The person pressed Continue in the app. At a limit that allows as much again as the job began with, or without a price drops the limit in money.
+   *  `pause`: the number of the pause they saw. A press that comes late never ends a later one. */
+  goOn(pause = this.state.pause) {
+    if (this.state.status !== "paused" || pause !== this.state.pause) return;
+    if (this.atLimit) { this.full = ""; this.lift(); }
+    this.resume();
+  }
   protected hold(how: "takeover" | "paused", why: string) {
     if (this.over) return;
-    if (this.state.status === "paused" && how === "takeover") { this.why = TAKEN; return this.set({ status: "takeover", notice: "" }); }
+    if (this.checking && how === "paused" && why === this.full) this.waits = true;      // the step is not thrown away
+    if (this.state.status === "paused" && how === "takeover") {
+      if (this.waits) this.newTurn(TAKEN); else this.why = TAKEN;
+      return this.set({ status: "takeover", notice: "" });
+    }
     this.letGo();
     if (this.back && !this.giving) return;                 // already in control, or already paused
     if (this.acting) this.recalled = true;                 // too late only if the click has already left
@@ -214,11 +280,11 @@ export abstract class Work extends EventEmitter {
       return;
     }
     this.wanted = null;
-    this.newTurn(how === "takeover" ? TAKEN : "the job was paused");
+    if (!this.waits) this.newTurn(how === "takeover" ? TAKEN : "the job was paused");
     this.handedBack = new Promise((r) => (this.back = r));
     this.quiet();
     this.missed = 0;
-    this.set({ ...this.turned(), status: how, ask: null, help: "", notice: why });
+    this.set({ ...this.turned(), status: how, ask: null, help: "", notice: why, ...(how === "paused" ? { pause: ++this.pauses } : {}) });
     this.taken();
     const answer = this.answer; this.answer = null; answer?.(false);
   }
@@ -302,7 +368,20 @@ export abstract class Work extends EventEmitter {
     if (this.state.mode === "ask" && !verdict.reasons.length) verdict.reasons.push("You want to be asked about every step");
     if (verdict.quiet && this.state.mode === "usual" && !("has" in login)) { this.needed = false; return (this.acting = true); }
     const same = verdict.group ?? sameAction(facts, act), known = verdict.repeat ? this.allowed.get(same) : undefined;
-    const second = this.judge && !("has" in login) ? await this.thisTurn((signal) => this.judge!(this.forModels(facts), signal, this.numbers ? this.forModels(act) : act)).catch((e) => { if (takes !== this.takes) return null; throw e; }) : null;
+    let second: Opinion | null = null;
+    if (this.judge && !("has" in login)) {
+      this.checking = true;
+      try {
+        for (;;) {
+          second = await this.thisTurn((signal) => this.judge!(this.forModels(facts), signal, this.numbers ? this.forModels(act) : act)).catch((e) => { if (takes !== this.takes || this.waits) return null; throw e; });
+          if (this.over || takes !== this.takes || !this.waits) break;
+          // At a limit the step is not planned again: after Continue it gets its check. Whether the page is still the same is then looked at as after a question.
+          while (this.back) await this.untilBack();
+          if (this.over || takes !== this.takes) break;
+          this.waits = false; this.waited();
+        }
+      } finally { this.checking = this.waits = false; }
+    }
     if (this.over || takes !== this.takes) return false;
     this.level = second?.level ?? null;
     // A click that only shows something on the same website sends nothing away. There it is enough that it is harmless, whether or not the job needs it.
@@ -371,7 +450,7 @@ export abstract class Work extends EventEmitter {
     if (this.over || mode === this.state.mode) return;
     this.forget(); this.letGo();
     if (this.acting) this.recalled = true;
-    if (!this.back) this.newTurn("the person changed what they want to be asked");
+    if (!this.back || this.waits) this.newTurn("the person changed what they want to be asked");
     const answer = this.answer; this.answer = null;
     this.set({ mode, steps: [...this.state.steps, { text: MODES[mode] + (why && `: ${why}`), kind: why ? "step" as const : "person" as const }].slice(-300), ...(this.state.ask ? { ask: null, status: "running" as const } : {}) });
     answer?.(false);
