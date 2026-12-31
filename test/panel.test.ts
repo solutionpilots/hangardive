@@ -79,6 +79,7 @@ test("the question about a new website names every receiver and shows the whole 
   assert.equal(headline(one), "Let shop.example receive this text?"); assert.equal(headline(two), "Let shop.example and forms.example receive this text?"); assert.equal(headline({ ...one, to: ["http://old.example"] }), "Let http://old.example receive this text?");
   assert.deepEqual([...shown(two)], [["Site", "shop.example, embedded in www.example"], ["Form sends to", "forms.example"], ["Text", text], ["Field", "Note"]]); assert.equal(shown(one).has("Form sends to"), false);
   assert.equal(say("consent(a)", { ...one }), "Allow Once"); assert.match(say("because(a)", one), /the step itself is checked as usual/);
+  assert.equal(shown({ ...ask({ goes: "", choice: "b\u200b-1" }, { do: "choose", text: "Berlin" }), to }).get("Value"), "b‹U+200B›-1");
   const send = { ...ask({ submits_to: "https://shop.example/x", form: [["note", "cut…"], ["key", "<hidden>"]], texts: [["note", text], ["to", "Bob"]] }), to };
   assert.deepEqual([...shown(send)], [["Site", "shop.example"], ["note", text], ["to", "Bob"], ["Form", "1 hidden secret field"], ["Button", "Save"]]);
   const open = { ...ask({ label: "evil.example", href: `https://evil.example/?q=${"b".repeat(300)}` }, { do: "open", text: "" }), to: ["https://evil.example"] };

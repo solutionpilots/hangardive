@@ -375,12 +375,11 @@ export class Job extends Work {
   private async mayGet(facts: Facts, act: Action, takes: number): Promise<boolean | string> {
     const x = this.extra.receivers; this.relies = []; if (!x || this.state.mode === "all") return true;
     const f = this.veil.over(facts);
-    // What a saved login filled in has its own approval, also where the page shows it again in another field.
-    if (f.texts) f.texts = f.texts.filter(([, v], i) => !/^<(user name|password|one-time code)>$/.test(v) || v === facts.texts![i][1]);      // somebody can also have typed just these words
-    if (f.texts && !f.texts.length && this.signingIn(facts)) return true;
+    // An approved sign-in has its own way, unless its form holds anything else. What it filled in can show again in another field, there the veil lies over it.
+    if (facts.texts?.every(([, v], i) => v !== f.texts![i][1] && /^<(user name|password|one-time code)>$/.test(f.texts![i][1])) && this.signingIn(facts)) return true;
     // An address the agent made up can carry something. One of the page, or in the words of the person, says nothing new. What another program wrote is not theirs, and nobody can tell who added an instruction to its job.
     if (act.do === "open" && (this.links.some((e) => e.href === facts.href) || written([x.given, ...(this.extra.client ? [] : [this.state.title, ...this.state.added])]).has(facts.href))) return true;
-    const all = receivers({ ...facts, texts: f.texts }, act), to = all.filter((s) => !this.known(s));
+    const all = receivers(facts, act), to = all.filter((s) => !this.known(s));
     if (to.length && facts.more) return "the form holds more text than a question about a new website can show; the person can send it themselves";
     const yes = !to.length || await this.question({ facts: f, act, second: "", to, reasons: [], heavy: false, repeat: to.every(lasting) }, takes);
     this.relies = all.filter((s) => !to.includes(s) || this.known(s)); return yes;      // also what was allowed for the job just now: taken back before the step, it does not count

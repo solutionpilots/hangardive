@@ -39,6 +39,7 @@ const PAGES: Record<string, string> = {
   "/raw": `<form action="/found" method="post"><textarea name="t" aria-label="Note">a  b\n\n  c\u00adoms\u202e</textarea><textarea name="big" id="b" aria-label="Big" hidden></textarea><button>Look</button><button type="button" onclick="b.hidden=false;b.value='x'.repeat(100001)">Fill</button></form>`,
   "/whole": `<form id="f" method="post" action="/found"><input type="hidden" name="ref" value="h-1"><input name="q" aria-label="Title"><select name="from"><option value="77" selected>Giro</option></select><input type="checkbox" name="all" checked><input type="checkbox" name="none"><input name="off" value="no" disabled><button name="how" value="now">Look</button></form><button onclick="f.action='http://localhost:'+location.port+'/found'">Turn</button>`,
   "/closes": `<dialog open><form method="dialog"><input name="q" aria-label="Title" value="x"><button>Close</button></form></dialog><select aria-label="City"><option value="">None</option><option value="b-1" label=" "></option></select>`,
+  "/contact": `<form action="/code" method="post"><label>User <input name="user"></label><label>Password <input name="password" type="password"></label><button>Log in</button></form><form action="/found" method="post"><input name="mail" aria-label="Mail"><button>Look</button></form>`,
   "/turns": `<form id="f" action="/found" method="post"><input name="q" aria-label="Title" oninput="f.action='http://localhost:'+location.port+'/found'"><button>Look</button></form>`, "/framed": `<iframe id="i"></iframe><script>i.src = "http://localhost:" + location.port + "/note"</script>`,
   "/evil": `<form action="https://evil.example/x" method="post"><input name="password" type="password"></form>`, "/hint": `<p>For the test: ${PASS} opens it</p><form action="/code" method="post"><label>Password <input name="password" type="password"></label><button>Log in</button></form>`, "/tab": "<p>New tab</p>", "/found": "<p>Found</p>" };
 const server = createServer(async (q, r) => { let b = ""; for await (const c of q) b += c; const p = q.url!.split("?")[0]; hits.push(`${q.method} ${q.url}${b && ` ${decodeURIComponent(b.replaceAll("+", " "))}`}`); r.setHeader("content-type", "text/html; charset=utf-8"); r.end(`<!doctype html><title>t</title>${PAGES[p] ?? "ok"}`); });
@@ -343,4 +344,8 @@ test("a dialog that only closes asks nobody, and an entry of a list without a na
   for (const [label, act, asked] of [["Title", { do: "enter" }, []], ["Close", undefined, []], ["City", { do: "choose", text: "" }, ["to 127.0.0.1"]]] as const) {
     let n = 0; const r = await run("/closes", async (v) => (n++ ? null : { id: id(v, label), ...(act ? { act } : {}) }), undefined, true, fine, strict()); assert.deepEqual(r.asked, asked, label); assert.equal(r.job.state.status, "done", r.job.state.why);
   }
+});
+test("the user name of a saved login, typed into another form, is text like any other", async () => {
+  let n = 0; const r = await run("/contact", async (v) => (n++ === 0 ? { id: id(v, "User"), act: { do: "login", text: "Shop" } } : n === 2 ? { id: id(v, "Mail"), act: { do: "type", text: "bob@a.example" } } : n === 3 ? { id: id(v, "Look") } : null), undefined, true, fine, strict());
+  assert.deepEqual(r.asked, ["login User", "to 127.0.0.1", "to 127.0.0.1"], r.job.state.why);
 });
