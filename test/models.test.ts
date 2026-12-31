@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { after, before, test } from "node:test";
-import { DEFAULTS, readSettings, readUrl, tryModel, warnings, type Provider, type Style, sameModel, listModels, decide, decidesOnly, ask, readProvider, sameServer, findOut, readTyped, withNames, suggest, write, modelError, patiently, ModelError } from "../src/core/models.ts";
+import { DEFAULTS, readSettings, readUrl, tryModel, warnings, type Provider, type Style, sameModel, listModels, decide, decidesOnly, ask, readProvider, sameServer, findOut, readTyped, withNames, suggest, write, modelError, pauseFor, PATIENCE, ModelError } from "../src/core/models.ts";
 import { loopWith } from "../src/core/loop.ts";
 
 let server: Server, base = "", mode = "ok", seen: { url: string; headers: IncomingMessage["headers"]; body: any }[] = [];
@@ -25,6 +25,13 @@ before(async () => {
     if (mode === "400") return no(400, { message: "the request is not valid" });
     if (mode === "drop") return q.socket.destroy();
     if (mode === "cut off") { r.writeHead(200, { "content-type": "text/event-stream" }); r.write("\n"); setTimeout(() => r.socket?.destroy(), 20); return; }
+    const says = (data: object, headers: Record<string, string> = {}) => { r.writeHead(200, { "content-type": "text/event-stream", ...headers }); return r.end(`data: ${JSON.stringify(data)}\n\n`); };
+    if (mode === "failed") return says({ type: "response.failed", response: { status: "failed", model: "m", error: { code: "rate_limit_exceeded", message: "Slow down, please" } } }, { "retry-after": "19" });
+    if (mode === "busy inside") return says({ id: "c", error: { code: 429, message: "Provider returned error" } }, { "retry-after": "3" });
+    if (mode === "refused inside") return says({ id: "c", error: { code: "invalid_api_key", type: "authentication_error", message: "No connection fetch failed terminated" } });
+    if (mode === "stalled") { r.writeHead(503, { "content-type": "application/json" }); r.write("{"); return; }
+    if (mode === "no credit") return no(429, { message: "Your credits are used up" });
+    if (mode === "billing") { r.writeHead(429, { "content-type": "application/json" }); return r.end(JSON.stringify({ type: "error", error: { type: "rate_limit_error", message: "Not now", details: { error_code: "linked_organization_billing_unavailable" } } })); }
     if (mode === "nothing") { r.writeHead(200, { "content-type": "text/event-stream" }); return r.end(); }
     if (mode === "overloaded") { r.writeHead(200, { "content-type": "text/event-stream" }); return r.end(`event: error\ndata: ${JSON.stringify({ type: "error", error: { type: "overloaded_error", message: "Overloaded" } })}\n\n`); }
     if (mode === "stuck" || (mode === "stuck once" && seen.length === 1)) { r.writeHead(200, { "content-type": "text/event-stream" }); r.write(`data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", choices: [{ index: 0, delta: { content: '{"colour":"red"' + " ".repeat(300) }, finish_reason: null }] })}\n\n`); return; }
@@ -217,9 +224,20 @@ async function failures(style: Style, how: string) {
   return [one, two];
 }
 for (const style of ["anthropic", "responses", "chat", "ollama"] as Style[]) test(`${style}: what waiting may help with is told apart from what it cannot help with`, async () => {
-  const short = ["429", "529", "503", "drop", "cut off", "silent", "refused", ...(style === "ollama" ? [] : ["nothing", "overloaded"])];
+  const short = ["429", "529", "503", "drop", "cut off", "silent", "stalled", "refused", ...(style === "ollama" ? [] : ["nothing", "overloaded"])];
   for (const how of short) for (const e of await failures(style, how)) { assert.ok(e instanceof ModelError && e.again, `${how}: ${e.message}`); assert.match(e.message, /^P: /); }
-  for (const how of ["401", "400", "redirect", ...(style === "ollama" ? [] : ["quota"])]) for (const e of await failures(style, how)) { assert.ok(e instanceof ModelError && !e.again, `${how}: ${e.message}`); assert.ok(!e.message.includes("sk-secret"), how); }
+  for (const how of ["401", "400", "redirect", ...(style === "ollama" ? [] : ["quota", "no credit"])]) for (const e of await failures(style, how)) { assert.ok(e instanceof ModelError && !e.again, `${how}: ${e.message}`); assert.ok(!e.message.includes("sk-secret"), how); }
+});
+test("a failure inside an answer counts like any other, with its wait time and the words of the provider", async () => {
+  for (const e of await failures("responses", "failed")) assert.deepEqual([e.message, e.again, e.after], ["P: Slow down, please.", true, 19000]);
+  for (const style of ["responses", "chat"] as Style[]) {
+    for (const e of await failures(style, "busy inside")) { assert.deepEqual([e.again, e.after], [true, 3000], style); assert.match(e.message, /429/); }
+    for (const e of await failures(style, "refused inside")) assert.equal(e.again, false, style);
+  }
+  for (const e of await failures("anthropic", "billing")) assert.equal(e.again, false);
+});
+test("a key never gets into the reason, also not as it is written in JSON", () => {
+  assert.equal(modelError("P", new Error(JSON.stringify({ detail: 'key a"b\\c is wrong' })), 'a"b\\c').message, 'P: {"detail":"key [key] is wrong"}.');
 });
 test("the reason for a pause is a whole sentence, also in the words of a provider", () => {
   assert.equal(modelError("P", new Error("out of memory"), "").message, "P: out of memory."); assert.equal(modelError("P", { status: 401 }, "").message, "P: The provider refused the key (401).");
@@ -231,22 +249,10 @@ test("the wait time of the provider is read, in seconds, milliseconds or as a da
     for (const e of await failures(style, "503")) assert.ok(e.after > 27000 && e.after <= 30000, `${style} ${e.after}`);
   }
 });
-const never = new AbortController().signal, failing = (n: number, e: () => Error) => { let calls = 0; return { call: async () => { if (calls++ < n) throw e(); return "answer"; }, calls: () => calls }; };
-test("a call that failed for a short while is tried again, with growing pauses or the longer one the provider asks for", async () => {
-  const at: number[] = [], f = failing(3, () => new ModelError("P: busy", true, at.length === 2 ? 120 : 0));
-  assert.equal(await patiently(() => { at.push(performance.now()); return f.call(); }, never, { pauses: [20, 40, 60], most: 5000 }), "answer");
-  const gaps = at.slice(1).map((t, i) => t - at[i]); assert.equal(f.calls(), 4); assert.ok(gaps[0] >= 18 && gaps[1] >= 110 && gaps[2] >= 55, gaps.join());
-});
-test("it gives up after the last pause, at once for what waiting cannot fix, and when the wait would take too long", async () => {
-  const busy = () => new ModelError("P: busy", true);
-  let f = failing(9, busy); await assert.rejects(patiently(f.call, never, { pauses: [1, 1], most: 5000 }), /^Error: P: busy$/); assert.equal(f.calls(), 3);
-  f = failing(9, () => new ModelError("P: refused")); await assert.rejects(patiently(f.call, never, { pauses: [1, 1], most: 5000 }), /refused/); assert.equal(f.calls(), 1);
-  f = failing(9, () => new Error("not from a provider")); await assert.rejects(patiently(f.call, never, { pauses: [1, 1], most: 5000 }), /not from a provider/); assert.equal(f.calls(), 1);
-  f = failing(9, busy); await assert.rejects(patiently(f.call, never, { pauses: [50, 50, 50, 50], most: 120 }), /busy/); assert.equal(f.calls(), 3);
-  f = failing(9, () => new ModelError("P: busy.", true, 600000)); await assert.rejects(patiently(f.call, never, { pauses: [1], most: 5000 }), /^Error: P: busy\. It asks to wait 10 minutes\.$/); assert.equal(f.calls(), 1);
-});
-test("the wait ends at once when the job no longer needs the answer", async () => {
-  const end = new AbortController(), f = failing(9, () => new ModelError("P: busy", true)), start = performance.now();
-  setTimeout(() => end.abort(), 20);
-  await assert.rejects(patiently(f.call, end.signal, { pauses: [60000], most: 120000 })); assert.ok(performance.now() - start < 1000); assert.equal(f.calls(), 1);
+test("the pauses grow, or last as long as the provider asks; it ends after the last one, when it takes too long, and at once for what waiting cannot fix", () => {
+  const busy = (after = 0) => new ModelError("P: busy.", true, after), now = Date.now();
+  assert.deepEqual(PATIENCE.pauses.map((_, n) => pauseFor(busy(), n, now)), [2000, 4000, 8000, 16000, 32000]); assert.throws(() => pauseFor(busy(), 5, now), /^Error: P: busy\.$/);
+  assert.equal(pauseFor(busy(19000), 0, now), 19000); assert.equal(pauseFor(busy(500), 1, now), 4000);
+  assert.throws(() => pauseFor(busy(), 1, now - 119000), /^Error: P: busy\.$/); assert.throws(() => pauseFor(busy(600000), 0, now), /^Error: P: busy\. It asks to wait 10 minutes\.$/);
+  assert.throws(() => pauseFor(new ModelError("P: refused."), 0, now), /refused/); assert.throws(() => pauseFor(new Error("a mistake in the app"), 0, now), /mistake/);
 });

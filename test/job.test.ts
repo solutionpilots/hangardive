@@ -491,8 +491,8 @@ function flaky(down: (asked: number) => ModelError | null, patience: Patience = 
     by.push(m.model); const e = down(++asked); if (e) throw e;
     if (clicked) return { step: "done", id: 0, text: "", note: "done" };
     clicked = true; return { step: "click", id: 1, text: "", note: "" };
-  }, patience);
-  const t = setup({ view: { elements: [{ id: 1, label: "Pay", role: "button", type: "", href: "" }] } }, plan, undefined, undefined, 0, { mode: "all" });
+  });
+  const t = setup({ view: { elements: [{ id: 1, label: "Pay", role: "button", type: "", href: "" }] } }, plan, undefined, undefined, 0, { mode: "all", patience });
   const count = (what: string) => t.seen.filter((x) => x === what).length;
   return { ...t, log, by, count, asked: () => asked, use: (name: string) => (current = model(name)) };
 }
@@ -501,6 +501,11 @@ const later = (ms: number) => new Promise((r) => setTimeout(r, ms));
 test("a single 429 or timeout of the model does not end a job", async () => {
   const t = flaky((n) => (n === 1 ? busy() : null)); await t.job.finished;
   assert.equal(t.job.state.status, "done", t.job.state.why); assert.equal(t.job.state.answer, "done"); assert.equal(t.asked(), 3); assert.equal(t.count("commit"), 1);
+});
+test("each try gets the page as it is by then", async () => {
+  const pages: string[] = []; let n = 0;
+  const t = setup({ view: { get text() { return `read ${n}`; } } }, async (view) => { pages.push(view.text); if (++n < 3) throw busy(); return { done: view.text }; }, undefined, undefined, 0, { patience: { pauses: [1, 1], most: 5000 } });
+  await t.job.finished; assert.equal(t.job.state.answer, "read 2"); assert.deepEqual(pages, ["read 0", "read 1", "read 2"]);
 });
 test("only the call to the model is repeated, never a step on the page", async () => {
   const t = flaky((n) => (n === 2 || n === 3 ? busy() : null)); await t.job.finished;

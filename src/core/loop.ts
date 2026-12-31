@@ -166,9 +166,13 @@ class Loop implements Brain {
         if (!SETTLED.test(line)) { acted = true; sure = false; } else if (/^\s*(expect|gone)/i.test(line)) sure = !why;
       }
       over.abort();                                        // whatever it still writes was planned for another screen
-      // Nothing of the answer was carried out, so it can be asked for again. With a new look, as waiting takes time.
-      if (error && !wrote) {
+      // One that only got too long goes on from where it is. Everything else is waited out, or ends here if waiting cannot help.
+      if (error && (!wrote || (error as Error) instanceof ModelError && !(error as ModelError).early)) {
+        if (wrote) tries = since = 0;
         await sleep(pauseFor(error, tries++, since ||= Date.now(), this.patience), undefined, { signal: stop });
+      }
+      // Nothing of the answer was carried out, so it is asked for again. With a new look, as waiting takes time.
+      if (error && !wrote) {
         const answer = await this.hands("look"); if (answer) return { how: "failed", text: answer };
         turn--; continue;
       }

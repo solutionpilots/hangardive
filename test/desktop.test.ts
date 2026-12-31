@@ -445,6 +445,17 @@ test("our engine: Stop and Take Over during the wait for the model work at once"
     assert.ok(performance.now() - start < 5000, how); assert.equal(t.job.state.status, how === "stop" ? "stopped" : "done"); assert.equal(t.asked.length, how === "stop" ? 1 : 2);
   }
 });
+test("our engine: after a command was carried out, a refusal pauses at once, a short failure is waited out, and the command is not repeated", async () => {
+  for (const again of [false, true]) {
+    let n = 0; const t = setup(null, { think: loopWith(() => ({}) as any, undefined, async (_, __, add) => { if (n++) return add('done "ok"'); add("press tab\n"); throw new ModelError("P: no.", again); }, { pauses: [1], most: 5000 }) });
+    if (!again) { await t.until("paused"); assert.equal(n, 1); assert.match(t.job.state.notice, /^P: no\./); t.job.resume(); }
+    await t.job.finished; assert.equal(t.job.state.answer, "ok"); assert.equal(t.keys(), "tab"); assert.equal(n, 2);
+  }
+});
+test("our engine: an answer that got too long goes on from where it is, without a pause", async () => {
+  let n = 0; const t = setup(null, { think: loopWith(() => ({}) as any, undefined, async (_, __, add) => { if (n++) return add('done "ok"'); add("press tab\n"); throw new ModelError("P: The model stopped early.", false, 0, true); }, { pauses: [60000], most: 120000 }) });
+  await t.job.finished; assert.equal(t.job.state.status, "done"); assert.equal(t.keys(), "tab"); assert.equal(n, 2);
+});
 test("our engine: an answer that broke off before its first command is asked for again", async () => {
   let n = 0; const t = setup(null, { think: loopWith(() => ({}) as any, undefined, async (_, __, add) => { if (n++) return add('done "ok"'); add('# there: nothing\nclick 40'); throw new ModelError("P: No connection to this address.", true); }, { pauses: [1], most: 5000 }) });
   await t.job.finished; assert.equal(t.job.state.answer, "ok"); assert.equal(t.keys(), ""); assert.equal(n, 2);
