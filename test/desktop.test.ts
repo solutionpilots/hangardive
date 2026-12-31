@@ -1316,6 +1316,7 @@ describe("a connected computer", { concurrency: true }, () => {
     assert.ok(l.slice(at).some((x) => /^Scrolled down 2 at .* \[You/.test(x)), l.join("\n"));
     t.job.take(); await t.until("takeover"); t.drop(); assert.equal(t.job.state.status, "paused"); assert.match(log().at(-1)!, /^Paused: The connection was lost\. The computer keeps running/);
     t.job.resume(); while (!/connection is back/.test(t.job.state.notice)) await once(t.job, "state"); assert.equal(log().at(-1), "Connected again"); t.job.stop(); await t.job.finished;
+    const u = real([['done "ok"']], { linger: 60000 }); await u.until("open"); u.drop(); await u.job.finished; assert.ok(u.job.listed().log!.some((l) => l.text === "Told to finish by HangarDive, because the connection was lost"));
   });
   test("a step on its way when the connection goes is unclear and never sent again: the person has to look", async () => {
     const t = real([['click "File"', 'click "Edit"'], ['done "ok"']], { onInput: () => { setTimeout(() => t.drop()); return new Promise(() => {}); } });

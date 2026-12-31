@@ -112,7 +112,7 @@ export class DesktopJob extends Work {
   private dropped(why: string) {
     if (this.over) return; this.cuts++;
     if (this.offline) { this.offline = why; return; }      // while it was coming back
-    this.offline = why; this.round++; if (this.state.status === "open") return this.stop();
+    this.offline = why; this.round++; if (this.state.status === "open") return this.stop("HangarDive, because the connection was lost");
     if (this.state.status === "starting") return;          // the next picture fails, and the job with it
     const { flying } = this, open = [...this.open().filter((u) => !flying || u.step !== this.nth).map((u) => u.did), ...(flying ? [flying] : [])], more = open.length - 5;
     if (open.length && !this.half) {
