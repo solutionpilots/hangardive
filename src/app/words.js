@@ -56,7 +56,8 @@ function entering({ facts: f, act }) {
   if (to && site(to) !== site(f.page) && !/^javascript:/i.test(to)) out.push(["Form sends to", /^https?:/.test(to) ? host(to) : to]);
   if (enters) return [...out, [act.do === "type" ? "Text" : "Choice", act.text], ...(f.choice && f.choice !== act.text ? [["Value", f.choice]] : []), ["Field", f.label]];
   const hidden = f.form.filter(([, v]) => v === "<hidden>").length, texts = f.texts?.length ? f.texts : f.form.filter(([, v]) => v && v !== "false" && v !== "<hidden>");
-  return [...out, ...texts, ...(hidden ? [["Form", `${hidden} hidden secret field${hidden === 1 ? "" : "s"}`]] : []), ["Button", act.do === "enter" ? f.choice || "Enter" : f.label]];
+  const secret = f.texts?.length ? f.form.filter(([, v]) => v === "<secret>") : [];
+  return [...out, ...texts, ...secret, ...(hidden ? [["Form", `${hidden} hidden secret field${hidden === 1 ? "" : "s"}`]] : []), ["Button", act.do === "enter" ? f.choice || "Enter" : f.label]];
 }
 /** The question itself. */
 function headline(a) {

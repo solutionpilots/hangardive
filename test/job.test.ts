@@ -805,7 +805,7 @@ test("more text than a question can show is not sent, unless the website is allo
   const u = strict([{ do: "click" }], () => big, { known: ["https://shop.example"] }); await u.all(); assert.equal(u.commits(), 1);
 });
 test("the guest is told to look for receivers only if the question is on", async () => {
-  const t = strict([hi]); await t.all(); assert.equal(t.acts[0].sites, true); const off = setup(); await off.until("waiting"); assert.equal("sites" in off.acts[0], false); off.job.stop(); await off.job.finished;
+  const t = strict([hi]); await t.all(); assert.equal(t.acts[0].sites, true); const off = setup(); await off.until("waiting"); assert.equal("sites" in off.acts[0], false); const free = strict([hi], () => field, { mode: "all" }); await free.all(); assert.equal("sites" in free.acts[0], false); off.job.stop(); await off.job.finished;
 });
 test("without https nobody knows who it is the next time: allowed only once", async () => {
   const t = strict([hi], () => ({ ...field, page: "http://shop.example/x" })); await t.until("waiting"); const a = t.job.state.ask!; assert.deepEqual([a.to, a.repeat], [["http://shop.example"], false]);

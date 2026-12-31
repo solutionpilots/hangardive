@@ -112,7 +112,7 @@ export class Job extends Work {
     this.everyMs = everyMs;
     this.vm = start();
     this.guest = new Guest(this.vm.line, this.vm.line, 40000, blank);
-    if (extra.receivers) this.state.newSites = this.guest.sites = true;
+    if (extra.receivers) this.state.newSites = true;
     void this.guest.lost.then((e) => { this.ended.abort(); if (/did not answer/.test(e.message)) this.emit("frozen"); });
     this.finished = this.main();
   }
@@ -234,7 +234,7 @@ export class Job extends Work {
       const again = JSON.stringify([act, next.id]), times = tried.get(again) ?? 0;
       if (times >= SAME) { tried.clear(); await this.askForHelp(`The agent tried the same step ${SAME} times, and nothing on the page changed.`); continue; }
       this.target = { doc: view.doc, id: next.id };
-      this.effect = null; this.links = view.elements;
+      this.effect = null; this.links = view.elements; this.guest.sites = !!this.extra.receivers && this.state.mode !== "all";
       last = await this.guest.act(view.doc, next.id, act, (f) => this.decide(f, act, takes), () => !this.recalled && takes === this.takes && this.relies.every((s) => this.known(s)) && (!this.leaning || this.valid(this.leaning)), (f) => this.fill(f, act), this.leaves);
       const did = told(this.forPerson(act), this.forPerson(view.elements.find((e) => e.id === next.id)?.label ?? "")), effect = this.effect as { sites: string[] | null } | null;
       // A page that did not open may have got the request all the same: that is a step nobody is certain of, not one that did not happen.

@@ -63,7 +63,7 @@ test("the question before text goes to a new website: files from before have it 
   assert.deepEqual(read({}), [false, [], false]); assert.deepEqual(read({ newSites: false, receivers: ["https://a.example"] }), [false, ["https://a.example"], false]);
   for (const newSites of ["no", 0, null, 1]) assert.deepEqual(read({ newSites }), [true, [], true], JSON.stringify(newSites));
   assert.deepEqual(read({ newSites: true, receivers: ["https://a.example", 7, null, "http://b.example", "*.c.example", "https://a.example"] }), [true, ["https://a.example"], true]);
-  assert.deepEqual(read({ newSites: true, receivers: "https://a.example" }), [true, [], true]); assert.deepEqual(read({ receivers: ["https://a.example"] }), [true, ["https://a.example"], true], "written together, so one alone is damage");
+  assert.deepEqual(read({ newSites: true, receivers: "https://a.example" }), [true, [], true]); assert.deepEqual(read({ receivers: ["https://a.example"] }), [true, ["https://a.example"], true], "written together, so one alone is damage"); assert.deepEqual(read({ newSites: false }), [true, [], true]);
   const file = (base: object) => { const r = readSaved(JSON.stringify({ settings: DEFAULTS, keys: {}, more: { browser: { mode: "internet", only: [] }, logins: [], words: [], clients: [], token: "", mode: "usual", released: [], links: [], opened: [], spaces: [], base: { instructions: "", stay: false, remember: false, ...base } } })); return [r.more.base.newSites, r.more.base.receivers, r.lost]; };
   assert.deepEqual(file({}), [false, [], []]); assert.deepEqual(file({ newSites: "x", receivers: ["y z"] }), [true, [], ["which websites may receive text"]]);
 });

@@ -79,13 +79,16 @@ JS = r"""
       out.unshift(q.tagName + n + (q.id ? '#' + q.id : '')); } return out.join('>'); };
   const same = (e, f) => JSON.stringify([place(e), e.name || '', e.matches(typed) && !e.readOnly || secret(e) ? '' : String(e.value || ''), ...fields(e, f).filter(x => !x.matches(edit) && (!x.matches(typed) || x.readOnly || x.matches(":disabled")) && (!secret(x) || x.type === 'hidden') && !/csrf|xsrf|authenticity_token|nonce/i.test(x.name))
     .map(x => [x.name || x.id, x.type === 'checkbox' || x.type === 'radio' ? [x.value, x.checked] : x.multiple ? [...x.selectedOptions].map(o => o.value) : x.value])]);
-  // For the question before text goes to a new website. What was entered in the fields of a form, exactly as it goes out: whatever the agent put in, and every text that can be seen there. Not what a saved login filled in, nor a password.
-  // Signs nobody sees are named, so that nothing is approved unseen. `b`: the button that sends it. Its own value counts if the form goes to another website, unless the form is one of a saved login, which has its own approval.
+  // For the question before text goes to a new website: what a form sends, exactly as it goes out. Nothing, if nobody entered anything and it stays on this website: then the site only gets back what it wrote itself.
+  // To another website everything counts, also hidden fields and the button `b`. Not what a saved login filled in, nor a password; a form of a login has its own approval.
+  // Signs nobody sees are named, so that nothing is approved unseen.
   const plain = s => String(s).replace(/\r\n?/g, '\n').replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]|[^\P{Cc}\n\t]/gu, c => `‹U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}›`).toWellFormed();
   const wrote = new WeakSet(), elsewhere = a => { try { return new URL(a).origin !== location.origin; } catch { return true; } };
-  const entered = (f, b, to) => { let left = 100000, more = false; const out = fields(b || f, f).filter(x => x !== b && !secret(x) && !filled.has(x) && (wrote.has(x) || (x.matches(typed) || x.matches(edit)) && seen(x)))
-      .map(x => [named(x), x.matches('select') ? [...x.selectedOptions].map(o => o.label === o.value ? o.value : `${o.label} (${o.value})`).join(', ') : val(x)]);
-    if (b && b.name && b.value && elsewhere(to) && ![...formFields(f)].some(x => filled.has(x))) out.push([named(b), b.value]);
+  const entered = (f, b, to) => { let left = 100000, more = false; const all = fields(b || f, f).filter(x => x !== b && !secret(x) && !filled.has(x) && !x.matches(':disabled')), away = elsewhere(to) && ![...formFields(f)].some(x => filled.has(x));
+    const own = new Set(all.filter(x => (wrote.has(x) || (x.matches(typed) || x.matches(edit)) && seen(x)) && val(x))); if (!own.size && !away) return [[], false];
+    const out = all.filter(x => own.has(x) || x.name && (!/^(checkbox|radio)$/.test(x.type) || x.checked) && (away || x.type !== 'hidden'))
+      .map(x => [named(x), x.matches('select') ? [...x.selectedOptions].map(o => o.label === o.value || !o.value ? o.value : `${o.label} (${o.value})`).join(', ') : val(x)]);
+    if (b && b.name && b.value && away) out.push([named(b), b.value]);
     return [out.filter(x => x[1]).map(([k, v]) => { const t = plain(v); if (t.length > left) more = true; const cut = t.slice(0, left).toWellFormed(); left -= cut.length; return [k, cut]; }), more]; };
   // The button that sends a form if this element is clicked: itself, or one around it, or the one it is the label of.
   const sender = e => { const q = above(e, 'button,input,label'), b = q && q.matches('label') ? q.control : q; return b && b.form && (b.type === 'submit' || b.type === 'image') ? b : null; };
