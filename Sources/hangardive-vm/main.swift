@@ -232,7 +232,7 @@ final class Runner: NSObject, NSApplicationDelegate, VZVirtualMachineDelegate {
 
         if machine, let iso = option("cdrom") {
             let usb = VZXHCIControllerConfiguration()
-            let image = try VZDiskImageStorageDeviceAttachment(url: URL(fileURLWithPath: iso), readOnly: true)
+            let image = try VZDiskImageStorageDeviceAttachment(url: URL(fileURLWithPath: iso), readOnly: true, cachingMode: .cached, synchronizationMode: .full)
             usb.usbDevices = [VZUSBMassStorageDeviceConfiguration(attachment: image)]
             c.usbControllers = [usb]
         }

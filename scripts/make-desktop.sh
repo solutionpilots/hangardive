@@ -139,6 +139,7 @@ install
 # Once more by itself, with a fresh disk from the same download.
 if [ "$code" = 75 ]; then
     echo "Preparing the disk again"
+    rm -f "$W/desktop-failed.log"
     disk
     echo "Installing Xfce and applications again"
     install
