@@ -1,5 +1,5 @@
 // A stand-in for src/core/desktop.ts, loop.ts and src/platform/read-mac.ts, for the app's tests: a job on a machine with no models behind it.
-// It looks at the machine, types the job into it, and ends when the person adds the instruction "finish".
+// It looks at the machine, types the job into it, and ends when the person adds the instruction "finish" or "unclear". "answer" gives an answer and stays open.
 import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
 import type { Extra, State } from "../src/core/job.ts";
@@ -37,8 +37,12 @@ export class DesktopJob extends EventEmitter {
     await this.machine.gone;
     this.set({ status, answer: status === "done" ? "Done on the machine." : "" });
   }
-  instruct(text: string) { this.set({ steps: [...this.state.steps, { text, kind: "person" }], added: [...this.state.added, text] }); if (text === "finish") this.end("done"); return true; }
-  stop() { this.end("stopped"); }
+  instruct(text: string) { this.set({ steps: [...this.state.steps, { text, kind: "person" }], added: [...this.state.added, text] }); 
+    if (text === "finish") this.end("done"); else if (text === "unclear") { this.set({ unclear: "Clicked “Send”" }); this.end("unclear"); }
+    else if (text === "answer") this.set({ status: "open", answer: "An answer" }); else if (this.state.status === "open") this.set({ status: "running", answer: "" });
+    return true;
+  }
+  stop() { this.end(this.state.status === "open" ? "done" : "stopped"); }
   take() { this.set({ status: "takeover" }); }
   give() { this.set({ status: "running" }); }
   pause(why: string) { this.set({ status: "paused", notice: why }); }
