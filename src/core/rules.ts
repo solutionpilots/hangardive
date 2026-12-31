@@ -49,6 +49,9 @@ const quiet = (address: string) => path(address).replace(/(\/oauth2?\/(?:v?\d[\w
 
 /** What a label promises with its first or last word, as buttons and menu entries do: "Delete row", "Datei löschen". On a picture text and buttons look alike, and a text that only has such a word in it does nothing. For paying and deleting such a word counts anywhere in a short label. */
 export function promises(label: string): string[] {
+  const a = promised(label); seen = false; try { return [...new Set([...a, ...promised(label)])]; } finally { seen = true; }      // both ways, like `judge`
+}
+function promised(label: string): string[] {
   const t = plain(label).replace(/[^\p{L}\d]+$/u, ""); const many = t.split(" ").length;
   return RULES.filter((r) => many <= 6 && /^(Paying|Deleting)$/.test(r.name) ? r.test.test(t) : many <= 5 && [...t.matchAll(new RegExp(r.test, "gu"))].some((m) => !m.index || !/[^\p{L}\d]/u.test(t.slice(m.index + m[0].length)))).map((r) => r.name);
 }

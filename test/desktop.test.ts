@@ -745,6 +745,7 @@ function check(line: string, screen: Words = EDITOR, focus: Partial<Focus> = {},
 }
 const asks = (line: string, why: RegExp | null, screen?: Words, focus?: Partial<Focus>, heavy = false) => { const { v } = check(line, screen, focus); if (why) assert.match(v.reasons.join(), why, line); else assert.deepEqual(v.reasons, [], line); assert.equal(v.heavy, heavy, line); };
 test("a soft hyphen in what was read hides no word from the rules on a machine", () => {
+  asks("click 300 300", /Paying/, { "Pay%20a%20b%20c%20d%20e%20f%FF": [300, 300] }, {}, true);      // read piece by piece it has too many words for a button, as written it is one
   assert.equal(check("click 300 300", { "De\u00adlete": [300, 300] }).v.heavy, true); assert.deepEqual(check("click 300 300", { "Open Fal\u00adcon": [300, 300] }, {}, ["falcon"]).v.reasons, ["your word “falcon”"]);
 });
 const FILES: Words = { "Save As": [640, 100], "Name:": [300, 140], "note.txt": [400, 140], Trash: [250, 220], Documents: [250, 250], Cancel: [900, 100], Save: [980, 100] };

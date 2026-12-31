@@ -120,7 +120,7 @@ export abstract class Work extends EventEmitter {
   }
 
   /** Everything of the page goes to a model only through here. */
-  protected forModels<T>(x: T): T { const v = this.veil.over(x); return this.numbers ? this.numbers.over(v) : v; }
+  protected forModels<T>(x: T): T { return this.veil.over(x, "", this.numbers ?? undefined); }
 
   /** For the list of earlier jobs, which is written to disk: without what a saved login filled in, also if a page or a model repeated it. */
   listed(): State { return this.kept ?? this.hidden(); }
