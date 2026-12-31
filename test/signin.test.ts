@@ -6,10 +6,11 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Duplex } from "node:stream";
-import { after, before, test } from "node:test";
+import { after, before } from "node:test";
 import { Job, type Extra, type Planner } from "../src/core/job.ts";
 import type { Login } from "../src/core/logins.ts";
 import type { View } from "../src/core/guest.ts";
+import { test } from "./part.ts";
 
 const PASS = "s3cret p@ss", hits: string[] = []; let base = "";
 const PAGES: Record<string, string> = {
