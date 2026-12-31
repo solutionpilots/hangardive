@@ -79,6 +79,16 @@ The app is strict here, so a step can be open although it worked: words that sto
 
 Signing in and refusing or accepting cookies are not listed. Jobs on a machine have no quotes, because there is only a picture.
 
+## Files
+
+What a job downloads in the browser stands below the answer, with name, type, size and website. Nothing reaches your folders by itself: press **Save…**, or **Save All…**, and choose a folder. A file that is there already is never replaced, the new one is saved as “report 2.pdf”. HangarDive opens nothing. It marks what it saves as downloaded from the internet, so that macOS asks before it opens a program, and it warns you before it saves a program or a script.
+
+Until you save a file, HangarDive keeps it encrypted on your Mac, for up to 30 days and never longer than its job: delete the job and the file is gone. Once it is saved, that copy is deleted. Other programs learn name, type, size and whether you saved it, nothing more.
+
+The answer waits for a download that is still coming in. One that stands still or only crawls for half a minute is not waited for, and the downloads before one answer get ten minutes in all. **Stop**, **Finish** and the next job end a transfer at once. A job fetches at most 200 files, and none that would leave less than 5 GB free on your Mac. What did not arrive is listed with the reason, and if the browser cannot say what was downloaded, the job says that files may be missing. What you download yourself after taking over comes too, with the next answer after you give back.
+
+A PDF that a page offers as a download becomes a file like any other. One that the page only opens is shown in the browser, where the agent can look at it, and is not listed: the browser does not hand its bytes to HangarDive, and HangarDive does not ask the website a second time. While a download runs, the agent cannot click the same link again. Jobs on a machine have no files yet.
+
 ## Activity
 
 **Activity**, at the bottom left, shows what happened in all jobs that are kept, the newest first and with times. **Activity** above a job shows only that one. You can filter by job and by kind, and search. A job says:
@@ -88,6 +98,7 @@ Signing in and refusing or accepting cookies are not listed. Jobs on a machine h
 - each question to you with its reasons, and your answer
 - which saved login was used on which website, by its name
 - the contacted sites and those that were refused
+- the files that were downloaded, with their website, and which ones you saved, not where to
 - the models, and every change of them
 - when you took over, gave back, paused or stopped, when the connection to a connected computer was lost and came back, the answers, and how the job ended
 

@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -219,6 +220,85 @@ test("the entry of a job that cannot be read today stays, and comes back", async
   const p = place(); try {
     await p.start().running({ ...job("a"), status: "running" }); p.key.there = false; let s = p.start(); assert.deepEqual(await s.load(), { jobs: [], lost: true }); await assert.rejects(s.running({ ...job("b"), status: "running" }), /Keychain/);
     p.key.there = true; await s.save([job("c")]); assert.equal(p.files().length, 2); assert.deepEqual(ids(await p.start().load()), ["a", "c"]); assert.deepEqual(p.files(), ["jobs"]);
+  } finally { p.end(); }
+});
+test("what was allowed for the rest of a job is not written down, also not for a job that is still open", async () => {
+  const p = place(); try {
+    await p.start().save([{ ...job("a"), allowed: ["Text to https://shop.example"] }]);
+    assert.doesNotMatch(readFileSync(join(p.dir, "jobs"), "utf8"), /shop\.example/);
+  } finally { p.end(); }
+});
+test("a job that could not be deleted is not lost: its entry goes only once the list is written", async () => {
+  const p = place(); try {
+    const on = p.start(), entry = join(p.dir, "jobs.running-u");
+    await on.save([job("a")]); await on.running(job("u"), "Pay invoice");                 // the last save of it failed, so only the entry has it
+    p.key.there = false; await assert.rejects(on.save([job("a")], "u")); p.key.there = true;
+    assert.deepEqual(ids(await p.start().load()), ["u", "a"]);
+    // Deleted for good, also if the app ends before the entry is removed.
+    const two = p.start(); await two.running(job("u"), "Pay invoice"); const left = readFileSync(entry);
+    await two.save([job("a")], "u"); assert.ok(!existsSync(entry)); writeFileSync(entry, left);
+    assert.deepEqual(ids(await p.start().load()), ["a"]);
+  } finally { p.end(); }
+});
+test("an entry that is left over takes its place by its own time, and drops out of the last 30 like any other", async () => {
+  const at = (id: string, started: number) => ({ ...job(id), times: { started, ended: started + 1 } });
+  const later = Array.from({ length: 30 }, (_, i) => at(`l${i}`, 100 - i));
+  for (const [started, place_, size] of [[1, -1, 30], [85.5, 15, 30], [200, 0, 30]] as const) {
+    const p = place(); try {
+      const on = p.start(); await on.running({ ...job("u"), times: { started } }, "Pay invoice"); await on.save(later);
+      const found = ids(await p.start().load());
+      assert.deepEqual([found.indexOf("u"), found.length, found.includes("l29")], [place_, size, place_ < 0], `started at ${started}`);
+      assert.deepEqual(ids(await p.start().load()), found);
+    } finally { p.end(); }
+  }
+});
+test("deleting a job ends with all of it gone, or all of it there as before and the failure said", { skip: process.platform !== "darwin" }, async () => {
+  const lock = (p: string, on = true) => execFileSync("chflags", [on ? "uchg" : "nouchg", p]);
+  for (const rest of [[], [job("a")]]) {
+    const p = place(), entry = join(p.dir, "jobs.running-u"), list = join(p.dir, "jobs"), with_ = ["u", ...ids({ jobs: rest })];
+    try {
+      const on = p.start(); await on.save([job("u"), ...rest]); await on.running(job("u"), "Pay invoice");
+      // The list cannot be changed: it says so, and everything is as before.
+      lock(list); await assert.rejects(on.save(rest, "u")); lock(list, false);
+      let l = await p.start().load(); assert.deepEqual([ids(l), l.jobs[0]!.status], [with_, "done"]);
+      // The running entry cannot be removed: the job is gone all the same, also after a restart.
+      const two = p.start(); await two.running(job("u"), "Pay invoice"); lock(entry);
+      await two.save(rest, "u");
+      for (let start = 0; start < 2; start++) assert.deepEqual(ids(await p.start().load()), ids({ jobs: rest }), `start ${start}`);
+      // Tidied up once it can be.
+      lock(entry, false); await p.start().load(); assert.deepEqual(p.files(), rest.length ? ["jobs"] : []);
+    } finally { for (const f of [entry, list]) if (existsSync(f)) lock(f, false); p.end(); }
+  }
+});
+test("the mark of a deleted job goes only once a list without it is written: it stays away at every later start", async () => {
+  for (const rest of [[], [job("a")]]) {
+    // As after a deletion that got no further than its mark, while the entry of the job was still there.
+    const p = place(), entry = join(p.dir, "jobs.running-u"); try {
+      const on = p.start(); await on.running(job("u"), "Pay invoice"); const left = readFileSync(entry);
+      await on.save([job("u"), ...rest]); writeFileSync(entry, left); writeFileSync(join(p.dir, "jobs.deleted-u"), "");
+      for (let start = 0; start < 2; start++) assert.deepEqual(ids(await p.start().load()), ids({ jobs: rest }), `start ${start}, ${rest.length} left`);
+      assert.deepEqual(p.files(), rest.length ? ["jobs"] : []);
+    } finally { p.end(); }
+  }
+});
+test("the mark of a deleted job stays while the list that holds the job cannot be changed", { skip: process.platform !== "darwin" }, async () => {
+  const lock = (f: string, on = true) => execFileSync("chflags", [on ? "uchg" : "nouchg", f]);
+  for (const rest of [[], [job("a")]]) {
+    const p = place(), list = join(p.dir, "jobs"); try {
+      await p.start().save([job("u"), ...rest]); writeFileSync(join(p.dir, "jobs.deleted-u"), ""); lock(list);
+      assert.deepEqual(ids(await p.start().load()), ids({ jobs: rest })); lock(list, false);
+      assert.deepEqual(ids(await p.start().load()), ids({ jobs: rest }), `${rest.length} left`);
+    } finally { if (existsSync(list)) lock(list, false); p.end(); }
+  }
+});
+test("the files of a job stay with it in the list, each part with the type it must have", async () => {
+  const p = place(); try {
+    const held = { id: "f1", name: "a.pdf", size: 3, site: "shop.example", until: 5 }, saved = { id: "f2", name: "b", size: 0, site: "", saved: true }, gone = { id: "f3", name: "c", size: 9, site: "", why: "the download failed" };
+    await p.start().save([{ ...job("a"), files: [{ ...held, path: "/Users/someone/x" }, saved, gone, { id: "../x", name: "d", size: 1 }, { id: "f4", name: 7, size: 1 }, null] }, job("b")]);
+    const [a, b] = (await p.start().load()).jobs;
+    assert.deepEqual(a!.files, [held, saved, gone]); assert.equal(b!.files, undefined);
+    await p.start().save([{ ...job("a"), filesUnsure: true, files: [{ id: "f5", name: "x.command\u2800", size: 1, site: "" }] }]);
+    const [c] = (await p.start().load()).jobs; assert.equal(c!.filesUnsure, true); assert.equal(c!.files![0]!.risky, true);
   } finally { p.end(); }
 });
 test("what a job used is kept while it runs and after, and no pause or limit comes back from the disk", async () => {

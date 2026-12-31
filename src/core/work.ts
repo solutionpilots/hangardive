@@ -5,7 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import type { Action, Facts, Input, Outcome } from "./guest.ts";
 import type { Ask, Extra, Judge, Opinion, State, Status, Tally } from "./job.ts";
-import { JobLog, type Entry, type Kind, type Logged } from "./log.ts";
+import { JobLog, savedLine, type Entry, type Kind, type Logged } from "./log.ts";
 import type { Usage } from "./models.ts";
 import { Veil } from "./logins.ts";
 import type { Proof } from "./proof.ts";
@@ -217,7 +217,7 @@ export abstract class Work extends EventEmitter {
     this.allowed.clear(); this.receiving.clear(); this.letGo();
     this.jot("control", { done: "Ended: done", stopped: "Ended: stopped", failed: "Ended: failed", unclear: "Ended: outcome unclear" }[status as "done"] + (unclear ? `, ${unclear}` : why ? `, ${why}` : ""), unclear && this.by);
     this.set({ status, why, allowed: [], times: { ...this.state.times!, ended: Date.now() }, ...(unclear === undefined ? {} : { unclear }) });
-    this.outside = this.state.proof && this.forModels(this.state.proof); this.kept = this.hidden();
+    this.outside = this.state.proof && this.forModels(this.state.proof); this.outsideNames = new Map((this.state.files ?? []).map((f) => [f.id, this.forModels(f.name)])); this.kept = this.hidden();
     this.numbers?.clear(); this.veil.clear();              // others may keep a finished job for its result, but not what it filled in
   }
 
@@ -233,7 +233,18 @@ export abstract class Work extends EventEmitter {
   /** What the app can show for the answer, for another program. That is often a model itself, so bank and card numbers are hidden from it as from the models of the job. */
   forPrograms(): Proof | undefined { return this.kept ? this.outside : this.state.proof && this.forModels(this.state.proof); }
   private outside: Proof | undefined;
-  private hidden(): State & Logged { const s = this.state, v = (t: string) => this.veil.over(t); return Object.assign(this.journal.read(), structuredClone({ ...s, title: v(s.title), client: v(s.client), why: v(s.why), answer: v(s.answer), ...(s.unclear === undefined ? {} : { unclear: v(s.unclear) }), ...(s.proof ? { proof: this.veil.over(s.proof) } : {}), steps: s.steps.map((x) => ({ ...x, text: v(x.text), ...(x.proof ? { proof: this.veil.over(x.proof) } : {}) })) })); }
+  private outsideNames = new Map<string, string>();
+  /** The person has saved a file, also after the job has ended. */
+  savedFile(id: string) {
+    for (const s of [this.state, ...(this.kept ? [this.kept] : [])]) s.files = s.files?.map((f) => (f.id === id ? { ...f, saved: true } : f));
+    const line = savedLine(this.state.files?.find((f) => f.id === id)?.name); if (this.kept) this.kept.log = [...(this.kept.log ?? []), line]; else this.jot(line.what, line.text);
+    this.emit("state", this.state);
+  }
+  /** What another program learns of the files that arrived: never their content, their website or a path on this Mac. */
+  filesForPrograms() {
+    return (this.state.files ?? []).filter((f) => !f.why).map((f) => { const name = this.kept ? this.outsideNames.get(f.id) ?? "" : this.forModels(f.name); return { name, type: /\.([^. <>]{1,16})$/.exec(name)?.[1]?.toLowerCase() ?? "", bytes: f.size, saved: !!f.saved }; });     // the type is read from the name as it goes out
+  }
+  private hidden(): State & Logged { const s = this.state, v = (t: string) => this.veil.over(t); return Object.assign(this.journal.read(), structuredClone({ ...s, title: v(s.title), client: v(s.client), why: v(s.why), answer: v(s.answer), ...(s.unclear === undefined ? {} : { unclear: v(s.unclear) }), ...(s.proof ? { proof: this.veil.over(s.proof) } : {}), ...(s.files ? { files: s.files.map((f) => ({ ...f, name: v(f.name), site: v(f.site) })) } : {}), steps: s.steps.map((x) => ({ ...x, text: v(x.text), ...(x.proof ? { proof: this.veil.over(x.proof) } : {}) })) })); }
 
   /** A model may take long. A lost VM or Stop does not wait for it. */
   protected orLost<T>(p: Promise<T>): Promise<T> { return Promise.race([p, this.lost.then((e) => { throw e; })]); }

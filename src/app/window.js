@@ -174,6 +174,33 @@ function add(li, job, o) {
   }
   if (b.hidden !== o.added) { b.hidden = o.added; t.textContent = o.added ? "Added, counts from the next job on" : ""; }
 }
+/** What the job downloaded. A name comes from a website: it is text, and nothing here opens a file. */
+const bytes = (n) => (n < 1000 ? `${n} B` : n < 1e6 ? `${Math.round(n / 1000)} KB` : n < 1e9 ? `${(n / 1e6).toFixed(1)} MB` : `${(n / 1e9).toFixed(1)} GB`);
+const can = (f) => !f.why && !f.saved && f.until > Date.now();
+let filesShown = "", filesOf = "";
+async function save(job, file, button) {
+  button.disabled = true;
+  try { $("files-said").textContent = await window.hangardive.saveFiles(job, file); } catch (e) { $("files-said").textContent = e.message.replace(/^.*?Error: /, ""); }
+  button.disabled = false;
+}
+/** Rows are made again only if a file changes: a button that is replaced while it is pressed would not hear the click. */
+function files(s) {
+  const all = s?.files ?? [], unsure = !!s?.filesUnsure, now = JSON.stringify([s?.id, all, all.map(can), unsure]);
+  if (filesOf !== (s?.id ?? "")) { filesOf = s?.id ?? ""; $("files-said").textContent = ""; }
+  $("files").hidden = !all.length && !unsure; if (now === filesShown) return; filesShown = now;
+  $("files-unsure").hidden = !unsure;
+  $("save-all").hidden = all.filter(can).length < 2; $("save-all").onclick = (e) => save(s.id, undefined, e.currentTarget);
+  $("files").querySelector("ul").replaceChildren(...all.map((f) => {
+    const li = document.createElement("li"), text = document.createElement("span"), name = document.createElement("strong"), about = document.createElement("small"), type = /\.([^. ]{1,16})$/.exec(f.name)?.[1]?.toUpperCase() ?? "File";
+    name.textContent = f.name;
+    about.textContent = [type, ...(f.why ? [] : [bytes(f.size)]), ...(f.site ? [f.site] : []), f.why ? `Not fetched: ${f.why}` : f.saved ? "Saved" : can(f) ? `kept until ${new Date(f.until).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}` : "No longer kept"].join(" · ");
+    text.append(name, about);
+    if (f.risky && !f.why) { const w = document.createElement("small"); w.className = "unsure"; w.textContent = "A program or a script: open it only if you know what it does."; text.append(w); }
+    li.append(text);
+    if (can(f)) { const b = document.createElement("button"); b.textContent = "Save…"; b.setAttribute("aria-label", `Save ${f.name}`); b.onclick = () => save(s.id, f.id, b); li.append(b); }
+    return li;
+  }));
+}
 /** For which job and website a login can be entered right now. What was typed goes away with that. */
 let loginFor = "";
 const LOGIN = ["user", "password", "code"], clearLogin = () => { for (const f of LOGIN) $(`login-${f}`).value = ""; $("login-problem").textContent = ""; };
@@ -186,7 +213,7 @@ function show(s) {
   $("what").placeholder = open ? "Ask more about this" : live ? "Add an instruction" : s ? "Describe another job" : chosenMachine === null ? "Describe a job" : `Describe a job for ${machine()?.name ?? space()?.name ?? "the browser"}`;
   $("take").hidden = !["running", "waiting", "paused", "open"].includes(s?.status); $("give").hidden = $("paste").hidden = s?.status !== "takeover";
   $("allowed").hidden = !live || !s.allowed.length; $("sites").hidden = !live || !s.hosts.length;
-  sites(s);
+  sites(s); files(s);
   const real = live ? s.machine?.real : ""; $("real").hidden = !real; $("real").textContent = real ? `A real computer, not isolated. ${real === "local" ? "HangarDive cannot tell whether the connection is encrypted." : "The connection is not encrypted."}` : "";
   $("allowed").querySelector("ul").replaceChildren(...(s?.allowed ?? []).map((t) => item(t || "Button without a name")));
   $("title").textContent = s?.title ?? "HangarDive"; const { before, turn } = turns(s);

@@ -228,3 +228,16 @@ test("keys and tokens in a result are replaced before another program gets it", 
     await ask("start_job", { task: "x" }); const { ok } = await ask("get_result", { job: "j" }); assert.equal(ok.result_from_web_pages, "The token is <key>"); assert.equal(ok.quotes_from_web_pages[0].quote, "<key>"); s.destroy();
   } finally { bridge.close(); rmSync(folder, { recursive: true, force: true }); }
 });
+test("another program learns of the files of a job only what the job says of them", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "b-")), files = [{ name: "a.pdf", type: "pdf", bytes: 3, saved: false }];
+  const state = { id: "j", title: "x", status: "done", mode: "usual", client: "Tester", answer: "ready", files: [{ id: "f", name: "a.pdf", size: 3, site: "bank.example", until: 9 }] };
+  const job = Object.assign(new EventEmitter(), { state, forPrograms: () => undefined, filesForPrograms: () => files });
+  const bridge = new Bridge(folder, { allowed: async () => "yes", mayAll: () => false, start: async () => job as any });
+  try {
+    await new Promise((ok) => setTimeout(ok, 100));
+    const s = connect(bridge.path), lines = createInterface({ input: s })[Symbol.asyncIterator](), ask = async (tool: string, args: object) => { s.write(JSON.stringify({ id: 1, tool, client: "Tester", args }) + "\n"); return JSON.parse(String((await lines.next()).value)).ok; };
+    await ask("start_job", { task: "x" }); const r = await ask("get_result", { job: "j" });
+    assert.deepEqual(r.files, files); assert.doesNotMatch(JSON.stringify(r), /bank\.example/); assert.match(r.files_note, /saved by the person/); assert.equal(r.files_missing, undefined);
+  (state as any).filesUnsure = true; files.length = 0; assert.match((await ask("get_result", { job: "j" })).files_missing, /may be missing/); s.destroy();
+  } finally { bridge.close(); rmSync(folder, { recursive: true, force: true }); }
+});

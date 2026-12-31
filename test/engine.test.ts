@@ -136,3 +136,10 @@ test("what was filled in is taken out of the job, the history and a typed text, 
   await decideWith(m, job, async (_, state) => { sent.push(JSON.stringify(state)); return {}; }, log, hide)({ ...facts, screen: "x" }, signal, act);
   assert.equal(sent.length, 3); for (const t of sent) { assert.match(t, /Sign in with <password>/); assert.match(t, /Type <password>/); assert.ok(!t.includes("s3cret"), t); }
 });
+test("the planner is told what was downloaded, so it does not download it again", async () => {
+  let q!: Question; const plan = planWith(m, "Do it", [], async (_, x) => { q = x; return { step: "wait", id: 0, text: "", note: "" }; });
+  await plan({ ...view, files: ["report.pdf from a.example (complete)"] }, null, none); assert.deepEqual(JSON.parse(q.text).page.downloads, ["report.pdf from a.example (complete)"]); assert.match(q.system, /page\.downloads/);
+  assert.match(q.system, /website can start a download by itself/); assert.doesNotMatch(q.system, /has worked/);
+  assert.match(q.system, /listed as missing did not arrive[^.]*download it again, once/); assert.doesNotMatch(q.system, /what you want and what is listed/);
+  await plan(view, null, none); assert.equal(JSON.parse(q.text).page.downloads, undefined);
+});
