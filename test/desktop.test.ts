@@ -55,7 +55,7 @@ const GREY = [
 ].map((t) => gunzipSync(Buffer.from(t, "base64")));
 
 /** Speaks like the engine: one line, its answer, the next line. `stale_target`, `cut_short` and a halt end a turn. */
-function setup(turns: string[][] | null, o: { mode?: Mode; slow?: number; waits?: number[]; screen?: Words; judge?: Judge | null; parkMs?: number; linger?: number; think?: (h: Hands) => Brain; onRead?: () => void; calls?: number; near?: (w: Words) => Words; onCompare?: (box: { w: number }) => void; onInput?: (e: HostInput[], show: (w: Words) => void) => void | Promise<void> } = {}) {
+function setup(turns: string[][] | null, o: { mode?: Mode; slow?: number; waits?: number[]; screen?: Words; judge?: Judge | null; parkMs?: number; linger?: number; think?: (h: Hands) => Brain; keepStep?: (step: string) => Promise<void>; onRead?: () => void; calls?: number; near?: (w: Words) => Words; onCompare?: (box: { w: number }) => void; onInput?: (e: HostInput[], show: (w: Words) => void) => void | Promise<void> } = {}) {
   let now = o.screen ?? EDITOR, seq = 1, over = (_: string) => {}, lose = (_: Error) => {}; const sent: HostInput[][] = [], released: number[] = [], answers: string[] = [], runs: string[] = [], pictures = new Map<Buffer, Words>(), cuts = new Map<string, Words>();
   const show = (w: Words) => { now = w; seq++; };
   let width = 1280;
@@ -94,7 +94,7 @@ function setup(turns: string[][] | null, o: { mode?: Mode; slow?: number; waits?
       }),
     };
   });
-  const job = new DesktopJob("test", () => machine, think, 5, o.parkMs, o.judge === undefined ? yes : o.judge, () => reader, { mode: o.mode, linger: o.linger, calls: o.calls });
+  const job = new DesktopJob("test", () => machine, think, 5, o.parkMs, o.judge === undefined ? yes : o.judge, () => reader, { mode: o.mode, linger: o.linger, calls: o.calls, keepStep: o.keepStep });
   const late = setTimeout(() => job.stop(), 9000); void job.finished.then(() => clearTimeout(late));      // a test that waits for nothing ends
   const until = async (...s: Status[]) => { while (!s.includes(job.state.status)) { assert.ok(!["done", "stopped", "failed", "unclear"].includes(job.state.status), `the job ended: ${job.state.why}`); await once(job, "state"); } };
   return { job, sent, released, answers, runs, show, resize, until, die: (why: string) => over(why), captures: () => captures, keys: () => sent.flat().map((e) => (e.t === "text" ? `"${e.text}"` : e.t === "key" ? (e.down ? e.key : "") : e.t === "down" ? `${e.button}@${e.x},${e.y}` : "")).filter(Boolean).join(" ") };
@@ -160,6 +160,20 @@ test("an approved step happens once, and an old answer does not count", async ()
   const t = setup([["click 500 440", "done ok"]], { screen: LOSE }); await t.until("waiting"); const { id } = t.job.state.ask!;
   assert.equal(t.job.reply("old", true), false); assert.equal(t.job.reply(id, true), true); assert.equal(t.job.reply(id, true), false);
   await t.job.finished; assert.equal(t.job.state.status, "done"); assert.equal(t.keys(), "left@500,440");
+});
+test("a step that needs a yes is written down before it goes out, and taken back if the screen changed", async () => {
+  for (const changed of [false, true]) {
+    const kept: [string, string][] = []; let keys = () => "";
+    const t = setup([["click 500 440"], ["done ok"]], { screen: LOSE, keepStep: async (step) => { kept.push([step, keys()]); if (changed && step) t.show({ ...LOSE, "Do not Save": [900, 440], Delete: [500, 440] }); } });
+    keys = () => t.keys(); await t.until("waiting"); t.job.reply(t.job.state.ask!.id, true); await t.job.finished;
+    assert.deepEqual(kept, [["Clicked “Do not Save”", ""], ...(changed ? [["", ""]] : [])]); assert.equal(t.keys(), changed ? "" : "left@500,440");
+  }
+});
+test("a step on its way is still known after a further instruction, and no longer once it is out", async () => {
+  const during: string[] = [];
+  const t = setup([["click 500 440"], ["done ok"], ["done ok"]], { screen: LOSE, onInput: () => { t.job.instruct("and then close it"); during.push(t.job.openStep); } });
+  await t.until("waiting"); t.job.reply(t.job.state.ask!.id, true); await t.job.finished;
+  assert.deepEqual(during, ["Clicked “Do not Save”"]); assert.equal(t.job.openStep, "");
 });
 test("the screen changed between the question and the step: it does not happen, the engine looks again", async () => {
   const t = setup([["click 500 440", "type \"lost\""], ["done looked again"]], { screen: LOSE }); await t.until("waiting");

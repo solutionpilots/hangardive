@@ -4,6 +4,8 @@
 
 - Templates: save a job with fields such as {provider} and start it again with its place and models. It can name the columns of a table as the result, and the app marks what is missing. Three examples come with the app.
 - A job shows the tokens and the estimated cost of its two models, and pauses after 500 requests or at a limit in money that you set.
+- A job that has ended can be moved to an archive below the list, which can be searched. Archived jobs stay until you delete them
+- A job that runs is written down, so it is still in the list if HangarDive ends before it does, with the step that was on its way. Keys and tokens of common forms are replaced in what is kept and in results for other programs. A program can no longer reach a job that is no longer among those kept
 
 ## 0.4.0 (2026-12-31)
 

@@ -102,14 +102,20 @@ function line(j) {
 }
 function draw() {
   const all = [...(cur ? [cur] : []), ...past.filter((p) => p.id !== cur?.id)];
-  $("jobs-title").hidden = !all.length;
+  const open = all.filter((j) => !j.archived), away = all.filter((j) => j.archived), find = $("find").value.trim().toLowerCase();
+  $("jobs-title").hidden = !open.length; $("archive-box").hidden = !away.length; $("archive-box").querySelector("summary").textContent = `Archive (${away.length})`;
   const needs = !over(cur) && chosen !== cur.id && (cur.ask || cur.help); $("calls").hidden = !needs; if (needs) $("calls").querySelector("p").textContent = `“${cur.title.slice(0, 80)}” needs you`;
-  const now = all.map(line), box = $("jobs"); for (const id of lines.keys()) if (!all.some((j) => j.id === id)) lines.delete(id);
-  // Rows that stay are not touched: one that is moved while its button is pressed would not hear the click.
-  for (const d of [...box.children]) if (!now.includes(d)) d.remove();
-  now.forEach((d, i) => { if (box.children[i] !== d) box.insertBefore(d, box.children[i] ?? null); });
+  for (const id of lines.keys()) if (!all.some((j) => j.id === id)) lines.delete(id);
+  listRows($("jobs"), open); listRows($("archived"), away.filter((j) => !find || [j.title, j.answer, ...j.steps.map((s) => s.text)].some((t) => t.toLowerCase().includes(find))));
   show(all.find((j) => j.id === chosen) ?? null);
 }
+/** Rows that stay are not touched: one that is moved while its button is pressed would not hear the click. */
+function listRows(box, list) {
+  const now = list.map(line);
+  for (const d of [...box.children]) if (!now.includes(d)) d.remove();
+  now.forEach((d, i) => { if (box.children[i] !== d) box.insertBefore(d, box.children[i] ?? null); });
+}
+$("find").oninput = () => draw();
 /** The thread in parts: a question after an answer begins a new one. */
 function turns(s) {
   let turn = { asked: s?.title ?? "", steps: [], answer: "" }; const before = [];
@@ -134,7 +140,8 @@ const took = (who, t) => (t.calls ? `${who}: ${t.calls} ${t.calls === 1 ? "call"
 const used = (u) => (u ? [took("Agent", u.acts), took("Checker", u.checks)].filter(Boolean).join("\n") : "");
 const word = (s) => (s.help ? "Needs you" : WORDS[s.status]);
 /** What is left of a job that has ended: the browser's machine, a copy, or the machine itself. */
-const after = (m) => (!m ? "The VM and its data are deleted." : m.trouble === "unclean" ? `“${m.name}” was not shut down cleanly. Review its restore points.` : m.keep ? `Everything stays on “${m.name}”.` : m.trouble ? `The copy of “${m.name}” could not be deleted yet. HangarDive tries again.` : `The copy of “${m.name}” and its data are deleted.`);
+/** `cut`: HangarDive ended before the job did, so nobody saw what became of its machine. */
+const after = (m, cut) => (cut && !m?.keep && !m?.trouble ? `Nobody checked whether ${m ? `the copy of “${m.name}”` : "the VM"} was deleted.` : !m ? "The VM and its data are deleted." : m.trouble === "unclean" ? `“${m.name}” was not shut down cleanly. Review its restore points.` : m.keep ? `Everything stays on “${m.name}”.` : m.trouble ? `The copy of “${m.name}” could not be deleted yet. HangarDive tries again.` : `The copy of “${m.name}” and its data are deleted.`);
 /** What the job contacted and what it was refused. A row stays the same element while the list grows: a button that is moved or replaced while it is pressed would not hear the click. */
 const rowsOf = new Map(); let rowsFor = "";
 function sites(s) {
@@ -183,8 +190,9 @@ function show(s) {
   $("busy").hidden = !live || !["starting", "running", "stopping"].includes(s.status); $("busy-text").textContent = s?.status === "starting" ? "Starting the virtual machine" : s?.status === "stopping" ? "Ending" : `Working${working()}`;
   $("page").textContent = s?.page || (s?.machine?.name ?? "");
   if (!live || s.status === "starting") { $("screen").hidden = true; $("screen").removeAttribute("src"); }
-  $("ended").textContent = open ? `The ${s.machine ? "machine" : "page"} stays open for 15 minutes, or until a waiting job starts, so you can ask more. Finish ${s.machine?.keep ? "shuts it down" : `deletes the ${s.machine ? "copy" : "VM"}`} now.` : s && !live ? `${text}. ${after(s.machine)}` : ""; $("finish").hidden = !open; $("finish").title = s?.machine?.keep ? "End the job and shut down the machine" : "End the job and delete its virtual machine"; body.toggle("open", open); $("back").hidden = live || s?.machine?.trouble !== "unclean"; if (other || shownAnswer !== end) { shownAnswer = end; $("result").replaceChildren(...rich(end)); $("proof").replaceChildren(...proof(end ? s.proof : null)); $("copy").textContent = "Copy"; } $("copy").hidden = !end;
-  $("missing").textContent = end && !before.length ? s.missing ?? "" : "";      // the note belongs to the first answer $("keep").hidden = !s || live && !open;
+  $("ended").textContent = open ? `The ${s.machine ? "machine" : "page"} stays open for 15 minutes, or until a waiting job starts, so you can ask more. Finish ${s.machine?.keep ? "shuts it down" : `deletes the ${s.machine ? "copy" : "VM"}`} now.` : s && !live ? `${text}. ${after(s.machine, s.times?.started && !s.times.ended)}` : ""; $("finish").hidden = !open; $("finish").title = s?.machine?.keep ? "End the job and shut down the machine" : "End the job and delete its virtual machine"; body.toggle("open", open); $("back").hidden = live || s?.machine?.trouble !== "unclean"; if (other || shownAnswer !== end) { shownAnswer = end; $("result").replaceChildren(...rich(end)); $("proof").replaceChildren(...proof(end ? s.proof : null)); $("copy").textContent = "Copy"; } $("copy").hidden = !end; $("put-away").hidden = !s || live || !!s.archived;
+  $("keep").hidden = !s || live && !open;
+  $("missing").textContent = end && !before.length ? s.missing ?? "" : "";      // the note belongs to the first answer
   $("unclear").hidden = !check; $("unclear-step").textContent = check ? s.unclear ?? "" : "";
   $("used").textContent = used(s?.used);
   if (s?.ask?.id !== (ask ?? undefined)) question(s?.ask ?? null);
@@ -285,11 +293,14 @@ const key = (down) => (e) => {
 };
 $("stage").addEventListener("keydown", key(true));
 $("stage").addEventListener("keyup", key(false));
-$("take").onclick = $("help-take").onclick = () => window.hangardive.take();
-// Continue counts for the pause that was on show when it was pressed, not for one that came before the button was let go.
-let seen = null;
-$("resume").onpointerdown = $("resume").onkeydown = (e) => { if (e.repeat) return e.preventDefault(); if (e.type !== "keydown" || e.key === "Enter" || e.key === " ") seen = [cur?.id, cur?.pause]; };
-$("resume").onclick = () => { const [id, pause] = seen ?? [cur?.id, cur?.pause]; seen = null; window.hangardive.resume(id, pause); };
+/** A button that answers counts for what `on` named when it was pressed, not for what came up before it was let go. A click with no press at all comes from assistive technology and counts for what is there. */
+function pressed(button, on, then) {
+  let seen = null;
+  button.onpointerdown = button.onkeydown = (e) => { if (e.repeat) return e.preventDefault(); if (e.type !== "keydown" || e.key === "Enter" || e.key === " ") seen = on(); };
+  button.onclick = (e) => { const was = seen ?? (e.detail ? null : on()); seen = null; if (was !== null && was === on()) void then(); };
+}
+for (const id of ["take", "help-take"]) pressed($(id), () => cur?.id ?? null, () => window.hangardive.take());
+pressed($("resume"), () => (cur ? `${cur.id} ${cur.pause}` : null), () => window.hangardive.resume(cur.id, cur.pause));
 $("give").onclick = give;
 $("paste").onclick = async () => { flush(); $("stage").focus(); $("paste").disabled = true; await window.hangardive.paste().catch(() => {}); $("paste").disabled = false; };      // keys typed meanwhile still count
 $("login").onsubmit = async (e) => {
@@ -409,18 +420,20 @@ addEventListener("focus", () => window.hangardive.look());   // Ollama may have 
 void models();
 $("mode").onchange = async () => { try { await window.hangardive.mode($("mode").value, cur.id); } finally { draw(); } };   // back to what counts, if the person did not confirm
 $("forget").onclick = () => window.hangardive.forget();
+// The job on show leaves the list, and the start page comes.
+$("put-away").onclick = async () => { try { await window.hangardive.archive(drawn); } catch (e) { return said(e); } view(""); draw(); void models(); };
 $("for-job").onchange = () => { const to = cur?.ask?.to; if (to) $("yes").textContent = $("for-job").checked ? "Allow for This Job" : "Allow Once"; $("counts").textContent = $("for-job").checked && to ? "Text from other websites is included. The usual questions stay." : $("for-job").checked ? `The same step${cur?.machine ? "" : " on the same page"} then works without asking, also with other files, texts or recipients.` : "Counts for this one time only."; };
 // The job that was shown when the button went down: another one may have come forward since.
 let pressedFor = "";
 $("finish").onpointerdown = $("stop").onpointerdown = () => { pressedFor = cur?.id ?? ""; };
 $("finish").onclick = $("stop").onclick = (e) => { if (running() && (!e.detail || pressedFor === cur.id)) void window.hangardive.stop(cur.id); };
-$("no").onclick = () => window.hangardive.reply(ask, false);
-$("yes").onclick = async () => {
+pressed($("no"), () => ask, () => window.hangardive.reply(ask, false));
+pressed($("yes"), () => ask, async () => {
   const id = ask;
   $("yes").disabled = true;
   try { await window.hangardive.reply(id, true, $("for-job").checked); } catch (e) { $("counts").textContent = e.message.replace(/^.*?Error: /, ""); }
   if (ask === id) $("yes").disabled = false;               // not confirmed: the question stays open
-};
+});
 window.hangardive.onQueue(queue); void window.hangardive.queue().then(queue);
 window.hangardive.onPast(jobs);
 window.hangardive.past().then(jobs); window.hangardive.onKept(kept); window.hangardive.kept().then(kept); window.hangardive.state().then(state);
