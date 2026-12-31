@@ -74,7 +74,6 @@ export function jobList(dir: string, crypt: Crypt, pause = 2000) {
     all = all.map((j) => (j.allowed?.length ? { ...j, allowed: [] } : j));        // what was allowed ends with the job: it is not written down
     if (block) putAside();
     if (deleted) rmSync(`${file}.new`, { force: true });
-    if (typeof deleted === "string") drop(deleted);
     // Marked before the list is written, so that nothing comes back if the app ends in between. Taken back if the job stays in the list after all.
     const path = typeof deleted === "string" && older() ? mark(deleted) : "", made = !!path && !existsSync(path);
     if (made) writeFileSync(path, "", { mode: 0o600 });
@@ -84,11 +83,15 @@ export function jobList(dir: string, crypt: Crypt, pause = 2000) {
         // A list is written before the entries it settles are removed. It names them, so that one left over does not count.
         try { if (!readdirSync(dir).some((n) => n.startsWith("jobs.running-") || ASIDE.test(n))) named.clear(); } catch { /* then all stay named */ }
         for (const j of all) { const nr = wrote.get(j.id); if (nr && nr !== j.cut) named.add(nr); }
-        await write(file, back.length || named.size ? { jobs: all, holds: back.map((f) => basename(f)), settled: [...named] } : all);
+        // The entry of a deleted job goes after the list is written. The list names it, so that it does not count if it is left over.
+        const gone = typeof deleted === "string" ? wrote.get(deleted) : undefined, settled = [...named, ...(gone ? [gone] : [])];
+        await write(file, back.length || settled.length ? { jobs: all, holds: back.map((f) => basename(f)), settled } : all);
+        if (gone) named.add(gone);
         for (const j of all) if (!unread.has(entry(j.id))) drop(j.id);
       }
       else if (!deleted || existsSync(file) || back.length) throw new Error("the Keychain is not available.");
     } catch (e) { if (made) rmSync(path, { force: true }); throw e; }
+    if (typeof deleted === "string") drop(deleted);        // only now: if the list cannot be written, the entry may be all there is of the job
     clean();
   }
   /** `lost`: an older list could not be read this time. */
@@ -112,7 +115,11 @@ export function jobList(dir: string, crypt: Crypt, pause = 2000) {
       cuts.push(l.jobs.map((j) => ({ ...j, cut: l.nr || n }))); entries.push(path); if (l.nr) l.jobs.forEach((j) => wrote.set(j.id, l.nr));
     }
     back = [...[...held].map((n) => join(dir, n)), ...entries];
-    const jobs = newest(merge([...cuts, ...lists].flat(), named, new Set(names.filter((n) => n.startsWith(MARK)).map((n) => n.slice(MARK.length)))));
+    const found = merge([...cuts, ...lists].flat(), named, new Set(names.filter((n) => n.startsWith(MARK)).map((n) => n.slice(MARK.length))));
+    // What an entry says takes its place by when the job started: it can be left from long ago, and then it drops out like any other.
+    const late = new Set(cuts.flat().map((j) => j.id)), from = found.filter((j) => late.has(j.id) && j.times?.started), order = found.filter((j) => !from.includes(j));
+    for (const j of from) { const at = order.findIndex((o) => (o.times?.started ?? 0) < j.times!.started!); order.splice(at < 0 ? order.length : at, 0, j); }
+    const jobs = newest(order);
     if (back.length) try { await save(jobs); } catch { /* they stay until a save works */ }
     return { jobs, lost };
   }

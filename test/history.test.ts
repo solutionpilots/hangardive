@@ -221,6 +221,30 @@ test("what was allowed for the rest of a job is not written down, also not for a
     assert.doesNotMatch(readFileSync(join(p.dir, "jobs"), "utf8"), /shop\.example/);
   } finally { p.end(); }
 });
+test("a job that could not be deleted is not lost: its entry goes only once the list is written", async () => {
+  const p = place(); try {
+    const on = p.start(), entry = join(p.dir, "jobs.running-u");
+    await on.save([job("a")]); await on.running(job("u"), "Pay invoice");                 // the last save of it failed, so only the entry has it
+    p.key.there = false; await assert.rejects(on.save([job("a")], "u")); p.key.there = true;
+    assert.deepEqual(ids(await p.start().load()), ["u", "a"]);
+    // Deleted for good, also if the app ends before the entry is removed.
+    const two = p.start(); await two.running(job("u"), "Pay invoice"); const left = readFileSync(entry);
+    await two.save([job("a")], "u"); assert.ok(!existsSync(entry)); writeFileSync(entry, left);
+    assert.deepEqual(ids(await p.start().load()), ["a"]);
+  } finally { p.end(); }
+});
+test("an entry that is left over takes its place by its own time, and drops out of the last 30 like any other", async () => {
+  const at = (id: string, started: number) => ({ ...job(id), times: { started, ended: started + 1 } });
+  const later = Array.from({ length: 30 }, (_, i) => at(`l${i}`, 100 - i));
+  for (const [started, place_, size] of [[1, -1, 30], [85.5, 15, 30], [200, 0, 30]] as const) {
+    const p = place(); try {
+      const on = p.start(); await on.running({ ...job("u"), times: { started } }, "Pay invoice"); await on.save(later);
+      const found = ids(await p.start().load());
+      assert.deepEqual([found.indexOf("u"), found.length, found.includes("l29")], [place_, size, place_ < 0], `started at ${started}`);
+      assert.deepEqual(ids(await p.start().load()), found);
+    } finally { p.end(); }
+  }
+});
 test("the files of a job stay with it in the list, each part with the type it must have", async () => {
   const p = place(); try {
     const held = { id: "f1", name: "a.pdf", size: 3, site: "shop.example", until: 5 }, saved = { id: "f2", name: "b", size: 0, site: "", saved: true }, gone = { id: "f3", name: "c", size: 9, site: "", why: "the download failed" };
