@@ -94,16 +94,18 @@ export const choices = (now: { acts: Role; checks: Role } | null = null, space =
 /** Asks one provider for its models. The answer changes only the list, and only if the provider is still the same. A chosen model stays in it. */
 async function refresh(p: Provider): Promise<string> {
   let got: Awaited<ReturnType<typeof listModels>>, key = ""; const by = keys[p.id]?.data;
-  try { key = await keyFor(p); got = await listModels(p, key); if (!got.models.length) return "The provider named no usable models."; } catch (e) { return explain(e, key); }
+  try { key = await keyFor(p); got = await listModels(p, key); if (!got.models.length && !got.cloud) return "The provider named no usable models."; } catch (e) { return explain(e, key); }
   await inTurn(() => {
     const now = settings.providers.find((o) => o.id === p.id);
     if (!now || now.url !== p.url || now.style !== p.style || keys[p.id]?.data !== by) return;      // another account may have other models
+    // What Ollama passes on stays known until Ollama itself says otherwise.
+    const cloud = { ...Object.fromEntries(Object.entries(now.cloud ?? {}).filter(([m]) => got.style !== "ollama" || !got.models.includes(m))), ...got.cloud };
     // One that was chosen to act stays able to, whatever the list says today: a choice must not go away by itself. If it really cannot act any more, the job says so.
     const kept = chosenOf(p.id), acting = [settings, ...more.spaces.map((w) => w.models)].flatMap((r) => (r?.acts?.provider === p.id ? [r.acts.model] : [])), decides = [...new Set([...(got.decides ?? []).filter((m) => !acting.includes(m)), ...(now.decides ?? []).filter((m) => kept.includes(m) || !got.decides?.length && got.models.includes(m))])];
-    const next = readProvider({ ...now, style: got.style ?? now.style, models: withNames(got.models, kept), decides, cloud: [...(got.cloud ?? []), ...(now.cloud ?? []).filter((m) => !got.models.includes(m))], listed: true });
+    const next = readProvider(got.models.length ? { ...now, style: got.style ?? now.style, models: withNames(got.models, kept), decides, cloud, listed: true } : { ...now, cloud });
     if (JSON.stringify(next) !== JSON.stringify(now)) save(filled(readSettings({ ...settings, providers: settings.providers.map((o) => (o === now ? next : o)) })), keys);
   })();
-  return "";
+  return got.models.length ? "" : "The provider named no usable models.";
 }
 /** Ollama tells by itself that it is there. The test page variable keeps the app's own tests away from the real one. */
 const OLLAMA = process.env.HANGARDIVE_OLLAMA ?? (process.env.HANGARDIVE_TEST_PAGE ? "" : "http://127.0.0.1:11434");
@@ -121,7 +123,7 @@ let asked = 0;
 /** Local models may come and go at any time, the lists of the others are asked for now and then. */
 export async function lookForModels(all = false) {
   const due = all || Date.now() - asked > 6 * 3600000; if (due) asked = Date.now();
-  await Promise.all([findOllama(), ...(due ? settings.providers.filter((p) => hasKey(p)).map(refresh) : [])]).catch(() => {});
+  await Promise.all([findOllama(), ...(due ? settings.providers.filter((p) => hasKey(p) || p.style === "ollama").map(refresh) : [])]).catch(() => {});
 }
 /** One role at a time: a window may not know yet what was chosen in the other one. `own`: meant for the workspace's own models only, never for the general choice. */
 export const chooseRole = (which: unknown, role: unknown, space = "", own = false) => inTurn(() => {
@@ -321,7 +323,7 @@ async function saveProvider(x: unknown, key: unknown) {
   // Without a list yet: the chosen models stay, until the provider sends one. What was known to decide only, or to be in the cloud, is not forgotten.
   else if (old && sameServer(old.url, p.url)) {
     if (!p.models.length || p.listed) p.models = withNames(p.models, chosenOf(p.id));
-    p = readProvider({ ...p, decides: [...(p.decides ?? []), ...(old.decides ?? [])], cloud: old.cloud });
+    p = readProvider({ ...p, decides: [...(p.decides ?? []), ...(old.decides ?? [])], cloud: { ...old.cloud, ...p.cloud } });
   }
   save(filled(readSettings({ ...settings, providers: all.some((o) => o.id === p.id) ? all.map((o) => (o.id === p.id ? p : o)) : [...all, p] }), next), next);
   return shown();
@@ -530,7 +532,7 @@ export function settingsChannels(where: Place, onChange: () => void) {
     if (!found.ok || !("provider" in found)) return { ok: false, text: found.text };
     const { provider: p, model, text } = found, lines = [`${model}: ${text}`]; let ok = true;
     for (const m of new Set(chosen)) if (m !== model && p.models.includes(m)) { const r = await tryModel(p, key, m); ok &&= r.ok; lines.push(`${m}: ${r.text}`); }
-    return { ok, text: lines.join(" "), style: p.style, url: p.url, models: p.models, decides: p.decides ?? [], listed: !!p.listed };
+    return { ok, text: lines.join(" "), style: p.style, url: p.url, models: p.models, decides: p.decides ?? [], cloud: p.cloud ?? {}, listed: !!p.listed };
   });
   handle("save", async (x, key) => {
     if ((x as any)?.style === "auto") throw new Error("Test first, so that HangarDive finds the API style. Or choose one.");

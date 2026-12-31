@@ -127,8 +127,8 @@ function card(p) {
   e.name.value = p.name; e.style.value = p.style; e.url.value = p.url; e.models.value = p.models.join(", ");
   /** Thousands of models are possible, so only the first that fit are drawn. */
   const draw = () => {
-    const { models = [], decides = [], cloud = [] } = known() ?? {}, words = e.search.value.toLowerCase().split(/\s+/).filter(Boolean), fits = models.filter((m) => words.every((w) => `${m}${decides.includes(m) ? " decision" : ""}${cloud.includes(m) ? " cloud" : ""}`.toLowerCase().includes(w)));
-    list.querySelector("ul").replaceChildren(...fits.slice(0, 100).map((m) => { const li = document.createElement("li"); li.textContent = m; const about = [decides.includes(m) ? "Only decides" : "", cloud.includes(m) ? "In Ollama’s cloud" : ""].filter(Boolean).join(", "); if (about) { const t = document.createElement("small"); t.textContent = about; li.append(t); } return li; }));
+    const { models = [], decides = [], cloud = {} } = known() ?? {}, words = e.search.value.toLowerCase().split(/\s+/).filter(Boolean), fits = models.filter((m) => words.every((w) => `${m}${decides.includes(m) ? " decision" : ""}${Object.hasOwn(cloud, m) ? " cloud" : ""}`.toLowerCase().includes(w)));
+    list.querySelector("ul").replaceChildren(...fits.slice(0, 100).map((m) => { const li = document.createElement("li"); li.textContent = m; const about = [decides.includes(m) ? "Only decides" : "", !Object.hasOwn(cloud, m) ? "" : cloud[m] === "ollama.com" ? "In Ollama’s cloud" : `Runs at ${cloud[m]}`].filter(Boolean).join(", "); if (about) { const t = document.createElement("small"); t.textContent = about; li.append(t); } return li; }));
     list.querySelector("p").textContent = !fits.length ? "No model found." : fits.length > 100 ? `The first 100 of ${fits.length.toLocaleString("en")}. Type to find others.` : "";
   };
   /** Names are only typed in where the provider has no list. */
@@ -155,7 +155,7 @@ function card(p) {
     ev.preventDefault();
     const auto = e.style.value === "auto"; if (auto && !(await check())) return;
     const had = now.keys.includes(p.id); turn++; f.inert = true;      // nothing is typed while the key is on its way
-    const r = await window.settings.save({ ...form(), ...(found ? { models: found.models, decides: found.decides, listed: found.listed } : {}) }, e.key.value);
+    const r = await window.settings.save({ ...form(), ...(found ? { models: found.models, decides: found.decides, cloud: found.cloud, listed: found.listed } : {}) }, e.key.value);
     f.inert = false;
     test.disabled = false; if (r.error) return say(r.error, true);
     found = null; head(r.ok); key(); const o = mine(); if (o) { e.url.value = o.url; e.style.value = o.style; if (!o.listed) e.models.value = o.models.join(", "); }

@@ -4,7 +4,7 @@ import { app, autoUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, nati
 import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { inCloud, isNew, reaches, sees } from "../core/models.ts";
+import { isLocal, isNew, passedTo, reaches, sees } from "../core/models.ts";
 import { judgeWith, planWith, type Log } from "../core/engine.ts";
 import { DesktopJob } from "../core/desktop.ts";
 import { Job, type Judge, type Planner, type State } from "../core/job.ts";
@@ -396,8 +396,8 @@ function browserAge(): string {
 }
 
 type Roles = Awaited<ReturnType<typeof rolesForJob>>;
-/** Exactly these two models at these addresses, and whether one is known to be in Ollama's cloud: a yes from before that was known does not count for it. The window gives it back when a job starts. */
-const terms = ({ acts, checks }: Roles) => JSON.stringify([acts, checks].map((m) => [m.model, m.provider.id, m.provider.style, m.provider.url, ...(inCloud(m.provider, m.model) ? ["cloud"] : [])]));
+/** Exactly these two models at these addresses. Of an address on this Mac also what was said about it: that the app cannot see further, or where Ollama passes it on. An older yes, to "goes to no model provider", does not count for either. The window gives it back when a job starts. */
+const terms = ({ acts, checks }: Roles) => JSON.stringify([acts, checks].map((m) => [m.model, m.provider.id, m.provider.style, m.provider.url, ...(isLocal(m.provider.url) ? [passedTo(m.provider, m.model) || "unseen"] : [])]));
 
 /** The place the window names: "" the browser with "Default", "space:…" another workspace, else a machine. */
 const spaceIn = (place: unknown) => (typeof place === "string" && place.startsWith("space:") ? place.slice(6) : "");

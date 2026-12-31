@@ -4,7 +4,7 @@
 
 - A short failure of the model no longer ends a job: with too many requests, an error at the provider, no answer in time or a lost connection the agent asks again up to five times, with growing pauses. If that does not help, or waiting cannot, as with a refused key, the job pauses, keeps its machine and says why. Continue then tries again, also with another model. Programs that wait for the job hear of it at once
 - The Linux desktop is built from one fixed version of Debian, whose checksum the app knows, so another file on the server is refused. While it is built it also gets the newer packages Debian has. The ready desktop counts as old after this update and is built again for the next new machine. The machines you have stay as they are
-- The app no longer says that a model at an address on your Mac runs there. It cannot see whether a gateway passes anything on, says so, and also asks when such an address is new during a job. Ollama’s cloud models are named as what they are, and other programs you allowed with one of them ask you once more
+- The app no longer says that a model at an address on your Mac runs there. It cannot see whether a gateway passes anything on, says so, and also asks when such an address is new during a job. Ollama’s cloud models are named as what they are. Other programs you allowed with a model at such an address ask you once more
 - The two chosen models are still chosen after a restart. Before, the choice was gone at every start unless both models ran on your Mac
 - The list of the last 30 jobs stays when you quit the app, encrypted on your Mac
 - Jobs that have ended can be deleted from the list, with × beside their name

@@ -9,9 +9,9 @@ import { crc32, deflateSync } from "node:zlib";
 export const STYLES = { anthropic: "Anthropic Messages", responses: "OpenAI Responses", chat: "OpenAI Chat Completions", systemone: "System One (decision models)", ollama: "Ollama on this Mac" } as const;
 export type Style = keyof typeof STYLES;
 /** `decides`: those of the models that only answer typed questions with probabilities, such as Jev and Laya. They can check, but not act. With the style "systemone" that is all of them.
- *  `cloud`: those that Ollama on this Mac only passes on, see `inCloud`.
+ *  `cloud`: those that Ollama on this Mac only passes on, and to which server, see `passedTo`.
  *  `listed`: the provider sent the list of its models itself. */
-export type Provider = { id: string; name: string; style: Style; url: string; models: string[]; decides?: string[]; cloud?: string[]; listed?: boolean };
+export type Provider = { id: string; name: string; style: Style; url: string; models: string[]; decides?: string[]; cloud?: Record<string, string>; listed?: boolean };
 export type Role = { provider: string; model: string } | null;
 export type Settings = { providers: Provider[]; acts: Role; checks: Role };
 
@@ -27,21 +27,21 @@ export const DEFAULTS: Settings = {
 /** The address is on this Mac. What answers there may still pass everything on: this never says that a model runs here. */
 export const isLocal = (url: string) => ["127.0.0.1", "[::1]", "localhost"].includes(new URL(url).hostname);
 /** How Ollama itself tells the names of its cloud models: "gemma4:cloud", "gpt-oss:120b-cloud". */
-const CLOUD = /:([^:/]*-)?cloud$/i;
-/** A model that Ollama on this Mac does not run itself. It says so in its list, or the name does. */
-export const inCloud = (p: Provider, model: string) => isLocal(p.url) && (!!p.cloud?.includes(model) || (p.style === "ollama" && CLOUD.test(model)));
+const CLOUD = /:([^:/]*-)?cloud$/i, MAKER = "ollama.com";
+/** The server that Ollama on this Mac hands this model's requests to. It says so in its list, or the name does. "": none that the app knows of. */
+export const passedTo = (p: Provider, model: string) => (!isLocal(p.url) ? "" : p.cloud && Object.hasOwn(p.cloud, model) ? p.cloud[model] : p.style === "ollama" && CLOUD.test(model) ? MAKER : "");
 type At = { provider: Provider; model: string };
 /** Who a model belongs to, for the person. */
-export const reaches = ({ provider: p, model }: At) => (inCloud(p, model) ? "Ollama’s cloud" : p.name);
+export const reaches = ({ provider: p, model }: At) => { const to = passedTo(p, model); return !to ? p.name : to === MAKER ? "Ollama’s cloud" : `${to} through Ollama`; };
 /** Who will receive what the agent sees, as far as the app can know. */
 export function sees(acts: At, checks: At): string {
-  const both = [acts, checks], far = both.filter((m) => inCloud(m.provider, m.model) || !isLocal(m.provider.url)), blind = "HangarDive cannot see whether it passes anything on.";
+  const both = [acts, checks], far = both.filter((m) => passedTo(m.provider, m.model) || !isLocal(m.provider.url)), blind = "HangarDive cannot see whether it passes anything on.";
   if (!far.length) return `Both models are reached at an address on this Mac. ${blind}`;
-  const names = new Set(far.map((m) => (inCloud(m.provider, m.model) ? reaches(m) : `${reaches(m)} (${new URL(m.provider.url).host})`)));
+  const names = new Set(far.map((m) => (passedTo(m.provider, m.model) ? reaches(m) : `${reaches(m)} (${new URL(m.provider.url).host})`)));
   return `What the agent sees goes to ${[...names].join(" and ")}.${far.length < 2 ? ` The other model is reached at an address on this Mac. ${blind}` : ""}`;
 }
 /** Would this model bring in a receiver that the running ones do not have? Ollama's cloud is another one than Ollama here, at the same address. */
-export const isNew = (m: At, running: At[]) => !running.some((o) => o.provider.url === m.provider.url && (!inCloud(m.provider, m.model) || inCloud(o.provider, o.model)));
+export const isNew = (m: At, running: At[]) => { const to = passedTo(m.provider, m.model); return !running.some((o) => o.provider.url === m.provider.url && (!to || passedTo(o.provider, o.model) === to)); };
 
 /** A key belongs to one server: another path there may be the same account, another host never is. */
 export const sameServer = (a: string, b: string) => { try { return new URL(a).origin === new URL(b).origin; } catch { return false; } };
@@ -68,8 +68,8 @@ export function readProvider(x: any): Provider {
   if (x.style === "ollama" && !isLocal(readUrl(x.url))) throw new Error("This API style works for this Mac only. Choose OpenAI Chat Completions for a server elsewhere.");
   const models = [...new Set<string>(x.models.map((m: unknown) => text(m, "A model name")))];
   const decides = x.style === "systemone" ? models : Array.isArray(x.decides) ? models.filter((m) => x.decides.includes(m)) : [];
-  const cloud = Array.isArray(x.cloud) ? models.filter((m) => x.cloud.includes(m)) : [];
-  return { id: text(x.id, "The id", 60), name: text(x.name, "The name", 60), style: x.style, url: readUrl(x.url), models, ...(decides.length ? { decides } : {}), ...(cloud.length ? { cloud } : {}), ...(x.listed === true ? { listed: true } : {}) };
+  const cloud = Object.entries(x.cloud && typeof x.cloud === "object" ? x.cloud : {}).filter(([m, to]) => models.includes(m) && typeof to === "string" && /^[\w.:[\]-]{1,253}$/.test(to));
+  return { id: text(x.id, "The id", 60), name: text(x.name, "The name", 60), style: x.style, url: readUrl(x.url), models, ...(decides.length ? { decides } : {}), ...(cloud.length ? { cloud: Object.fromEntries(cloud) as Record<string, string> } : {}), ...(x.listed === true ? { listed: true } : {}) };
 }
 /** The same for what a person typed or pasted, where the address may have an ending too many. */
 export function readTyped(x: any): Provider { const p = readProvider(x); return { ...p, url: readUrl(p.url.replace(ENDS[p.style], "")) }; }
@@ -109,8 +109,9 @@ export async function listModels(p: Provider, key: string, timeout = 10000): Pro
     const own = await get(`${new URL(p.url).origin}/api/tags`, false).catch(() => null);
     if (Array.isArray(own?.models)) {
       const can = (what: string) => names(own.models.filter((m: any) => m?.capabilities?.includes(what)).map((m: any) => ({ id: m.name })));
-      const decides = can("decision"), models = [...can("completion"), ...decides].slice(0, MOST), far = new Set(own.models.filter((m: any) => m?.remote_host || m?.remote_model).map((m: any) => m.name)), cloud = models.filter((m) => far.has(m) || CLOUD.test(m));
-      return { models, decides, ...(cloud.length ? { cloud } : {}), style: "ollama" };
+      // Also of those whose use it does not tell: older versions do so for all, and the person may have entered one by hand.
+      const host = (m: any) => { try { return new URL(m.remote_host).hostname; } catch { return ""; } }, cloud = own.models.filter((m: any) => typeof m?.name === "string" && (m.remote_host || m.remote_model || CLOUD.test(m.name))).map((m: any) => [m.name, host(m) || MAKER]);
+      const decides = can("decision"); return { models: [...can("completion"), ...decides].slice(0, MOST), decides, ...(cloud.length ? { cloud: Object.fromEntries(cloud) } : {}), style: "ollama" };
     }
   }
   // OpenRouter says what each model gives, also through a gateway that passes the list on.
@@ -354,7 +355,7 @@ export async function findOut(x: { id: string; name: string; url: string; style:
   const got = (p: Provider) => listed.find((l) => l.p.url === p.url && (l.p.style === p.style || l.p.style === "chat" && p.style === "responses"))?.got;
   // A server with one list for both kinds of model does not say which of them decide. Only the one that was asked is known to.
   const both = (url: string) => x.style !== "systemone" && listed.find((l) => l.p.url === url && l.p.style === "chat")?.got;
-  const build = (style: Style, url: string, model: string) => { const b = style === "systemone" ? both(url) : null, own0 = x.models.includes(model) ? x.models : [model]; if (b) return { ...at("chat", url, { models: withNames(b.models, own0), listed: true, decides: [...new Set([...(b.decides ?? []), ...known, model])] }), url }; const g = got(at(style, url)), own = x.models.includes(model) ? x.models : [model]; return { ...at(g?.style ?? style, url, { ...(g ? { models: withNames(g.models, own), listed: true } : { models: own }), decides: [...(g?.decides ?? []), ...known] }), url }; };
+  const build = (style: Style, url: string, model: string) => { const b = style === "systemone" ? both(url) : null, own0 = x.models.includes(model) ? x.models : [model]; if (b) return { ...at("chat", url, { models: withNames(b.models, own0), listed: true, decides: [...new Set([...(b.decides ?? []), ...known, model])] }), url }; const g = got(at(style, url)), own = x.models.includes(model) ? x.models : [model]; return { ...at(g?.style ?? style, url, { ...(g ? { models: withNames(g.models, own), cloud: g.cloud, listed: true } : { models: own }), decides: [...(g?.decides ?? []), ...known] }), url }; };
   const go = async (style: Style, url: string, model: string): Promise<Found> => { const provider = build(style, url, model); return { provider, model, ...(await tryModel(provider, key, model, timeout)) }; };
   const failed: Found[] = [];
   if (first) { const r = await go(first.style, first.url, tests[0]); if (r.ok || first.style === "ollama") return r; failed.push(r); }
