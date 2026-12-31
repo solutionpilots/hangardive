@@ -71,12 +71,12 @@ function told(act: Action, label: string): string {
   }
 }
 
-/** A name on a page can be an address, too. A number with spaces that begins in one goes with it: what is left of it would no longer be known as one. */
+/** A name on a page can be an address, too. It ends before the first number in it, and one with spaces goes as a whole: what is left of it would no longer be known as one. */
 function withoutPaths(t: string): string {
   const all = numbersIn(t); let out = "", at = 0;
   for (const m of t.matchAll(/https?:\/\/[^\s"“”<>]+/gi)) {
-    const end = m.index + m[0].length, f = all.find((f) => f.from < end && end < f.to);
-    out += t.slice(at, m.index) + (f ? [safeAddress(t.slice(m.index, f.from)), "…"].filter(Boolean).join("/").replace("…/…", "…") : safeAddress(m[0]) || "…"); at = f?.to ?? end;
+    const end = m.index + m[0].length, f = all.find((f) => m.index < f.to && f.from < end);
+    out += t.slice(at, m.index) + (f ? [safeAddress(t.slice(m.index, f.from)), "…"].filter(Boolean).join("/").replace("…/…", "…") : safeAddress(m[0]) || "…"); at = Math.max(end, all.findLast((f) => f.from < end)?.to ?? 0);
   }
   return out + t.slice(at);
 }
