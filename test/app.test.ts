@@ -637,6 +637,13 @@ test("voice: a change, a lock, a new question or quitting throws the recording a
   await record(); await s.evaluate(() => (window as any).settings.voiceSet({ words: ["Zynqora"] })); await gone("another list of words");
   await record(); await app.evaluate(({ powerMonitor }) => { (powerMonitor as any).emit("lock-screen"); }); await gone("a locked Mac");
   await app.evaluate(({ powerMonitor }) => { (powerMonitor as any).emit("unlock-screen"); });
+  // A dialog of the app, opened the usual way and closed again at once: `show` is the app's own, from before the stand-in.
+  await record(); await app.evaluate(async ({ BrowserWindow }) => { const c = new AbortController(), box = (globalThis as any).show(BrowserWindow.getAllWindows()[0], { message: "A test", signal: c.signal }); setTimeout(() => c.abort(), 300); await box; }); await gone("a dialog");
+  // Restart Now for an update.
+  await app.evaluate(({ autoUpdater }) => { autoUpdater.quitAndInstall = () => {}; autoUpdater.emit("update-downloaded"); });
+  await record(); await win.evaluate(() => (window as any).hangardive.restart()); await gone("a restart for an update");
+  await win.click("#mic"); await win.waitForTimeout(500); assert.equal(await win.textContent("#mic-to"), "Voice two");      // nothing is recorded while the app is closing
+  await app.evaluate(({ autoUpdater }) => { autoUpdater.emit("error", new Error("disk full")); });
   await record(); await start("pay"); await win.waitForSelector("#yes", { state: "visible", timeout: 60000 }); await gone("a new question");
   // Speaking while the question is already open is fine. The job then ends during the recording.
   await record(); await win.click("#stop"); await win.waitForFunction(() => document.getElementById("stop")!.offsetParent === null); await win.click("#mic");

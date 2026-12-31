@@ -23,6 +23,7 @@ import { allOf, allowClient, allowIn, answerOffer, autoUpdate, choices, chooseRo
 import { refuseMedia, Voice } from "../core/voice.ts";
 import { macVoice, recogniser } from "../platform/voice-mac.ts";
 import { LOCAL_MODELS, localModels, SpeechStore } from "../core/speech-model.ts";
+import { guardDialogs, onPrompt } from "../platform/prompts.ts";
 import { Updates } from "./updates.ts";
 import { jobList, newest, type Listed } from "./history.ts";
 import { openReport, startReport } from "./report.ts";
@@ -109,9 +110,10 @@ const feed = () => { const f = join(root, "update-feed"); return process.env.HAN
 /** While a job runs, a machine is open or something is being built, nothing restarts the app. */
 const occupied = () => busy() || preparing || queue.list.length > 0 || setup.state === "building" || renewing || !!desk?.pending();
 const update = () => ({ phase: updates?.state.phase ?? "off", version: updates?.state.version ?? "", text: updates?.state.text ?? "", trouble: updates?.trouble ?? false, waits: occupied() });
-function restart() { if (closing || updates.state.phase !== "ready") return; if (occupied()) throw new Error("Something is still running. The new version is installed when you quit HangarDive."); closing = true; updates.install(); }
-/** From the moment the app is on its way out no new job begins, also none from another program. */
+function restart() { if (closing || updates.state.phase !== "ready") return; if (occupied()) throw new Error("Something is still running. The new version is installed when you quit HangarDive."); shut(); updates.install(); }
+/** From the moment the app is on its way out no new job begins, also none from another program, and nothing is recorded or sent. */
 let closing = false;
+function shut() { closing = true; voice?.cancel(); }
 
 /** Sleep pauses the agent, and only that pause ends by itself. A person in control stays in control.
  *  A locked Mac does not: the job goes on, and what needs the person waits until they are back, as Touch ID and this window are out of reach. */
@@ -529,7 +531,7 @@ else {
     if (quits) return; const mine = quits = new AbortController(), n = queue.list.length;
     if (win?.isMinimized()) win.restore(); show(); if (!win!.isVisible()) await new Promise<void>((ok) => { win!.once("show", ok); win!.once("closed", ok); });
     const r = mine.signal.aborted || !win ? null : await dialog.showMessageBox(win, { type: "question", message: n === 1 ? "A job is still waiting. Quit anyway?" : `${n} jobs are still waiting. Quit anyway?`, detail: `${n === 1 ? "It is" : "They are"} gone after you quit.${busy() ? " The job that runs now is stopped." : ""}`, buttons: ["Quit", "Cancel"], defaultId: 1, cancelId: 1, signal: mine.signal }).catch(() => null);
-    quits = null; if (r?.response === 0 && !mine.signal.aborted) { closing = true; app.quit(); }
+    quits = null; if (r?.response === 0 && !mine.signal.aborted) { shut(); app.quit(); }
   }
   // The person can call off a logout. If the app is then still here, Quit stops and waits for things again.
   const stayed = () => { leaving = false; if (loggingOut) { loggingOut = false; void next(); } };
@@ -538,7 +540,7 @@ else {
   app.on("before-quit", (e) => {
     voice?.cancel();      // nothing is sent once the app is on its way out
     if (!leaving && !closing && queue.list.length) { e.preventDefault(); void sureToQuit(); return; }
-    if (!leaving) closing = true;
+    if (!leaving) shut();
     if (leaving || done || (!quitting && !busy() && !desk?.pending() && !isBuilding() && !saving)) return;
     e.preventDefault();
     if (quitting) return;                                    // asked again: it still waits
@@ -552,6 +554,7 @@ else {
     tray = new Tray(drawn); tray.setToolTip("HangarDive");
     app.dock?.setIcon(join(root, "assets/icon.png"));
     refuseMedia(session.defaultSession);
+    guardDialogs(dialog); onPrompt(() => voice?.interrupt());      // before any dialog of the app
     const damaged = startSettings(); if (damaged === null) return app.quit();
     void inLine(() => store().load()).then(({ jobs: l, lost }) => { past = trim([...past, ...l.filter((j) => !past.some((p) => p.id === j.id))]); send("past", past); if (lost) { unread = "Some earlier jobs could not be read. HangarDive tries again at the next start."; tellKept(); } }).catch(() => {});
     panel = new Panel(place.bin, { drawn: (id) => attention.drawn(id), click: clicked, lost: (id) => { attention.close(id); look(); } }); locked = powerMonitor.getSystemIdleState(3600) === "locked";
@@ -563,7 +566,7 @@ else {
     const programOf = (s: SpeechStore) => process.env.HANGARDIVE_RECOGNIZER ?? join(place.bin, s.model.program), runs = (s: SpeechStore) => existsSync(programOf(s));
     const local = localModels(stores, runs, (s, pcm, words, signal) => recogniser(programOf(s)).transcribe(pcm, s.folder, words, signal));
     voice = new Voice({ ...voiceDeps(), record: mac.record, apple: mac.apple, local, ask: async (message, detail, yes) => (await dialog.showMessageBox(win!, { type: "question", message, detail, buttons: [yes, "Cancel"], defaultId: 1, cancelId: 1 })).response === 0 });
-    voiceChannels(mac.apple, stores, runs, async (s) => { if (runs(s)) await recogniser(programOf(s)).transcribe(Buffer.alloc(32000), s.folder, []); }, () => voice?.check());
+    voiceChannels(mac.apple, stores, runs, async (s) => { if (runs(s)) await local.transcribe(s.model.id, Buffer.alloc(32000), []); }, () => voice?.check());
     handle("voice", async () => { if (closing || loggingOut) return { text: "" }; try { return { text: await voice!.listen((s) => send("voice", s)) }; } catch (e) { return { error: (e as Error).message }; } });
     handle("voice-stop", () => voice!.stop()); handle("voice-cancel", () => voice!.cancel());
     handle("machines", async () => ({ ...(await desk.view()), spaces: spacesShown() }));

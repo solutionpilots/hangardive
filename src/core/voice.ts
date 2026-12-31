@@ -80,6 +80,11 @@ export class Voice {
   private deps: Deps;
   constructor(deps: Deps) { this.deps = deps; }
   get busy() { return !!this.now; }
+  private own = false;
+  /** Some dialog opens: the recording is thrown away. The question the recording itself asks first does not count. */
+  interrupt() { if (!this.own) this.cancel(); }
+  /** A question of a recording's own. Its dialog opens while this is being called. */
+  private question(message: string, detail: string, yes: string) { this.own = true; try { return this.deps.ask(message, detail, yes); } finally { this.own = false; } }
   /** Everything a recording depends on. The yes for an address is given on the way and is not part of it. */
   private stamp() { const c = this.deps.choice(); return JSON.stringify([{ ...c, agreed: "" }, c.kind === "provider" ? this.deps.account(c.to) : ""]); }
   /** After a setting changed: a recording made for what was chosen before is thrown away. */
@@ -116,7 +121,7 @@ export class Voice {
       const { provider: p, key } = await this.deps.provider(c.to), address = addressOf(p);
       if (!c.model) throw new Error("Choose a model for voice under Settings, Voice.");
       if (c.agreed !== address) {
-        if (signal.aborted || !(await this.deps.ask(`Send your recordings to ${p.name}?`, `What you say is sent to ${address} and becomes text there with ${c.model}. Your list of words for voice goes with it, if you keep one. HangarDive keeps no copy of the sound.`, "Send Recordings"))) return null;
+        if (signal.aborted || !(await this.question(`Send your recordings to ${p.name}?`, `What you say is sent to ${address} and becomes text there with ${c.model}. Your list of words for voice goes with it, if you keep one. HangarDive keeps no copy of the sound.`, "Send Recordings"))) return null;
         if (signal.aborted) return null;
         await this.deps.agree(address);
       }
@@ -132,7 +137,7 @@ export class Voice {
     if (!s.language) throw new Error("Apple's recognition does not know this language. Choose another one under Settings, Voice.");
     const lang = s.language;
     if (!s.installed) {
-      if (signal.aborted || !(await this.deps.ask(`Load ${langName(lang)} for speech recognition?`, "macOS loads the language from Apple once. Your recordings then stay on this Mac.", "Load"))) return null;
+      if (signal.aborted || !(await this.question(`Load ${langName(lang)} for speech recognition?`, "macOS loads the language from Apple once. Your recordings then stay on this Mac.", "Load"))) return null;
       if (signal.aborted) return null;
       await apple.load(lang, signal);
     }

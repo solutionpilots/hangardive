@@ -46,6 +46,7 @@ export type Get = (url: string, signal: AbortSignal) => Promise<Response>;
 export class SpeechStore {
   private now: AbortController | null = null;
   private checked: Promise<boolean> | null = null;
+  private going: Promise<void> | null = null;
   private dir: string; readonly model: SpeechModel; private get: Get;
   done = 0; problem = ""; damaged = false;
   constructor(dir: string, model: SpeechModel, get: Get) { this.dir = dir; this.model = model; this.get = get; }
@@ -69,15 +70,20 @@ export class SpeechStore {
     if (!this.sized(top, f)) return false;
     const h = createHash("sha256"); for await (const d of createReadStream(this.place(top, f.path)!)) h.update(d); return h.digest("hex") === f.sha256;
   }
-  /** Before the first use after a start: every file on the disk still has its checksum. */
+  /** Before the first use after a start: every file on the disk still has its checksum. Only a yes is kept: after a no or an error the next try reads again. */
   verify(): Promise<boolean> {
-    return (this.checked ??= (async () => {
-      for (const f of this.model.files) if (!await this.whole(this.model.folder, f)) { this.damaged = true; this.problem = DAMAGED; return false; }
-      return true;
-    })());
+    return (this.checked ??= this.check().then((ok) => { if (!ok) this.checked = null; return ok; }, (e) => { this.checked = null; throw e; }));
   }
-  async load(tell: (done: number) => void = () => {}): Promise<void> {
-    if (this.now) return;
+  private async check() {
+    for (const f of this.model.files) if (!await this.whole(this.model.folder, f)) { this.damaged = true; this.problem = DAMAGED; return false; }
+    return true;
+  }
+  /** A second call waits for the first. One that was cancelled is waited out, then loading begins again. */
+  load(tell: (done: number) => void = () => {}): Promise<void> {
+    if (this.going) { const again = () => this.load(tell); return this.now?.signal.aborted ? this.going.then(again, again) : this.going; }
+    return (this.going = this.fetch(tell).finally(() => { this.going = null; }));
+  }
+  private async fetch(tell: (done: number) => void): Promise<void> {
     const end = this.now = new AbortController(); this.done = 0;
     try {
       if (this.installed && await this.verify()) return;

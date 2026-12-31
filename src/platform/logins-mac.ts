@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { oneTimeCode, type Login, type Part } from "../core/logins.ts";
 import type { Place } from "./place.ts";
+import { prompting } from "./prompts.ts";
 
 const MOST = 20_000_000;
 function run(file: string, args: string[], env: Record<string, string>, input: string | null, signal: AbortSignal): Promise<{ code: number | null; out: string; err: string }> {
@@ -21,6 +22,7 @@ const base = () => ({ PATH: "/usr/bin:/bin", HOME: process.env.HOME ?? "", USER:
 export const OP = () => (process.env.HANGARDIVE_TEST_PAGE && process.env.HANGARDIVE_OP ? [process.env.HANGARDIVE_OP] : ["/opt/homebrew/bin/op", "/usr/local/bin/op"]).find(existsSync);
 async function op(args: string[], token: string, signal: AbortSignal): Promise<string> {
   const file = OP(); if (!file) throw new Error("The 1Password command line tool is not installed. Settings, Logins shows how.");
+  prompting();      // 1Password may ask for Touch ID
   const r = await run(file, args, { ...base(), OP_CACHE: "false", OP_BIOMETRIC_UNLOCK_ENABLED: "true", ...(token ? { OP_SERVICE_ACCOUNT_TOKEN: token } : {}) }, null, signal);
   if (r.code !== 0) throw new Error(`1Password: ${r.err.replace(/^\[ERROR\] [\d/: ]*/, "").trim().split("\n")[0].slice(0, 200) || "no answer"}`);
   return r.out;
@@ -61,6 +63,7 @@ export const deleteKeychain = (p: Place, id: string) => keychain(p, "delete", id
 
 /** The helper asks the person and reads only then. Null: not confirmed. */
 export async function openKeychain(p: Place, id: string, reason: string, signal: AbortSignal): Promise<Secret | null> {
+  prompting();
   const r = await run(join(p.bin, "HangarDive"), ["--keychain", "read", id, reason], base(), null, signal).catch(() => null);
   if (!r || r.code === 1 || r.code === null) return null;
   if (r.code !== 0) throw new Error(problem(r));

@@ -3,7 +3,7 @@
 // The last test needs the helper (scripts/build.sh); it reads a generated file, never the microphone.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
 import { createHash } from "node:crypto";
 import { LOCAL_MODELS, localModels, PARAKEET, sizeOf, SpeechStore, type SpeechModel } from "../src/core/speech-model.ts";
@@ -14,6 +14,9 @@ import { listModels, type Provider } from "../src/core/models.ts";
 import { MINUTES, NO_VOICE, readVoice, refuseMedia, speechModels, transcribe, Voice, wav, wordsNote, type Deps, type Recording, type VoiceChoice } from "../src/core/voice.ts";
 import { readSaved } from "../src/app/saved.ts";
 import { macVoice, recogniser } from "../src/platform/voice-mac.ts";
+import { guardDialogs, onPrompt } from "../src/platform/prompts.ts";
+import { present } from "../src/platform/presence-mac.ts";
+import { listOnePassword, openKeychain } from "../src/platform/logins-mac.ts";
 
 const calls: { url: string; headers: IncomingMessage["headers"]; body: Buffer }[] = [];
 let move = "", plain_ = "";      // where the fake server sends the next request on to, and what it answers as plain text
@@ -34,7 +37,7 @@ const provider: Provider = { id: "fake", name: "Fake", style: "chat", url: at, m
 
 /** A recorder that has heard one second when it is stopped, and everything around it. */
 function world(choice: Partial<VoiceChoice> = {}, o: { missing?: string; yes?: boolean; os?: boolean; installed?: boolean } = {}) {
-  const w = { choice: { ...NO_VOICE, kind: "model", local: "tiny", ...choice } as VoiceChoice, asked: [] as string[], done: [] as string[], installed: o.installed ?? true, yes: o.yes ?? true, provider: { ...provider }, key: "secret", voice: null as unknown as Voice, listen: () => w.voice.listen((s) => { if (s.stage === "recording") w.done.push(`to ${s.to}`); }) };
+  const w = { choice: { ...NO_VOICE, kind: "model", local: "tiny", ...choice } as VoiceChoice, asked: [] as string[], done: [] as string[], installed: o.installed ?? true, yes: o.yes ?? true, provider: { ...provider }, key: "secret", voice: null as unknown as Voice, deps: null as unknown as Deps, listen: () => w.voice.listen((s) => { if (s.stage === "recording") w.done.push(`to ${s.to}`); }) };
   const record = (): Recording => {
     let end!: (b: Buffer) => void, fail!: (e: Error) => void; const audio = new Promise<Buffer>((ok, no) => { end = ok; fail = no; });
     w.done.push("record");
@@ -46,7 +49,7 @@ function world(choice: Partial<VoiceChoice> = {}, o: { missing?: string; yes?: b
     apple: { status: async () => ({ os: o.os ?? true, language: "en_US", installed: w.installed }), load: async () => { w.done.push("load"); w.installed = true; }, transcribe: async () => { w.done.push("apple"); return "apple words"; } },
     local: { missing: async () => o.missing ?? "", transcribe: async (id, _, words) => { w.done.push(`${id} ${words.join("+")}`.trim()); return "local words"; } },
   };
-  w.voice = new Voice(deps);
+  w.voice = new Voice(deps); w.deps = deps;
   return w;
 }
 const tick = () => new Promise((ok) => setTimeout(ok, 30));
@@ -178,6 +181,23 @@ test("no page of the app gets the microphone or the camera", () => {
   assert.deepEqual(asked("clipboard-sanitized-write"), [true, true]);      // Copy still works
 });
 
+test("whatever dialog of the app or of macOS opens, it ends the recording first, the question of the recording itself does not", async () => {
+  const box = { showMessageBox: async () => ({ response: 0 }), showMessageBoxSync: () => 0, showOpenDialog: async () => ({}), showSaveDialog: async () => ({}) };
+  guardDialogs(box);
+  const bin = mkdtempSync(join(tmpdir(), "prompt-")); process.on("exit", () => rm(bin));
+  writeFileSync(join(bin, "HangarDive"), "#!/bin/sh\necho {}\n"); chmodSync(join(bin, "HangarDive"), 0o755);
+  const signal = new AbortController().signal, env = { ...process.env }; process.env.HANGARDIVE_TEST_PAGE = "1"; process.env.HANGARDIVE_OP = join(bin, "HangarDive");
+  const prompts: [string, () => unknown][] = [...Object.entries(box).map(([name, f]) => [name, f] as [string, () => unknown]),
+    ["Touch ID", () => present({ bin } as any, "why", signal)], ["the Keychain", () => openKeychain({ bin } as any, "id", "why", signal)], ["1Password", () => listOnePassword("", signal).catch(() => {})]];
+  for (const [what, open] of prompts) {
+    const w = world({ kind: "provider", to: "fake", model: "whisper-1" }), before = calls.length; onPrompt(() => w.voice.interrupt());
+    w.deps.ask = async () => (await box.showMessageBox()).response === 0;      // the question before the first recording is a dialog, too
+    const r = w.listen(); await tick(); assert.deepEqual(w.done, ["record", "to Fake"], what);
+    await open();
+    assert.equal(await Promise.race([r, tick().then(() => "still recording")]), "", what); assert.equal(calls.length, before, what);
+  }
+  onPrompt(() => {}); process.env = env;
+});
 const sha = (t: string) => createHash("sha256").update(t).digest("hex");
 const tiny: SpeechModel = { id: "tiny", folder: "tiny-model", program: "tiny", words: true, name: "Tiny", license: "none", about: "", from: `${at.replace("/v1", "/model")}/`, files: Object.entries(FILES).map(([path, t]) => ({ path, size: t.length, sha256: sha(t) })) };
 const plain = (url: string, signal: AbortSignal) => fetch(url, { signal });
@@ -285,3 +305,19 @@ test("the helper: a generated file becomes 16 kHz PCM in memory", { skip: !there
   } finally { rm(folder); }
 });
 function rm(folder: string) { rmSync(folder, { recursive: true, force: true }); }
+test("a second press on Download waits for the first, so that nothing unchecked is taken for checked", async () => {
+  const { dir, s } = store(); await s.load();
+  writeFileSync(join(dir, "tiny-model", weights), "x".repeat(5000));
+  let go!: () => void; const held = new Promise<void>((ok) => { go = ok; }), slow = async (url: string, signal: AbortSignal) => { await held; return plain(url, signal); };
+  const again = new SpeechStore(dir, tiny, slow), first = again.load(); let done = false; const second = again.load().then(() => { done = true; });
+  await tick(); assert.equal(done, false);
+  go(); await Promise.all([first, second]); assert.equal(again.installed, true); assert.equal(await again.verify(), true);
+  // Cancel and Download right after it: loading begins again.
+  const other = store(); let on!: () => void; const wait = new Promise<void>((ok) => { on = ok; }), cut = new SpeechStore(other.dir, tiny, async (url, signal) => { await wait; return plain(url, signal); });
+  const a = cut.load(); cut.cancel(); const b = cut.load(); on(); await a; await b; assert.equal(cut.installed, true);
+});
+test("a file that could not be read is read again at the next try", async () => {
+  const { dir, s } = store(); await s.load(); const later = new SpeechStore(dir, tiny, plain), file = join(dir, "tiny-model", weights);
+  chmodSync(file, 0); await assert.rejects(later.verify(), /EACCES/);
+  chmodSync(file, 0o600); assert.equal(await later.verify(), true);
+});

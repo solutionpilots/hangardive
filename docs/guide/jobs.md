@@ -10,7 +10,7 @@ Below the text you choose the two models and see who receives what the agent see
 
 ## Speak instead of typing
 
-Choose first under **Settings, Voice** how speech becomes text, see [speech](models.md#speech). Then a microphone button stands beside the field. Click it, speak, and click **Stop**. The words appear in the field, and you send them yourself. **×** or Escape throws the recording away. A recording ends by itself after 5 minutes. It is thrown away if the app has a new question, if you lock your Mac or it goes to sleep, if you close or quit HangarDive, or if you change anything about voice or its provider.
+Choose first under **Settings, Voice** how speech becomes text, see [speech](models.md#speech). Then a microphone button stands beside the field. Click it, speak, and click **Stop**. The words appear in the field, and you send them yourself. **×** or Escape throws the recording away. A recording ends by itself after 5 minutes. It is thrown away if the app has a new question, if a dialog of HangarDive or macOS opens, such as Touch ID, if you lock your Mac or it goes to sleep, if you close, quit or restart HangarDive, or if you change anything about voice or its provider.
 
 - macOS asks once whether HangarDive may use the microphone.
 - With **a model on this Mac** or **Apple's recognition** your recordings stay on your Mac.
