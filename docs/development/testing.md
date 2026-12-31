@@ -16,7 +16,7 @@ TEST_BUILD=1 scripts/make-app.sh /tmp/hd && node test/packed.mjs /tmp/hd/HangarD
 
 A **test build** can be driven from outside with `--inspect`, which the tests need. The app for other people cannot, see [Release](releasing.md). A test build has a bundle ID of its own, so it is not taken for HangarDive, and `make-dmg.sh` refuses to pack one.
 
-`npm test` also runs on GitHub for every pull request, see `.github/workflows/test.yml`. The tests with a virtual machine do not.
+`npm test` also runs on GitHub for every pull request, see `.github/workflows/test.yml`. There the slow tests are split among four computers, with `PART=1/4` to `PART=4/4` (`test/part.ts`). The tests with a virtual machine do not.
 
 Tests never use your settings, keys or 1Password. `test:app` briefly stores one made-up login in your Keychain and removes it.
 

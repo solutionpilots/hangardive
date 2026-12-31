@@ -7,9 +7,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { PassThrough } from "node:stream";
-import { after, before, beforeEach, test } from "node:test";
+import { after, before, beforeEach } from "node:test";
 import { Guest, type Facts } from "../src/core/guest.ts";
 import { judge, sameAction } from "../src/core/rules.ts";
+import { test } from "./part.ts";
 const made: string[] = [], temp = () => { made.push(mkdtempSync(join(tmpdir(), "al-"))); return made.at(-1)!; };
 process.on("exit", () => { for (const d of made) rmSync(d, { recursive: true, force: true, maxRetries: 3 }); });
 
