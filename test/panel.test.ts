@@ -264,4 +264,5 @@ test("the window follows the running job’s mode even when the job stays the sa
 test("what else a click sets off is named, at a glance and under Details", () => {
   const a = ask({ label: "View invoice", also: [["button", "Pay now"], ["link", "Orders"]] });
   assert.equal(new Map(glance(a)).get("Also presses"), "Pay now, Orders"); assert.equal(new Map(rows(a)).get("Also presses"), "Pay now\nOrders"); assert.equal(new Map(glance(ask({}))).has("Also presses"), false);
+  const to = { ...a, to: ["https://forms.example"] }; assert.equal(new Map(say("entering(a)", to) as [string, string][]).get("Also presses"), "Pay now\nOrders");      // also where the question is who gets a text
 });

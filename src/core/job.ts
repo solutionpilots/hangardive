@@ -66,7 +66,9 @@ const doc = (form: string) => form.split(":")[0];
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const short = (t: string, n = 80) => (t.length > n ? `${t.slice(0, clear(t, n - 1))}…` : t);
-function told(act: Action, label: string): string {
+/** `also`: what else the click set off, so that a step never reads more harmless than it was. */
+function told(act: Action, label: string, also: Facts["also"] = []): string {
+  if (also.length && /^(click|enter|confirm)$/.test(act.do)) return `${told(act, label)}, which also presses ${also.map(([, t]) => `“${short(t)}”`).join(" and ")}`;
   const name = label ? `“${short(label)}”` : "a button without a name";
   switch (act.do) {
     case "open": try { const u = new URL(act.text); return `Opened ${short(u.host + (u.pathname === "/" ? "" : u.pathname))}`; } catch { return "Opened a page"; }
@@ -108,6 +110,8 @@ export class Job extends Work {
   private within = false;                                  // the current step chooses something on the sign-in pages, such as how to verify
   private offered = "";                                    // the page where skipping "stay signed in" was refused once
   private pages = new Pages(this.numbers);
+  /** What else the step that is on its way sets off. */
+  private presses: NonNullable<Facts["also"]> = [];
   private effect: { sites: string[] | null } | null = null;   // the current step is one whose outcome matters. sites: where it is and where it leads, or null if the page could not be read right before
   private beside = false;                                  // the current step only shows something on the page of the sign-in, such as closing a notice
   private leaning: SignIn | null = null;                   // the current step has no other permission than this sign-in
@@ -283,9 +287,9 @@ export class Job extends Work {
       const again = JSON.stringify([act, next.id]), times = tried.get(again) ?? 0;
       if (times >= SAME) { tried.clear(); await this.askForHelp(`The agent tried the same step ${SAME} times, and nothing on the page changed.`); continue; }
       this.target = { doc: view.doc, id: next.id };
-      this.effect = null; this.links = view.elements; this.guest.sites = !!this.extra.receivers && this.state.mode !== "all";
-      last = await this.guest.act(view.doc, next.id, act, (f) => this.decide(f, act, takes), () => !this.recalled && takes === this.takes && this.relies.every((s) => this.known(s)) && (!this.leaning || this.valid(this.leaning)), (f) => this.fill(f, act), this.leaves);
-      const did = told(this.forPerson(act), this.forPerson(view.elements.find((e) => e.id === next.id)?.label ?? "")), effect = this.effect as { sites: string[] | null } | null;
+      this.effect = null; this.presses = []; this.links = view.elements; this.guest.sites = !!this.extra.receivers && this.state.mode !== "all";
+      last = await this.guest.act(view.doc, next.id, act, (f) => { this.presses = f.also ?? []; return this.decide(f, act, takes); }, () => !this.recalled && takes === this.takes && this.relies.every((s) => this.known(s)) && (!this.leaning || this.valid(this.leaning)), (f) => this.fill(f, act), this.leaves);
+      const did = told(this.forPerson(act), this.forPerson(view.elements.find((e) => e.id === next.id)?.label ?? ""), this.forPerson(this.presses)), effect = this.effect as { sites: string[] | null } | null;
       // A page that did not open may have got the request all the same: that is a step nobody is certain of, not one that did not happen.
       const lost = last.result === "changed" && !!last.unsure && !!effect, but = lost ? ", but the page did not open" : last.why ? `, but ${this.forPerson(last.why)}` : "";
       if (last.result === "done" || lost) { this.settle(lost ? did + but : ""); this.note(did + but); }
@@ -473,7 +477,7 @@ export class Job extends Work {
       // While the question was open the page can have changed: what it says by now is not the answer to this step.
       this.effect = { sites: null };
       try { const v = await this.guest.view(); this.pages.saw(this.forPerson(v), FRAME_TEXT, v); this.effect.sites = (act.do === "open" ? [act.text] : [facts.page, facts.top ?? "", facts.submits_to, facts.href]).map(siteOf).filter(Boolean); } catch { /* then nobody can say what is new after the step */ }
-      await this.keepStep(told(this.forPerson(act), this.forPerson(facts.label)) + (act.do === "open" ? "" : on(this.veil.over(facts.page))));
+      await this.keepStep(told(this.forPerson(act), this.forPerson(facts.label), this.forPerson(facts.also ?? [])) + (act.do === "open" ? "" : on(this.veil.over(facts.page))));
     }
     this.beside = yes && !login && !this.needed && act.do !== "open" && top === this.signIn?.top && !facts.submits_to && (!facts.href || facts.href.split("#")[0] === `${facts.page}${facts.query}`.split("#")[0]);
     return yes;

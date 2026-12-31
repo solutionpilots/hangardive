@@ -62,7 +62,7 @@ function entering({ facts: f, act }) {
   if (enters) return [...out, [act.do === "type" ? "Text" : "Choice", unseen(act.text)], ...(f.choice && f.choice !== act.text ? [["Value", unseen(f.choice)]] : []), ["Field", f.label]];
   const hidden = f.form.filter(([, v]) => v === "<hidden>").length, texts = f.texts?.length ? f.texts : f.form.filter(([, v]) => v && v !== "false" && v !== "<hidden>");
   const secret = f.texts?.length ? f.form.filter(([, v]) => v === "<secret>") : [];
-  return [...out, ...texts, ...secret, ...(hidden ? [["Form", `${hidden} hidden secret field${hidden === 1 ? "" : "s"}`]] : []), ["Button", act.do === "enter" ? f.choice || "Enter" : f.label]];
+  return [...out, ...texts, ...secret, ...(hidden ? [["Form", `${hidden} hidden secret field${hidden === 1 ? "" : "s"}`]] : []), ["Button", act.do === "enter" ? f.choice || "Enter" : f.label], ...(f.also?.length ? [["Also presses", unseen(f.also.map(([, t]) => t).join("\n"))]] : [])];
 }
 /** The question itself. */
 function headline(a) {
