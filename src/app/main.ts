@@ -335,7 +335,7 @@ async function startNow(what: string, roles: Roles, client: Caller | null, machi
     const chosen = await rolesForJob(space), now = spaceOf(space); if (!now || !still(now) || terms(chosen) !== terms(roles)) throw new Error(CHANGED);
     if (loggingOut) throw new Error("The Mac is shutting down."); turn(); const no = client ? queue.refuses(client) : ""; if (no) throw new Error(no);
     begins = !!waited; try { return startWords(what, chosen, client, now, desktop); } finally { begins = false; }
-  } catch (e) { desktop?.stop.abort(); void desktop?.lease.then((l) => l.drop(), () => {}); throw e; }
+  } catch (e) { desktop?.stop.abort(); await desktop?.lease.then((l) => l.drop(), () => {}); throw e; }      // given back before another job may ask for the same machine
 }
 /** The models of the running job. The person can choose others in the window meanwhile; they count from the next step on. */
 let current: { job: Work; using: { roles: Roles } } | null = null;

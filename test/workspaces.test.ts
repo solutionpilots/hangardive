@@ -357,6 +357,12 @@ test("models that changed while the last job makes room: the next one does not s
     // The program that started it waits for the person, another one does not. The same request is still the same job.
     await (await import("../src/app/settings.ts")).allowClient({ name: "Claude Code", id: "c" }, (await window("models", true, "m")).agreed, web); const pay = (await hand("Pay")).ok; assert.equal(pay.job, "7"); ends("unclear"); assert.match((await hand("Pay again")).error, /has to check it/); assert.equal(await why(), "busy"); assert.equal(await why(linux, { client: "claude-code", key: "right" }), "ready"); assert.equal((await hand("Pay")).ok.job, "7");
     await job("Eleventh"); await quiet(); assert.deepEqual([names(), jobs().length], [["Eleventh"], 7]); window("unqueue", id("Eleventh")); window("queue-checked", "7"); assert.equal(await why(), "ready");
+    // Moved while the machine that keeps its disk is being prepared: the other job gets it only once the first try has given it back.
+    mkdirSync(at("machines", "k", "state-1"), { recursive: true }); writeFileSync(at("machines", "k", "state-1", "disk.raw"), "disk"); writeFileSync(at("machines", "k", "machine.json"), JSON.stringify({ name: "Kept", state: "state-1", after: "keep" }));
+    const cp = (process as any).getBuiltinModule("node:child_process"), real = cp.execFile, sync = () => (process as any).getBuiltinModule("node:module").syncBuiltinESMExports(), on = async (what: string) => window("job", what, (await window("models", true, "k")).agreed, "k"); let slow = 0;
+    cp.execFile = (file: string, ...a: unknown[]) => { if (file !== "/usr/bin/chflags" || slow++) return real(file, ...a); window("queue-move", id("Kept two"), true); setTimeout(() => real(file, ...a), 700); }; sync();
+    try { window("queue-pause", true); await on("Kept one"); await on("Kept two"); window("queue-pause", false); await until(() => jobs().length === 8); assert.ok(slow); assert.equal(last().state.title, "Kept two"); await quiet(); assert.deepEqual(names(), ["Kept one"]); } finally { cp.execFile = real; sync(); }
+    window("unqueue", id("Kept one")); ends("done");
   });
 });
 test("a refused address is added to the workspace of the job: the exact rule and the programs first, only then is the name looked up", async () => {

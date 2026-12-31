@@ -68,6 +68,7 @@ export function readSaved(text: string): { settings: Settings; keys: Record<stri
   if (newer && m.words === undefined) lost.add("your own words that always ask");
   if (cut) lost.add("whatever stood at the end of the file");
   if (m.updates !== undefined && typeof m.updates !== "boolean") lost.add("whether the app updates itself");
+  if (m.keep !== undefined && typeof m.keep !== "boolean") lost.add("whether the page of an answer stays open");
   if (lost.size) { more.mode = "ask"; for (const w of more.spaces) w.mode = "ask"; }
   return { settings, keys, more, lost: [...lost] };
 }

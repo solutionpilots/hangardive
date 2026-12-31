@@ -37,7 +37,7 @@ export class DesktopJob extends EventEmitter {
     await this.machine.gone;
     this.set({ status, answer: status === "done" ? "Done on the machine." : "" });
   }
-  instruct(text: string) { this.set({ steps: [...this.state.steps, { text, kind: "person" }], added: [...this.state.added, text] }); 
+  instruct(text: string) { this.set({ steps: [...this.state.steps, { text, kind: "person" }], added: [...this.state.added, text] });
     if (text === "finish") this.end("done"); else if (text === "unclear") { this.set({ unclear: "Clicked “Send”" }); this.end("unclear"); }
     else if (text === "answer") this.set({ status: "open", answer: "An answer" }); else if (this.state.status === "open") this.set({ status: "running", answer: "" });
     return true;

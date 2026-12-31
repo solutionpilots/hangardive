@@ -55,7 +55,7 @@ One job runs at a time. You can write the next ones meanwhile: press **New job**
 - **After an answer.** Below the list you choose what happens to the page of an answer while jobs wait. **Start the next job right away** closes it. **Keep the page open** leaves it there, so that you can ask more: the next job starts when you press **Finish**, or after 15 minutes without a question. A new job you write meanwhile lines up, too. HangarDive remembers the choice.
 - **Outcome unclear.** If nobody knows whether the last step of a job [happened](#outcome-unclear), no other job starts by itself, so that nothing is done twice. The list shows the step. Look whether it happened, then press **Checked, Continue**.
 
-The list is gone when you quit the app, so HangarDive asks first if jobs are waiting. It does not ask when you log out or shut down the Mac.
+The list, a pause and the stop after an unclear outcome last until you quit the app. After that a program can hand over jobs again, so check an unclear step before you quit; the job stays in the list with it. HangarDive asks before it quits if jobs are waiting. It does not ask when you log out or shut down the Mac.
 
 ## Taking over
 
