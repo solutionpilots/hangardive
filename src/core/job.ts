@@ -22,8 +22,8 @@ export type Opinion = { level: "harmless" | "important" | "severe"; covered: boo
 export type Judge = (facts: Facts, signal: AbortSignal, act: Action) => Promise<Opinion>;
 /** `has`: for a sign-in, which parts the login holds, null if not known yet. */
 export type Ask = { second: string; act: Action; has?: Login["has"] | null } & { id: string; facts: Facts } & Verdict;
-export type Status = "starting" | "running" | "open" | "waiting" | "takeover" | "paused" | "stopping" | "done" | "stopped" | "failed";
-export type State = { id: string; title: string; status: Status; page: string; ask: Ask | null; help: string; login?: string; notice: string; why: string; allowed: string[]; hosts: string[]; unlisted?: { reached?: true; refused?: true }; answer: string; client: string; added: string[]; mode: Mode; steps: { text: string; kind: "step" | "person" | "answer" }[] };   // login: the website for which the person can save a login now, only together with help. allowed: buttons approved for the rest of the job. hosts: sites the browser reached for, blocked ones marked. client: the program that handed over the job. added: later instructions. status "open": the answer is there, and the machine stays a while for more
+export type Status = "starting" | "running" | "open" | "waiting" | "takeover" | "paused" | "stopping" | "done" | "stopped" | "failed" | "unclear";
+export type State = { id: string; title: string; status: Status; page: string; ask: Ask | null; help: string; login?: string; unclear?: string; notice: string; why: string; allowed: string[]; hosts: string[]; unlisted?: { reached?: true; refused?: true }; answer: string; client: string; added: string[]; mode: Mode; steps: { text: string; kind: "step" | "person" | "answer" }[] };   // login: the website for which the person can save a login now, only together with help. allowed: buttons approved for the rest of the job. hosts: sites the browser reached for, blocked ones marked. client: the program that handed over the job. added: later instructions. status "open": the answer is there, and the machine stays a while for more. status "unclear": `unclear` is the step of which nobody knows whether it happened
 
 const SCROLLS = 30;
 /** The guest gives this much text of an embedded page and does not say when there was more. */
@@ -67,6 +67,9 @@ function told(act: Action, label: string): string {
     default: return `Clicked ${name}`;
   }
 }
+
+/** The website of a step, for the person who checks it. */
+const on = (page: string) => { try { const { host } = new URL(page); return host ? ` on ${host}` : ""; } catch { return ""; } };
 
 const KEEP_MS = 10000;
 /** The whole address, also what stands after ? and #. */
@@ -202,7 +205,8 @@ export class Job extends Work {
       if (times >= SAME) { tried.clear(); await this.askForHelp(`The agent tried the same step ${SAME} times, and nothing on the page changed.`); continue; }
       this.target = { doc: view.doc, id: next.id };
       last = await this.guest.act(view.doc, next.id, act, (f) => this.decide(f, act, takes), () => !this.recalled && takes === this.takes && (!this.leaning || this.valid(this.leaning)), (f) => this.fill(f, act), this.leaves);
-      if (last.result === "done") { tried.set(again, times + 1); this.note(told(this.veil.over(act), this.veil.over(view.elements.find((e) => e.id === next.id)?.label ?? "")) + (last.why ? `, but ${this.veil.over(last.why)}` : "")); }              // one that did not happen counts as a miss below
+      const did = told(this.veil.over(act), this.veil.over(view.elements.find((e) => e.id === next.id)?.label ?? ""));
+      if (last.result === "done") { tried.set(again, times + 1); this.note(did + (last.why ? `, but ${this.veil.over(last.why)}` : "")); }              // one that did not happen counts as a miss below
       const s = this.signIn;
       if (s && last.result === "done") {
         if (this.leaning !== s) { if (s.sent && !this.within) this.endSignIn(); }              // the agent went on to something else
@@ -216,7 +220,8 @@ export class Job extends Work {
         last = { result: "changed", why: "the question was withdrawn" };
         continue;
       }
-      if (last.result === "unknown" || last.result === "refused") return last;      // never tried again
+      if (last.result === "unknown") return { ...last, step: did + (act.do === "open" ? "" : on(this.veil.over(view.page))) };      // never tried again
+      if (last.result === "refused") return last;
       misses = last.result === "changed" ? misses + 1 : 0;
       if (misses >= 5 && takes === this.takes) await this.askForHelp("The step did not work five times in a row, because the page keeps changing or cannot be read.");
     }

@@ -69,3 +69,9 @@ test("no more than 30 jobs, and none twice", async () => {
     const l = await p.start().load(); assert.equal(l.jobs.length, 30); assert.equal(new Set(ids(l)).size, 30); assert.deepEqual(p.files(), ["jobs"]);
   } finally { p.end(); }
 });
+test("a job with an unclear outcome is still there after a restart, with the step to check; one that never ended is not", async () => {
+  const p = place(), step = "Clicked “Pay now” on shop.example"; try {
+    await p.start().save([{ ...job("a"), status: "unclear", unclear: step }, { ...job("b"), status: "failed", unclear: step }, { ...job("c"), status: "running" }]);
+    assert.deepEqual((await p.start().load()).jobs.map((j) => [j.id, j.status, j.unclear]), [["a", "unclear", step], ["b", "failed", undefined]]);
+  } finally { p.end(); }
+});
