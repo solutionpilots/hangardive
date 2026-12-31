@@ -9,6 +9,8 @@
 - Finish, which ends a job after its answer and deletes its machine, is easy to find now: beside the arrow for sending, and in the list of jobs. Stop is in the same places. A virtual machine that no longer answers is ended by force
 - You can write the next jobs while one runs. They wait under Next and start one after the other. What is typed for one job stays with it when you look at another
 - If setting up the browser’s machine fails, Show Log opens what the machine wrote
+- The arrow in the lists to choose from no longer sticks to the edge
+- A new version is offered, in the window and under Settings, Updates: Download & Install or Skip, and a restart once it is loaded. Nothing is loaded by itself anymore
 - Help, Report a Problem shows what we need to know about a problem, with the lines of the log that say most, and opens the form on GitHub filled in. Or it saves a file. The app itself sends nothing
 - Paste, beside Give Back, types the text from the clipboard of your Mac into the page or the machine while you are in control
 - A link that is only a picture no longer asks just because it has no name, if it leads to another page of the same website and the second model finds it harmless. Questions about steps without a name say so

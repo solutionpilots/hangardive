@@ -131,7 +131,7 @@ test("a refused login reads nothing; a second password needs a new approval; a c
 });
 test("a sign-in inside an embedded page: only if that is the same website", async () => {
   hits.length = 0; let n = 0; const why: string[] = [], ready = (v: View) => v.elements.some((e) => e.label === "Password");
-  const a = await run("/embed", async (v) => { if (n < 3 && !ready(v)) { await new Promise((ok) => setTimeout(ok, 100)); return { scroll: "down" }; } n++; return n < 3 ? { id: id(v, n === 1 ? "User" : "Password"), act: { do: "login", text: "Shop" } } : n === 3 ? { id: id(v, "Log in") } : null; });
+  const a = await run("/embed", async (v) => { if (n < 3 && !ready(v)) { await new Promise((ok) => setTimeout(ok, 100)); return { scroll: "down" }; } n++; return n < 3 ? { id: id(v, n === 1 ? "User" : "Password"), act: { do: "login", text: "Shop" } } : n === 3 ? { id: id(v, "Log in") } : (await sent(`POST /code user=bob@a.example&password=${PASS}`), null); });
   assert.equal(a.job.state.status, "done", a.job.state.why); assert.deepEqual(a.asked, ["login User"]); assert.ok(hits.includes(`POST /code user=bob@a.example&password=${PASS}`));
   n = 0; const b = await run("/foreign", async (v, last) => { why.push(last?.why ?? ""); if (!n && !ready(v)) { await new Promise((ok) => setTimeout(ok, 100)); return { scroll: "down" }; } return n++ ? null : { id: id(v, "Password"), act: { do: "login", text: "Shop" } }; });
   assert.match(why.at(-1)!, /embedded from another website/); assert.deepEqual([b.asked, b.reads], [[], []]);
@@ -143,9 +143,8 @@ test("a second form beside the approved one, in an embedded page, is a new quest
 });
 test("a text field with formatting: replaces its content, and the question about sending shows the text", async () => {
   hits.length = 0; let n = 0, form: unknown;
-  const r = await run("/chat", async (v) => { if (n === 1) assert.equal(v.elements.find((e) => e.label === "Message")!.value, "Hello Bob"); return n++ === 0 ? { id: id(v, "Message"), act: { do: "type", text: "Hello Bob" } } : n === 2 ? { id: id(v, "Send") } : null; }, undefined, true, async (f: any, _: any, a: any) => { if (a.do === "click") form = f.form; return { level: "harmless", covered: true, why: "" }; });
+  const r = await run("/chat", async (v) => { if (n === 1) assert.equal(v.elements.find((e) => e.label === "Message")!.value, "Hello Bob"); return n++ === 0 ? { id: id(v, "Message"), act: { do: "type", text: "Hello Bob" } } : n === 2 ? { id: id(v, "Send") } : (await sent("GET /sent?Hello%20Bob"), null); }, undefined, true, async (f: any, _: any, a: any) => { if (a.do === "click") form = f.form; return { level: "harmless", covered: true, why: "" }; });
   assert.equal(r.job.state.status, "done", r.job.state.why); assert.deepEqual(form, [["Message", "Hello Bob"]]); assert.deepEqual(r.asked, ["click Send"]);
-  for (let i = 0; i < 80 && !hits.includes("GET /sent?Hello%20Bob"); i++) await new Promise((ok) => setTimeout(ok, 25));      // the page sends it after the click
   assert.ok(hits.includes("GET /sent?Hello%20Bob"), JSON.stringify(hits));
 });
 test("Enter: sends the form, or goes to a page that listens to the key", async () => {

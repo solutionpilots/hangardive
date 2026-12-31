@@ -26,6 +26,7 @@ contextBridge.exposeInMainWorld("hangardive", {
   offer: () => ipcRenderer.invoke("offer"),
   answerOffer: (id) => ipcRenderer.invoke("answer-offer", id),
   update: () => ipcRenderer.invoke("update"),
+  updateLoad: (version) => ipcRenderer.invoke("update-load", version), updateSkip: (version) => ipcRenderer.invoke("update-skip", version), updateLook: () => ipcRenderer.invoke("update-look"),
   restart: () => ipcRenderer.invoke("restart"),
   onUpdate: (f) => ipcRenderer.on("update", (_, s) => f(s)),
   look: () => ipcRenderer.invoke("look"),
