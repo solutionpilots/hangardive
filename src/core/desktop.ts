@@ -300,11 +300,12 @@ export class DesktopJob extends Work {
       if (left()) return no("stopped", true);
       last = now; near = false;
       if (first) { const u = marked; if (await numbered(read, number, [seen, first], async (box) => (await this.reader.changed(u.jpeg, now.jpeg, box)).columns > 1)) break; continue; }      // the digits come up one by one
-      if (!await same() || !await put([{ t: "text", text: number }])) return no(`the screen size changed${after}`, true);
+      const fits = await same(); if (left()) return no("stopped", true);
+      if (!fits || !await put([{ t: "text", text: number }])) return no(`the screen size changed${after}`, true);
       first = read; marked = now; until = performance.now() + 2500;
     }
-    if (left()) return no("stopped", true);
-    return await same() && await put(tap("space")) ? no("", true) : no(`the screen size changed${after}`, true);
+    const fits = await same(); if (left()) return no("stopped", true);
+    return fits && await put(tap("space")) ? no("", true) : no(`the screen size changed${after}`, true);
   }
   /** Looks for the number once more, only at the places that have changed since the u: on the whole picture the text recognition leaves out a word now and then. */
   private async closer(u: Picture, d: Picture, number: string): Promise<boolean> {
