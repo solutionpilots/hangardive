@@ -4,6 +4,8 @@
 
 Open **Settings**, enter the API key of a provider and save. **Test** tries it first, without saving anything. The list of models loads by itself, and a click on the number shows it. Ollama needs no key and appears as soon as it runs.
 
+Before a job the app says who gets what the agent sees. Of an address on your Mac it only knows the address: a gateway there can pass everything on to a provider. Ollama does so with its cloud models, such as `gemma4:cloud`. The app recognises them by Ollama’s list or their name, marks them, and says that they are in Ollama’s cloud.
+
 HangarDive fills in Claude Haiku 5.5 as the agent and Jev as the checker if one of your providers offers them. Otherwise you choose both.
 
 - The **agent** reads the page and plans. It should be a capable, fast model.

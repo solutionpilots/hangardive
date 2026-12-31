@@ -4,7 +4,7 @@ import { app, autoUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, nati
 import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { isLocal } from "../core/models.ts";
+import { isLocal, isNew, passedTo, reaches, sees } from "../core/models.ts";
 import { judgeWith, planWith, type Log } from "../core/engine.ts";
 import { DesktopJob } from "../core/desktop.ts";
 import { Job, type Judge, type Planner, type State } from "../core/job.ts";
@@ -361,7 +361,7 @@ async function permitted(who: Caller, id: string, gone: AbortSignal): Promise<st
   if (gone.aborted) return null;
   if (yet()) return agreed;
   asking = (async () => {
-    const reach = at.browser, then = `${web(reach, at.stay)} ${sees(roles)}`;
+    const reach = at.browser, then = `${web(reach, at.stay)} ${sees(roles.acts, roles.checks)}`;
     const yes = id ? await askProgram(`Let “${client}” hand over jobs in “${at.name}”?`, `The jobs then use the settings and logins of this workspace. ${at.mode === "all" && allOf(who) ? "It runs them without asking you, because you allowed everything here and for this program. Only logins set to ask still ask." : "Approvals stay with you."}\n\n${then}`, gone)
       : await askProgram(`Let “${client}” hand over jobs?`, `It can start and stop jobs in the browser, and on a machine or in another workspace only if you allow that there. It can add instructions and read the results. Approvals stay with you.\n\n${then}`, gone);
     if (yes) await (id ? allowIn(id, who, agreed, reach) : allowClient(who, agreed, reach));
@@ -396,14 +396,9 @@ function browserAge(): string {
   return `From ${new Intl.DateTimeFormat("en-GB", { dateStyle: "medium" }).format(imageBuilt(place))}. After 30 days it is made again by itself, while no job runs.${failed}`;
 }
 
-/** Who will receive the content of the pages. The person sees this sentence before a job starts. */
 type Roles = Awaited<ReturnType<typeof rolesForJob>>;
-const sees = ({ acts, checks }: Roles) => {
-  const away = [...new Set([acts, checks].filter((m) => !isLocal(m.provider.url)).map((m) => `${m.provider.name} (${new URL(m.provider.url).host})`))];
-  return away.length ? `What the agent sees goes to ${away.join(" and ")}.` : "Both models run on this Mac. What the agent sees goes to no model provider.";
-};
-/** Exactly these two models at these addresses. The window gives it back when a job starts. */
-const terms = ({ acts, checks }: Roles) => JSON.stringify([acts, checks].map((m) => [m.model, m.provider.id, m.provider.style, m.provider.url]));
+/** Exactly these two models at these addresses. Of an address on this Mac also what was said about it: that the app cannot see further, or where Ollama passes it on. An older yes, to "goes to no model provider", does not count for either. The window gives it back when a job starts. */
+const terms = ({ acts, checks }: Roles) => JSON.stringify([acts, checks].map((m) => [m.model, m.provider.id, m.provider.style, m.provider.url, ...(isLocal(m.provider.url) ? [passedTo(m.provider, m.model) || "unseen"] : [])]));
 
 /** The place the window names: "" the browser with "Default", "space:…" another workspace, else a machine. */
 const spaceIn = (place: unknown) => (typeof place === "string" && place.startsWith("space:") ? place.slice(6) : "");
@@ -481,7 +476,7 @@ else {
       const space = spaceIn(place), at = spaceOf(space) ?? spaceOf("")!;
       try { const r = (fresh === true ? null : active()) ?? (await rolesForJob(space)), as = (m: Roles["acts"]) => ({ provider: m.provider.id, model: m.model });
         const all = choices({ acts: as(r.acts), checks: as(r.checks) });
-        return { ...all, acts: as(r.acts), checks: as(r.checks), mode: at.mode, agreed: terms(r), text: [sees(r), ...all.warnings].join(" ") }; }
+        return { ...all, acts: as(r.acts), checks: as(r.checks), mode: at.mode, agreed: terms(r), text: [sees(r.acts, r.checks), ...all.warnings].join(" ") }; }
       catch (e) { return { ...choices(null, space), missing: true, mode: at.mode, agreed: "", text: (e as Error).message }; }
     });
     handle("job", async (text: unknown, agreed: unknown, machine: unknown) => {
@@ -500,9 +495,9 @@ else {
       if (running && at) {
         const m = await modelFor(role as any), next = { ...at.using.roles, [which === "checks" ? "checks" : "acts"]: m };
         // Somebody new would receive what the agent sees, also what was handed over by another program: the person says yes to exactly that.
-        const known = [running.acts, running.checks].some((o) => o.provider.url === m.provider.url);
-        if (!known && !isLocal(m.provider.url)) {
-          const r = await dialog.showMessageBox(win!, { type: "question", message: `Continue this job with ${m.provider.name}?`, detail: `From the next step on: ${sees(next)}`, buttons: ["Continue", "Cancel"], defaultId: 1, cancelId: 1 });
+        // An address on this Mac counts, too: what answers there may pass everything on.
+        if (isNew(m, [running.acts, running.checks])) {
+          const r = await dialog.showMessageBox(win!, { type: "question", message: `Continue this job with ${reaches(m)}?`, detail: `From the next step on: ${sees(next.acts, next.checks)}`, buttons: ["Continue", "Cancel"], defaultId: 1, cancelId: 1 });
           if (r.response !== 0) return;
         }
         if (current !== at || !active() || at.using.roles !== running) throw new Error("The job or its models changed meanwhile. Try again.");
