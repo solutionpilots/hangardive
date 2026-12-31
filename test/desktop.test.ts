@@ -400,6 +400,27 @@ test("in control: a pasted line break and a letter, then one without a key by it
   await t.job.paste("\na", async () => "keep"); await sleep(600); t.job.input([letter("ü")]); await sleep(400);
   assert.equal(t.keys(), 'enter "a"'); assert.match(t.job.state.notice, /password field/); t.job.stop(); await t.job.finished;
 });
+/** Every picture is taken when it is asked for and arrives so much later, as on a busy Mac. */
+const comesLate = (t: ReturnType<typeof setup>, ms: number) => { const m = (t.job as any).machine, frame = m.frame.bind(m); m.frame = async (...a: unknown[]) => { const p = await frame(...a); await sleep(ms); return p; }; };
+test("in control: a picture that comes late does not make the screen stand still: the field for a password that opens after Enter is seen", async () => {
+  const t = setup([["ask help"]], { screen: WRITER, onInput: (e, show) => { const x = e[0]; if (x.t === "key" && x.key === "enter") setTimeout(() => show({ ...WRITER, Passwort: [300, 300] }), 5); else if (x.t === "text") show(WRITER); } }); await t.until("waiting"); t.job.take(); t.sent.length = 0;
+  comesLate(t, 200);
+  await t.job.paste("\na", async () => "keep"); await (t.job as any).sending; t.job.input([letter("ü")]); await (t.job as any).sending;
+  assert.equal(t.keys(), 'enter "a"'); assert.match(t.job.state.notice, /password field/); t.job.stop(); await t.job.finished;
+});
+test("one look that arrives late is not half a second of a still screen", async () => {
+  const t = setup([["ask help"]], { screen: WRITER }); await t.until("waiting"); const job = t.job as any; job.sent = -1; comesLate(t, 600);
+  setTimeout(() => t.show({ ...WRITER, "A new window": [600, 300] }), 900);      // while the second picture is on its way
+  const p = await job.rest(2000, () => false, 500);
+  assert.match((await job.text(p)).words.map((w: any) => w[0]).join(" "), /window/); t.job.stop(); await t.job.finished;
+});
+test("a desktop is not ready after one look that arrives late", async () => {
+  const t = setup([["ask help"]], { screen: WRITER }); await t.until("waiting"); const job = t.job as any; let shown = 0; t.job.on("screen", () => shown++); comesLate(t, 1300);
+  setTimeout(() => t.show({ ...WRITER, "A new window": [600, 300] }), 3200);     // while the picture after the first one is on its way
+  let ready = false; const done = job.ready().then(() => (ready = true), () => {});
+  while (!ready && shown < 2) await sleep(20);
+  assert.equal(shown, 2, "ready before the second picture was seen"); t.job.stop(); await done; await t.job.finished;
+});
 test("in control: a text that cannot be pasted takes nothing with it that came before", async () => {
   const screen = { ...WRITER, ...BAR("Terminal - user@deskto...") }, t = setup([["ask help"]], { screen, onInput: async () => { await sleep(60); } }); await t.until("waiting"); t.job.take(); t.sent.length = 0;
   const mouse = { x: 0.5, y: 0.5, button: 0, clicks: 1, mods: 0 }, typed = (c: string) => ({ ...letter(c), code: "Key" });

@@ -6,6 +6,7 @@
 - The jobs under Next can be moved up and down, and the list can be paused. You choose whether the next job starts right after an answer or the page stays open until you press Finish. If the outcome of a job is unclear, no other job starts by itself until you have checked it, and the program that handed it over cannot start another one either. HangarDive asks before you quit while jobs are waiting
 - A job that has ended can be moved to an archive below the list, which can be searched. Archived jobs stay until you delete them
 - A job that runs is written down, so it is still in the list if HangarDive ends before it does, with the step that was on its way. Keys and tokens of common forms are replaced in what is kept and in results for other programs. A program can no longer reach a job that is no longer among those kept
+- On a busy Mac a picture of the machine that arrives late no longer counts as a still screen, so a password field that opens just after a key is not missed
 
 ## 0.4.0 (2026-12-31)
 
