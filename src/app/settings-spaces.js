@@ -41,7 +41,7 @@ const reach = (c, { network, targets }, during, save, says = SAYS, warn = false)
     const c = $("space").content.firstElementChild.cloneNode(true), e = (n) => c.querySelector(`[name=${n}]`), save = (x) => act("spaceUpdate", id, x); c.dataset.id = id;
     e("name").onchange = () => save({ name: e("name").value }); e("name").onkeydown = (k) => { if (k.key === "Enter") e("name").blur(); };
     e("instructions").onchange = () => save({ instructions: e("instructions").value }); e("words").onchange = () => save({ words: e("words").value.split(",") });
-    e("mode").onchange = () => save({ mode: e("mode").value }); for (const k of ["stay", "remember", "hide", "own"]) e(k).onchange = () => save({ [k]: e(k).value === "yes" });
+    e("mode").onchange = () => save({ mode: e("mode").value }); e("receivers").onchange = () => save({ receivers: e("receivers").value.split(",") }); for (const k of ["stay", "remember", "hide", "newSites", "own"]) e(k).onchange = () => save({ [k]: e(k).value === "yes" });
     e("forget").onclick = () => act("spaceForget", id); e("remove").onclick = () => act("spaceRemove", id);
     for (const x of c.querySelectorAll(".more")) if (!id) x.remove();
     if (id) {
@@ -56,6 +56,8 @@ const reach = (c, { network, targets }, during, save, says = SAYS, warn = false)
     e("stay").value = w.stay ? "yes" : "no"; e("remember").value = w.remember ? "yes" : "no"; e("hide").value = w.hide ? "yes" : "no"; e("forget").hidden = !w.kept;
     text("stay", w.stay ? "The next job is signed in without asking, also one from another program you allow here. Kept encrypted on this Mac." : w.kept ? "Each job begins signed out. Older sign-ins are still on this Mac and may count again when you keep them. Sign Out Everywhere deletes them." : "Each job begins signed out.");
     text("hide", w.hide ? "IBANs and card numbers in the text of a page are replaced before a model gets it. It is a help, not a guarantee: pictures the agent asks for can still show them. Switch it off for jobs that have to copy or tell such a number." : "The models get IBANs and card numbers as they stand in a page.");
+    e("newSites").value = w.newSites ? "yes" : "no"; put("receivers", w.receivers.map((x) => x.replace("https://", "")).join(", ")); c.querySelector(".receivers").hidden = !w.newSites;
+    text("newSites", !w.newSites ? "What the agent enters is checked like any other step." : (w.id ? w.mode : s.mode) === "all" ? "Off for now, because everything is allowed here. Text goes to any website without a question." : "You see the website and the whole text before the agent enters or sends something there for the first time in a job, or opens an address it wrote itself.");
     if (!w.id) { c.querySelector("summary small").textContent = w.stay ? "For the browser. Sign-ins are kept" : "For the browser, as long as you choose no other"; return; }
     const on = s.logins.filter((l) => w.logins[l.id]).length;
     c.querySelector("summary small").classList.toggle("warn", unchosen(w)); c.querySelector("summary small").textContent = unchosen(w) ? "Choose its models again" : `${NETS[w.browser.mode] ?? `Only ${w.browser.only.length} ${w.browser.only.length === 1 ? "address" : "addresses"}`}, ${on ? `${on} ${on === 1 ? "login" : "logins"}` : "no logins"}, ${ASKS[w.mode]}`;
