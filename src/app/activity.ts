@@ -45,7 +45,7 @@ export function activityFile(dir: string, crypt: Crypt, tell: () => void = () =>
       writeFileSync(`${file}.new`, sealed, { mode: 0o600 }); renameSync(`${file}.new`, file);      // in one step: a failure leaves the old file whole
       while (back.length) { rmSync(back[0]!, { force: true }); back.shift(); }
       trouble = "";
-    } catch (e) { dirty = true; trouble = (e as Error).message; } finally { writing = false; }
+    } catch (e) { dirty = true; trouble = (e as Error).message || "it is not known why."; } finally { writing = false; }
   }
   const inLine = <T>(f: () => Promise<T>) => { const p = chain.then(f); chain = p.catch(() => {}); return p; };
   /** What waits is written now. */

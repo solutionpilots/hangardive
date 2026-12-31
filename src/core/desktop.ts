@@ -100,7 +100,10 @@ export class DesktopJob extends Work {
   /** A step for which a helper program gave no answer: the job pauses. If a part of it is out already, nobody knows what that did, and the person looks first. */
   private unanswered(e: Error, takes: number): string {
     if (!(e instanceof Silent) || this.offline || this.over) throw e;
-    if (this.leaving && this.going) this.half ||= nobodyKnows(this.going);
+    if (this.leaving && this.going && !this.half) {
+      this.half = nobodyKnows(this.going); this.jot("step", `Nobody knows whether all of this happened: ${this.going}`, this.by);
+      this.settle(this.forPerson(this.going)); void this.keepStep("");      // written down, too: the app may end before the person has looked
+    }
     if (takes === this.takes) this.pause(retry(e)); return "stopped";
   }
   protected cut() { this.brain.end(); }

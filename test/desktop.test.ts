@@ -884,8 +884,11 @@ test("a picture that never came before the person took over does not pause what 
 });
 test("no answer from the text recognition in the middle of a text: the job pauses, and the person looks at what went out", async () => {
   let off = () => {}; const t: ReturnType<typeof setup> = setup([['type "a\\nb\\n"'], ['done "ok"']], { onInput: (_, show) => { if (t.sent.length === 1) { show({ ...EDITOR, "Another window": [600, 300], a: [40, 90] }); off = hangs(t, "reader", "words"); } } });
-  await t.until("paused"); assert.match(t.job.state.notice, /Continue tries again/); assert.equal(t.keys(), '"a"'); off(); t.job.resume(); await t.until("waiting"); assert.match(t.job.state.help, /Nobody knows whether this step arrived: Typed “a/);
-  t.job.take(); await t.until("takeover"); t.job.give(); await t.job.finished; assert.equal(t.job.state.status, "done"); assert.equal(t.keys(), '"a"');
+  await t.until("paused"); assert.match(t.job.state.notice, /Continue tries again/); assert.equal(t.keys(), '"a"');
+  // It is in the log and in what is on disk before anybody has looked: the app may end now.
+  const log = () => t.job.listed().log!.map((e) => e.text), half = () => log().filter((l) => /^Nobody knows whether all of this happened: Typed “a/.test(l)).length; assert.equal(half(), 1); assert.match(log().at(-1)!, /^Paused: Nothing came/); assert.match(t.job.openStep, /^Typed “a/);
+  off(); t.job.resume(); await t.until("waiting"); assert.match(t.job.state.help, /Nobody knows whether this step arrived: Typed “a/);
+  t.job.take(); await t.until("takeover"); t.job.give(); await t.job.finished; assert.equal(t.job.state.status, "done"); assert.equal(t.keys(), '"a"'); assert.equal(half(), 1); assert.equal(t.job.openStep, "");
 });
 test("a helper program that hangs is given up after its time: the machine's fails that picture, the text recognition gets a new one", async () => {
   const bin = mkdtempSync(join(tmpdir(), "hangs-")), jpeg = Buffer.from("x"), runs = join(bin, "runs"); writeFileSync(runs, "");

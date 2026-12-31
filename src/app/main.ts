@@ -219,14 +219,14 @@ const saveList = async (without?: unknown, away?: unknown) => {
   return all;
 };
 const notKept = (e: Error) => { unsaved = `New jobs are only in memory for now, as they could not be saved: ${e.message}`; tellKept(); };
-/** True once the list is on disk. */
-const onDisk = () => owed(() => saveList()).then(() => { tidy(); return true; }, (e: Error) => { notKept(e); return false; });
+/** What the list on disk has now, or null if it could not be written. */
+const onDisk = () => owed(() => saveList()).then((all) => { tidy(); return all; }, (e: Error) => { notKept(e); return null; });
 const keepList = () => { void onDisk(); };
-/** False if it could not be written. The job that runs is written down too, for the case that the app ends before it does, with the step that has no outcome yet. The job does not wait long for that, so the person is told when it takes long. */
+/** True if it was written: false also for a job that is not running, as the list has that one. The job that runs is written down too, for the case that the app ends before it does, with the step that has no outcome yet. The job does not wait long for that, so the person is told when it takes long. */
 function keepRunning(j: Work) {
   if (unbegun?.job === j) return unbegun.done;               // that one has not begun and takes the job as it is by then
   const done = owed(async () => { if (unbegun?.job === j) unbegun = null; if (j !== job || !busy() || j.state.status === "open") return false; await store().running(listed(j), j.openStep); return true; })
-    .then((done) => { if (done && missing === j.state.id) { unsaved = missing = ""; tellKept(); } return true; }, (e) => { missing = j.state.id; notKept(e); return false; });
+    .then((done) => { if (done && missing === j.state.id) { unsaved = missing = ""; tellKept(); } return done; }, (e) => { missing = j.state.id; notKept(e); return false; });
   unbegun = { job: j, done }; return done;
 }
 /** A write in line with the others. While one takes long the person is told, and until all that was asked for is written: also the end of a job whose VM is still going. */
@@ -380,7 +380,7 @@ async function savedFile(id: unknown, file: string) {
   if (job?.state.id === id) { job!.savedFile(file); running = keepRunning(job!); } else past = past.map((p) => (p.id === id ? { ...p, files: p.files?.map((f) => (f.id === file ? { ...f, saved: true } : f)), ...(p.log ? { log: [...p.log, savedLine(p.files?.find((f) => f.id === file)?.name)] } : {}) } : p));
   tellPast();
   // First the entry, then the file: if the app ends in between, the list still says what is true.
-  const kept = await running; if (await onDisk() && kept !== false) void files().drop(file);
+  const kept = await running, list = await onDisk(); if (list && (kept || list.some((j) => j.id === id))) void files().drop(file);
 }
 let handing = false;                                        // one question about files at a time
 /** Saves files of a job into a folder the person chooses: nothing there is replaced, and nothing is opened. Returns what to tell them, or "". */
