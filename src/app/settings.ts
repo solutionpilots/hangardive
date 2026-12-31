@@ -525,13 +525,14 @@ export function computerChannels(desk: ComputerDesk) {
   handle("computer-save", async (x) => { await desk.save((x ?? {}) as Entered); return desk.view(); });
   handle("computer-remove", async (id) => { await desk.remove(id); return desk.view(); });
 }
-/** The "Updates" page. `restart` says why not, if something still runs. `browser`: how old the browser's machine is. */
-export function updateChannels(u: Updates, restart: () => void, browser: () => string) {
-  const view = () => ({ ...u.state, current: app.getVersion(), auto: more.updates, browser: browser() });
+/** The "Updates" page. `restart` says why not, if something still runs. `browser`: how old the browser's machine is. `far`: how far it is while it is set up, null if that cannot be told. */
+export function updateChannels(u: Updates, restart: () => void, browser: () => string, far: () => object | null | undefined) {
+  const view = () => ({ ...u.state, current: app.getVersion(), auto: more.updates, browser: browser(), browserFar: far() });
   handle("updates", view);
   handle("update-look", () => { void u.look(true); return view(); });
   handle("update-load", (version) => { void u.load(version); return view(); });
   handle("update-skip", (version) => { u.skip(version); return view(); });
+  handle("update-cancel", () => { u.cancel(); return view(); });
   handle("update-restart", () => { restart(); return view(); });
   handle("update-auto", inTurn((on) => { save(settings, keys, { ...more, updates: on === true }); u.tick(); return view(); }));
 }

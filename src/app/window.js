@@ -381,7 +381,7 @@ const models = async () => {
   about = m.text; browserMode = m.mode; browserNew = m.newSites; agreed = m.agreed; ready = !m.missing; tellAbout(); go();
 };
 let browser = { state: "ready", text: "" };
-const image = (s) => { browser = s; vm = s.state; setup(); offer(); };
+const image = (s) => { browser = s; vm = s.state; setup(); offer(); if (newest) update(newest); };
 /** What is missing before the next job can run where it is meant to. */
 function setup() {
   // The browser's own setup comes first: it can run while a desktop is being built.
@@ -394,7 +394,7 @@ function setup() {
 }
 const far = (now) => drawFar($("setup-busy"), $("setup-far"), now);
 /** The desktop and the browser can be set up at the same time. Only the one that is shown counts. */
-window.hangardive.onFar((now) => { const mine = now?.step === browser.text; if (mine) browser.far = now; else places.far = now; setup(); });
+window.hangardive.onFar((now) => { const mine = now?.step === browser.text; if (mine) browser.far = now; else places.far = now; setup(); if (mine && newest) update(newest); });
 /** Where the next job runs: "" is the browser, "space:…" the browser with the settings of a workspace, else the id of a saved machine. null: that one was deleted and the person has not chosen again. */
 let places = { machines: [], computers: [], spaces: [], working: "" }, chosenMachine = "", chosenName = "", goneId = "";
 const machine = () => places.machines.find((m) => m.id === chosenMachine) ?? places.computers.find((m) => m.id === chosenMachine);
@@ -516,16 +516,20 @@ $("keep-page").onchange = () => window.hangardive.keepPage($("keep-page").value 
 window.hangardive.onQueue(queue); void window.hangardive.queue().then(queue);
 window.hangardive.onPast(jobs);
 window.hangardive.past().then(jobs); window.hangardive.onKept(kept); window.hangardive.kept().then(kept); window.hangardive.state().then(state);
-/** A new version: offered, loading, loaded. A failure is shown only if the person wanted to load it. */
+/** Only if it is another one: a screen reader reads a status aloud each time it is written. */
+const say = (e, text) => { if (e.textContent !== text) e.textContent = text; };
+/** A new version: offered, loading, loaded, and there after the restart. A failure is shown only if the person wanted to load it. */
 let newest = null;
 const update = (u) => {
-  newest = u; const { phase, version, waits } = u, found = phase === "found", ready = phase === "ready", failed = phase === "failed" && !!version;
-  $("update").hidden = !version || !(found || ready || failed || phase === "loading");
-  $("update").querySelector("p").textContent = found ? `Version ${version} is available` : ready ? u.trouble ? u.text : `Version ${version} is ready${waits ? " and is installed when you quit" : ""}` : phase === "loading" ? `Loading version ${version}` : u.text;
-  $("update-go").textContent = found ? "Download & Install" : ready ? "Restart Now" : "Try Again"; $("update-go").hidden = phase === "loading" || ready && waits; $("update-skip").hidden = !found;
+  newest = u; const { phase, version, waits } = u, found = phase === "found", ready = phase === "ready", failed = phase === "failed" && !!version, loading = phase === "loading", checking = phase === "checking";
+  const news = !!version && (found || ready || failed || loading || checking), renews = !news && vm === "building", box = $("update"), bar = box.querySelector("progress");
+  box.hidden = !news && !u.updated; bar.hidden = !loading && !checking && !renews; drawFar(bar, box.querySelector("small"), loading ? u.far : renews ? browser.far : null);
+  say(box.querySelector("p"), !news ? `HangarDive was updated to version ${u.updated}.${renews ? ` The browser is set up again. ${browser.text}.` : ""}` : found ? `Version ${version} is available` : ready ? u.trouble ? u.text : `Version ${version} is ready${waits ? " and is installed when you quit" : ""}` : loading ? `Loading version ${version}` : u.text);
+  $("update-go").textContent = found ? "Download & Install" : ready ? "Restart Now" : failed ? "Try Again" : "OK"; $("update-go").hidden = loading || checking || ready && waits; $("update-skip").hidden = !found && !loading; $("update-skip").textContent = loading ? "Cancel" : "Skip";
 };
-$("update-go").onclick = () => (newest.phase === "found" ? window.hangardive.updateLoad(newest.version) : newest.phase === "ready" ? window.hangardive.restart() : window.hangardive.updateLook());
-$("update-skip").onclick = () => window.hangardive.updateSkip(newest.version);
+$("update-go").onclick = () => (["found", "failed"].includes(newest.phase) && newest.version ? window.hangardive.updateLoad(newest.version) : newest.phase === "ready" ? window.hangardive.restart() : window.hangardive.updateSeen());
+// Cancel comes up where the other button was, so the second click of a double click does not count.
+$("update-skip").onclick = (e) => { if (newest.phase !== "loading") void window.hangardive.updateSkip(newest.version); else if (e.detail < 2) void window.hangardive.updateCancel(); };
 window.hangardive.onUpdate(update); void window.hangardive.update().then(update);
 
 /** Offered once on the start page, after the browser is set up. The settings have it too. */

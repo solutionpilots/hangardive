@@ -229,17 +229,21 @@ $("add").onclick = () => add({ name: "", style: "auto", url: "https://", models:
 const show = (r) => { head(r.ok); for (const p of now.providers) if (![...document.forms].some((f) => f.dataset.id === p.id)) $("providers").append(card(p)); };
 // Only once the scripts after this one are there: they draw parts of the page.
 addEventListener("DOMContentLoaded", () => void window.settings.get().then((r) => { show(r); return window.settings.look().then(show); }));
+/** Only if it is another one: a screen reader reads a status aloud each time it is written. */
+const say = (e, text) => { if (e.textContent !== text) e.textContent = text; };
 /** Updates: what is installed, what is loaded, and the switch. */
 function updates(r, problem = "") {
   const u = r.ok; if (!u) return void ($("update-text").textContent = r.error);
   $("update-auto").value = u.auto ? "yes" : "no"; $("update-auto").disabled = u.phase === "off";
-  $("update-version").textContent = `HangarDive ${u.current}`; $("update-text").textContent = problem || u.text; $("update-browser").textContent = u.browser;
-  const ready = u.phase === "ready", found = u.phase === "found", b = $("update-go"), no = $("update-skip"); b.textContent = ready ? "Restart Now" : found ? "Download & Install" : "Check Now"; b.classList.toggle("go", ready || found); no.hidden = !found; b.disabled = ["off", "looking", "loading"].includes(u.phase);
-  b.onclick = async () => { const x = await (ready ? window.settings.updateRestart() : found ? window.settings.updateLoad(u.version) : window.settings.updateLook()); if (x.error) updates(r, x.error); else updates(x); };
-  no.onclick = async () => { const x = await window.settings.updateSkip(u.version); if (x.error) updates(r, x.error); else updates(x); };
+  $("update-version").textContent = `HangarDive ${u.current}`; say($("update-text"), problem || u.text); $("update-browser").textContent = u.browser;
+  $("update-bar").hidden = !["loading", "checking"].includes(u.phase); drawFar($("update-bar"), $("update-far"), u.far); $("browser-bar").hidden = u.browserFar === undefined; drawFar($("browser-bar"), $("browser-far"), u.browserFar);
+  const ready = u.phase === "ready", found = u.phase === "found", loading = u.phase === "loading", again = u.phase === "failed" && !!u.version, b = $("update-go"), no = $("update-skip"); b.textContent = ready ? "Restart Now" : found ? "Download & Install" : again ? "Try Again" : "Check Now"; b.classList.toggle("go", ready || found || again); no.hidden = !found && !loading; no.textContent = loading ? "Cancel" : "Skip"; b.hidden = loading || u.phase === "checking"; b.disabled = ["off", "looking", "installing"].includes(u.phase);
+  b.onclick = async () => { const x = await (ready ? window.settings.updateRestart() : found || again ? window.settings.updateLoad(u.version) : window.settings.updateLook()); if (x.error) updates(r, x.error); else updates(x); };
+  // Cancel comes up where the other button was, so the second click of a double click does not count.
+  no.onclick = async (e) => { if (loading && e.detail > 1) return; const x = await (loading ? window.settings.updateCancel() : window.settings.updateSkip(u.version)); if (x.error) updates(r, x.error); else updates(x); };
 }
 $("update-auto").onchange = async () => updates(await window.settings.updateAuto($("update-auto").value === "yes"));
 const seeUpdates = () => window.settings.updates().then((r) => updates(r));
-window.settings.onUpdates(seeUpdates); void seeUpdates();
+window.settings.onUpdates(seeUpdates); window.settings.onBrowserFar((now) => drawFar($("browser-bar"), $("browser-far"), now)); void seeUpdates();
 // The main window can add a target. Only that page is drawn: a button elsewhere may be pressed right now.
 window.settings.onSpaces(async () => { const r = await window.settings.get(); if (now && r.ok) drawSpaces((now = r.ok)); });
