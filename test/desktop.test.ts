@@ -361,6 +361,15 @@ test("a letter that is out only in part: no key follows a takeover, and with an 
     p.job.stop(); await p.job.finished; assert.equal(p.job.state.status, "unclear", how); assert.match(p.job.state.unclear!, /^Typed “ü”/);
   }
 });
+test("a takeover or a pause while the size is looked at once more: neither the number nor Space goes out", async () => {
+  // Every picture the job gets after the u, or after the number, is a moment at which the person can come in.
+  await Promise.all(["u", "fc"].flatMap((at) => (["take", "pause"] as const).flatMap((how) => [1, 2, 3, 4, 5, 6].map(async (nth) => {
+    let on = false, n = 0; const show1 = marks(WRITER), t: ReturnType<typeof setup> = setup([['type "ü"'], ["done ok"]], { screen: WRITER, mode: "all", onInput: (e, show) => { show1(e, show); if (e.some((x) => (x.t === "text" ? x.text : x.t === "key" ? x.key : "") === at)) on = true; } });
+    await t.until("running"); const m = (t.job as any).machine, frame = m.frame.bind(m); let came = "";
+    m.frame = async (...a: unknown[]) => { const p = await frame(...a); if (on && ++n === nth && !came) { came = t.keys(); if (how === "take") t.job.take(); else t.job.pause("locked"); } return p; };
+    await Promise.race([t.job.finished, t.until("takeover", "paused").catch(() => {})]); await sleep(60); if (came) assert.equal(t.keys(), came, `${at} ${how} ${nth}`); t.job.stop(); await t.job.finished;
+  }))));
+});
 test("the screen gets another size in the middle of a text with a letter to compose: nothing more of it is typed", async () => {
   for (const [at, keys] of [["A", '"A"'], ["fc", '"A" ctrl shift u "fc"']]) {
     const on = marks(WRITER), t: ReturnType<typeof setup> = setup([['type "Aü"'], ["ask help"]], { screen: WRITER, mode: "all", onInput: (e, show) => { on(e, show); if (e[0].t === "text" && e[0].text === at) t.resize(1024); } });
