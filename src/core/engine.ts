@@ -9,8 +9,8 @@ import type { Claim } from "./proof.ts";
 /** `spend`: every request to it is counted there first, see `Work.spend`. */
 /** A role as a model whose requests count. The request, its price and its count are of the choice of one moment; what a pause asks about later is the choice of then. */
 export function counted<M extends Omit<Model, "spend">>(role: () => M, priced: (m: M) => Priced, spend: (of: Priced) => ReturnType<Spend>): M & Pick<Model, "spend"> {
-  const m = role();
-  return { ...m, spend: () => spend({ ...priced(m), now: () => priced(role()) }) };
+  const m = role(), of = (x: M): Priced => ({ ...priced(x), id: JSON.stringify([x.provider.id, x.provider.url, x.model]) });
+  return { ...m, spend: () => spend({ ...of(m), now: () => of(role()) }) };
 }
 export type Model = { provider: Provider; model: string; key: string; spend?: Spend };
 export type Ask = (m: Model, q: Question, timeout: number, signal: AbortSignal) => Promise<unknown>;

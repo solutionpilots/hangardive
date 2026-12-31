@@ -272,7 +272,10 @@ const key = (down) => (e) => {
 $("stage").addEventListener("keydown", key(true));
 $("stage").addEventListener("keyup", key(false));
 $("take").onclick = $("help-take").onclick = () => window.hangardive.take();
-$("resume").onclick = () => window.hangardive.resume(cur?.id, cur?.pause);      // only for the pause that is on show
+// Continue counts for the pause that was on show when it was pressed, not for one that came before the button was let go.
+let seen = null;
+$("resume").onpointerdown = $("resume").onkeydown = (e) => { if (e.repeat) return e.preventDefault(); if (e.type !== "keydown" || e.key === "Enter" || e.key === " ") seen = [cur?.id, cur?.pause]; };
+$("resume").onclick = () => { const [id, pause] = seen ?? [cur?.id, cur?.pause]; seen = null; window.hangardive.resume(id, pause); };
 $("give").onclick = give;
 $("paste").onclick = async () => { flush(); $("stage").focus(); $("paste").disabled = true; await window.hangardive.paste().catch(() => {}); $("paste").disabled = false; };      // keys typed meanwhile still count
 $("login").onsubmit = async (e) => {

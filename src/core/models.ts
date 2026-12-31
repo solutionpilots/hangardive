@@ -18,9 +18,12 @@ export type Usage = { input: number; output: number; cost?: number; guessed?: bo
 export type Spend = () => ((u: Usage) => void) | void;
 /** About four characters are a token, and a picture of a screen about so many. Only for what the provider does not say. */
 const PICTURE_TOKENS = 1600, tokens = (chars: number) => Math.ceil(chars / 4);
+/** Answers with which a provider turns a request down before any model sees it. */
+const TURNED_DOWN = [400, 401, 402, 403, 404, 405, 413, 415, 422, 429];
+const unreached = (e: any): boolean => !!e && (/^(ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|UND_ERR_CONNECT_TIMEOUT)$/.test(e.code) || unreached(e.cause));
 /** Counts the requests of one question, one after the other, and collects what each says about itself. */
 function meter(spend: Spend | undefined, text: number, picture: boolean) {
-  let report = spend?.(), input: number | undefined, output: number | undefined, cost: number | undefined, read = 0, write = 0, got = 0, refused = false;
+  let report = spend?.(), input: number | undefined, output: number | undefined, cost: number | undefined, read = 0, write = 0, got = 0, refused = false, broke = false;
   const n = (x: unknown) => (typeof x === "number" && x >= 0 && Number.isFinite(x) ? x : undefined);
   const m = {
     add(t: string) { got += t.length; },
@@ -32,16 +35,18 @@ function meter(spend: Spend | undefined, text: number, picture: boolean) {
       output = n(u.output_tokens ?? u.completion_tokens ?? u.eval_count) ?? output;
       const fee = n(u.cost); if (fee !== undefined) cost = fee + (u.is_byok ? n(u.cost_details?.upstream_inference_cost) ?? 0 : 0);
     },
-    /** A request the provider turned down cost nothing. Any other end without an answer may have cost all the same, also a 504: the request had gone out. */
-    failed(e: unknown) { const at = statusOf(e) ?? 0; refused = at >= 400 && at < 500 && at !== 408 && !got; },
+    /** A request costs nothing only if it surely never reached the model: the provider turned it down, or there was no connection. Any other end without an answer may have cost all the same. */
+    failed(e: unknown) { broke = true; refused = !got && (TURNED_DOWN.includes(statusOf(e)) || unreached(e)); },
     done() {
       if (!report) return;
-      const guess = input === undefined || output === undefined;
-      report(refused && input === undefined ? { input: 0, output: 0 } : { input: input ?? tokens(text) + (picture ? PICTURE_TOKENS : 0), output: output ?? tokens(got), ...(read ? { read } : {}), ...(write ? { write } : {}), ...(cost === undefined ? {} : { cost }), ...(guess ? { guessed: true } : {}) });
+      // Zero in and out for a request that reached the model is no count, and what a broken stream said of its answer may be a first count only.
+      const into = input || undefined, out = (broke ? (output ?? 0) < tokens(got) : !into && !output && got > 0) ? undefined : output, guess = into === undefined || out === undefined;
+      if (broke && !cost) cost = undefined;
+      report(refused && !input ? { input: 0, output: 0 } : { input: into ?? tokens(text) + (picture ? PICTURE_TOKENS : 0), output: out ?? tokens(got), ...(read ? { read } : {}), ...(write ? { write } : {}), ...(cost === undefined ? {} : { cost }), ...(guess ? { guessed: true } : {}) });
       report = undefined;
     },
     /** Before a second request inside the same question. */
-    again() { m.done(); input = output = cost = undefined; read = write = got = 0; refused = false; report = spend?.(); },
+    again() { m.done(); input = output = cost = undefined; read = write = got = 0; refused = broke = false; report = spend?.(); },
   };
   return m;
 }

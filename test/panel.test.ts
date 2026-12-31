@@ -106,6 +106,25 @@ test("the big window: allowed for the job says what that covers, and with everyt
     for (const [mode, newSites, says] of [["all", true, /text to new websites too/], ["all", false, /Everything is allowed\. Saved/], ["usual", true, /^Local\.$/]] as const) { await send({ id: `${mode} ${newSites}`, status: "running", ask: null, mode, newSites }); assert.match((await win.textContent("#models"))!, says); }
   } finally { await win.close(); }
 });
+test("the big window: Continue counts for the pause that was on show when it was pressed", async () => {
+  const win = await browser.newPage();
+  try {
+    await win.addInitScript(() => {
+      const quiet = () => {}, w = window as any; w.resumed = [];
+      w.hangardive = new Proxy({ onState: (f: unknown) => { w.sendState = f; }, image: async () => ({ state: "ready" }), machines: async () => ({ machines: [], spaces: [] }), models: async () => ({ providers: [], text: "Local." }), past: async () => [], queue: async () => [], kept: async () => "", state: async () => null, update: async () => ({}), offer: async () => null, resume: async (...a: unknown[]) => { w.resumed.push(a); } } as any, { get: (t, k) => t[k] ?? quiet });
+    });
+    await win.goto(pathToFileURL(resolve("src/app/window.html")).href);
+    await win.waitForFunction(() => document.getElementById("models")!.textContent !== "");
+    const pause = (n: number) => win.evaluate((n) => (window as any).sendState({ id: "1", title: "Pay", allowed: [], hosts: [], steps: [], why: "", answer: "", mode: "usual", status: "paused", ask: null, notice: `Limit ${n}.`, pause: n }), n);
+    const resumed = () => win.evaluate(() => (window as any).resumed.splice(0));
+    await pause(1); const at = (await win.locator("#resume").boundingBox())!;
+    await win.mouse.move(at.x + at.width / 2, at.y + at.height / 2); await win.mouse.down(); await pause(2); await win.mouse.up(); assert.deepEqual(await resumed(), [["1", 1]], "mouse");
+    await win.focus("#resume"); await win.keyboard.down("Space"); await pause(3); await win.keyboard.up("Space"); assert.deepEqual(await resumed(), [["1", 2]], "space");
+    // A key that is held down presses once: it cannot go on to the next pause by itself.
+    await win.focus("#resume"); await win.keyboard.down("Enter"); await pause(4); await win.keyboard.down("Enter"); await win.keyboard.up("Enter"); assert.deepEqual(await resumed(), [["1", 3]], "enter");
+    await win.click("#resume"); assert.deepEqual(await resumed(), [["1", 4]]);
+  } finally { await win.close(); }
+});
 test("the panel names the job’s workspace and the program", async () => {
   const main = readFileSync("src/app/main.ts", "utf8");
   const waiting = main.match(/function waiting\(\)[^]*?\n}/)![0];
