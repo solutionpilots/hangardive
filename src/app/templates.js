@@ -66,19 +66,23 @@ function fillIn(t, held = {}, waiting = null) {
 }
 $("t-use").onsubmit = async (e) => {
   e.preventDefault(); if (!shownAs || sending) return;
+  hush();                                                        // and the new job may come to the front
   sending = "job"; $("t-start").disabled = true;                // the new job comes to the front, as one written by hand does
   try { await window.hangardive.templateStart(using, values(), shownAs, replaces); dialog.close(); }
   catch (x) { await preview(); problem(x); }
   finally { sending = ""; }
 };
 
+// Like any dialog: opening it, starting from it and closing it end a recording. Its words were meant for the field behind.
+const open = () => { hush(); dialog.showModal(); };
+dialog.addEventListener("close", () => hush());
 for (const b of dialog.querySelectorAll(".back")) b.onclick = () => void list();
 $("t-new").onclick = () => edit({ id: "", name: "", text: "", want: "", columns: [], place: chosenMachine, ...held.chosen });
-window.templateAgain = (q) => { dialog.showModal(); fillIn({ id: q.id, ...q.template }, q.template.values, q.id); };
+window.templateAgain = (q) => { open(); fillIn({ id: q.id, ...q.template }, q.template.values, q.id); };
 $("t-close").onclick = () => dialog.close();
-$("open-templates").onclick = () => { dialog.showModal(); void list(); };
+$("open-templates").onclick = () => { open(); void list(); };
 $("to-template").onclick = async () => {
-  const id = chosen; dialog.showModal(); await list();
+  const id = chosen; open(); await list();
   try { edit(await window.hangardive.templateFrom(id)); } catch (x) { problem(x); }
 };
 })();

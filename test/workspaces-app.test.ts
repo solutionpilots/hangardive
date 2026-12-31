@@ -162,6 +162,11 @@ test("a template is saved, filled in and started with its own models, asks as us
   await win.click("#yes"); await win.waitForFunction(() => /Missing: the table with Date, Amount\./.test(document.getElementById("missing")!.textContent!)); await shot(win, "template-answer");
   await win.click("#to-template"); await d.locator("#t-edit").waitFor(); assert.equal(await d.locator("#t-text").inputValue(), "Pay the invoice of Acme"); assert.equal(await d.locator("#t-columns").inputValue(), "Date, Amount");
   assert.equal(await d.locator("#t-acts").inputValue(), JSON.stringify(["local", "two"])); assert.equal(await d.locator("#t-place").inputValue(), "browser"); await d.locator(".back:visible").click(); await d.locator("#t-close").click();
+  // Opening, closing and starting a template end a recording, as any dialog does: its words were meant for the field behind.
+  const spoken = () => win.evaluate("voicing = { stage: 'recording' }"), dropped = () => win.evaluate("const d = !!voicing.dropped; voicing = null; d");
+  await spoken(); await win.click("#open-templates"); assert.equal(await dropped(), true);
+  await spoken(); await d.locator("#t-close").click(); assert.equal(await dropped(), true);
+  await spoken(); await win.click("#to-template"); await d.locator("#t-edit").waitFor(); assert.equal(await dropped(), true); await d.locator(".back:visible").click(); await d.locator("#t-close").click();
   // While another job runs, it waits its turn and keeps its own models. This is the start without the window that shows it.
   await win.click("#fresh"); await win.click("#machine"); await win.locator(".places button", { hasText: "Browser" }).first().click(); await win.fill("#what", "Pay the invoice"); await win.click("#go"); await status(/Waiting for approval/);
   assert.equal(await win.evaluate(async () => { const h = (window as any).hangardive, id = (await h.templates()).list.find((x: any) => x.name === "Pay a bill").id, p = await h.templatePreview(id, { provider: "Waiting" }); return h.templateStart(id, { provider: "Waiting" }, p.shown); }), true);
@@ -174,8 +179,8 @@ test("a template is saved, filled in and started with its own models, asks as us
   const old = await look(); await mode("ask"); assert.match(String(await start(old)), /changed meanwhile/);
   // A waiting one keeps its models when it is filled in again, gets the date of its start, and never asks less.
   await win.click("#fresh"); await win.fill("#what", "Pay the invoice"); await win.click("#go"); await status(/Waiting for approval/); assert.equal(await start(await look()), true);
-  await win.locator("#next [role=listitem] button").first().click(); await d.locator("#t-use").waitFor(); assert.equal(await d.locator("#t-fields input").inputValue(), "Waiting");
-  await d.locator("#t-fields input").fill("Later on"); await until(async () => (await d.locator("#t-finished").textContent())!.includes("Later on") && await d.locator("#t-start").isEnabled()); await d.locator("#t-start").click(); await until(async () => !(await d.isVisible()));
+  await spoken(); await win.locator("#next [role=listitem] button").first().click(); await d.locator("#t-use").waitFor(); assert.equal(await dropped(), true); assert.equal(await d.locator("#t-fields input").inputValue(), "Waiting");
+  await d.locator("#t-fields input").fill("Later on"); await until(async () => (await d.locator("#t-finished").textContent())!.includes("Later on") && await d.locator("#t-start").isEnabled()); await spoken(); await d.locator("#t-start").click(); await until(async () => !(await d.isVisible())); assert.equal(await dropped(), true);
   await mode("usual");
   await app.evaluate(() => { const g = globalThis as any, Real = g.Date; g.RealDate = Real; g.Date = class extends Real { constructor(...a: any[]) { if (a.length) super(...(a as [number])); else super(2031, 0, 2); } }; });
   heard.length = 0; await win.evaluate(() => (window as any).hangardive.stop()); await until(() => heard.some((h) => h.job.startsWith("Pay the invoice of Later on")));
