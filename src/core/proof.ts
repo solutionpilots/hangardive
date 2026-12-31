@@ -114,7 +114,7 @@ export class Pages {
     }
     for (const d of this.deeds) d.step = over(d.step);
     if (!had.length) return null;
-    const gone = (q: Quote) => { this.places = 0; const f = forms(tidy(q.text.replace(/…$/, ""))), all = { read: Infinity }; return had.some((h) => this.stands({ ...h.was, ...all }, f) && !this.stands({ ...h.is, ...all }, f)) || this.places > PLACES; };
+    const gone = (q: Quote) => { this.places = 0; const f = forms(tidy(q.text.replace(/…$/, ""))); return had.some((h) => this.stands(h.was, f) && !this.stands(h.is, f)) || this.places > PLACES; };
     return (p) => ({ ...p, quotes: p.quotes.filter((q) => !gone(q)), deeds: p.deeds.map((d) => (d.confirmed && gone(d.confirmed) ? { ...d, confirmed: null } : d)) });
   }
   /** The agent typed this. If a page repeats it, these are not the words of the website. */
