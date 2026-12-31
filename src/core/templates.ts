@@ -49,14 +49,20 @@ export function jobFor(t: Pick<Template, "text" | "want" | "columns">, values: R
   return text;
 }
 const columnsIn = (job: string) => { const l = job.split("\n").find((l) => l.startsWith(TABLE) && l.endsWith(EMPTY)); return l ? l.slice(TABLE.length, -EMPTY.length).split(" | ") : []; };
-/** The other way round, for a template from a job: its words without what `jobFor` added, with its braces kept as braces. */
-export function fromJob(job: string): Pick<Template, "text" | "want" | "columns"> {
-  const lines = job.split("\n"), own = (l: string) => /^Today is \d{4}-\d\d-\d\d\.$/.test(l) || l.startsWith(WANT) || l.startsWith(TABLE) && l.endsWith(EMPTY);
-  let end = lines.length; while (end && own(lines[end - 1]!)) end--;
-  return { text: lines.slice(0, end).join("\n").replace(/[{}]/g, "$&$&"), want: lines.slice(end).find((l) => l.startsWith(WANT))?.slice(WANT.length) ?? "", columns: columnsIn(job) };
+/** The other way round, for a template from a job: its words with braces kept as braces. `dated`: it came from a template, so the lines `jobFor` added at its end go. Anything else is the person's own. */
+export function fromJob(job: string, dated: boolean): Pick<Template, "text" | "want" | "columns"> {
+  const lines = job.split("\n"); let want = "", columns: string[] = [];
+  const last = () => lines.at(-1) ?? "";
+  if (dated) {
+    if (last().startsWith(TABLE) && last().endsWith(EMPTY)) columns = columnsIn(lines.pop()!);
+    if (last().startsWith(WANT)) want = lines.pop()!.slice(WANT.length);
+    if (/^Today is \d{4}-\d\d-\d\d\.$/.test(last())) lines.pop();
+  }
+  return { text: lines.join("\n").replace(/[{}]/g, "$&$&"), want, columns };
 }
 
-const cells = (l: string) => l.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.replace(/[*_`]/g, "").trim());
+/** `\|` is a bar inside a cell. */
+const cells = (l: string) => l.trim().replace(/^\||(?<!\\)\|$/g, "").split(/(?<!\\)\|/).map((c) => c.replace(/\\\|/g, "|").replace(/[*_`]/g, "").trim());
 const RULE = /^[\s|:-]*-[\s|:-]*$/;
 /** The tables of an answer: a line of names, a line of dashes, then the rows. */
 function tables(answer: string): { head: string[]; rows: string[][] }[] {
@@ -69,16 +75,20 @@ function tables(answer: string): { head: string[]; rows: string[][] }[] {
   }
   return out;
 }
-/** What is missing in an answer to a job that asked for a table, in a sentence, or "". It looks at the form only, not at whether the values are right. `again`: not the first answer of the job, then one without a table may be about something else. */
-export function missing(job: string, answer: string, again = false): string {
+/** What is missing in an answer to a job that asked for a table, in a sentence, or "". It looks at the form only, not at whether the values are right. */
+export function missing(job: string, answer: string): string {
   const want = columnsIn(job); if (!want.length || !answer) return "";
   const at = (head: string[], c: string) => head.findIndex((h) => h.toLowerCase() === c.toLowerCase());
   const found = tables(answer).map((t) => ({ t, has: want.filter((c) => at(t.head, c) >= 0).length })).sort((a, b) => b.has - a.has)[0];
-  if (!found) return again ? "" : `Missing: the table with ${want.join(", ")}.`;
+  if (!found) return `Missing: the table with ${want.join(", ")}.`;
   const { head, rows } = found.t, gone = want.filter((c) => at(head, c) < 0);
   const empty = want.map((c) => { const i = at(head, c), n = i < 0 ? 0 : rows.filter((r) => /^[-–—]*$/.test(r[i] ?? "")).length; return n ? `${n} in ${c}` : ""; }).filter(Boolean);
-  return [gone.length ? `Missing ${gone.length === 1 ? "column" : "columns"}: ${gone.join(", ")}.` : "", empty.length ? `Empty cells: ${empty.join(", ")}.` : "", rows.length ? "" : "The table has no rows."].filter(Boolean).join(" ");
+  const long = rows.filter((r) => r.length > head.length).length;
+  return [long ? `Rows with more cells than columns: ${long}.` : "", gone.length ? `Missing ${gone.length === 1 ? "column" : "columns"}: ${gone.join(", ")}.` : "", empty.length ? `Empty cells: ${empty.join(", ")}.` : "", rows.length ? "" : "The table has no rows."].filter(Boolean).join(" ");
 }
+
+/** Only the first answer is measured: a further question may ask for something else. */
+export const missingIn = (job: { title: string; answer: string; steps: { text: string; kind: string }[] }) => missing(job.title, job.steps.find((s) => s.kind === "answer")?.text ?? job.answer);
 
 /** Ready to use, with the models that are chosen at the time. They are not stored and cannot be changed, only duplicated. */
 export const EXAMPLES: Pick<Template, "id" | "name" | "text" | "want" | "columns">[] = [

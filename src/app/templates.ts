@@ -6,31 +6,34 @@ import type { Crypt } from "./history.ts";
 
 export function templateList(dir: string, crypt: Crypt) {
   const file = join(dir, "templates");
-  let known: Template[] | null = null, turn: Promise<unknown> = Promise.resolve();
-  /** A file that cannot be read is left as it is and tried again next time, so nothing is ever written over it. */
-  async function all(): Promise<Template[]> {
+  let known: { good: Template[]; other: unknown[] } | null = null, turn: Promise<unknown> = Promise.resolve();
+  /** Reading and writing take their turn: a slow first read must not bring back what was there before a change. */
+  function inLine<T>(f: () => Promise<T>): Promise<T> { const done = turn.then(f); turn = done.catch(() => {}); return done; }
+  /** A file that cannot be read is left as it is and tried again next time, so nothing is ever written over it.
+   *  `other`: entries this version cannot use. They stay in the file as they are. */
+  async function read() {
     if (known) return known;
-    if (!existsSync(file)) return (known = []);
+    if (!existsSync(file)) return (known = { good: [], other: [] });
     try {
       const list = JSON.parse(await crypt.open(readFileSync(file))) as unknown[];
-      return (known = list.flatMap((x) => { try { return [readTemplate(x)]; } catch { return []; } }));
+      const good: Template[] = [], other: unknown[] = [];
+      list.forEach((x) => { try { good.push(readTemplate(x)); } catch { other.push(x); } });
+      return (known = { good, other });
     } catch { throw new Error("The templates cannot be read right now. Their file stays as it is."); }
   }
   /** One change after the other. It counts only once it is on disk. */
   function change(make: (now: Template[]) => Template[]): Promise<void> {
-    const done = turn.then(async () => {
-      const next = make(await all());
+    return inLine(async () => {
+      const { good, other } = await read(), next = make(good);
       if (next.length > MOST) throw new Error(`There are ${MOST} templates already.`);
       if (!(await crypt.ready())) throw new Error("The Keychain is not available, so nothing was saved.");
-      writeFileSync(`${file}.new`, await crypt.seal(JSON.stringify(next)), { mode: 0o600 });
+      writeFileSync(`${file}.new`, await crypt.seal(JSON.stringify([...next, ...other])), { mode: 0o600 });
       renameSync(`${file}.new`, file);
-      known = next;
+      known = { good: next, other };
     });
-    turn = done.catch(() => {});
-    return done;
   }
   return {
-    all,
+    all: () => inLine(async () => (await read()).good),
     save: (t: Template) => change((now) => (now.some((o) => o.id === t.id) ? now.map((o) => (o.id === t.id ? t : o)) : [...now, t])),
     remove: (id: string) => change((now) => now.filter((o) => o.id !== id)),
   };

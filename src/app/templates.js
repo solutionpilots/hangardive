@@ -2,7 +2,7 @@
 // In a function of its own: its names must not collide with those of window.js.
 (() => {
 const dialog = $("templates"), PAGES = ["t-list", "t-edit", "t-use"];
-let held = { list: [], places: [], providers: [], chosen: {} }, editing = "", using = null, shownAs = "", looks = 0;
+let held = { list: [], places: [], providers: [], chosen: {} }, editing = "", using = null, replaces = null, shownAs = "", looks = 0, saving = false;
 const plain = (x) => x.message.replace(/^.*?Error: /, "");
 const problem = (x) => { $("t-problem").textContent = x ? plain(x) : ""; };
 function page(id, title) { for (const p of PAGES) $(p).hidden = p !== id; $("t-title").textContent = title; problem(); }
@@ -44,8 +44,10 @@ function edit(t) {
 $("t-edit").onsubmit = async (e) => {
   e.preventDefault();
   const role = (id) => { const [provider, model] = JSON.parse($(id).value); return { provider, model }; }, place = $("t-place").value;
+  if (saving) return; saving = true;                 // a second press is not a second template
   try { await window.hangardive.templateSave({ id: editing, name: $("t-name").value, text: $("t-text").value, place: place === "browser" ? "" : place, acts: role("t-acts"), checks: role("t-checks"), want: $("t-want").value, columns: $("t-columns").value.split(",") }); await list(); }
   catch (x) { problem(x); }
+  finally { saving = false; }
 };
 
 const values = () => Object.fromEntries([...$("t-fields").querySelectorAll("input")].map((i) => [i.name, i.value]));
@@ -56,21 +58,23 @@ async function preview() {
   try { const p = await window.hangardive.templatePreview(using, values()); if (turn !== looks) return; $("t-finished").textContent = p.text; $("t-sees").textContent = p.sees; shownAs = p.shown; $("t-start").disabled = false; problem(); }
   catch (x) { if (turn !== looks) return; $("t-finished").textContent = $("t-sees").textContent = ""; problem(x); }
 }
-function fillIn(t) {
-  page("t-use", t.name); using = t.id;
-  $("t-fields").replaceChildren(...t.fields.map((f) => { const l = document.createElement("label"), i = document.createElement("input"); i.name = f; i.maxLength = 4000; i.required = true; i.oninput = preview; l.append(f, i); return l; }));
+/** `held`: what a waiting job was filled in with. */
+function fillIn(t, held = {}, waiting = null) {
+  page("t-use", t.name); using = t.id; replaces = waiting;
+  $("t-fields").replaceChildren(...t.fields.map((f) => { const l = document.createElement("label"), i = document.createElement("input"); i.name = f; i.maxLength = 4000; i.required = true; i.value = held[f] ?? ""; i.oninput = preview; l.append(f, i); return l; }));
   void preview(); $("t-fields").querySelector("input")?.focus();
 }
 $("t-use").onsubmit = async (e) => {
   e.preventDefault(); if (!shownAs || sending) return;
   sending = "job"; $("t-start").disabled = true;                // the new job comes to the front, as one written by hand does
-  try { await window.hangardive.templateStart(using, values(), shownAs); dialog.close(); }
+  try { await window.hangardive.templateStart(using, values(), shownAs, replaces); dialog.close(); }
   catch (x) { await preview(); problem(x); }
   finally { sending = ""; }
 };
 
 for (const b of dialog.querySelectorAll(".back")) b.onclick = () => void list();
-$("t-new").onclick = () => edit({ id: "", name: "", text: "", want: "", columns: [], place: chosenMachine ?? "", ...held.chosen });
+$("t-new").onclick = () => edit({ id: "", name: "", text: "", want: "", columns: [], place: chosenMachine, ...held.chosen });
+window.templateAgain = (q) => { dialog.showModal(); fillIn({ id: q.id, ...q.template }, q.template.values, q.id); };
 $("t-close").onclick = () => dialog.close();
 $("open-templates").onclick = () => { dialog.showModal(); void list(); };
 $("keep").onclick = async () => {

@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { jobList } from "../src/app/history.ts";
 import { templateList } from "../src/app/templates.ts";
-import { EXAMPLES, fields, fill, fromJob, jobFor, missing, readTemplate } from "../src/core/templates.ts";
+import { EXAMPLES, fields, fill, fromJob, jobFor, missing, missingIn, readTemplate } from "../src/core/templates.ts";
 
 const role = { provider: "local", model: "one" }, day = new Date(2026, 11, 31);
 const raw = { id: "a1", name: "Invoice", text: "Get the invoice from {provider} for {month}.", place: "", placeName: "Browser", acts: role, checks: role, want: "", columns: [] };
@@ -25,16 +26,27 @@ test("a template keeps only its own parts: no approval, password or raised limit
 test("the result that is expected is part of the job, and a job becomes a template again", () => {
   const t = { text: "List the {what} {{x}}", want: "One row each.", columns: ["Date", "Amount"] }, job = jobFor(t, { what: "bills" }, day);
   assert.equal(job, "List the bills {x}\nToday is 2026-12-31.\nThe result should be: One row each.\nGive the result as a table in Markdown with these columns: Date | Amount. Leave a cell empty if you did not find its value.");
-  assert.deepEqual(fromJob(job), { text: "List the bills {{x}}", want: "One row each.", columns: ["Date", "Amount"] });
-  assert.deepEqual(fromJob("Pay {it}"), { text: "Pay {{it}}", want: "", columns: [] });
+  assert.deepEqual(fromJob(job, true), { text: "List the bills {{x}}", want: "One row each.", columns: ["Date", "Amount"] });
+  assert.deepEqual(fromJob("Pay {it}", false), { text: "Pay {{it}}", want: "", columns: [] });
+  // A line of the person's own about the date stays, in a job by hand and above the one the app added.
+  assert.equal(fromJob("Book it.\nToday is 2026-01-01.", false).text, "Book it.\nToday is 2026-01-01.");
+  assert.equal(fromJob(jobFor({ text: "Book it.\nToday is 2026-01-01.", want: "", columns: [] }, {}, day), true).text, "Book it.\nToday is 2026-01-01.");
 });
 test("missing columns and empty cells are marked, and only the form is looked at", () => {
   const job = jobFor({ text: "Bills", want: "", columns: ["Date", "Amount", "Source"] }, {}, day);
   assert.equal(missing(job, "| Date | Amount | Source |\n|---|---|---|\n| 1 May | 3 € | a.example |"), "");
   assert.equal(missing(job, "Here:\n\n| date | **Amount** |\n| :-- | --: |\n| 1 May | |\n| – | 4 € |"), "Missing column: Source. Empty cells: 1 in Date, 1 in Amount.");
   assert.equal(missing(job, "Nothing found."), "Missing: the table with Date, Amount, Source.");
-  assert.equal(missing(job, "Yes, it is.", true), "");
+  // Only the first answer is measured: a further question may ask for something else.
+  const table = "| Date | Amount | Source |\n|---|---|---|\n| 1 May | 3 € | a.example |";
+  assert.equal(missingIn({ title: job, answer: "| Date |\n|---|\n| 1 |", steps: [{ kind: "answer", text: table }] }), "");
+  assert.equal(missingIn({ title: job, answer: "Yes, it is.", steps: [{ kind: "answer", text: "Nothing." }] }), "Missing: the table with Date, Amount, Source.");
   assert.equal(missing("Bills", "Nothing found."), "");
+});
+test("a bar written as \\| stays in its cell, and a row with too many cells is said", () => {
+  const job = jobFor({ text: "Bills", want: "", columns: ["Name", "Amount"] }, {}, day), head = "| Name | Amount |\n|---|---|\n";
+  assert.equal(missing(job, `${head}| A \\| B | |`), "Empty cells: 1 in Amount.");
+  assert.equal(missing(job, `${head}| A | 3 | extra |`), "Rows with more cells than columns: 1.");
 });
 
 function place() {
@@ -50,6 +62,25 @@ test("templates are kept encrypted, changed and deleted", async () => {
     assert.doesNotMatch(readFileSync(join(p.dir, "templates"), "utf8"), /invoice|Other/i);
     await s.save(readTemplate({ ...raw, name: "Changed" })); await s.remove("b2");
     assert.deepEqual((await p.start().all()).map((t) => t.name), ["Changed"]); assert.deepEqual(readdirSync(p.dir), ["templates"]);
+  } finally { p.end(); }
+});
+test("a slow first read does not bring back the old list, and an entry that cannot be used stays in the file", async () => {
+  const p = place(); try {
+    const odd = { id: "z9", name: "From a newer version", text: "" }, plain = (b: Buffer) => Buffer.from(b.map((x) => x ^ 90)).toString();
+    writeFileSync(join(p.dir, "templates"), Buffer.from(Buffer.from(JSON.stringify([odd])).map((b) => b ^ 90)));
+    let reads = 0;
+    const s = templateList(p.dir, { ready: async () => true, seal: async (t) => Buffer.from(Buffer.from(t).map((b) => b ^ 90)), open: async (b) => { await new Promise((ok) => setTimeout(ok, reads++ ? 80 : 5)); return plain(b); } });
+    const first = s.all(), slow = s.all(); await first; await s.save(readTemplate(raw)); await slow;
+    assert.deepEqual((await s.all()).map((t) => t.name), ["Invoice"]);
+    assert.deepEqual(JSON.parse(plain(readFileSync(join(p.dir, "templates")))).at(-1), odd);
+  } finally { p.end(); }
+});
+test("a job keeps where it ran and its models by their ids, and an old one has neither", async () => {
+  const p = place(); try {
+    const origin = { place: "space:1", acts: role, checks: role, templated: true }, job = { id: "j1", status: "done", title: "x", steps: [] };
+    const list = jobList(p.dir, { ready: async () => true, seal: async (t) => Buffer.from(t), open: async (b) => b.toString() });
+    await list.save([{ ...job, origin }, { ...job, id: "j2" }] as never);
+    const { jobs } = await list.load(); assert.deepEqual(jobs.map((j) => j.origin), [origin, undefined]);
   } finally { p.end(); }
 });
 test("without the Keychain nothing is written, and a file that cannot be read is never written over", async () => {

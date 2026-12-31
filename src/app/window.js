@@ -13,15 +13,17 @@ function rich(text) {
     return e;
   };
   let list = null, block = [];
-  const cells = (l) => l.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim()), rows = text.split("\n");
-  const row = (tag, words, n) => { const tr = document.createElement("tr"); for (let i = 0; i < n; i++) { const c = make(tag, words[i] ?? ""); if (tag === "td" && /^[-–—]*$/.test(words[i] ?? "")) c.className = "empty"; tr.append(c); } return tr; };
+  const cells = (l) => l.trim().replace(/^\||(?<!\\)\|$/g, "").split(/(?<!\\)\|/).map((c) => c.replace(/\\\|/g, "|").trim()), rows = text.split("\n");     // `\|` is a bar inside a cell
+  const row = (tag, words, n, named) => { const tr = document.createElement("tr"); for (let i = 0; i < n; i++) { const c = make(tag, words[i] ?? ""); if (tag === "td") c.className = i >= named ? (words[i] === undefined ? "" : "extra") : /^[-–—]*$/.test(words[i] ?? "") ? "empty" : ""; tr.append(c); } return tr; };
   const flush = () => { if (block.length) out.push(make("p", block.join("\n"))); block = []; };
   for (let n = 0; n < rows.length; n++) {
     const l = rows[n];
     // A table: a line of names, a line of dashes, then the rows.
     if (l.includes("|") && rows[n + 1]?.includes("|") && /^[\s|:-]*-[\s|:-]*$/.test(rows[n + 1])) {
-      flush(); list = null; const head = cells(l), table = document.createElement("table"); table.append(row("th", head, head.length));
-      for (n += 2; n < rows.length && rows[n].includes("|"); n++) table.append(row("td", cells(rows[n]), head.length));
+      flush(); list = null; const head = cells(l), body = [], table = document.createElement("table");
+      for (n += 2; n < rows.length && rows[n].includes("|"); n++) body.push(cells(rows[n]));
+      // A row with more cells than there are names keeps them all, marked.
+      const wide = Math.max(head.length, ...body.map((r) => r.length)); table.append(row("th", head, wide), ...body.map((r) => row("td", r, wide, head.length)));
       n--; out.push(table); continue;
     }
     const h = /^#{1,4}\s+(.+)/.exec(l), li = /^\s*(?:[-*•]|(\d{1,3})[.)])\s+(.+)/.exec(l);
@@ -65,7 +67,8 @@ function queue(list) {
   $("next").replaceChildren(...list.map((q) => {
     const d = document.createElement("div"), b = document.createElement("button"), t = document.createElement("span"), x = document.createElement("button"); d.role = "listitem";
     t.textContent = q.title; b.append(t); b.title = `${q.title.slice(0, 300)}\n\nClick to change it`; if (q.on || q.problem) { const s = document.createElement("small"); s.textContent = q.problem || `On ${q.on}`; s.className = q.problem ? "bad" : ""; t.append(s); }
-    b.onclick = async () => { if ($("what").readOnly) return; view(""); draw(); if ($("what").value.trim()) return said(new Error("Send or delete the text here first. Then this job can be changed.")); $("what").readOnly = true; const was = await window.hangardive.unqueue(q.id).finally(() => { $("what").readOnly = false; }); if (!was) return; view(""); $("what").value = was.what; chosenName = was.on; choosePlace(was.place); };
+    b.onclick = async () => { if (q.template) return window.templateAgain(q);      // filled in again: it keeps its models
+      if ($("what").readOnly) return; view(""); draw(); if ($("what").value.trim()) return said(new Error("Send or delete the text here first. Then this job can be changed.")); $("what").readOnly = true; const was = await window.hangardive.unqueue(q.id).finally(() => { $("what").readOnly = false; }); if (!was) return; view(""); $("what").value = was.what; chosenName = was.on; choosePlace(was.place); };
     x.className = "remove"; x.textContent = "×"; x.title = "Remove"; x.setAttribute("aria-label", `Remove ${q.title.slice(0, 80)}`); x.onclick = () => window.hangardive.unqueue(q.id);
     d.append(b, x); return d;
   }));
@@ -118,10 +121,11 @@ function turns(s) {
   if (turn.answer) { before.push(turn); turn = { asked: "", steps: [], answer: "" }; }
   return { before, turn };
 }
-function earlier(t) {
+/** `note`: what this answer lacks of the table that was asked for. */
+function earlier(t, note = "") {
   const d = document.createElement("div"), a = document.createElement("p"), r = document.createElement("div"); d.className = "turn"; a.className = "asked"; a.textContent = t.asked; r.className = "result"; r.append(...rich(t.answer)); if (t.asked) d.append(a);
   if (t.steps.length) { const f = document.createElement("details"), h = document.createElement("summary"), l = document.createElement("ol"), n = t.steps.filter((x) => x.kind !== "person").length; h.textContent = `${n} ${n === 1 ? "step" : "steps"}`; l.className = "steps"; l.append(...t.steps.map((x) => item(x.text, x.kind === "person" ? "person" : ""))); f.append(h, l); d.append(f); }
-  const p = document.createElement("div"); p.className = "proof"; p.append(...proof(t.proof)); d.append(r, p); return d;
+  const p = document.createElement("div"); p.className = "proof"; p.append(...proof(t.proof)); d.append(r); if (note) { const m = document.createElement("p"); m.className = "missing"; m.textContent = note; d.append(m); } d.append(p); return d;
 }
 /** What the two models of a job took so far, a line each. All requests count, also those in vain. Every amount is an estimate. */
 const many = (n) => (n < 1000 ? `${n}` : n < 1e6 ? `${(n / 1000).toFixed(1)}k` : `${(n / 1e6).toFixed(1)}M`);
@@ -171,7 +175,7 @@ function show(s) {
   $("mode").hidden = !live; $("mode").value = s?.mode ?? "usual"; $("mode").className = s?.mode === "all" ? "all" : ""; $("mode").disabled = s?.status === "stopping";
   $("screen").alt = s?.machine ? "Screen of the machine" : "Browser in the VM";
   $("goes").textContent = `Mouse and keyboard go to the ${s?.machine ? "machine" : "browser"} while you are in the live view. The agent waits.`;
-  const list = $("steps"), steps = turn.steps, kept = JSON.stringify(before.map((t) => t.proof ?? 0)); if ($("earlier").children.length !== before.length || other || shownKept !== kept) { shownKept = kept; $("earlier").replaceChildren(...before.map(earlier)); list.replaceChildren(); } $("asked").textContent = turn.asked; if (other || steps.length < list.children.length || steps.length >= 300) list.replaceChildren();
+  const list = $("steps"), steps = turn.steps, kept = JSON.stringify([s?.missing, before.map((t) => t.proof ?? 0)]); if ($("earlier").children.length !== before.length || other || shownKept !== kept) { shownKept = kept; $("earlier").replaceChildren(...before.map((t, i) => earlier(t, i ? "" : s.missing))); list.replaceChildren(); } $("asked").textContent = turn.asked; if (other || steps.length < list.children.length || steps.length >= 300) list.replaceChildren();
   steps.slice(list.children.length).forEach((x) => list.append(item(x.text, x.kind === "person" ? "person" : "")));
   const n = steps.filter((x) => x.kind !== "person").length, end = s && (!live || open) ? s.answer : "", fold = !!end && (open || s.status === "done");
   $("trail").classList.toggle("none", !steps.length); $("trail").querySelector("summary").textContent = `${n} ${n === 1 ? "step" : "steps"}`;
@@ -180,7 +184,7 @@ function show(s) {
   $("page").textContent = s?.page || (s?.machine?.name ?? "");
   if (!live || s.status === "starting") { $("screen").hidden = true; $("screen").removeAttribute("src"); }
   $("ended").textContent = open ? `The ${s.machine ? "machine" : "page"} stays open for 15 minutes, or until a waiting job starts, so you can ask more. Finish ${s.machine?.keep ? "shuts it down" : `deletes the ${s.machine ? "copy" : "VM"}`} now.` : s && !live ? `${text}. ${after(s.machine)}` : ""; $("finish").hidden = !open; $("finish").title = s?.machine?.keep ? "End the job and shut down the machine" : "End the job and delete its virtual machine"; body.toggle("open", open); $("back").hidden = live || s?.machine?.trouble !== "unclean"; if (other || shownAnswer !== end) { shownAnswer = end; $("result").replaceChildren(...rich(end)); $("proof").replaceChildren(...proof(end ? s.proof : null)); $("copy").textContent = "Copy"; } $("copy").hidden = !end;
-  $("missing").textContent = end ? s.missing ?? "" : ""; $("keep").hidden = !s || live && !open;
+  $("missing").textContent = end && !before.length ? s.missing ?? "" : "";      // the note belongs to the first answer $("keep").hidden = !s || live && !open;
   $("unclear").hidden = !check; $("unclear-step").textContent = check ? s.unclear ?? "" : "";
   $("used").textContent = used(s?.used);
   if (s?.ask?.id !== (ask ?? undefined)) question(s?.ask ?? null);

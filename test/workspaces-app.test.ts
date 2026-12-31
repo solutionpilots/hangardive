@@ -152,19 +152,47 @@ test("deleting asks first, takes the kept sign-ins along, and the window chooses
 test("a template is saved, filled in and started with its own models, asks as usual, and says what is missing", async () => {
   const d = win.locator("#templates"); await win.click("#open-templates"); assert.equal(await d.locator("#t-close").isVisible(), true); await d.locator("#t-new").click();
   await d.locator("#t-name").fill("Pay a bill"); await d.locator("#t-text").fill("Pay the invoice of {provider}"); await d.locator("#t-place").selectOption("browser");
-  await d.locator("#t-acts").selectOption(JSON.stringify(["local", "two"])); await d.locator("#t-checks").selectOption(JSON.stringify(["local", "one"])); await d.locator("#t-columns").fill("Date, Amount"); await shot(win, "template-edit"); await d.locator("#t-edit .go").click();
-  const row = d.locator("#t-own li", { hasText: "Pay a bill" }); await row.waitFor(); assert.doesNotMatch(readFileSync(join(data, "templates"), "latin1"), /Pay the invoice/); await shot(win, "template-list");
+  await d.locator("#t-acts").selectOption(JSON.stringify(["local", "two"])); await d.locator("#t-checks").selectOption(JSON.stringify(["local", "one"])); await d.locator("#t-columns").fill("Date, Amount"); await shot(win, "template-edit");
+  await d.locator("#t-edit").evaluate((f: any) => { f.requestSubmit(); f.requestSubmit(); });      // a second press is not a second template
+  const row = d.locator("#t-own li", { hasText: "Pay a bill" }); await row.first().waitFor(); await win.waitForTimeout(300); assert.equal(await d.locator("#t-own li").count(), 1); assert.doesNotMatch(readFileSync(join(data, "templates"), "latin1"), /Pay the invoice/); await shot(win, "template-list");
   await row.getByRole("button", { name: "Use" }).click(); assert.equal(await d.locator("#t-start").isDisabled(), true); await d.locator("#t-fields input").fill("Acme");
-  await until(() => d.locator("#t-start").isEnabled()); assert.match((await d.locator("#t-finished").textContent())!, /^Pay the invoice of Acme\nToday is \d{4}-\d\d-\d\d\.\nGive the result as a table/); assert.match((await d.locator("#t-sees").textContent())!, /this Mac|127\.0\.0\.1|Local/); await shot(win, "template-use");
+  await until(() => d.locator("#t-start").isEnabled()); assert.match((await d.locator("#t-finished").textContent())!, /^Pay the invoice of Acme\nToday is \d{4}-\d\d-\d\d\.\nGive the result as a table/); assert.match((await d.locator("#t-sees").textContent())!, /this Mac|127\.0\.0\.1|Local/); assert.match((await d.locator("#t-sees").textContent())!, /^Runs in: Browser\. Acts: two\. Checks: one\. The job asks as with Auto\./); await shot(win, "template-use");
   heard.length = 0; await d.locator("#t-start").click(); await status(/Waiting for approval/); assert.equal(await d.isVisible(), false);      // nothing is approved by a template
   assert.equal(heard[0].model, "two"); assert.ok(heard.every((h) => h.job.startsWith("Pay the invoice of Acme\nToday is ")));
   await win.click("#yes"); await win.waitForFunction(() => /Missing: the table with Date, Amount\./.test(document.getElementById("missing")!.textContent!)); await shot(win, "template-answer");
-  await win.click("#keep"); await d.locator("#t-edit").waitFor(); assert.equal(await d.locator("#t-text").inputValue(), "Pay the invoice of Acme"); assert.equal(await d.locator("#t-columns").inputValue(), "Date, Amount"); await d.locator(".back:visible").click(); await d.locator("#t-close").click();
+  await win.click("#keep"); await d.locator("#t-edit").waitFor(); assert.equal(await d.locator("#t-text").inputValue(), "Pay the invoice of Acme"); assert.equal(await d.locator("#t-columns").inputValue(), "Date, Amount");
+  assert.equal(await d.locator("#t-acts").inputValue(), JSON.stringify(["local", "two"])); assert.equal(await d.locator("#t-place").inputValue(), "browser"); await d.locator(".back:visible").click(); await d.locator("#t-close").click();
   // While another job runs, it waits its turn and keeps its own models. This is the start without the window that shows it.
   await win.click("#fresh"); await win.click("#machine"); await win.locator(".places button", { hasText: "Browser" }).first().click(); await win.fill("#what", "Pay the invoice"); await win.click("#go"); await status(/Waiting for approval/);
   assert.equal(await win.evaluate(async () => { const h = (window as any).hangardive, id = (await h.templates()).list.find((x: any) => x.name === "Pay a bill").id, p = await h.templatePreview(id, { provider: "Waiting" }); return h.templateStart(id, { provider: "Waiting" }, p.shown); }), true);
   heard.length = 0; await win.evaluate(() => (window as any).hangardive.stop()); await until(() => heard.some((h) => h.job.startsWith("Pay the invoice of Waiting"))); assert.equal(heard.find((h) => h.job.startsWith("Pay the invoice of Waiting"))!.model, "two");
   await until(async () => (await win.evaluate(async () => (await (window as any).hangardive.state()).title)).startsWith("Pay the invoice of Waiting")); await status(/Waiting for approval/); await win.evaluate(() => (window as any).hangardive.stop()); await status(/^Stopped/);
+  // How much it asks is part of what was seen: changed before the start, it does not start.
+  const mode = async (m: string) => { await answers(0); assert.equal(await s.evaluate(async (m) => (await (window as any).settings.spaceUpdate("", { mode: m })).error ?? "", m), ""); };
+  const look = () => win.evaluate(async () => { const h = (window as any).hangardive, id = (await h.templates()).list.find((x: any) => x.name === "Pay a bill").id; return { id, shown: (await h.templatePreview(id, { provider: "Waiting" })).shown }; });
+  const start = (p: { id: string; shown: string }) => win.evaluate(async (p) => { try { return await (window as any).hangardive.templateStart(p.id, { provider: "Waiting" }, p.shown); } catch (e) { return (e as Error).message; } }, p);
+  const old = await look(); await mode("ask"); assert.match(String(await start(old)), /changed meanwhile/);
+  // A waiting one keeps its models when it is filled in again, gets the date of its start, and never asks less.
+  await win.click("#fresh"); await win.fill("#what", "Pay the invoice"); await win.click("#go"); await status(/Waiting for approval/); assert.equal(await start(await look()), true);
+  await win.locator("#next [role=listitem] button").first().click(); await d.locator("#t-use").waitFor(); assert.equal(await d.locator("#t-fields input").inputValue(), "Waiting");
+  await d.locator("#t-fields input").fill("Later on"); await until(async () => (await d.locator("#t-finished").textContent())!.includes("Later on") && await d.locator("#t-start").isEnabled()); await d.locator("#t-start").click(); await until(async () => !(await d.isVisible()));
+  await mode("usual");
+  await app.evaluate(() => { const g = globalThis as any, Real = g.Date; g.RealDate = Real; g.Date = class extends Real { constructor(...a: any[]) { if (a.length) super(...(a as [number])); else super(2031, 0, 2); } }; });
+  heard.length = 0; await win.evaluate(() => (window as any).hangardive.stop()); await until(() => heard.some((h) => h.job.startsWith("Pay the invoice of Later on")));
+  await app.evaluate(() => { const g = globalThis as any; g.Date = g.RealDate; });
+  const got = heard.find((h) => h.job.startsWith("Pay the invoice of Later on"))!; assert.equal(got.model, "two"); assert.match(got.job, /Today is 2031-01-02\./);
+  assert.equal(await win.evaluate(async () => (await (window as any).hangardive.state()).mode), "ask"); await status(/Waiting for approval/); await win.evaluate(() => (window as any).hangardive.stop()); await status(/^Stopped/);
+  // A job is found again by the id of its workspace, not by its name. One whose workspace is gone leaves the choice to the person.
+  await s.evaluate(() => (window as any).settings.spaceAdd("Twin")); const twin = `space:${space("Twin").id}`;
+  await win.evaluate(async (place) => { const h = (window as any).hangardive, m = await h.models(true, place); return h.start("Pay the invoice", m.agreed, undefined, place.slice(6)); }, twin); await status(/Waiting for approval/);
+  const from = () => win.evaluate(async () => { const h = (window as any).hangardive; return (await h.templateFrom((await h.state()).id)).place; });
+  await s.evaluate(async (id) => (window as any).settings.spaceUpdate(id, { name: "Renamed" }), twin.slice(6)); assert.equal(await from(), twin);
+  await s.evaluate(async (id) => (window as any).settings.spaceRemove(id), twin.slice(6)); await s.evaluate(() => (window as any).settings.spaceAdd("Twin")); assert.equal(await from(), null);
+  await win.evaluate(() => (window as any).hangardive.stop()); await status(/^Stopped/);
+  // A place that was chosen and is gone is not preselected as the browser.
+  await win.click("#fresh"); await win.click("#machine"); await win.locator(".places button", { hasText: "Twin" }).click();
+  await s.evaluate(async (id) => (window as any).settings.spaceRemove(id), space("Twin").id); await win.waitForTimeout(500);
+  await win.click("#open-templates"); await d.locator("#t-new").click(); assert.equal(await d.locator("#t-place").inputValue(), ""); await d.locator(".back:visible").click(); await d.locator("#t-close").click();
   // A workspace that is gone is said before the start, and no other one is taken.
   await s.evaluate(() => (window as any).settings.spaceAdd("Later")); await win.click("#open-templates"); await d.locator("#t-own li", { hasText: "Pay a bill" }).getByRole("button", { name: "Change" }).click(); await d.locator("#t-close").click();
   await win.evaluate(async () => { const h = (window as any).hangardive, t = (await h.templates()).list.find((x: any) => x.name === "Pay a bill"); await h.templateSave({ ...t, place: `space:${(await h.machines()).spaces.find((w: any) => w.name === "Later").id}` }); });
@@ -172,4 +200,9 @@ test("a template is saved, filled in and started with its own models, asks as us
   await win.click("#open-templates"); const gone = d.locator("#t-own li", { hasText: "Pay a bill" }); await until(async () => /“Later” was deleted/.test((await gone.textContent())!)); assert.equal(await gone.getByRole("button", { name: "Use" }).isDisabled(), true);
   await gone.getByRole("button", { name: "Delete" }).click(); await gone.getByRole("button", { name: "Really Delete?" }).click(); await until(async () => await d.locator("#t-own li").count() === 0); assert.equal(await d.locator("#t-examples li").count(), 3); await d.locator("#t-close").click();
   await win.evaluate(() => (window as any).hangardive.stop());
+  // A bar in a cell, a cell too many, and the note that stays at the first answer. The window draws what it is told.
+  await win.evaluate(() => (window as any).state({ id: "drawn", status: "done", title: "Bills", page: "", ask: null, help: "", notice: "", why: "", allowed: [], hosts: [], added: [], mode: "usual", client: "", answer: "Yes.", missing: "Missing column: Date.",
+    steps: [{ kind: "answer", text: "| Name | Amount |\n|---|---|\n| A \\| B | 3 | more |" }, { kind: "person", text: "Sure?" }] }));
+  assert.deepEqual(await win.locator("#earlier td").allTextContents(), ["A | B", "3", "more"]); assert.equal(await win.locator("#earlier td.extra").textContent(), "more");
+  assert.equal(await win.locator("#earlier .turn .missing").textContent(), "Missing column: Date."); assert.equal(await win.locator("#missing").textContent(), "");
 });

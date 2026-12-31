@@ -3,9 +3,12 @@ import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSyn
 import { basename, join } from "node:path";
 import type { State, Tally } from "../core/job.ts";
 import { readProof } from "../core/proof.ts";
+import type { Role } from "../core/models.ts";
 import { ENDED } from "../core/work.ts";
 
-export type Listed = State & { machine?: { name: string; keep: boolean; trouble: string }; space?: string };
+/** Where a job of the person ran, by id, and with which models. `templated`: its words end with what a template added. */
+export type Origin = { place: string; acts: NonNullable<Role>; checks: NonNullable<Role>; templated: boolean };
+export type Listed = State & { machine?: { name: string; keep: boolean; trouble: string }; space?: string; origin?: Origin };
 export type Crypt = { ready: () => Promise<boolean>; seal: (text: string) => Promise<Buffer>; open: (sealed: Buffer) => Promise<string> };
 /** Only what the list shows, each part with the type it must have. Anything else in the file does not count. */
 function read(j: any): Listed[] {
@@ -14,7 +17,8 @@ function read(j: any): Listed[] {
   const whole = (n: unknown) => Number.isInteger(n) && (n as number) >= 0, tally = (x: any): Tally | null => (whole(x?.calls) && whole(x.tokens) && whole(x.unpriced) && whole(x.guessed) && typeof x.cost === "number" && x.cost >= 0 ? { calls: x.calls, tokens: x.tokens, cost: x.cost, unpriced: x.unpriced, guessed: x.guessed, ...(whole(x.most) && x.most ? { most: x.most } : {}) } : null);
   const acts = tally(j.used?.acts), checks = tally(j.used?.checks), used = acts && checks ? { used: { acts, checks } } : {};
   const steps = (Array.isArray(j.steps) ? j.steps : []).filter((s: any) => typeof s?.text === "string" && kinds.includes(s.kind)).slice(-300).map((s: any) => ({ text: s.text, kind: s.kind, ...(s.kind === "answer" ? proof(s.proof) : {}) }));
-  return [{ id: j.id, title: text(j.title), status: j.status, page: "", ask: null, help: "", notice: "", why: text(j.why), allowed: [], hosts: [], answer: text(j.answer), ...(j.status === "unclear" ? { unclear: text(j.unclear) } : {}), ...proof(j.proof), ...used, client: text(j.client), added: [], mode: ["ask", "usual", "all"].includes(j.mode) ? j.mode : "usual", steps, space: text(j.space), ...(j.machine ? { machine: { name: text(j.machine.name), keep: j.machine.keep === true, trouble: text(j.machine.trouble) } } : {}) }];
+  const role = (r: any) => (typeof r?.provider === "string" && typeof r.model === "string" ? { provider: r.provider, model: r.model } : null), from = role(j.origin?.acts), by = role(j.origin?.checks);
+  return [{ ...(typeof j.origin?.place === "string" && from && by ? { origin: { place: j.origin.place, acts: from, checks: by, templated: j.origin.templated === true } } : {}), id: j.id, title: text(j.title), status: j.status, page: "", ask: null, help: "", notice: "", why: text(j.why), allowed: [], hosts: [], answer: text(j.answer), ...(j.status === "unclear" ? { unclear: text(j.unclear) } : {}), ...proof(j.proof), ...used, client: text(j.client), added: [], mode: ["ask", "usual", "all"].includes(j.mode) ? j.mode : "usual", steps, space: text(j.space), ...(j.machine ? { machine: { name: text(j.machine.name), keep: j.machine.keep === true, trouble: text(j.machine.trouble) } } : {}) }];
 }
 /** A list that cannot be read is never thrown away: the Keychain may only be out of reach for a moment. It is put aside, tried again at every start, and comes back into the list. */
 export function jobList(dir: string, crypt: Crypt, pause = 2000) {
