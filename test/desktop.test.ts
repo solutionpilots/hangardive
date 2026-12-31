@@ -54,7 +54,7 @@ const GREY = [
 ].map((t) => gunzipSync(Buffer.from(t, "base64")));
 
 /** Speaks like the engine: one line, its answer, the next line. `stale_target`, `cut_short` and a halt end a turn. */
-function setup(turns: string[][] | null, o: { mode?: Mode; slow?: number; waits?: number[]; screen?: Words; judge?: Judge | null; parkMs?: number; linger?: number; think?: (h: Hands) => Brain; onRead?: () => void; near?: (w: Words) => Words; onCompare?: (box: { w: number }) => void; onInput?: (e: HostInput[], show: (w: Words) => void) => void | Promise<void> } = {}) {
+function setup(turns: string[][] | null, o: { mode?: Mode; slow?: number; waits?: number[]; screen?: Words; judge?: Judge | null; parkMs?: number; linger?: number; link?: { again?: () => Promise<void>; checked?: Promise<void> }; think?: (h: Hands) => Brain; onRead?: () => void; near?: (w: Words) => Words; onCompare?: (box: { w: number }) => void; onInput?: (e: HostInput[], show: (w: Words) => void) => void | Promise<void> } = {}) {
   let now = o.screen ?? EDITOR, seq = 1, over = (_: string) => {}, lose = (_: Error) => {}; const sent: HostInput[][] = [], released: number[] = [], answers: string[] = [], runs: string[] = [], pictures = new Map<Buffer, Words>(), cuts = new Map<string, Words>();
   const show = (w: Words) => { now = w; seq++; };
   let width = 1280;
@@ -67,6 +67,13 @@ function setup(turns: string[][] | null, o: { mode?: Mode; slow?: number; waits?
     // As the real one: what is still on its way fails first, and then the machine is gone.
     end: () => over("ended"), gone: new Promise((r) => (over = (why) => { lose(new Error(why)); r(why); })),
   };
+  // A connected computer: while it is cut off, everything fails, and `again` brings it back.
+  let cut = ""; const heard: ((why: string) => void)[] = [], broken: ((e: Error) => void)[] = [];
+  const drop = (why = "The connection was lost.") => { cut = why; for (const f of heard) f(why); for (const f of broken.splice(0)) f(new Error(why)); };
+  if (o.link) {
+    const { frame, input } = machine, up = <T>(f: () => Promise<T>) => (cut ? Promise.reject(new Error(cut)) : Promise.race([f(), new Promise<never>((_, no) => broken.push(no))]));
+    Object.assign(machine, { frame: (w?: object) => up(() => frame(w)), input: (e: HostInput[]) => up(() => input(e)), link: { dropped: (f: (why: string) => void) => { heard.push(f); }, checked: o.link.checked ?? Promise.resolve(), again: async () => { await o.link!.again?.(); cut = ""; seq++; } } });
+  }
   const reader: Reader = {
     words: async (j) => { if (o.slow) await new Promise((r) => setTimeout(r, o.slow)); o.onRead?.(); return seen(pictures.get(j) ?? cuts.get(j.toString()) ?? {}); }, cut: async (j) => { const id = `cut${cuts.size}`; cuts.set(id, (o.near ?? ((w) => w))(pictures.get(j)!)); return Buffer.from(id).toString("base64"); }, end: () => {},
     changed: async (a, b, box) => { o.onCompare?.(box); const [x, y] = [a, b].map((j) => Object.entries(pictures.get(j)!)), odd = [...x, ...y].filter(([t, p]) => !(x.some((e) => e[0] === t && e[1][0] === p[0]) && y.some((e) => e[0] === t && e[1][0] === p[0]))); return { columns: odd.some(([t, [px, py]]) => px + t.length * 4 >= box.x && px - t.length * 4 <= box.x + box.w && py >= box.y && py <= box.y + box.h) ? 40 : 0, all: odd.length / 20 }; },
@@ -96,7 +103,7 @@ function setup(turns: string[][] | null, o: { mode?: Mode; slow?: number; waits?
   const job = new DesktopJob("test", () => machine, think, 5, o.parkMs, o.judge === undefined ? yes : o.judge, () => reader, { mode: o.mode, linger: o.linger });
   const late = setTimeout(() => job.stop(), 9000); void job.finished.then(() => clearTimeout(late));      // a test that waits for nothing ends
   const until = async (...s: Status[]) => { while (!s.includes(job.state.status)) { assert.ok(!["done", "stopped", "failed", "unclear"].includes(job.state.status), `the job ended: ${job.state.why}`); await once(job, "state"); } };
-  return { job, sent, released, answers, runs, show, resize, until, die: (why: string) => over(why), captures: () => captures, keys: () => sent.flat().map((e) => (e.t === "text" ? `"${e.text}"` : e.t === "key" ? (e.down ? e.key : "") : e.t === "down" ? `${e.button}@${e.x},${e.y}` : "")).filter(Boolean).join(" ") };
+  return { job, sent, released, answers, runs, show, resize, until, drop, die: (why: string) => over(why), captures: () => captures, keys: () => sent.flat().map((e) => (e.t === "text" ? `"${e.text}"` : e.t === "key" ? (e.down ? e.key : "") : e.t === "down" ? `${e.button}@${e.x},${e.y}` : "")).filter(Boolean).join(" ") };
 }
 
 // Each job waits until its screen stands still, so they run at the same time.
@@ -1226,4 +1233,59 @@ test("much text on the screen goes to the second model, and more than it can get
   const full = (n: number): Seen => ({ width: 1280, height: 9000, words: Array.from({ length: n }, (_, i): Seen["words"][number] => [`Row${i}abcdefghijklmno`, i, 300, 20 + i * 14, 160, 10]) }), step = readStep("click 380 25") as Step;
   const some = look(step, full(400), NOTHING), all = look(step, full(900), NOTHING); assert.match(some.facts.screen!, /Row399a/); assert.equal(some.more, false); assert.ok(!judgeStep(some, step).reasons.some((r) => /More text/.test(r)));
   assert.equal(all.more, true); const v = judgeStep(all, step); assert.ok(v.reasons.includes("More text on the screen than can be checked")); assert.equal(v.repeat, false);
+});
+
+describe("a connected computer", () => {
+  const real = (turns: string[][], o: Parameters<typeof setup>[1] = {}) => setup(turns, { link: {}, ...o });
+  const say = (t: ReturnType<typeof setup>, ok = true) => t.job.reply(t.job.state.ask!.id, ok, true);
+  test("every step asks by itself, also a turn of the wheel, a move, Page Down and one that a judge finds harmless, and none for the rest of the job", async () => {
+    const t = real([["scroll 640 400 0 240", "move 600 300", "press pagedown", "press escape", 'click "File"', 'click "File"', 'type "hello"', 'done "ok"']], { mode: "all" }), asked: string[] = [];
+    for (let i = 0; i < 7; i++) {
+      await t.until("waiting"); const a = t.job.state.ask!; asked.push(`${a.act.do} ${"text" in a.act ? a.act.text : a.facts.label}`); assert.equal(a.repeat, false); assert.ok(a.reasons.some((r) => /real computer/.test(r))); assert.equal(t.sent.length, i);
+      assert.equal(t.job.reply(a.id, true, true, true), false, "not for the rest of the job"); say(t); await once(t.job, "state");
+    }
+    await t.job.finished; assert.equal(t.job.state.status, "done"); assert.deepEqual(asked, ["scroll down 2", "move ", "press pagedown", "press escape", "click File", "click File", "type hello"]);
+    assert.equal(t.job.state.steps[0].text, "Scrolled down 2 at the place 640, 400");
+  });
+  test("nothing switches the questions off, and the person can see what kind it is", async () => {
+    const t = real([['click "File"', 'done "ok"']], { mode: "all" }); assert.deepEqual([t.job.state.mode, t.job.state.real], ["ask", true]);
+    for (const m of ["all", "usual"] as const) t.job.setMode(m); assert.equal(t.job.state.mode, "ask"); await t.until("waiting"); assert.equal(t.sent.length, 0); say(t, false); await t.job.finished; assert.equal(t.job.state.status, "stopped"); assert.equal(t.sent.length, 0);
+  });
+  test("the person in control is not asked", async () => {
+    const t = real([["press escape"], ['done "ok"']]); await t.until("waiting"); t.job.take(); await t.until("takeover");
+    t.job.input([{ t: "move", x: 0.5, y: 0.5, button: 0, buttons: 0, clicks: 0, mods: 0 }]); while (!t.sent.length) await new Promise((r) => setTimeout(r, 5)); assert.equal(t.job.state.ask, null); t.job.give(); await t.job.finished; assert.equal(t.job.state.status, "done");
+  });
+  test("only what a US keyboard has is typed", async () => {
+    const t = real([['type "Grüße"'], ['done "ok"']], { screen: WRITER }); await t.job.finished; assert.equal(t.sent.length, 0); assert.match(t.answers[0], /US keyboard/);
+  });
+  test("a lost connection takes the open question away and pauses; the next picture is shown, and only then it goes on", async () => {
+    let tries = 0; const shown: number[] = [], t = real([['click "File"'], ['click "Edit"', 'done "ok"']], { link: { again: async () => { if (!tries++) throw new Error("Nothing answers."); } } });
+    await t.until("waiting"); const { id } = t.job.state.ask!; t.drop(); assert.equal(t.job.state.status, "paused"); assert.equal(t.job.state.ask, null); assert.match(t.job.state.notice, /lost.*keeps running/); assert.equal(t.job.reply(id, true, true), false); assert.equal(t.sent.length, 0);
+    t.job.resume(); while (!/Nothing answers.*tries again/.test(t.job.state.notice)) await once(t.job, "state"); assert.equal(t.job.state.status, "paused");
+    t.job.on("screen", () => shown.push(1)); t.job.resume(); while (!/connection is back/.test(t.job.state.notice)) await once(t.job, "state"); assert.equal(t.job.state.status, "paused"); assert.ok(shown.length); assert.equal(t.sent.length, 0);
+    t.job.resume(); await t.until("waiting"); assert.equal(t.job.state.ask!.facts.label, "Edit"); say(t); await t.job.finished; assert.equal(t.job.state.status, "done"); assert.equal(t.sent.length, 1);
+  });
+  test("a step on its way when the connection goes is unclear and never sent again: the person has to look", async () => {
+    const t = real([['click "File"', 'click "Edit"'], ['done "ok"']], { onInput: () => { setTimeout(() => t.drop()); return new Promise(() => {}); } });
+    await t.until("waiting"); say(t); await t.until("paused"); assert.equal(t.sent.length, 1);
+    t.job.resume(); while (!/connection is back/.test(t.job.state.notice)) await once(t.job, "state"); t.job.resume(); await t.until("waiting"); assert.match(t.job.state.help, /Nobody knows whether this step arrived: Clicked “File”/); assert.equal(t.job.state.ask, null);
+    t.job.take(); await t.until("takeover"); t.job.give(); await t.job.finished; assert.equal(t.job.state.status, "done"); assert.equal(t.sent.length, 1);
+  });
+  test("a step that went out, with no picture after it, is unclear too; with a newer picture it is not", async () => {
+    for (const after of [false, true]) {
+      const t = real([['click "File"', 'click "Edit"', 'done "ok"']], after ? { onInput: (_, show) => { show({ ...EDITOR, Open: [40, 80] }); } } : {}); await t.until("waiting"); say(t); await once(t.job, "state"); await t.until("waiting"); t.drop(); t.job.stop(); await t.job.finished;
+      assert.deepEqual([t.job.state.status, t.job.state.unclear], after ? ["stopped", undefined] : ["unclear", "Clicked “File”"]);
+    }
+  });
+  test("a connection lost during a takeover pauses; Take Over connects again and gives control back at once", async () => {
+    const t = real([["press escape"], ['done "ok"']]); await t.until("waiting"); t.job.take(); await t.until("takeover"); t.drop(); assert.equal(t.job.state.status, "paused"); t.job.input([{ t: "move", x: 0.5, y: 0.5, button: 0, buttons: 0, clicks: 0, mods: 0 }]); assert.equal(t.sent.length, 0);
+    t.job.take(); await t.until("takeover"); assert.equal(t.job.state.notice, ""); t.job.give(); await t.job.finished; assert.equal(t.job.state.status, "done");
+  });
+  test("no model gets a picture before it is clear that this is another computer", async () => {
+    let clear = () => {}; const checked = new Promise<void>((r) => (clear = r)), t = real([['done "ok"']], { link: { checked } }); await new Promise((r) => setTimeout(r, 60)); assert.equal(t.job.state.status, "starting"); assert.equal(t.runs.length, 0); clear(); await t.job.finished; assert.equal(t.runs.length, 1);
+  });
+  test("lost at the start fails, and lost after the answer leaves the job done", async () => {
+    const a = real([['done "ok"']], { link: { checked: new Promise(() => {}) } }); a.drop("The computer does not answer."); a.die("The computer does not answer."); await a.job.finished; assert.equal(a.job.state.status, "failed"); assert.match(a.job.state.why, /does not answer/);
+    const b = real([['done "ok"']], { linger: 5000 }); await b.until("open"); b.drop(); await b.job.finished; assert.equal(b.job.state.status, "done");
+  });
 });

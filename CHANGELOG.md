@@ -1,5 +1,9 @@
 # Changes
 
+## Unreleased
+
+- A computer that exists already can be connected over VNC, under Settings, Machines: a real one, or a virtual machine that another program runs. It is not isolated and cannot be reset, so HangarDive says so before the first connection, every step of the agent asks you, and nothing is allowed for the rest of a job. If the connection is lost, the job pauses and repeats nothing by itself. Connections that are not encrypted are named as that. Other programs cannot use such a computer. See [Connected computers](docs/guide/computers.md)
+
 ## 0.4.0 (2026-12-31)
 
 - An answer from the browser shows where it comes from: up to three short quotes with their address. The app looks each one up in the text it got from the pages, and if there is none, the answer says so. Steps with an effect, such as sending or ordering, stand below: carried out, confirmed by the website with its words, or open. Other programs get the same with the result

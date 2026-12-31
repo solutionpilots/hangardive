@@ -27,16 +27,16 @@ set_ CFBundleShortVersionString "$V"; set_ CFBundleVersion "$V"; set_ LSMinimumS
 # The app itself never uses these. The pages run in the VM.
 for k in NSCameraUsageDescription NSMicrophoneUsageDescription NSBluetoothAlwaysUsageDescription NSBluetoothPeripheralUsageDescription NSAudioCaptureUsageDescription; do /usr/libexec/PlistBuddy -c "Delete :$k" "$C/Info.plist" 2>/dev/null || true; done
 # macOS asks the person once before the app may reach their internal network, and shows this sentence.
-/usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string Machines and the browser reach your internal network only if you chose that for them in the settings." "$C/Info.plist"
+/usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string Machines and the browser reach your internal network only if you chose that for them in the settings. A connected computer is reached at the address you entered." "$C/Info.plist"
 # An old version with a known fault, signed as it is, must not be passed off as an update.
 /usr/libexec/PlistBuddy -c "Add :ElectronSquirrelPreventDowngrades bool true" "$C/Info.plist"
 mkdir -p "$A/bin" "$A/scripts"
 [ -z "$FEED" ] || printf '%s\n' "$FEED" > "$A/update-feed"
 cp -R src guest assets package.json package-lock.json "$A/"; cp scripts/make-image.sh scripts/provision.sh scripts/swap-image.sh scripts/run-vm.sh scripts/hangardive-mcp "$A/scripts/"
 [ ! -f scripts/make-desktop.sh ] || cp scripts/make-desktop.sh "$A/scripts/"
-for b in hangardive-vm hangardive-read hangardive-panel.node HangarDive; do cp ".build/release/$b" "$A/bin/"; done
+for b in hangardive-vm hangardive-read hangardive-remote hangardive-panel.node HangarDive; do cp ".build/release/$b" "$A/bin/"; done
 # Debug symbols name the folder it was built in.
-strip -S "$A"/bin/hangardive-vm "$A"/bin/hangardive-read "$A"/bin/hangardive-panel.node "$A"/bin/HangarDive
+strip -S "$A"/bin/hangardive-vm "$A"/bin/hangardive-read "$A"/bin/hangardive-remote "$A"/bin/hangardive-panel.node "$A"/bin/HangarDive
 # A program that the code starts but the package lacks would show only in the middle of a job.
 for b in $(grep -rhoE 'bin, "[A-Za-z.-]+"' src | cut -d'"' -f2 | sort -u); do [ -x "$A/bin/$b" ] || { echo "missing in the package: $b" >&2; exit 1; }; done
 find "$A" -name __pycache__ -prune -exec rm -rf {} +

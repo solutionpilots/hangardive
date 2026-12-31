@@ -1,0 +1,96 @@
+// Mouse and keyboard for the other computer. Keys go out as on a US keyboard, with Shift pressed where that keyboard needs it.
+import Foundation
+
+struct Action: Decodable {
+    let t: String
+    var x, y, ms: Int?
+    var dx, dy: Double?
+    var button, key, text: String?
+    var down: Bool?
+}
+/// What a lost connection leaves pressed. The next one lets it go first.
+struct Held: Codable { var keys: [String] = [], buttons: [String] = [], x = 0, y = 0 }
+
+final class Hand {
+    private let send: ([UInt8]) throws -> Void
+    private(set) var held = Held()
+    init(_ send: @escaping ([UInt8]) throws -> Void) { self.send = send }
+
+    static let codes: [String: Int] = {
+        var t = ["enter": 0xff0d, "tab": 0xff09, "space": 0x20, "backspace": 0xff08, "escape": 0xff1b, "super": 0xffeb, "shift": 0xffe1, "alt": 0xffe9, "ctrl": 0xffe3,
+                 "home": 0xff50, "left": 0xff51, "up": 0xff52, "right": 0xff53, "down": 0xff54, "pageup": 0xff55, "pagedown": 0xff56, "end": 0xff57, "delete": 0xffff]
+        for i in 1...12 { t["f\(i)"] = 0xffbd + i }
+        for c in "abcdefghijklmnopqrstuvwxyz0123456789`-=[]\\;',./" { t[String(c)] = Int(c.asciiValue!) }
+        return t
+    }()
+    /// Which key writes this character, with Shift or without.
+    private static let shifted = Dictionary(uniqueKeysWithValues: zip("ABCDEFGHIJKLMNOPQRSTUVWXYZ~!@#$%^&*()_+{}|:\"<>?", "abcdefghijklmnopqrstuvwxyz`1234567890-=[]\\;',./"))
+    private static let upper = Dictionary(uniqueKeysWithValues: shifted.map { (String($1), Int($0.asciiValue!)) })
+    static func stroke(_ c: Character) -> (String, Bool)? {
+        if let k = shifted[c] { return (String(k), true) }
+        switch c {
+        case " ": return ("space", false)
+        case "\t": return ("tab", false)
+        case "\n", "\r", "\r\n": return ("enter", false)
+        default: return codes[String(c)].map { _ in (String(c), false) }
+        }
+    }
+    private static let bits = ["left": 1, "middle": 2, "right": 4]
+
+    /// Everything is checked before the first key goes out.
+    static func check(_ events: [Action], _ width: Int, _ height: Int) throws {
+        for e in events {
+            switch e.t {
+            case "text":
+                guard let text = e.text else { throw Fail("input", "Missing text.") }
+                guard text.allSatisfy({ stroke($0) != nil }) else { throw Fail("input", "Text needs a US keyboard character.") }
+            case "key": guard let k = e.key?.lowercased(), codes[k] != nil, e.down != nil else { throw Fail("input", "Unknown key.") }
+            case "pause": guard let ms = e.ms, (0...60_000).contains(ms) else { throw Fail("input", "Invalid pause.") }
+            case "move", "down", "up", "wheel":
+                guard let x = e.x, let y = e.y, x >= 0, y >= 0, x < width, y < height else { throw Fail("input", "Point outside the screen.") }
+                if e.t == "down" || e.t == "up" { guard bits[e.button ?? ""] != nil else { throw Fail("input", "Unknown button.") } }
+                if e.t == "wheel" { guard let dx = e.dx, let dy = e.dy, abs(dx) <= 1000, abs(dy) <= 1000 else { throw Fail("input", "Invalid wheel distance.") } }
+            default: throw Fail("input", "Unknown input.")
+            }
+        }
+    }
+
+    func key(_ name: String, _ down: Bool) throws {
+        if held.keys.contains(name) == down { return }
+        // With Shift held the sign that comes out is named, as other VNC programs do.
+        let code = held.keys.contains("shift") ? Self.upper[name] ?? Self.codes[name]! : Self.codes[name]!
+        if down { held.keys.append(name) }                  // before it goes out: if that fails, nobody knows
+        try send([4, down ? 1 : 0, 0, 0] + big32(code))
+        if !down { held.keys.removeAll { $0 == name } }
+    }
+    func type(_ c: Character) throws {
+        let (name, shift) = Self.stroke(c)!
+        try key("shift", shift)
+        try key(name, true)
+        try key(name, false)
+    }
+    private func pointer(_ more: Int = 0) throws { try send([5, UInt8(held.buttons.reduce(more) { $0 | Self.bits[$1]! })] + big16(held.x) + big16(held.y)) }
+    func move(_ x: Int, _ y: Int) throws { held.x = x; held.y = y; try pointer() }
+    func button(_ name: String, _ down: Bool) throws {
+        if down { if !held.buttons.contains(name) { held.buttons.append(name) }; try pointer() }
+        else { let was = held.buttons; held.buttons.removeAll { $0 == name }; do { try pointer() } catch { held.buttons = was; throw error } }
+    }
+    private var rest = (x: 0.0, y: 0.0)
+    /// A notch is a press of button 4 to 7. Parts of a notch, from a trackpad, add up.
+    func wheel(_ dx: Double, _ dy: Double, _ go: () throws -> Void) throws {
+        if rest.x * dx < 0 { rest.x = 0 }
+        if rest.y * dy < 0 { rest.y = 0 }
+        rest.x += dx; rest.y += dy
+        let x = Int(rest.x), y = Int(rest.y)
+        rest.x -= Double(x); rest.y -= Double(y)
+        for (n, bit) in [(abs(y), y < 0 ? 8 : 16), (abs(x), x < 0 ? 32 : 64)] { for _ in 0..<n { try go(); try pointer(bit); try pointer() } }
+    }
+    func release() throws {
+        for k in held.keys.reversed() { try key(k, false) }
+        if !held.buttons.isEmpty { let was = held.buttons; held.buttons = []; do { try pointer() } catch { held.buttons = was; throw error } }
+    }
+    func take(_ from: Held) throws {
+        held = from; held.keys = from.keys.filter { Self.codes[$0] != nil }; held.buttons = from.buttons.filter { Self.bits[$0] != nil }
+        try release()
+    }
+}

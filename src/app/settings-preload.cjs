@@ -6,4 +6,5 @@ contextBridge.exposeInMainWorld("settings", { get: call("get"), look: call("look
   programs: call("programs"), connect: call("connect"),
   target: call("target"), browser: call("browser"),
   machines: call("machines"), storage: call("storage"), add: call("machine-add"), update: call("machine-update"), share: call("machine-share"), setUp: call("machine-setUp"), show: call("machine-show"), restore: call("machine-restore"), eject: call("machine-eject"), attach: call("machine-attach"), reveal: call("machine-reveal"), showSpace: call("machine-showSpace"), log: call("machine-log"), trash: call("machine-remove"),
+  computers: call("computers"), computerTest: call("computer-test"), computerSave: call("computer-save"), computerRemove: call("computer-remove"),
   onSpaces: (f) => ipcRenderer.on("spaces", () => f()), onMachines: (f) => ipcRenderer.on("machines", () => f()), onFar: (f) => ipcRenderer.on("far", (_, p) => f(p)), onTab: (f) => ipcRenderer.on("tab", (_, t) => f(t)) });

@@ -1,0 +1,102 @@
+// The helper for connected computers against a VNC server played by the test. Needs swift.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, describe, test } from "node:test";
+import { connectTo, type Guard } from "../src/platform/remote-mac.ts";
+import type { Place } from "../src/platform/place.ts";
+import { fakeVnc, type FakeOptions } from "./fake-vnc.ts";
+
+const bin = mkdtempSync(join(tmpdir(), "remote-")), place = { bin } as Place, open: { close: () => void }[] = [];
+const FILES = ["Line", "Here", "Rfb", "Hand", "main"].map((f) => `Sources/remote/${f}.swift`);
+before(() => { execFileSync("swiftc", ["-O", "-swift-version", "5", ...FILES, "-lz", "-o", join(bin, "hangardive-remote")]); });
+after(() => { for (const s of open) s.close(); rmSync(bin, { recursive: true, force: true }); });
+async function meet(o: FakeOptions & { with?: string; look?: Guard["check"] } = {}) {
+  const server = await fakeVnc(o); open.push(server); let asked = 0;
+  const c = connectTo(place, async () => { asked++; return { host: "127.0.0.1", port: server.port, password: o.with ?? "secret12" }; }, () => ({ check: o.look ?? (async () => ""), end: () => {} })); open.push({ close: c.end });
+  return { server, c, asked: () => asked };
+}
+const until = async (f: () => boolean, ms = 3000) => { for (const end = Date.now() + ms; !f();) { if (Date.now() > end) throw new Error("it never came"); await new Promise((r) => setTimeout(r, 5)); } };
+const fails = async (o: FakeOptions & { with?: string }, why: RegExp) => { const { c } = await meet(o); await assert.rejects(c.frame(), why); assert.match(await c.gone, why); };
+
+describe("connected computers", { concurrency: 4 }, () => {
+test("signs in with the classic password in every version of the protocol, and shows the screen", async () => {
+  for (const version of ["RFB 003.003\n", "RFB 003.007\n", "RFB 003.008\n", "RFB 003.889\n"]) for (const zrle of [false, true]) {
+    const { server, c } = await meet({ version, zrle }), p = await c.frame(); await c.link.checked;
+    assert.deepEqual([p.width, p.height, p.seq, p.jpeg.subarray(0, 2).toString("hex")], [320, 200, 1, "ffd8"], version);
+    server.paint(0xff8800); const q = await c.frame({ after: p.seq, waitMs: 2000 }); assert.ok(q.seq > p.seq);
+    c.end(); await c.gone; await until(() => !server.open());
+  }
+});
+test("says what is wrong, and never sends the password to a computer that wants another kind", async () => {
+  await fails({ with: "wrong" }, /password is wrong.*8th character/);
+  await fails({ version: "RFB 003.003\n", with: "wrong" }, /password is wrong/);
+  await fails({ kinds: [1] }, /without a password/);
+  await fails({ kinds: [30, 33, 99] }, /classic VNC password.*a Mac account \(30\), a Mac account \(33\), number 99/);
+  await fails({ refuse: "Too many \u001b[31mtries\u202e" }, /refused the connection. It says: “Too many \[31mtries”/);
+  await fails({ greeting: Buffer.from("HTTP/1.1 400 Bad\r\n\r\n") }, /not a VNC server/);
+  const s = await fakeVnc({ kinds: [1, 19] }), c = connectTo(place, async () => ({ host: "127.0.0.1", port: s.port, password: "secret12" }), () => ({ check: async () => "", end: () => {} })); await assert.rejects(c.frame()); assert.deepEqual(s.said, ["version 8"]); s.close();
+  const { port } = s, d = connectTo(place, async () => ({ host: "127.0.0.1", port, password: "x" }), () => ({ check: async () => "", end: () => {} })); await assert.rejects(d.frame(), /Nothing answers on port/);
+  const e = connectTo(place, async () => ({ host: "no-such-computer.invalid", port: 5900, password: "x" }), () => ({ check: async () => "", end: () => {} })); await assert.rejects(e.frame(), /no computer with this name/);
+});
+test("a password with more than 8 characters counts as its first 8", async () => { const { c } = await meet({ with: "secret12 and more" }); await c.frame(); c.end(); });
+test("a computer that sends nonsense is left, without a crash", async () => {
+  await fails({ badRectangle: true }, /outside its screen/);
+  await fails({ width: 60000, height: 60000 }, /size that HangarDive cannot use/);
+  for (const [bytes, why] of [[[9], /does not know/], [[3, 0, 0, 0, 255, 255, 255, 255], /does not know/], [[0, 0, 0, 1, 0, 0, 0, 0, 0, 10, 0, 10, 0, 0, 0, 16, 0, 0, 0, 4, 1, 2, 3, 4], /cannot be read/], [[0, 0, 0, 1, 0, 0, 0, 0, 0, 10, 0, 10, 0, 0, 0, 7], /way that HangarDive does not know \(7\)/]] as [number[], RegExp][]) {
+    const { server, c } = await meet(); await c.link.checked; let said = ""; c.link.dropped((w) => { said = w; });
+    server.write(Buffer.from(bytes)); await until(() => !!said); assert.match(said, why); c.end(); await c.gone;
+  }
+});
+test("keys go out as on a US keyboard, with Shift where it needs it, and the wheel in notches", async () => {
+  const { server, c } = await meet(), size = { width: 320, height: 200 }; await c.frame();
+  await c.input([{ t: "text", text: "aB@\n" }, { t: "key", down: true, key: "ctrl" }, { t: "key", down: true, key: "s" }, { t: "key", down: false, key: "s" }, { t: "key", down: false, key: "ctrl" }], size);
+  await until(() => server.heard.length === 14);
+  assert.deepEqual(server.heard.map((h) => ("key" in h ? `${h.down ? "+" : "-"}${h.key.toString(16)}` : "")), ["+61", "-61", "+ffe1", "+42", "-42", "+40", "-40", "-ffe1", "+ff0d", "-ff0d", "+ffe3", "+73", "-73", "-ffe3"]);
+});
+test("mouse, drag and wheel", async () => {
+  const { server, c } = await meet(), size = { width: 320, height: 200 }; await c.frame();
+  await c.input([{ t: "down", x: 10, y: 20, button: "right" }, { t: "up", x: 10, y: 20, button: "right" }, { t: "wheel", x: 5, y: 6, dx: 0, dy: 2 }, { t: "wheel", x: 5, y: 6, dx: -1, dy: 0 }], size);
+  await until(() => server.heard.length === 12); assert.deepEqual(server.heard.map((h) => ("mask" in h ? h.mask : -1)), [0, 4, 4, 0, 0, 16, 0, 16, 0, 0, 32, 0]);
+  await assert.rejects(c.input([{ t: "move", x: 320, y: 0 }], size), /outside the screen/); await assert.rejects(c.input([{ t: "text", text: "ü" }], size), /US keyboard/); await assert.rejects(c.input([{ t: "move", x: 1, y: 1 }], { width: 300, height: 200 }), /screen size changed/);
+  assert.equal(server.heard.length, 12);
+});
+test("a large screen is made smaller, and a click lands on the place it was meant for", async () => {
+  const { server, c } = await meet({ width: 3840, height: 2160, zrle: true }), p = await c.frame(); assert.deepEqual([p.width, p.height], [1920, 1080]);
+  await c.input([{ t: "move", x: 1919, y: 1079 }], p); await until(() => server.heard.length === 1); assert.deepEqual(server.heard[0], { mask: 0, x: 3839, y: 2159 });
+});
+test("a new size of the screen comes with a new picture", async () => {
+  const { server, c } = await meet(), p = await c.frame(); server.resize(400, 300);
+  let q = p; for (let i = 0; i < 20 && q.width !== 400; i++) q = await c.frame({ after: q.seq, waitMs: 500 }); assert.deepEqual([q.width, q.height], [400, 300]);
+});
+test("Stop lets go of what is pressed and disconnects, also in the middle of a long input", async () => {
+  const { server, c } = await meet(), size = { width: 320, height: 200 }; await c.frame();
+  const going = c.input([{ t: "key", down: true, key: "shift" }, { t: "down", x: 1, y: 1, button: "left" }, { t: "pause", ms: 20000 }, { t: "text", text: "never" }], size); going.catch(() => {});
+  await until(() => server.heard.some((h) => "mask" in h && h.mask === 1)); const t = Date.now(); c.end(); await assert.rejects(going); await c.gone; assert.ok(Date.now() - t < 1500);
+  await until(() => !server.open()); assert.deepEqual(server.heard.slice(-2), [{ down: false, key: 0xffe1 }, { mask: 0, x: 1, y: 1 }]);
+});
+test("release stops what is on its way", async () => {
+  const { server, c } = await meet(); await c.frame(); const going = c.input([{ t: "down", x: 1, y: 1, button: "left" }, { t: "pause", ms: 20000 }], { width: 320, height: 200 }); going.catch(() => {});
+  await until(() => server.heard.length === 2); await c.release(); await assert.rejects(going, /cancelled/); await until(() => server.heard.length === 3); assert.deepEqual(server.heard.at(-1), { mask: 0, x: 1, y: 1 });
+});
+test("a lost connection is told once, before what is on its way fails; the next one lets go of the keys and counts its pictures on", async () => {
+  const { server, c, asked } = await meet(), p = await c.frame(), order: string[] = []; await c.link.checked; c.link.dropped((w) => order.push(w));
+  const going = c.input([{ t: "key", down: true, key: "alt" }, { t: "pause", ms: 20000 }], p); going.catch(() => order.push("input"));
+  await until(() => server.heard.length === 1); server.drop(); await until(() => order.length === 2); assert.match(order[0], /connection/); assert.equal(order[1], "input");
+  await assert.rejects(c.frame(), /connection/); assert.equal(asked(), 1); assert.equal(server.heard.length, 1);
+  await c.link.again(); assert.equal(asked(), 2); await until(() => server.heard.length === 2); assert.deepEqual(server.heard[1], { down: false, key: 0xffe9 });
+  const q = await c.frame({ after: p.seq }); assert.ok(q.seq > p.seq); c.end(); await c.gone;
+});
+test("no way back: again says why, and can be tried once more", async () => {
+  const { server, c } = await meet(); await c.frame(); await c.link.checked; server.close(); await until(() => !server.open()); let lost = false; c.link.dropped(() => { lost = true; }); await until(() => lost).catch(() => {});
+  await assert.rejects(c.link.again(), /Nothing answers/); await assert.rejects(c.link.again(), /Nothing answers/); c.end(); await c.gone;
+});
+test("a computer that turns out to be this Mac is left before anything goes on", async () => {
+  const { server, c } = await meet({ look: async (frame) => { await frame(); return "This is your own Mac."; } }); await assert.rejects(c.link.checked, /own Mac/); assert.equal(await c.gone, "This is your own Mac."); await until(() => !server.open());
+});
+test("the password is in no argument of the helper", async () => {
+  const { c } = await meet({ password: "quite53c", with: "quite53c" }); await c.frame(); const mine = execFileSync("ps", ["-axww", "-o", "args"], { maxBuffer: 1 << 26 }).toString().split("\n").filter((l) => l.startsWith(bin)); assert.ok(mine.length); assert.ok(!mine.some((l) => l.includes("quite53c"))); c.end();
+});
+});

@@ -207,7 +207,7 @@ export abstract class Work extends EventEmitter {
     void this.sendInput().then(() => {
       const back = this.back;
       this.giving = false;
-      if (this.over || !back) return;
+      if (this.over || !back || this.state.status !== "takeover") return;      // a connection that was lost meanwhile has paused the job
       // They think it arrived. So they stay in control, see the notice, and hand back again.
       if (this.missed) { this.missed = 0; return this.set({ status: "takeover" }); }
       this.back = null; this.looked();
@@ -269,14 +269,14 @@ export abstract class Work extends EventEmitter {
     })().finally(() => { this.sending = null; });
   }
 
-  /** The one place that lets a step happen: approved for the job, harmless, or the person says yes. `here`: it stays where it is and sends nothing. `has`: a saved login, which always asks. */
-  protected async approve(facts: Facts, act: Action, takes: number, verdict: Verdict, { here, ...login }: { here: boolean; has?: Ask["has"] }): Promise<boolean> {
+  /** The one place that lets a step happen: approved for the job, harmless, or the person says yes. `here`: it stays where it is and sends nothing. `has`: a saved login, which always asks. `plain`: nothing a second model could say more about. */
+  protected async approve(facts: Facts, act: Action, takes: number, verdict: Verdict, { here, plain, ...login }: { here: boolean; plain?: boolean; has?: Ask["has"] }): Promise<boolean> {
     this.needed = this.state.mode !== "all" || "has" in login; this.level = null;
     if (this.state.mode === "all" && !("has" in login)) return (this.acting = true);
     if (this.state.mode === "ask" && !verdict.reasons.length) verdict.reasons.push("You want to be asked about every step");
     if (verdict.quiet && this.state.mode === "usual" && !("has" in login)) { this.needed = false; return (this.acting = true); }
     const same = verdict.group ?? sameAction(facts, act), known = verdict.repeat ? this.allowed.get(same) : undefined;
-    const second = this.judge && !("has" in login) ? await this.thisTurn((signal) => this.judge!(this.forModels(facts), signal, this.numbers ? this.forModels(act) : act)).catch((e) => { if (takes !== this.takes) return null; throw e; }) : null;
+    const second = this.judge && !plain && !("has" in login) ? await this.thisTurn((signal) => this.judge!(this.forModels(facts), signal, this.numbers ? this.forModels(act) : act)).catch((e) => { if (takes !== this.takes) return null; throw e; }) : null;
     if (this.over || takes !== this.takes) return false;
     this.level = second?.level ?? null;
     // A click that only shows something on the same website sends nothing away. There it is enough that it is harmless, whether or not the job needs it.

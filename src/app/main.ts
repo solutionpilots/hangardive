@@ -18,11 +18,14 @@ import { readInput } from "./input.ts";
 import { BOTH, Bridge, mayAdd, type Caller } from "./bridge.ts";
 import type { Check } from "../mcp/tools.ts";
 import { granted, jobText, type Workspace } from "../core/workspaces.ts";
-import { allOf, allowClient, allowIn, answerOffer, autoUpdate, choices, chooseRole, extra, isAllowed, keyless, known, lock, lookForModels, machineChannels, mayAll, offer, openSettings, panelWanted, poses, spaceNamed, spaceOf, spacesShown, settingsWindow, tellSettings, unlock, modelFor, rolesChosen, rolesForJob, settingsChannels, startSettings, updateChannels, addRefused, offers } from "./settings.ts";
+import { allOf, allowClient, allowIn, answerOffer, autoUpdate, choices, computerChannels, chooseRole, extra, isAllowed, keyless, known, lock, lookForModels, machineChannels, mayAll, offer, openSettings, panelWanted, poses, spaceNamed, spaceOf, spacesShown, settingsWindow, tellSettings, unlock, modelFor, rolesChosen, rolesForJob, settingsChannels, startSettings, updateChannels, addRefused, offers } from "./settings.ts";
 import { Updates } from "./updates.ts";
 import { jobList, type Listed } from "./history.ts";
 import { openReport, startReport } from "./report.ts";
 import { machineDesk, openLog, type MachineDesk } from "./machines.ts";
+import { computerDesk, isComputer, isHere, type ComputerDesk } from "./computers.ts";
+import { ownMac } from "./own-mac.ts";
+import { connectTo } from "../platform/remote-mac.ts";
 import { allowAll, reach, web } from "./mode.ts";
 import { readMode, type Mode } from "../core/rules.ts";
 import { startVm } from "../platform/vm-mac.ts";
@@ -40,12 +43,14 @@ const place = placeFor(root, app.getPath("userData"));
 const page = join(import.meta.dirname, "window.html");
 const background = process.argv.includes("--background");
 let win: BrowserWindow | null = null, tray: Tray, job: Work | null = null, past: State[] = [], note: Notification | null = null;
-let desk: MachineDesk, updates: Updates;
+let desk: MachineDesk, computers: ComputerDesk, updates: Updates;
 /** Which saved machine a job runs on, for the window. Jobs in the browser have none. */
 const on = new WeakMap<Work, { spec: Lease["spec"]; name: string; keep: boolean; trouble: Lease["trouble"] }>();
+/** Which connected computer a job controls. `local`: its address is on this Mac, so perhaps a tunnel. */
+const linked = new WeakMap<Work, { id: string; name: string; local: boolean }>();
 /** The workspace of a job in the browser, as it was when the job started. */
 const within = new WeakMap<Work, Workspace>();
-const where = (j: Work) => { const m = on.get(j); return m && { name: m.name, keep: m.keep, trouble: m.trouble() }; };
+const where = (j: Work) => { const m = on.get(j), c = linked.get(j); return c ? { name: c.name, keep: true, trouble: "" as const, real: c.local ? "local" as const : "open" as const } : m && { name: m.name, keep: m.keep, trouble: m.trouble() }; };
 const shown = () => (job ? { ...job.state, machine: where(job), space: spaceName(job), queued: fromQueue.has(job), offers: offered(job) } : null);
 /** What the browser was refused and the person could add. The names come from pages: only the window sees them, no model and no other program. */
 const REFUSED = " (blocked)", offered = (j: Work) => { const w = within.get(j); return w ? offers(w, j.state.hosts.filter((h) => h.endsWith(REFUSED)).map((h) => h.slice(0, -REFUSED.length))) : []; };
@@ -159,7 +164,7 @@ function changed() {
     { label: "Settings…", click: openSettings },
     ...(update().phase === "ready" && !update().waits ? [{ label: `Restart for Version ${update().version}`, click: () => { try { restart(); } catch { /* a job began meanwhile */ } } }] : []),
     { label: "Take Over", enabled: ["running", "waiting", "paused", "open"].includes(job?.state.status ?? ""), click: () => { if (job === mine) mine?.take(); show(); } },
-    { label: "Continue", enabled: job?.state.status === "paused", click: () => { if (job === mine) mine?.resume(); } },
+    { label: "Continue", enabled: job?.state.status === "paused", click: () => { if (job === mine && mine?.state.real) show(); else if (job === mine) mine?.resume(); } },
     { label: job?.state.status === "open" ? "Finish Job" : "Stop Job", enabled: busy(), click: () => { if (job === mine) mine?.stop(); } },
     { type: "separator" },
     { label: "Quit HangarDive", role: "quit" },
@@ -174,7 +179,7 @@ let locked = false, last: Screen | null = null;             // `last`: the newes
 function waiting(): Shown | null {
   if (program) return { id: program.id, kind: "program", title: program.title, text: program.text };
   if (!job) return null;
-  const s = job.state, about = { job: s.title, client: s.client, machine: on.get(job)?.name, space: spaceName(job) };
+  const s = job.state, about = { job: s.title, client: s.client, machine: where(job)?.name, real: s.real, space: spaceName(job) };
   if (s.ask) return { id: s.ask.id, kind: "step", ask: s.ask, picture: last, ...about };
   if (s.help) return { id: `help ${s.id} ${s.help}`, kind: "help", title: "The agent needs you", text: s.help, ...about };
   return s.status === "paused" && !away && s.notice ? { id: `paused ${s.id} ${s.notice}`, kind: "paused", title: "The job is paused", text: s.notice, ...about } : null;
@@ -209,7 +214,7 @@ async function clicked(id: string, what: Click): Promise<boolean> {
   if (open.kind === "program") { program!.answer(yes); return true; }
   if (open.kind === "step") return reply(id, yes, false, "panel");
   if (!yes) return false;
-  if (open.kind === "help") { job!.take(); show(); } else job!.resume();
+  if (open.kind === "help") { job!.take(); show(); } else if (open.real) show(); else job!.resume();      // on a real computer the person looks at its screen first
   return true;
 }
 
@@ -288,6 +293,8 @@ function start(title: string, plan: Planner, second: Judge | null = null, online
 }
 /** What a job on a saved machine needs, made ready before it starts: the driver, and a copy of the disk or the original itself. */
 type Desktop = { parts: typeof PARTS; start: Start; spec: MachineSpec; lease: Promise<Lease>; stop: AbortController };
+/** The same for a connected computer: nothing is copied, and nothing is given back. */
+type Far = { parts: typeof PARTS; computer: ReturnType<ComputerDesk["get"]> };
 /** The first text recognition after an update takes half a minute, macOS prepares it then. Better now than in the first job. */
 let warmed = false;
 function warm() {
@@ -295,6 +302,7 @@ function warm() {
   const reader = startReader(place); void reader.words(nativeImage.createFromPath(join(root, "assets/icon.png")).resize({ width: 200 }).toJPEG(80)).catch(() => { warmed = false; }).finally(() => reader.end());
 }
 const PARTS = { DesktopJob, loopWith, startReader };
+const reachFar = async (id: string): Promise<Far> => ({ parts: await part(PARTS, process.env.HANGARDIVE_TEST_DESKTOP), computer: computers.get(id) });
 const prepare = (id: string): Promise<Desktop> => desk.store.track(async (quit) => {
   const parts = await part(PARTS, process.env.HANGARDIVE_TEST_DESKTOP), start = await driver();
   const spec = desk.store.get(id), stop = new AbortController(), lease = desk.store.lease(id, stop.signal);
@@ -316,27 +324,35 @@ async function startOn(what: string, roles: Roles, client: Caller | null, machin
     const last = job; last.stop(); await last.finished; await dropped;
   }
   const at = spaceOf(space); if (!at) throw new Error("This workspace was deleted.");       // never another one instead
-  free(); let desktop: Desktop | undefined;
-  if (machine) { preparing = true; try { desktop = await prepare(machine); } finally { preparing = false; setImmediate(() => void next()); } }
+  if (client && isComputer(machine)) throw new Error("Other programs cannot use a connected computer.");
+  free(); let desktop: Desktop | undefined, far: Far | undefined;
+  if (isComputer(machine)) { preparing = true; try { far = await reachFar(machine); } finally { preparing = false; setImmediate(() => void next()); } }
+  else if (machine) { preparing = true; try { desktop = await prepare(machine); } finally { preparing = false; setImmediate(() => void next()); } }
   // Making room and preparing take a moment. What another program was allowed must still be so, and the models must still be the chosen ones, at the same addresses.
   try {
     const chosen = await rolesForJob(space), now = spaceOf(space); if (!now || !still(now) || terms(chosen) !== terms(roles)) throw new Error(CHANGED);
     if (loggingOut) throw new Error("The Mac is shutting down."); if (client && queued()) throw new Error("The person has more jobs waiting. Try again later.");
-    begins = waited; try { return startWords(what, chosen, client, now, desktop); } finally { begins = false; }
+    begins = waited; try { return startWords(what, chosen, client, now, desktop, far); } finally { begins = false; }
   } catch (e) { desktop?.stop.abort(); void desktop?.lease.then((l) => l.drop(), () => {}); setImmediate(() => void next()); throw e; }
 }
 /** The models of the running job. The person can choose others in the window meanwhile; they count from the next step on. */
 let current: { job: Work; using: { roles: Roles } } | null = null;
 const active = () => (current && current.job === job && busy() ? current.using.roles : null);
+/** For the agent, with the job on a connected computer. */
+const ON_REAL = "This is a real computer that belongs to the person, not a machine that can be reset. The person confirms each of your steps one by one, also moving the pointer and scrolling. So take the shortest way and no step that is not needed. Only the characters of a US keyboard can be typed.";
 /** A job in words for these two models. What the person or the program adds later belongs to the job from then on. */
-function startWords(what: string, roles: Roles, by: Caller | null, space: Workspace, desktop?: Desktop): Work {
+function startWords(what: string, roles: Roles, by: Caller | null, space: Workspace, desktop?: Desktop, far?: Far): Work {
   const client = by ? titled(by) : "";
   // Another program gets "Everything allowed" only if the person said so for it, too.
-  const chosen = desktop ? desktop.spec.mode : space.mode, mode = chosen === "all" && by && !mayAll(by, deal(roles, desktop ? spaceOf("")! : space), desktop ? undefined : space) ? "usual" : chosen;
+  const machine = desktop ?? far, chosen = far ? "ask" : desktop ? desktop.spec.mode : space.mode, mode = chosen === "all" && by && !mayAll(by, deal(roles, desktop ? spaceOf("")! : space), desktop ? undefined : space) ? "usual" : chosen;
   const log: Log = []; let now: Work | null = null; const using = { roles };
-  const words = () => jobText(what, desktop ? null : space, now?.state.added ?? []), hide = <T>(x: T): T => (now ? now.hide(x) : x);
-  const plan = planWith(() => using.roles.acts, words, log, undefined, hide), second: Judge = (f, signal, act) => judgeWith(using.roles.checks, words, desktop ? () => now?.state.steps.filter((s) => s.kind !== "answer").map((s) => s.text) ?? [] : log, undefined, hide)(f, signal, act);
-  if (desktop) {
+  const words = () => jobText(what, machine ? null : space, now?.state.added ?? []), hide = <T>(x: T): T => (now ? now.hide(x) : x);
+  const plan = planWith(() => using.roles.acts, words, log, undefined, hide), second: Judge = (f, signal, act) => judgeWith(using.roles.checks, words, machine ? () => now?.state.steps.filter((s) => s.kind !== "answer").map((s) => s.text) ?? [] : log, undefined, hide)(f, signal, act);
+  if (far) {
+    const { parts, computer } = far;
+    now = begin(() => { const made = new parts.DesktopJob(what, () => computers.open(computer.id), parts.loopWith(() => using.roles.acts, () => ON_REAL), undefined, undefined, second, () => parts.startReader(place), { words: extra().words, client, mode: "ask", linger: linger() }); linked.set(made, { id: computer.id, name: computer.name, local: isHere(computer.host) }); return made; });
+    dropped = now.finished.then(() => {}, () => {}).then(() => { send("machines", null); tellSettings("machines"); }); send("machines", null); tellSettings("machines");
+  } else if (desktop) {
     const { lease, parts, spec, stop } = desktop;
     let machine: Machine | undefined, refused = false, got: Lease | undefined; void lease.then((l) => { got = l; }, () => {});
     const run: Start = (o) => desktop.start({ ...o, seen: (target, ok) => { refused ||= !ok; now?.contacted(target, ok); } });
@@ -468,7 +484,7 @@ else {
     if (quitting) return;                                    // asked again: it still waits
     quitting = true;
     const running = busy() ? job : null;
-    running?.stop();
+    running?.stop(); computers?.close();
     void Promise.all([running?.finished, desk.close(), stopBuilding()]).then(() => Promise.race([saving, new Promise((r) => setTimeout(r, 3000))])).finally(() => { done = true; app.quit(); });
   });
   void app.whenReady().then(() => {
@@ -481,9 +497,16 @@ else {
     settingsChannels(place, () => { send("models", null); send("machines", null); if (job) send("state", shown()); look(); });
     desk = machineDesk(place, app.getPath("userData"), { driver, window: () => settingsWindow() ?? win, changed: () => { send("machines", null); send("update", update()); tellSettings("machines"); }, progress: (now) => { send("far", now); tellSettings("far", now); } });
     machineChannels(desk);
-    handle("machines", async () => ({ ...(await desk.view()), spaces: spacesShown() }));
+    computers = computerDesk(join(app.getPath("userData"), "computers.json"), {
+      crypt: { ready: () => safeStorage.isAsyncEncryptionAvailable(), seal: async (text) => (await safeStorage.encryptStringAsync(text)).toString("base64"), open: async (sealed) => (await safeStorage.decryptStringAsync(Buffer.from(sealed, "base64"))).result },
+      connect: (to, guard) => connectTo(place, to, guard), guard: () => ownMac(() => startReader(place)),
+      ask: (q) => { const w = settingsWindow() ?? win; return w ? dialog.showMessageBox(w, q) : dialog.showMessageBox(q); },
+      used: () => (job && busy() ? linked.get(job)?.id ?? "" : ""), changed: () => { send("machines", null); tellSettings("machines"); },
+    });
+    computerChannels(computers);
+    handle("machines", async () => ({ ...(await desk.view()), spaces: spacesShown(), computers: computers.places() }));
     handle("get-desktop", async () => { const r = await desk.desktop(); warm(); return r; });
-    setTimeout(async () => { if ((await desk.view()).machines.length) warm(); }, 5000);
+    setTimeout(async () => { if ((await desk.view()).machines.length || computers.places().length) warm(); }, 5000);
     void lookForModels();
     updates = new Updates({ version: app.getVersion(), system: process.getSystemVersion(), feed: feed(), updater: autoUpdater, wanted: autoUpdate, file: join(app.getPath("userData"), "last-look"), skip: join(app.getPath("userData"), "skipped-version"), movable: () => app.isPackaged && !app.isInApplicationsFolder(),
       get: async (url) => { const r = await net.fetch(url, { cache: "no-store", credentials: "omit", signal: AbortSignal.timeout(30000) }); if (!r.ok) throw new Error(`the server answered ${r.status}`); return r.json(); },
@@ -510,7 +533,7 @@ else {
     if (setup.state === "old" && feed() && app.isPackaged) setUp();
     handle("image", () => setup);
     handle("build", setUp);
-    startReport(place, async () => (setup.state === "building" ? "" : setup.text) || (await desk.view()).problem || failed.trim(), async () => (await desk.view()).machines.map((m) => m.name));
+    startReport(place, async () => (setup.state === "building" ? "" : setup.text) || (await desk.view()).problem || failed.trim(), async () => [...(await desk.view()).machines.map((m) => m.name), ...computers.words()]);
     handle("setup-log", () => openLog(setupLog(place)));
     handle("report", () => openReport(setup.state === "building" ? "" : setup.text));
     /** Who will receive the content of the pages, or what is missing. Shown before a job starts. */
@@ -530,7 +553,7 @@ else {
       if (agreed !== terms(roles)) throw new Error("the models changed");          // the person agreed to others
       const on = machine && !space ? String(machine) : undefined;
       if (!taken() && !queued()) { direct++; try { await startOn(what, roles, null, on, space); return false; } finally { direct--; setImmediate(() => void next()); } }
-      enqueue({ what, agreed, machine: on, space, on: on ? desk.store.get(on).name : space ? spaceOf(space)!.name : "" }); return true;
+      enqueue({ what, agreed, machine: on, space, on: on ? (isComputer(on) ? computers : desk.store).get(on).name : space ? spaceOf(space)!.name : "" }); return true;
     });
     handle("role", async (which: unknown, role: unknown, fresh: unknown, place: unknown) => {
       const running = fresh === true ? null : active(), at = current;
@@ -587,7 +610,7 @@ else {
     // Fewer questions in a running job: the person confirms that, and for "Everything allowed" after the warning. A newer choice counts, also the one that is set already. An instruction added meanwhile is not what they confirmed.
     let choice = 0;
     handle("mode", async (m: unknown, id: unknown) => {
-      const at = job, mode = readMode(m), order = ["ask", "usual", "all"]; if (!at || at.state.id !== id || !busy()) return;
+      const at = job, mode = readMode(m), order = ["ask", "usual", "all"]; if (!at || at.state.id !== id || !busy() || at.state.real) return;      // a real computer always asks
       const mine = ++choice, added = at.state.added.length;
       const machine = on.get(at), now = at.state.mode;
       const yes = order.indexOf(mode) <= order.indexOf(now) || (mode === "all" ? await allowAll(place, win, "for the rest of this job", machine ? reach(machine.spec) : ((w) => web(w.browser, w.stay))(within.get(at) ?? spaceOf("")!)) : await present(place, "be asked less in this job", AbortSignal.timeout(120000)));

@@ -47,7 +47,7 @@ HangarDive has to be open. The first time a program hands over a job, the app as
 
 HangarDive knows the ids only until you quit it: after that, the same id starts a new job. All this prevents a second start. It cannot promise that a website carries out an action exactly once.
 
-A program can use a machine by its name only if you set **Other programs** to **May use it** for that machine; the permission you gave a program covers the browser with the settings of Default only. It can never create, change or set up a machine.
+A program can use a machine by its name only if you set **Other programs** to **May use it** for that machine; the permission you gave a program covers the browser with the settings of Default only. It never gets a [connected computer](computers.md). It can never create, change or set up a machine.
 
 `check_job` answers with one reason and a sentence about it:
 

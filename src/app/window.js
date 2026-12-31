@@ -114,9 +114,9 @@ function earlier(t) {
   if (t.steps.length) { const f = document.createElement("details"), h = document.createElement("summary"), l = document.createElement("ol"), n = t.steps.filter((x) => x.kind !== "person").length; h.textContent = `${n} ${n === 1 ? "step" : "steps"}`; l.className = "steps"; l.append(...t.steps.map((x) => item(x.text, x.kind === "person" ? "person" : ""))); f.append(h, l); d.append(f); }
   const p = document.createElement("div"); p.className = "proof"; p.append(...proof(t.proof)); d.append(r, p); return d;
 }
-const word = (s) => (s.help ? "Needs you" : WORDS[s.status]);
+const word = (s) => (s.help ? "Needs you" : s.status === "starting" && s.machine?.real ? "Connecting" : WORDS[s.status]);
 /** What is left of a job that has ended: the browser's machine, a copy, or the machine itself. */
-const after = (m) => (!m ? "The VM and its data are deleted." : m.trouble === "unclean" ? `“${m.name}” was not shut down cleanly. Review its restore points.` : m.keep ? `Everything stays on “${m.name}”.` : m.trouble ? `The copy of “${m.name}” could not be deleted yet. HangarDive tries again.` : `The copy of “${m.name}” and its data are deleted.`);
+const after = (m) => (m?.real ? `“${m.name}” is disconnected and keeps running. What the job changed there stays.` : !m ? "The VM and its data are deleted." : m.trouble === "unclean" ? `“${m.name}” was not shut down cleanly. Review its restore points.` : m.keep ? `Everything stays on “${m.name}”.` : m.trouble ? `The copy of “${m.name}” could not be deleted yet. HangarDive tries again.` : `The copy of “${m.name}” and its data are deleted.`);
 /** What the job contacted and what it was refused. A row stays the same element while the list grows: a button that is moved or replaced while it is pressed would not hear the click. */
 const rowsOf = new Map(); let rowsFor = "";
 function sites(s) {
@@ -148,28 +148,29 @@ function show(s) {
   $("take").hidden = !["running", "waiting", "paused", "open"].includes(s?.status); $("give").hidden = $("paste").hidden = s?.status !== "takeover";
   $("allowed").hidden = !live || !s.allowed.length; $("sites").hidden = !live || !s.hosts.length;
   sites(s);
+  const real = live ? s.machine?.real : ""; $("real").hidden = !real; $("real").textContent = real ? `A real computer, not isolated. ${real === "local" ? "HangarDive cannot tell whether the connection is encrypted." : "The connection is not encrypted."}` : "";
   $("allowed").querySelector("ul").replaceChildren(...(s?.allowed ?? []).map((t) => item(t || "Button without a name")));
   $("title").textContent = s?.title ?? "HangarDive"; const { before, turn } = turns(s);
   const check = s?.status === "unclear", appears = check && $("unclear").hidden;
   const text = s ? word(s) + (s.why && !check ? `: ${s.why}` : "") : "No job yet";      // "Outcome unclear" says it, and the card says more
   if ($("status").textContent !== text) $("status").textContent = text;
-  $("status").className = s?.ask || s?.help || check ? "waiting" : ""; $("from").textContent = [s?.machine && `On ${s.machine.name}`, s?.space && `In ${s.space}`, s?.client && `From ${s.client}`].filter(Boolean).join(" · ");
-  $("mode").hidden = !live; $("mode").value = s?.mode ?? "usual"; $("mode").className = s?.mode === "all" ? "all" : ""; $("mode").disabled = s?.status === "stopping";
+  $("status").className = s?.ask || s?.help || check ? "waiting" : ""; $("from").textContent = [s?.machine && `On ${s.machine.name}${s.machine.real ? ", a real computer" : ""}`, s?.space && `In ${s.space}`, s?.client && `From ${s.client}`].filter(Boolean).join(" · ");
+  $("mode").hidden = !live || !!s.machine?.real; $("mode").value = s?.mode ?? "usual"; $("mode").className = s?.mode === "all" ? "all" : ""; $("mode").disabled = s?.status === "stopping";
   $("screen").alt = s?.machine ? "Screen of the machine" : "Browser in the VM";
-  $("goes").textContent = `Mouse and keyboard go to the ${s?.machine ? "machine" : "browser"} while you are in the live view. The agent waits.`;
+  $("goes").textContent = `Mouse and keyboard go to the ${s?.machine?.real ? "real computer" : s?.machine ? "machine" : "browser"} while you are in the live view. The agent waits.`;
   const list = $("steps"), steps = turn.steps, kept = JSON.stringify(before.map((t) => t.proof ?? 0)); if ($("earlier").children.length !== before.length || other || shownKept !== kept) { shownKept = kept; $("earlier").replaceChildren(...before.map(earlier)); list.replaceChildren(); } $("asked").textContent = turn.asked; if (other || steps.length < list.children.length || steps.length >= 300) list.replaceChildren();
   steps.slice(list.children.length).forEach((x) => list.append(item(x.text, x.kind === "person" ? "person" : "")));
   const n = steps.filter((x) => x.kind !== "person").length, end = s && (!live || open) ? s.answer : "", fold = !!end && (open || s.status === "done");
   $("trail").classList.toggle("none", !steps.length); $("trail").querySelector("summary").textContent = `${n} ${n === 1 ? "step" : "steps"}`;
   if (other || $("trail").dataset.fold !== String(fold)) { $("trail").open = !fold; $("trail").dataset.fold = String(fold); }        // folded once, then as the person leaves it
-  $("busy").hidden = !live || !["starting", "running", "stopping"].includes(s.status); $("busy-text").textContent = s?.status === "starting" ? "Starting the virtual machine" : s?.status === "stopping" ? "Ending" : `Working${working()}`;
+  $("busy").hidden = !live || !["starting", "running", "stopping"].includes(s.status); $("busy-text").textContent = s?.status === "starting" ? s.machine?.real ? "Connecting to the computer" : "Starting the virtual machine" : s?.status === "stopping" ? "Ending" : `Working${working()}`;
   $("page").textContent = s?.page || (s?.machine?.name ?? "");
   if (!live || s.status === "starting") { $("screen").hidden = true; $("screen").removeAttribute("src"); }
-  $("ended").textContent = open ? `The ${s.machine ? "machine" : "page"} stays open for 15 minutes, or until a waiting job starts, so you can ask more. Finish ${s.machine?.keep ? "shuts it down" : `deletes the ${s.machine ? "copy" : "VM"}`} now.` : s && !live ? `${text}. ${after(s.machine)}` : ""; $("finish").hidden = !open; $("finish").title = s?.machine?.keep ? "End the job and shut down the machine" : "End the job and delete its virtual machine"; body.toggle("open", open); $("back").hidden = live || s?.machine?.trouble !== "unclean"; if (other || shownAnswer !== end) { shownAnswer = end; $("result").replaceChildren(...rich(end)); $("proof").replaceChildren(...proof(end ? s.proof : null)); $("copy").textContent = "Copy"; } $("copy").hidden = !end;
+  $("ended").textContent = open ? s.machine?.real ? `The computer stays connected for 15 minutes, or until a waiting job starts, so you can ask more. Finish disconnects now. The computer keeps running.` : `The ${s.machine ? "machine" : "page"} stays open for 15 minutes, or until a waiting job starts, so you can ask more. Finish ${s.machine?.keep ? "shuts it down" : `deletes the ${s.machine ? "copy" : "VM"}`} now.` : s && !live ? `${text}. ${after(s.machine)}` : ""; $("finish").hidden = !open; $("finish").title = s?.machine?.real ? "End the job and disconnect" : s?.machine?.keep ? "End the job and shut down the machine" : "End the job and delete its virtual machine"; body.toggle("open", open); $("back").hidden = live || s?.machine?.trouble !== "unclean"; if (other || shownAnswer !== end) { shownAnswer = end; $("result").replaceChildren(...rich(end)); $("proof").replaceChildren(...proof(end ? s.proof : null)); $("copy").textContent = "Copy"; } $("copy").hidden = !end;
   $("unclear").hidden = !check; $("unclear-step").textContent = check ? s.unclear ?? "" : "";
   if (s?.ask?.id !== (ask ?? undefined)) question(s?.ask ?? null);
   $("ask").hidden = !s?.ask;
-  $("paused").querySelector(".end p").textContent = `The agent then looks at the ${s?.machine ? "screen" : "page"} again.`;
+  $("paused").querySelector(".end p").textContent = s?.machine?.real ? "Look at the screen first. The agent then looks at it again." : `The agent then looks at the ${s?.machine ? "screen" : "page"} again.`;
   $("paused").hidden = s?.status !== "paused"; $("notice").textContent = $("paused-why").textContent = s?.notice ?? "";
   $("mine").hidden = s?.status !== "takeover";
   $("help").hidden = !s?.help; $("help-text").textContent = s?.help ?? ""; const wants = s?.help && s.login ? `${s.id} ${s.login}` : "";
@@ -290,7 +291,7 @@ const pick = (which) => (r) => window.hangardive.role(which, r, !running(), chos
 const acts = picker($("acts"), pick("acts")), checks = picker($("checks"), pick("checks"));
 let about = "", browserMode = "usual";
 /** Who gets what the agent sees, and what the job asks if that is not as usual. */
-const tellAbout = () => { const mode = running() ? cur.mode : machine()?.mode ?? browserMode, on = running() ? cur.machine : machine(); $("models").textContent = `${about}${mode === "all" ? ` Everything is allowed.${on ? "" : " Saved logins may still ask."}` : mode === "ask" ? " The job asks about every step." : ""}${lasts()}`; };
+const tellAbout = () => { const mode = running() ? cur.mode : machine()?.mode ?? browserMode, on = running() ? cur.machine : machine(); $("models").textContent = `${about}${on?.real ? " This is a real computer: every step asks." : mode === "all" ? ` Everything is allowed.${on ? "" : " Saved logins may still ask."}` : mode === "ask" ? " The job asks about every step." : ""}${lasts()}`; };
 /** A first job can start without the settings having been seen. */
 const lasts = () => { const m = machine(); return !running() && m?.after === "reset" ? ` Files saved inside “${m.name}” are gone after the job.` : ""; };
 let asking = 0;                                           // only the last answer counts
@@ -315,8 +316,8 @@ const far = (now) => drawFar($("setup-busy"), $("setup-far"), now);
 /** The desktop and the browser can be set up at the same time. Only the one that is shown counts. */
 window.hangardive.onFar((now) => { const mine = now?.step === browser.text; if (mine) browser.far = now; else places.far = now; setup(); });
 /** Where the next job runs: "" is the browser, "space:…" the browser with the settings of a workspace, else the id of a saved machine. null: that one was deleted and the person has not chosen again. */
-let places = { machines: [], spaces: [], working: "" }, chosenMachine = "", chosenName = "", goneId = "";
-const machine = () => places.machines.find((m) => m.id === chosenMachine);
+let places = { machines: [], computers: [], spaces: [], working: "" }, chosenMachine = "", chosenName = "", goneId = "";
+const machine = () => places.machines.find((m) => m.id === chosenMachine) ?? places.computers.find((m) => m.id === chosenMachine);
 /** A workspace other than "Default". It runs in the browser, too. */
 const space = () => places.spaces.find((w) => `space:${w.id}` === chosenMachine), inBrowser = () => chosenMachine === "" || !!space();
 const menu = document.createElement("div"); menu.className = "picker places"; menu.popover = "auto"; menu.role = "menu"; menu.setAttribute("aria-label", "Where the job runs"); document.body.append(menu);
@@ -342,7 +343,7 @@ function drawPlaces() {
   offer.disabled = !!places.working;
   const manage = row("Manage Machines…", "", false, () => window.hangardive.settings("machines")); manage.role = "menuitem"; manage.removeAttribute("aria-checked");
   const spaces = row("Manage Workspaces…", "", false, () => window.hangardive.settings("spaces")); spaces.role = "menuitem"; spaces.removeAttribute("aria-checked");
-  menu.replaceChildren(row("Browser", "For websites, built in", chosenMachine === "", () => choosePlace("")), ...places.spaces.map((w) => row(w.name, w.about, chosenMachine === `space:${w.id}`, () => choosePlace(`space:${w.id}`))), ...(places.spaces.length ? [document.createElement("hr")] : []), ready ? own(ready) : offer, ...places.machines.filter((m) => m !== ready).map(own), line, ...(places.spaces.length ? [spaces] : []), manage);
+  menu.replaceChildren(row("Browser", "For websites, built in", chosenMachine === "", () => choosePlace("")), ...places.spaces.map((w) => row(w.name, w.about, chosenMachine === `space:${w.id}`, () => choosePlace(`space:${w.id}`))), ...(places.spaces.length ? [document.createElement("hr")] : []), ready ? own(ready) : offer, ...places.machines.filter((m) => m !== ready).map(own), ...(places.computers.length ? [document.createElement("hr"), ...places.computers.map((m) => row(m.name, m.used ? "Real computer, in use" : `Real computer${m.local ? "" : ", not encrypted"}`, m.id === chosenMachine, () => choosePlace(m.id)))] : []), line, ...(places.spaces.length ? [spaces] : []), manage);
   setup();
 }
 const loadPlaces = async () => { const said = lasts(); places = await window.hangardive.machines(); drawPlaces(); if (lasts() !== said) tellAbout(); };

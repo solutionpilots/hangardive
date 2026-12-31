@@ -22,6 +22,8 @@ If a form has filled hidden fields with secrets, such as a code, the question sa
 
 **Your own words:** in the settings you can add words, such as the name of a client. A step asks if one of them is in the button, its form, its destination, or the text around it. For the same button you can still allow it for the rest of the job.
 
+On a [connected computer](computers.md) every single step asks, also scrolling and moving the pointer, and there is no approval for the rest of the job.
+
 ## While you work in another app
 
 If the agent needs you and HangarDive is not in front, a small window appears at the top right, on the display with the pointer. It stays above other apps, also in full screen, until you answer. Your typing goes on where it was.

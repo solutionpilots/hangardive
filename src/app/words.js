@@ -8,7 +8,7 @@ const bare = (a) => a.split("#")[0];
 const typed = (f, text) => f.screen === undefined ? text : text.replaceAll("\n", "⏎\n");
 function rows(f, act, has) {
   if (act.do === "login" && f.signin) return [["Login", act.text], ["Uses", uses(has)], ["Site", f.page + f.query], ["Embedded in", f.top], ["Sends to", f.submits_to], ["Valid", "For this one sign-in, at most 3 minutes"], ["Begins with", f.label], ["Form", f.form.map(([k, v]) => (v ? `${k}: ${v}` : k)).join("\n")], ["Dialog", f.dialog], ["Nearby", f.near]].filter(([, v]) => v);
-  const here = f.screen === undefined ? [["Site", f.page + f.query]] : [], out = act.do === "open" ? [["Address", f.href], ["From", f.page + f.query]] : act.do === "login" ? [["Login", act.text], ["Fills in", PART[f.choice]], ["Field", f.label], ["Site", f.page + f.query], ...(f.submits_to ? [] : [["Sends to", "The page decides, it is not visible"]])] : act.do === "enter" ? [...here, [here.length ? "Field" : "Typed", f.label]] : act.do === "confirm" ? [["Question", act.text], ["Site", f.page + f.query], ["Button", f.label]] : act.do === "click" ? [...here, ["Button", f.label]] : act.do === "press" || act.do === "drag" ? [[act.do === "press" ? "Does" : "From", f.label]] : [[act.do === "choose" ? "Choice" : "Text", typed(f, act.text || "(empties the field)")], ...here, ["Field", f.label], ...(f.choice && f.choice !== act.text ? [["Value", f.choice]] : [])];
+  const here = f.screen === undefined ? [["Site", f.page + f.query]] : [], out = act.do === "open" ? [["Address", f.href], ["From", f.page + f.query]] : act.do === "login" ? [["Login", act.text], ["Fills in", PART[f.choice]], ["Field", f.label], ["Site", f.page + f.query], ...(f.submits_to ? [] : [["Sends to", "The page decides, it is not visible"]])] : act.do === "enter" ? [...here, [here.length ? "Field" : "Typed", f.label]] : act.do === "confirm" ? [["Question", act.text], ["Site", f.page + f.query], ["Button", f.label]] : act.do === "click" ? [...here, ["Button", f.label]] : act.do === "press" || act.do === "drag" ? [[act.do === "press" ? "Does" : "From", f.label]] : act.do === "scroll" || act.do === "move" ? [["Place", f.label], ["Turns the wheel", act.text]] : [[act.do === "choose" ? "Choice" : "Text", typed(f, act.text || "(empties the field)")], ...here, ["Field", f.label], ...(f.choice && f.choice !== act.text ? [["Value", f.choice]] : [])];
   if (clicks(f, act)) out.push(["Click", clicks(f, act)]);
   if (act.do === "enter" && f.choice) out.push(["Presses", f.choice]);
   if (act.do === "press" || act.do === "drag") out.push([act.do === "press" ? "Keys" : "To", act.text]);
@@ -38,6 +38,7 @@ function glance(f, act, reasons, has) {
   if (act.do === "confirm") out.push(["Question", brief(act.text, 200)]);
   if (act.do === "enter" && f.choice) out.push(["Presses", brief(f.choice, 60)]);
   if (act.do === "press" || act.do === "drag") out.push([act.do === "press" ? "Keys" : "To", brief(act.text, 60)]);
+  if (act.do === "scroll") out.push(["Turns the wheel", act.text]);
   for (const [k, v] of filled.slice(0, 6)) out.push([brief(k, 40), brief(v, 80)]);
   if (filled.length > 6) shortened = true, out.push(["And", `${filled.length - 6} more fields, see Details`]);
   out.push(...fields);
@@ -51,10 +52,11 @@ function glance(f, act, reasons, has) {
 function headline(a) {
   const { do: what } = a.act, name = a.facts.label, kind = clicks(a.facts, a.act) || "click", click = kind[0].toUpperCase() + kind.slice(1);
   if (what === "type" && a.facts.screen !== undefined) return `Type ${name ? `into “${name}”` : "this text"}${a.act.text.includes("\n") ? " and press Enter" : ""}?`;
+  if (what === "scroll" || what === "move") return `${what === "scroll" ? `Scroll ${a.act.text} at` : "Move the pointer to"} ${name ? `“${name}”` : "the marked place"}?`;
   if (a.facts.screen !== undefined && (what === "press" || what === "drag" || !name)) return what === "press" ? `Press ${a.act.text}?` : what === "drag" ? `Drag ${name ? `“${name}”` : "from the marked place"}?` : what === "enter" ? "Press Enter?" : `${click} the marked place?`;
   const named = name.trim() ? `“${name}”` : "";
   return what === "login" ? `Sign in to ${host(a.facts.page)}?` : what === "enter" ? `Press Enter in ${named || "a field without a name"}?` : what === "confirm" ? "Answer the page’s question with OK?" : what === "click" ? `${click} ${named || (a.facts.href ? "a link without a name" : "a button without a name")}?` : what === "open" ? `Open “${brief(name, 120)}”?` : what === "type" ? `Type into ${named || "a field without a name"}?` : `Choose in ${named || "a list without a name"}?`;
 }
 /** The button that says yes. As usual on a Mac, three dots mean that one more dialog follows. */
-const consent = (a) => ({ login: "Sign In", enter: "Press Enter", confirm: "OK", open: "Open", type: "Type", choose: "Choose", press: "Press", drag: "Drag" }[a.act.do] ?? (a.facts.label || "Click")) + (a.heavy ? "…" : "");
+const consent = (a) => ({ login: "Sign In", enter: "Press Enter", confirm: "OK", open: "Open", type: "Type", choose: "Choose", press: "Press", drag: "Drag", scroll: "Scroll", move: "Move" }[a.act.do] ?? (a.facts.label || "Click")) + (a.heavy ? "…" : "");
 const because = (a) => (a.act.do === "login" ? (a.facts.signin ? "Fills in the saved login and signs in. The models never see it." : "Fills in only this field. The models never see it.") : a.reasons.length ? `Asks because of: ${a.reasons.join(", ").toLowerCase()}.` : "The agent wants to do this.");

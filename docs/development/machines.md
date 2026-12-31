@@ -134,6 +134,21 @@ export interface Machine {
 
 `src/platform/machine-mac.ts` implements it with the helper. `src/platform/machines.ts` holds the saved machines and makes the clone for a job. A job begins while its disk is still being copied: until then its machine answers nothing, and `end` stops the copying. `src/core/desktop.ts` runs a job on a `Machine`.
 
+## Connected computers
+
+A real computer over VNC is a `Machine` with a `link` (`src/core/machine.ts`): `checked` settles once it is clear that it is not this Mac, `dropped` tells of a lost connection, `again` connects once more. `src/core/desktop.ts` knows only this and nothing of VNC, so another way in, such as RDP, needs a helper and an entry in `kind` of `src/app/computers.ts`. A job on a machine with a `link` always has the mode `ask`; neither `mode` nor `setMode` changes that.
+
+`hangardive-remote` (`Sources/remote`) is the helper: one connection, one process, and the same messages on file descriptor 3 as above, with `frame`, `input` and `release`. The first request is `{id, do:"connect", host, port, password, held?}`. The password comes over the descriptor, never as an argument or in the environment. `{event:"dropped", why, held}` tells of a lost connection and which keys were down; the next connection lets go of them first. If the descriptor closes, it lets go of everything, disconnects and ends.
+
+- **Protocol:** RFB 3.3, 3.7 and 3.8, only security type 2 (VNC authentication). ZRLE, CopyRect, Raw and a new size of the screen. Everything the server says about sizes and lengths is checked before memory is taken for it.
+- **Input counts as done** once the other side has confirmed its bytes (`SO_NWRITE` is 0). That says that they arrived, not what the computer did with them. So a step after which no new picture has come is unclear if the connection is lost.
+- **Keys** are those of a US keyboard, as X11 key symbols.
+- **This Mac:** `Here.swift` looks up which program listens before the password is sent, if the address is one of this Mac. `src/app/own-mac.ts` shows a code on each display and looks for it in the picture. No model gets a picture before that.
+
+Why not a library: RoyalVNCKit did not build as a fixed version with the Swift package manager, prefers a connection without a password if the server offers one, and does not say whether an input has left.
+
+**Speed**, measured with TigerVNC and x11vnc in a Linux VM on the same Mac, without models: 24 and 243 ms from the start to the first picture, 3 to 5 ms for an input, 40 ms until a typed letter is in a picture, 0.1 ms for a picture that is there already.
+
 ## Signing in
 
 A saved login belongs to a website, and a picture cannot prove which website or program it shows. So the agent gets no login on a machine and never types into a field for a password. It says "The agent cannot sign in on a machine, so please take over and do that yourself." and goes on after the person has handed back.

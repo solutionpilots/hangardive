@@ -18,6 +18,7 @@ import { OP, deleteKeychain, listOnePassword, openKeychain, openOnePassword, par
 import { present } from "../platform/presence-mac.ts";
 import type { Place } from "../platform/place.ts";
 import type { MachineDesk } from "./machines.ts";
+import type { ComputerDesk, Entered } from "./computers.ts";
 import type { Updates } from "./updates.ts";
 import type { Model } from "../core/engine.ts";
 import { pathToFileURL } from "node:url";
@@ -306,7 +307,7 @@ async function link(program: string, on: boolean) {
 export async function offer() { if (!more.offer) return null; const all = await allPrograms(); return all.some((p) => p.state === "connected" || p.state === "plain") ? null : (all.find((p) => p.state === "none") ?? null); }
 export async function answerOffer(id: unknown) { await inTurn(async () => { if (typeof id === "string") await link(id, true); save(settings, keys, { ...more, offer: false }); })(); }
 /** The only addresses this window can open, by name. */
-const LINKS: Record<string, string> = { "op-settings": "onepassword://settings/developers", "op-download": "https://app-updates.agilebits.com/product_history/CLI2", "op-more": "https://www.1password.dev/cli/get-started/", privacy: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders" };
+const LINKS: Record<string, string> = { computers: "https://github.com/solutionpilots/hangardive/blob/main/docs/guide/computers.md", "op-settings": "onepassword://settings/developers", "op-download": "https://app-updates.agilebits.com/product_history/CLI2", "op-more": "https://www.1password.dev/cli/get-started/", privacy: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders" };
 const shown = () => ({ op: !!OP(), logins: more.logins.map((l) => ({ ...l, released: more.released.some((r) => r.id === l.id) })), mode: more.mode, panel: more.panel, words: more.words, clients: more.clients.map((c) => ({ name: c.name, id: c.id ?? "", all: c.all === true })), base: { ...more.base, kept: hasSignIns("") }, spaces: more.spaces.map((w) => ({ ...w, kept: hasSignIns(w.id), others: more.links.map((l) => ({ id: l.id, name: nameOf(l.program), on: w.others.some((g) => g.id === l.id) })) })), token: !!more.token, mcp: mcp(), ...settings, styles: STYLES, warnings: warnings(settings), notice, keys: settings.providers.filter((p) => hasKey(p)).map((p) => p.id) });
 
 /** Saves one provider. An empty key field keeps the saved key, as long as the address stays on the same server. */
@@ -439,6 +440,13 @@ export function machineChannels(desk: MachineDesk) {
   }); return view(); });
   for (const name of ["add", "update", "share", "setUp", "show", "restore", "eject", "attach", "reveal", "showSpace", "log", "remove"] as const)
     handle(`machine-${name}`, async (...a) => { await (desk[name] as (...a: unknown[]) => unknown)(...a); return view(); });
+}
+/** The connected computers on the same page. */
+export function computerChannels(desk: ComputerDesk) {
+  handle("computers", () => desk.view());
+  handle("computer-test", (x) => desk.test((x ?? {}) as Entered));
+  handle("computer-save", async (x) => { await desk.save((x ?? {}) as Entered); return desk.view(); });
+  handle("computer-remove", async (id) => { await desk.remove(id); return desk.view(); });
 }
 /** The "Updates" page. `restart` says why not, if something still runs. `browser`: how old the browser's machine is. */
 export function updateChannels(u: Updates, restart: () => void, browser: () => string) {

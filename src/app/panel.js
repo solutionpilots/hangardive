@@ -13,8 +13,8 @@ function ask(r) {
   now = r; turn++; clearTimeout(timer); late = busy = seen = false; body.hidden = !r; $("picture").hidden = true;
   $("facts").replaceChildren(); for (const id of ["from", "question", "why", "job", "said", "yes", "no"]) $(id).textContent = "";      // nothing stays behind
   if (!r) return;
-  $("from").textContent = [r.machine && `On ${r.machine}`, r.space && `In ${r.space}`, r.client && `From ${r.client}`].filter(Boolean).join(" · ");
-  $("job").textContent = r.job ? `Job: ${r.job}` : ""; $("review").textContent = r.kind === "help" ? "Open" : "Review"; $("no").hidden = r.kind === "help" || r.kind === "paused"; $("yes").hidden = false;
+  $("from").textContent = [r.machine && `On ${r.machine}${r.real ? ", a real computer" : ""}`, r.space && `In ${r.space}`, r.client && `From ${r.client}`].filter(Boolean).join(" · ");
+  $("job").textContent = r.job ? `Job: ${r.job}` : ""; $("review").textContent = r.kind === "help" || r.kind === "paused" && r.real ? "Open" : "Review"; $("no").hidden = r.kind === "help" || r.kind === "paused"; $("yes").hidden = r.kind === "paused" && !!r.real;      // the person looks at the screen of a real computer first
   if (r.ask) {
     shortened = false; const a = r.ask, facts = glance(a.facts, a.act, a.reasons, a.has); $("question").textContent = headline(a);
     // Something left out: here the person can only refuse, or look at the whole in the window.

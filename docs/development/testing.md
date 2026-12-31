@@ -18,6 +18,8 @@ A **test build** can be driven from outside with `--inspect`, which the tests ne
 
 `npm test` also runs on GitHub for every pull request, see `.github/workflows/test.yml`. The tests with a virtual machine do not.
 
+The tests for connected computers use a small VNC server of their own (`test/fake-vnc.ts`). For a try with a real one, take a virtual machine, never the screen sharing of the Mac you work on.
+
 Tests never use your settings, keys or 1Password. `test:app` briefly stores one made-up login in your Keychain and removes it.
 
 To compare checking models: `KEY=… node test/judge/bench.ts ADDRESS MODEL [decides]`. This costs money with a paid provider.
