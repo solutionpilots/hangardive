@@ -186,15 +186,19 @@ export function covered(results: Result[], times: number, pairs: number): { desk
 }
 /** A local model of a run: which version, and the most it took while loaded. */
 export type Used = { model: string; digest: string; bytes: number };
+/** What the Ollama of a provider has loaded now. null: it does not say. */
+export const running = (p: Model["provider"]): Promise<{ name: string; size?: number }[] | null> =>
+  fetch(`${new URL(p.url).origin}/api/ps`, { redirect: "error", signal: AbortSignal.timeout(5000) }).then((r) => (r.ok ? r.json() : null)).then((x: any) => (Array.isArray(x?.models) ? x.models : null)).catch(() => null);
+/** Whether a name in Ollama's list is this model. */
+export const named = (model: string) => (name: string) => name === model || name === `${model}:latest`;
 /** Asks Ollama about the models of a run that it has. What it cannot tell now stays as it was before. */
 export async function used(models: Model[], before: Used[] = []): Promise<Used[]> {
   const out: Used[] = [];
   for (const { provider, model } of models) {
     if (provider.style !== "ollama" || out.some((u) => u.model === model)) continue;
-    const named = (name: string) => name === model || name === `${model}:latest`, was = before.find((u) => u.model === model);
-    const digest = was?.digest || ((await installed(provider.url, 5000))?.find((f) => named(f.model))?.digest ?? "");
-    const loaded: any = await fetch(`${new URL(provider.url).origin}/api/ps`, { redirect: "error", signal: AbortSignal.timeout(5000) }).then((r) => r.json()).catch(() => null);
-    out.push({ model, digest, bytes: Math.max(was?.bytes ?? 0, Number(loaded?.models?.find((m: any) => named(m.name))?.size) || 0) });
+    const is = named(model), was = before.find((u) => u.model === model);
+    const digest = was?.digest || ((await installed(provider.url, 5000))?.find((f) => is(f.model))?.digest ?? "");
+    out.push({ model, digest, bytes: Math.max(was?.bytes ?? 0, Number((await running(provider))?.find((m) => is(m.name))?.size) || 0) });
   }
   return out;
 }

@@ -112,12 +112,13 @@ function updated(now: Provider, got: Awaited<ReturnType<typeof listModels>>): Pr
   return readProvider(got.models.length ? { ...now, style: got.style ?? now.style, models: withNames(got.models, kept), decides, cloud, prices: got.prices, listed: true } : { ...now, cloud });
 }
 /** Asks one provider for its models. The answer changes only the list, and only if the provider is still the same. A chosen model stays in it. */
-async function refresh(p: Provider): Promise<string> {
+async function refresh(p: Provider, byItself = false): Promise<string> {
   let got: Awaited<ReturnType<typeof listModels>>, key = ""; const by = keys[p.id]?.data;
   try { key = await keyFor(p); got = await listModels(p, key); if (!got.models.length && !got.cloud) return "The provider named no usable models."; } catch (e) { return explain(e, key); }
   await inTurn(() => {
     const now = settings.providers.find((o) => o.id === p.id);
     if (!now || now.url !== p.url || now.style !== p.style || keys[p.id]?.data !== by) return;      // another account may have other models
+    if (byItself && loading) return;      // a download began meanwhile: nothing of it shows before its end
     const next = updated(now, got);
     if (JSON.stringify(next) !== JSON.stringify(now)) save(filled(readSettings({ ...settings, providers: settings.providers.map((o) => (o === now ? next : o)) })), keys);
   })();
@@ -132,14 +133,15 @@ async function findOllama() {
     const p: Provider = { id: "ollama", name: "Ollama on this Mac", style: "ollama", url: `${OLLAMA}/v1`, models: [] };
     const got = await listModels(p, "", 1500).catch(() => null);
     if (!got?.models.length) return;
-    await inTurn(() => { if (!there() && !settings.providers.some((o) => o.id === p.id)) save(readSettings({ ...settings, providers: [...settings.providers, { ...p, ...got, listed: true }] }), keys); })();
-  } else await refresh(there()!);
+    await inTurn(() => { if (!loading && !there() && !settings.providers.some((o) => o.id === p.id)) save(readSettings({ ...settings, providers: [...settings.providers, { ...p, ...got, listed: true }] }), keys); })();
+  } else await refresh(there()!, true);
 }
 let asked = 0;
 /** Local models may come and go at any time, the lists of the others are asked for now and then. */
 export async function lookForModels(all = false) {
+  if (loading) return;      // while local models are loaded, the next look is soon enough
   const due = all || Date.now() - asked > 6 * 3600000; if (due) asked = Date.now();
-  await Promise.all([findOllama(), ...(due ? settings.providers.filter((p) => hasKey(p) || p.style === "ollama" || p.cloud).map(refresh) : [])]).catch(() => {});
+  await Promise.all([findOllama(), ...(due ? settings.providers.filter((p) => hasKey(p) || p.style === "ollama" || p.cloud).map((p) => refresh(p, true)) : [])]).catch(() => {});
 }
 /** Setting up local models. `key` stands for exactly the offer on the screen, `done` for how much of the download is there. */
 type Local = { state: "idle" | "no" | "ollama" | "offer" | "busy" | "done" | "failed"; text: string; button: string; key?: string; done?: number };
@@ -164,15 +166,20 @@ export const stopLoading = () => loading?.stop.abort();
 /** Loads the offer the person agreed to and sets both models. What they choose meanwhile stays.
  *  Provider, list and roles are written in one step at the very end: whatever ends it before leaves the settings as they were. */
 async function getLocal(key: unknown): Promise<Local> {
-  const { view, pair, missing } = await lookLocal();
   if (loading) return loading.view;      // pressed again: what goes on is shown, with its Stop
-  if (!pair || view.key !== key) return view.state === "offer" ? { ...view, text: `Something changed since you looked. ${view.text}` } : view;
-  const stop = new AbortController(), before = chose, run = (loading = { stop, view: { state: "busy" as const, text: `Loading ${pair.acts.model} and ${pair.checks.model}. You can close this window.`, button: "Stop", done: 0 } });
+  // From the press on, before anything is waited for, so that Stop and quitting always find it.
+  const stop = new AbortController(), before = chose, run = (loading = { stop, view: { state: "busy" as const, text: "Asking Ollama once more.", button: "Stop", done: 0 } });
+  const end = (v: Local) => { loading = null; tellSettings("local", v); return v; };
   tellSettings("local", run.view);
   try {
+    const { view, pair, missing } = await lookLocal();
+    stop.signal.throwIfAborted();
+    if (!pair || view.key !== key) return end(view.state === "offer" ? { ...view, text: `Something changed since you looked. ${view.text}` } : view);
+    run.view = { ...run.view, text: `Loading ${pair.acts.model} and ${pair.checks.model}. You can close this window.` }; tellSettings("local", run.view);
     await fetchPair(OLLAMA, pair, missing!, (done) => { run.view = { ...run.view, done }; tellSettings("local", run.view); }, stop.signal);
     // Only an Ollama provider at this address is used again. Its list is asked for anew, and the versions are looked at once more after it.
-    const port = new URL(OLLAMA).port, there = () => settings.providers.find((p) => p.style === "ollama" && isLocal(p.url) && new URL(p.url).port === port);
+    // At [::1] another server may listen on the same port, with other versions.
+    const port = new URL(OLLAMA).port, there = () => settings.providers.find((p) => p.style === "ollama" && ["127.0.0.1", "localhost"].includes(new URL(p.url).hostname) && new URL(p.url).port === port);
     const fresh: Provider = { id: settings.providers.some((o) => o.id === "ollama") ? randomUUID() : "ollama", name: "Ollama on this Mac", style: "ollama", url: `${OLLAMA}/v1`, models: [] };
     const got = await listModels(there() ?? fresh, "", 10000);
     await verify(OLLAMA, pair);
@@ -185,9 +192,8 @@ async function getLocal(key: unknown): Promise<Local> {
       save(next, keys);
       return { state: "done", text: own ? "The models are on this Mac. You chose others meanwhile, so choose them above if you want them." : `Done. ${pair.acts.model} is the Agent, ${pair.checks.model} is for Checked by.`, button: "Set Up" };
     })() as Local;
-  } catch (e) { ended = stop.signal.aborted ? IDLE : { state: "failed", text: (e as Error).message, button: "Try Again" }; }
-  finally { loading = null; }
-  tellSettings("local", ended); return ended;
+    return end(ended);
+  } catch (e) { return end((ended = stop.signal.aborted ? IDLE : { state: "failed", text: (e as Error).message, button: "Try Again" })); }
 }
 /** One role at a time: a window may not know yet what was chosen in the other one. `own`: meant for the workspace's own models only, never for the general choice. */
 export const chooseRole = (which: unknown, role: unknown, space = "", own = false) => inTurn(() => {

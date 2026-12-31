@@ -11,11 +11,13 @@ import { covered, used, type Result } from "./jobs/run.ts";
 
 const top = mkdtempSync(join(tmpdir(), "hd-guard-")); after(() => rmSync(top, { recursive: true, force: true }));
 const STUBS = {
-  memory_pressure: `[ -s "$D/free" ] && echo "System-wide memory free percentage: $(cat "$D/free")%"; true`,
-  sysctl: `[ -s "$D/swap" ] && echo "total = 9999.00M  used = $(cat "$D/swap").50M  free = 1.00M"; true`,
+  memory_pressure: `[ -f "$D/freehang" ] && sleep 30
+[ -s "$D/free" ] && echo "System-wide memory free percentage: $(cat "$D/free")%"; true`,
+  sysctl: `[ -f "$D/swaphang" ] && sleep 30
+[ -s "$D/swap" ] && echo "total = 9999.00M  used = $(cat "$D/swap").50M  free = 1.00M"; true`,
   ollama: `echo "$OLLAMA_HOST" >> "$D/hosts"
 case $1 in
-ps) [ -f "$D/psfail" ] && exit 1; echo "NAME ID SIZE"; cat "$D/loaded" 2>/dev/null; true ;;
+ps) [ -f "$D/pshang" ] && sleep 30; [ -f "$D/psfail" ] && exit 1; echo "NAME ID SIZE"; cat "$D/loaded" 2>/dev/null; true ;;
 stop) alive=no; [ -f "$D/pid" ] && kill -0 "$(cat "$D/pid")" 2>/dev/null && alive=yes; lock=free; [ -d "$D/lock" ] && lock=held; echo "$2 jobs=$alive lock=$lock" >> "$D/stops" ;;
 esac`,
   // The jobs: "early" ends before a model is called, "stubborn" does not let itself be asked to stop.
@@ -26,10 +28,11 @@ mode=$(cat "$D/mode" 2>/dev/null)
 [ "$mode" = early ] && { cp "$D/then" "$D/loaded"; exit 2; }
 echo '{"commit":"x","results":[]}' > "$out"
 cp "$D/then" "$D/loaded"
+[ -z "$HD_CALLED" ] || cp "$D/calls" "$HD_CALLED"      # without a name, cp on macOS would write ./calls
 [ "$mode" = stubborn ] && { trap '' TERM; while :; do sleep 0.1; done; }
 sleep "$(cat "$D/takes")"`,
 };
-type Set = { free?: string; swap?: string; takes?: string; mode?: string; loaded?: string; then?: string; psfail?: boolean; missing?: string; env?: Record<string, string> };
+type Set = { free?: string; swap?: string; takes?: string; mode?: string; loaded?: string; then?: string; psfail?: boolean; hang?: string; calls?: string; missing?: string; env?: Record<string, string> };
 /** One run of the script. `during` changes what it sees while the jobs run. */
 async function guard(set: Set = {}, during?: (put: (name: string, text: string) => void) => void) {
   const d = mkdtempSync(join(top, "run-")), at = (n: string) => join(d, n), put = (n: string, t: string) => { writeFileSync(at(`${n}.new`), t); renameSync(at(`${n}.new`), at(n)); }, read = (n: string) => (existsSync(at(n)) ? readFileSync(at(n), "utf8") : "");
@@ -37,8 +40,8 @@ async function guard(set: Set = {}, during?: (put: (name: string, text: string) 
   for (const [name, script] of Object.entries(STUBS)) writeFileSync(at(`bin/${name}`), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
   for (const f of ["desk.raw", "desk.raw.efi", "bin/hangardive-vm", "bin/hangardive-read"]) if (f !== set.missing) writeFileSync(at(f), "", { mode: 0o755 });
   put("free", set.free ?? "80"); put("swap", set.swap ?? "100"); put("takes", set.takes ?? "1"); put("mode", set.mode ?? ""); put("then", set.then ?? "a:9b id 5GB\nc:latest id 1GB\n");
-  if (set.loaded) put("loaded", set.loaded); if (set.psfail) put("psfail", "");
-  const p = spawn("test/jobs/local.sh", ["a:9b", "c"], { env: { ...process.env, ...set.env, PATH: `${at("bin")}:${process.env.PATH}`, D: d, REAL_NODE: process.execPath, CHROMIUM: "x", HD_LOCK: at("lock"), HD_OUT: at("out"), HD_EVERY: "0.2", HD_GRACE: "1", HD_DESKTOP: at("desk.raw"), HD_BIN: at("bin") }, stdio: ["ignore", "pipe", "pipe"] });
+  if (set.loaded) put("loaded", set.loaded); if (set.psfail) put("psfail", ""); if (set.hang) put(`${set.hang}hang`, ""); put("calls", set.calls ?? "a:9b\nc\n");
+  const p = spawn("test/jobs/local.sh", ["a:9b", "c"], { env: { ...process.env, ...set.env, PATH: `${at("bin")}:${process.env.PATH}`, D: d, REAL_NODE: process.execPath, CHROMIUM: "x", HD_LOCK: at("lock"), HD_OUT: at("out"), HD_EVERY: "0.2", HD_GRACE: "1", HD_LIMIT: "1", HD_DESKTOP: at("desk.raw"), HD_BIN: at("bin") }, stdio: ["ignore", "pipe", "pipe"] });
   let said = ""; for (const s of [p.stdout, p.stderr]) s.setEncoding("utf8").on("data", (t) => (said += t));
   const ended = new Promise<number | null>((ok) => p.once("exit", ok));      // not "close": jobs that were left behind keep the pipes open
   if (during) { while (!existsSync(at("pid")) && p.exitCode === null) await new Promise((r) => setTimeout(r, 50)); await new Promise((r) => setTimeout(r, 500)); during(put); }
@@ -68,10 +71,34 @@ test("nothing starts when it cannot see: a failed ollama ps, no reading, a loade
 test("a running measurement stops on a reading that fails, below 25 % free and at 4 GB more swap, not before", async () => {
   for (const [name, text] of [["swap", ""], ["free", ""], ["psfail", ""], ["free", "24"], ["swap", "4196"]]) {
     const r = await guard({ takes: "8" }, (put) => put(name, text));
-    assert.equal(r.code, 3, `${name}=${text} ${r.said}`); assert.match(r.said, /Stopped/); assert.deepEqual([r.runs, r.locked, r.stops.length], [false, false, 2], `${name}=${text}`);
+    assert.equal(r.code, 3, `${name}=${text} ${r.said}`); assert.match(r.said, /Stopped/); assert.deepEqual([r.runs, r.locked, r.stops.length], [false, false, name === "psfail" ? 0 : 2], `${name}=${text}`);
+    if (name === "psfail") assert.match(r.said, /nothing is unloaded. These may still be loaded: a:9b c\b/);
   }
   const r = await guard({ takes: "2" }, (put) => { put("swap", "4195"); put("free", "25"); });
   assert.equal(r.code, 0, r.said); assert.equal(r.saved.leastFree, 25);
+});
+
+test("a command that gives no answer is a missing value: nothing starts, or the run stops", async () => {
+  for (const [hang, why] of [["free", /Cannot read/], ["swap", /Cannot read/], ["ps", /ollama ps/]] as const) {
+    const r = await guard({ hang });
+    assert.equal(r.code, 1, hang + r.said); assert.match(r.said, why, hang); assert.deepEqual([r.args, r.stops, r.locked], ["", [], false], hang);
+    const during = await guard({ takes: "15" }, (put) => put(`${hang}hang`, ""));
+    assert.equal(during.code, 3, hang + during.said); assert.match(during.said, /Stopped: cannot/, hang); assert.deepEqual([during.runs, during.locked], [false, false], hang);
+  }
+  // The memory is looked at first: an Ollama that says nothing does not hold that up.
+  const r = await guard({ takes: "15" }, (put) => { put("free", "20"); put("pshang", ""); });
+  assert.equal(r.code, 3, r.said); assert.match(r.said, /Stopped: 20 % of the memory free/); assert.deepEqual(r.stops, []); assert.match(r.said, /may still be loaded: a:9b c\b/);
+});
+
+test("only what the jobs have begun to call is unloaded", async () => {
+  // c is loaded too, by somebody else: the jobs ended before they called it.
+  let r = await guard({ calls: "a:9b\n" });
+  assert.equal(r.code, 0, r.said); assert.deepEqual(r.stops, ["a:9b jobs=no lock=held"]);
+  r = await guard({ calls: "" });
+  assert.equal(r.code, 0, r.said); assert.deepEqual(r.stops, []);
+  // Called, but not loaded any more.
+  r = await guard({ then: "c:latest id 1GB\n" });
+  assert.deepEqual(r.stops, ["c jobs=no lock=held"]);
 });
 
 test("jobs that do not let themselves be stopped are killed, and only then the models are unloaded and the lock given back", async () => {
@@ -94,11 +121,12 @@ test("only a run with every job, the desktop too, counts as a whole one", () => 
 });
 
 test("the results say which versions were measured and the most they took while loaded, also when nothing is loaded any more", async (t) => {
-  let loaded: object[] = [];
+  let loaded: object[] = [], chats = 0, blind = false;
   const ollama = createServer(async (q, r) => {
     r.setHeader("connection", "close"); for await (const _ of q);
     if (q.url === "/api/tags") return r.end(JSON.stringify({ models: [{ name: "a:9b", digest: "sha-a" }, { name: "c:latest", digest: "sha-c" }] }));
-    if (q.url === "/api/ps") return r.end(JSON.stringify({ models: loaded }));
+    if (q.url === "/api/ps" && !blind) return r.end(JSON.stringify({ models: loaded }));
+    if (q.url === "/api/chat") chats++;
     r.writeHead(500); r.end();
   });
   await new Promise<void>((ok) => ollama.listen(0, "127.0.0.1", ok)); t.after(() => { ollama.closeAllConnections(); ollama.close(); });
@@ -109,8 +137,15 @@ test("the results say which versions were measured and the most they took while 
   assert.deepEqual(u.map((m) => m.bytes), [21e9, 3e9]);
 
   // The jobs write them down before the first call of a model, and a start that fails empties no older file.
-  const out = join(top, "bench.json"), bench = () => new Promise<number>((ok) => { execFile(process.execPath, ["test/jobs/bench.ts", "--pay", "--only", "pages", "--save", out, "--acts", `ollama ${url}/v1 a:9b`, "--checks", `ollama ${url}/v1 c decides`], { env: { ...process.env, CHROMIUM: "x", HD_DESKTOP: join(top, "no-desktop") } }, (e: any) => ok(e?.code ?? 0)); });
+  const out = join(top, "bench.json"), bench = (more: Record<string, string> = {}) => new Promise<number>((ok) => { execFile(process.execPath, ["test/jobs/bench.ts", "--pay", "--only", "pages", "--save", out, "--acts", `ollama ${url}/v1 a:9b`, "--checks", `ollama ${url}/v1 c decides`], { env: { ...process.env, CHROMIUM: "x", HD_DESKTOP: join(top, "no-desktop"), ...more } }, (e: any) => ok(e?.code ?? 0)); });
   assert.equal(await bench(), 2);
   const saved = JSON.parse(readFileSync(out, "utf8")); assert.deepEqual([saved.models.map((m: any) => m.digest), saved.desktop, saved.full, saved.results], [["sha-a", "sha-c"], false, false, []]);
   writeFileSync(out, "older results"); assert.equal(await bench(), 2); assert.equal(readFileSync(out, "utf8"), "older results");
+
+  // For local.sh: only a model that was not loaded and is called now. The first call fails, so the checker is never called.
+  const called = join(top, "called"), run = async () => { writeFileSync(called, ""); chats = 0; await bench({ HD_CALLED: called }); return [readFileSync(called, "utf8"), chats]; };
+  assert.deepEqual(await run(), ["a:9b\n", 1]);
+  loaded = [{ name: "a:9b", size: 1 }]; assert.deepEqual(await run(), ["", 1]);
+  // Ollama does not say what is loaded: then no model is called.
+  blind = true; assert.deepEqual(await run(), ["", 0]);
 });
