@@ -24,6 +24,10 @@ test("one-time codes: the examples of RFC 6238", () => {
   for (const [s, code] of [[59, "94287082"], [1111111109, "07081804"], [20000000000, "65353130"]] as const) { assert.equal(oneTimeCode(`otpauth://totp/a?secret=${key}&digits=8`, s * 1000), code); assert.equal(oneTimeCode(key, s * 1000), code.slice(2)); }
   for (const bad of ["", "1", "otpauth://totp/a", `otpauth://totp/a?secret=${key}&digits=50`]) assert.throws(() => oneTimeCode(bad));
 });
+test("the veil hides a password in capitals, too, also one that is the user name as well; a user name only as it is", () => {
+  const v = new Veil(); v.add("straße-7", "password"); v.add("maximal", "user name"); assert.equal(v.over("STRASSE-7 Straße-7 straße-7 maximal Maximal"), "<password> <password> <password> <user name> Maximal");
+  for (const names of [["user name", "password"], ["password", "user name"]]) { const w = new Veil(); for (const n of names) w.add("same-one", n); assert.equal(w.over("same-one SAME-ONE"), "<password> <password>", names.join()); }
+});
 test("the veil hides secrets everywhere, also inside addresses", () => {
   const v = new Veil(), x = { a: ["my p@ss word!", 1], b: { c: "https://a.example/?q=my%20p%40ss%20word!&r=my+p%40ss+word!" } }; assert.equal(v.over(x), x);
   v.add("my p@ss word!", "password"); v.add("bob", "user name"); v.add("bob@a.example", "user name");
@@ -55,4 +59,14 @@ test("changing a login keeps what was left empty, and never empties it", () => {
   const old = { user: "u", password: "p", code: "GEZDGNBVGY3TQOJQ" }, no = { user: "", password: "", code: "" };
   assert.deepEqual(edited(old, { ...no, password: "new" }, false), { ...old, password: "new" }); assert.deepEqual(edited(old, no, true), { ...old, code: "" });
   assert.deepEqual(edited(old, { ...no, code: "x" }, true), { ...old, code: "x" }); assert.throws(() => edited({ ...no, code: "x" }, no, false), /Enter a user name/);
+});
+test("in what the person wrote, passwords and codes are hidden and a user name stays", () => {
+  const v = new Veil(), said = "Write to bob@a.example, not s3cret p@ss or 123456, https://a.example/?u=bob%40a.example&p=s3cret%20p%40ss"; assert.equal(v.own(said), said);
+  v.add("bob@a.example", "user name"); v.add("s3cret p@ss", "password"); v.add("123456", "one-time code");
+  const t = v.own([said])[0]; assert.match(t, /^Write to bob@a\.example, not <password> or <one-time code>, /); assert.match(t, /u=bob%40a\.example/); assert.ok(!/s3cret/.test(t), t); assert.ok(!v.over(said).includes("bob"));
+});
+test("a newer file without how much jobs ask or without the words that ask is damaged", () => {
+  const more = { browser: { mode: "internet", only: [] }, logins: [], words: ["falcon"], clients: [], token: "", mode: "ask", released: [], base: { instructions: "", stay: false, remember: false }, spaces: [], links: [], opened: [] };
+  const read = (change: object) => { const r = readSaved(JSON.stringify({ settings: DEFAULTS, keys: {}, more: { ...more, ...change } })); return [r.more.mode, r.lost]; };
+  assert.deepEqual(read({}), ["ask", []]); assert.deepEqual(read({ mode: undefined }), ["ask", ["how much jobs ask"]]); assert.deepEqual(read({ mode: "usual", words: undefined }), ["ask", ["your own words that always ask"]]);
 });

@@ -75,3 +75,15 @@ test("the quotes of an answer come back with it", async () => {
     const { jobs } = await p.start().load(); assert.deepEqual(jobs[0].proof, proof); assert.deepEqual(jobs[0].steps, [{ text: "x", kind: "step" }, { text: "before", kind: "answer", proof }]); assert.ok(!("proof" in jobs[1]) && !("proof" in jobs[2]));
   } finally { p.end(); }
 });
+test("a job keeps its unclear step and the quotes of its answers together", async () => {
+  const p = place(), step = "Clicked “Pay now” on shop.example", proof = { quotes: [{ text: "Open on Sunday", at: "a.example/hours" }], deeds: [{ step: "Opened a.example/delete, but the page did not open", sure: false, confirmed: null }], more: 0 }; try {
+    await p.start().save([{ ...job("a"), status: "unclear", unclear: step, proof, steps: [{ text: "before", kind: "answer", proof }] }]);
+    const [j] = (await p.start().load()).jobs; assert.equal(j.status, "unclear"); assert.equal(j.unclear, step); assert.deepEqual(j.proof, proof); assert.deepEqual(j.steps[0].proof, proof);
+  } finally { p.end(); }
+});
+test("a job with an unclear outcome is still there after a restart, with the step to check; one that never ended is not", async () => {
+  const p = place(), step = "Clicked “Pay now” on shop.example"; try {
+    await p.start().save([{ ...job("a"), status: "unclear", unclear: step }, { ...job("b"), status: "failed", unclear: step }, { ...job("c"), status: "running" }]);
+    assert.deepEqual((await p.start().load()).jobs.map((j) => [j.id, j.status, j.unclear]), [["a", "unclear", step], ["b", "failed", undefined]]);
+  } finally { p.end(); }
+});

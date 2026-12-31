@@ -28,7 +28,7 @@ function setup(answers: Record<string, object> = {}, planner?: Planner, parkMs?:
   const vm = { line: host, gone: new Promise<void>((r) => (gone = r)), end: () => { ended++; host.destroy(); gone(); } };
   const job = new Job("test", () => vm, planner ?? (async (_, last) => (last ? null : { id: 1 })), 5, parkMs, second ?? null, false, { linger, ...extra });
   const until = async (s: Status) => { while (job.state.status !== s) await once(job, "state"); };
-  return { job, seen, acts, inputs, until, host, ended: () => ended };
+  return { job, seen, acts, inputs, until, host, answers, ended: () => ended };
 }
 
 test("an approved click is done once and the VM ends", async () => {
@@ -132,7 +132,7 @@ test("stop during the start works at once", async () => {
 test("a click with an unclear result ends the job and says so", async () => {
   const t = setup({ commit: { ok: false, unsure: true, why: "x" } }, async () => ({ id: 1 })); await t.until("waiting");
   t.job.reply(t.job.state.ask!.id, true, true); await t.job.finished;
-  assert.equal(t.job.state.status, "failed"); assert.match(t.job.state.why, /unclear/);
+  assert.equal(t.job.state.status, "unclear"); assert.match(t.job.state.why, /unclear/); assert.equal(t.job.state.unclear, "Clicked “Pay”");
   assert.equal(t.seen.filter((x) => x === "commit").length, 1);
 });
 test("stop while the click is on its way says that the result is unclear", async () => {
@@ -140,7 +140,7 @@ test("stop while the click is on its way says that the result is unclear", async
   t.job.reply(t.job.state.ask!.id, true, true);
   while (!t.seen.includes("commit")) await new Promise((r) => setTimeout(r, 5));
   t.job.stop(); await t.job.finished;
-  assert.equal(t.job.state.status, "stopped"); assert.match(t.job.state.why, /unclear/);
+  assert.equal(t.job.state.status, "unclear"); assert.match(t.job.state.why, /unclear/); assert.equal(t.job.state.unclear, "Clicked “Pay”");
 });
 const move = (n: number) => ({ t: "move", x: n, y: 0, button: -1, buttons: 0, clicks: 0, mods: 0 }) as const;
 test("taking over closes the question, blocks the agent, and only then lets input through", async () => {
@@ -280,6 +280,14 @@ test("a login that was just entered goes in once without a question, only on tha
   };
   assert.equal(await run(), false); assert.equal(await run({ extra: { mode: "all" } }), false);
   assert.equal(await run({ view: { doc: "other" } }), true); assert.equal(await run({ facts: { signin: undefined } }), true); assert.equal(await run({ facts: { alone: false } }), true); assert.equal(await run({ facts: { page: "https://shop.example/else" } }), true); assert.equal(await run({ facts: { query: "?account=B" } }), true); assert.equal(await run({ facts: { top: "https://shop.example/account" } }), true); assert.equal(await run({ extra: { mode: "ask" } }), true); assert.equal(await run({ extra: { client: "Tester", mode: "all" } }), true); assert.equal(await run({ between: (j) => j.instruct("Something else") }), true);
+});
+test("a login that was just entered goes in although it is not released for use without a question", async () => {
+  const login = { id: "n", name: "shop", sites: ["https://shop.example"], source: "keychain" as const, ref: "n", has: ["user" as const, "password" as const] }, field = { ...facts, label: "E-mail", role: "input", type: "email", page: signsIn.page, submits_to: "https://shop.example/in", choice: "user", signin: "f1", alone: true };
+  let on = false, n = 0; const reads: string[] = [], after: any[] = [], add = { may: () => true, save: async () => { on = true; return "n"; } };
+  const t = setup({ view: signsIn, prepare: { nonce: "n", facts: field } }, async (_, last) => { if (n++ === 2) after.push(last); return n === 2 ? { id: 1, act: { do: "login", text: "shop" } } : { help: n === 1 ? "x" : "end" }; }, undefined, undefined, 0, { add, logins: () => (on ? [login] : []), read: async (_, part) => { reads.push(part); return "secret"; }, release: async () => false, released: () => false });
+  while (!t.job.state.login) await once(t.job, "state");
+  await t.job.addLogin("https://shop.example", { user: "u", password: "p", code: "" }); while (t.job.state.help !== "end" && !t.job.state.ask) await once(t.job, "state");
+  const { ask } = t.job.state; t.job.stop(); await t.job.finished; assert.equal(ask, null); assert.deepEqual(reads, ["user"]); assert.equal(after[0].result, "done", after[0].why);
 });
 test("nothing is saved when the page is another one by the time the person presses the button", async () => {
   const answers: Record<string, object> = { view: signsIn }, saved: string[] = [], t = setup(answers, async () => ({ help: "x" }), undefined, undefined, 0, { add: { may: () => true, save: async (s) => { saved.push(s); return "n"; } } });
@@ -436,7 +444,23 @@ test("harmless typing that fits the job runs without a question, scrolling never
 test("an address whose opening is unclear ends the job, it is neither repeated nor called done", async () => {
   const t = setup({ open: { ok: false, unsure: true, why: "x" } }, async (_, last) => (last ? null : { id: 0, act: { do: "open", text: "https://a.example/x" } })); await t.until("waiting");
   assert.equal(t.job.state.ask!.facts.page, "p"); t.job.reply(t.job.state.ask!.id, true); await t.job.finished;
-  assert.equal(t.job.state.status, "failed"); assert.match(t.job.state.why, /unclear/); assert.equal(t.seen.filter((x) => x === "open").length, 1);
+  assert.equal(t.job.state.status, "unclear"); assert.match(t.job.state.why, /unclear/); assert.equal(t.job.state.unclear, "Opened a.example/x"); assert.equal(t.seen.filter((x) => x === "open").length, 1);
+});
+test("a page that did not open: the job goes on, but the agent hears that the website may have got the request", async () => {
+  const heard: any[] = []; const t = setup({ open: { ok: false, why: "the page did not open: net::ERR_ABORTED" } }, async (_, last) => { heard.push(last); return last ? { done: "ok" } : { id: 0, act: { do: "open", text: "https://a.example/x" } }; }); await t.until("waiting");
+  t.job.reply(t.job.state.ask!.id, true); await t.job.finished; assert.equal(t.job.state.status, "done"); assert.deepEqual(heard[1], { result: "changed", why: "the page did not open: net::ERR_ABORTED", unsure: true });
+});
+test("an address that is on its way when the job is stopped is unclear, too", async () => {
+  const t = setup({ open: { silent: true } }, async (_, last) => (last ? null : { id: 0, act: { do: "open", text: "https://a.example/x" } })); await t.until("waiting"); t.job.reply(t.job.state.ask!.id, true);
+  while (!t.seen.includes("open")) await new Promise((r) => setTimeout(r, 5));
+  t.job.stop(); await t.job.finished; assert.equal(t.job.state.status, "unclear"); assert.equal(t.job.state.unclear, "Opened a.example/x");
+});
+test("an approved step that was still in line when the job was stopped has not happened: it is stopped, not unclear", async () => {
+  // A picture is on its way, and the address waits behind it.
+  const answers: Record<string, object> = {}, t = setup(answers, async (_, last) => (last ? null : { id: 0, act: { do: "open", text: "https://a.example/x" } })); await t.until("waiting");
+  answers.screen = { silent: true }; const n = t.seen.length; while (t.seen.length <= n) await new Promise((r) => setTimeout(r, 2)); const before = t.seen.length;
+  t.job.reply(t.job.state.ask!.id, true); await new Promise((r) => setTimeout(r, 20)); t.job.stop(); await t.job.finished;
+  assert.equal(t.seen.length, before); assert.ok(!t.seen.includes("open")); assert.equal(t.job.state.status, "stopped"); assert.equal(t.job.state.unclear, undefined);
 });
 test("an answer stays after the job", async () => {
   const t = setup({}, async () => ({ done: "1903" })); await t.job.finished; assert.equal(t.job.state.status, "done"); assert.equal(t.job.state.answer, "1903");
@@ -606,4 +630,99 @@ test("each answer keeps its own quotes when the person asks more", async () => {
   let n = 0; const t = shop("", async () => ({ done: `Answer ${++n}`, quotes: n === 1 ? [{ text: "2 tickets, 30 €", action: 0 }] : [] }), {}, 60000);
   await t.until("open"); t.job.instruct("And now?"); while (n < 2) await once(t.job, "state"); await t.until("open"); t.job.stop(); await t.job.finished;
   const first = t.job.state.steps.find((x) => x.kind === "answer")!; assert.equal(first.text, "Answer 1"); assert.equal(first.proof!.quotes.length, 1); assert.deepEqual(t.job.state.proof, { quotes: [], deeds: [], more: 0 });
+});
+test("what the VM adds to the facts of an element is left out, also what only a machine has", async () => {
+  let seen: any; const { job } = setup({ prepare: { nonce: "n", facts: { ...facts, screen: "made up", window: "made up", cut: "AAAA", other: 1, ticks: 1, top: "p" } } }, undefined, undefined, async (f) => { seen = f; return { level: "harmless", covered: true, why: "" }; });
+  job.on("state", (s) => { if (s.ask) { seen = s.ask.facts; setImmediate(() => job.reply(s.ask!.id, true, true)); } }); await job.finished;
+  assert.deepEqual(Object.keys(seen).sort(), [...new Set([...Object.keys(facts), "ticks", "top"])].sort()); assert.equal(seen.ticks, 0, "counted here, not by the VM"); assert.equal(job.state.status, "done", job.state.why);
+});
+test("the unclear step goes to disk without what a login filled in, also if the page shows it in capitals", async () => {
+  const label = "Continue as max with P4SSW0RD-X", t = setup({ view: { elements: [{ id: 1, label }] }, commit: { ok: false, unsure: true, why: "x" } }, async () => ({ id: 1 }), undefined, undefined, 0, { mode: "all" });
+  (t.job as any).veil.add("p4ssw0rd-x", "password"); (t.job as any).veil.add("Max", "user name"); await t.job.finished;
+  assert.equal(t.job.state.status, "unclear"); assert.equal(t.job.state.unclear, "Clicked “Continue as max with <password>”"); assert.equal(t.job.listed().unclear, t.job.state.unclear);
+});
+
+const IBAN = "DE89 3704 0044 0532 0130 00", CARD = "4111 1111 1111 1111", hidden = (x: unknown) => { const t = JSON.stringify(x); assert.ok(!/0532|4111/.test(t), t); return t; };
+const bank = (more: object = {}) => ({ view: { title: `Bill ${IBAN}`, page: "https://a.example/", query: `?to=${IBAN.replaceAll(" ", "")}`, doc: "d", text: `Pay to ${IBAN} or by ${CARD}`, frames: [{ page: "p", text: CARD }], elements: [{ id: 1, label: `Pay ${IBAN}`, value: IBAN, options: ["None", `Giro ${IBAN}`] }], ...more }, prepare: { nonce: "n", facts: { ...facts, label: `Pay ${IBAN}`, near: CARD, form: [["to", IBAN]] } } });
+test("bank and card numbers reach neither model, and the person sees them all the same", async () => {
+  const seen: unknown[] = [], t = setup(bank(), async (v, last) => { seen.push([v, last]); return last ? null : { id: 1, act: { do: "choose", text: "Giro <IBAN 1>" } }; }, undefined, async (f, _, act) => { seen.push([f, act]); return { level: "important", covered: true, why: "" }; }, 0, { hide: { given: "" } });
+  await t.until("waiting"); const ask = t.job.state.ask!; assert.equal(ask.facts.label, `Pay ${IBAN}`); assert.equal(ask.facts.form[0][1], IBAN); assert.deepEqual(ask.act, { do: "choose", text: `Giro ${IBAN}` });
+  t.job.reply(ask.id, true, true); await t.job.finished; assert.equal(t.job.state.status, "done"); assert.deepEqual(t.acts[0], { do: "choose", text: `Giro ${IBAN}` }, "the page gets its own entry");
+  assert.ok(seen.length >= 3); for (const x of seen) hidden(x); assert.match(hidden(seen[0]), /Pay to <IBAN 1> or by <card number 1>/); assert.match(hidden(seen[1]), /"text":"Giro <IBAN 1>"/); assert.match(t.job.state.steps[0].text, /Chose “Giro DE89/);
+});
+test("quotes and confirmations show the person the number, and no model and no other program gets it back", async () => {
+  const label = `Transfer the whole amount of this bill right now, please, to ${IBAN}`, answers: any = bank({ page: "https://a.example/pay", text: `Pay to ${IBAN} by Friday`, frames: [], elements: [{ id: 1, label }] }), seen: unknown[] = [];
+  answers.prepare.facts = { ...facts, page: "https://a.example/pay", label };
+  const says: any[] = [{ id: 1 }, { done: "Paid to <IBAN 1>.", quotes: [{ text: "Pay to <IBAN 1> by Friday", action: 0 }, { text: "Paid to <IBAN 1>", action: 1 }] }, { done: "Still paid.", quotes: [] }];
+  const t = setup(answers, async (v, last, _, __, hide) => { seen.push([v, last, hide!(IBAN)]); return says.shift(); }, undefined, async (f, _, act) => { seen.push([f, act]); return { level: "important", covered: true, why: "" }; }, 60000, { hide: { given: "" } });
+  t.job.on("state", (s) => { if (s.ask) setImmediate(() => { t.job.reply(s.ask!.id, true, true); }); if (s.steps.some((x: any) => x.text.startsWith("Clicked"))) answers.view = { ...answers.view, text: `Paid to ${IBAN.replaceAll(" ", "")}` }; });
+  await t.until("open"); const { quotes, deeds } = t.job.state.proof!; assert.deepEqual(quotes, [{ text: `Pay to ${IBAN} by Friday`, at: "a.example/pay" }]); assert.equal(deeds[0].confirmed!.text, `Paid to ${IBAN.replaceAll(" ", "")}`); assert.equal(deeds[0].sure, true);
+  const out = t.job.forPrograms()!; hidden(out); assert.equal(out.quotes[0].text, "Pay to <IBAN 1> by Friday"); assert.equal(out.deeds[0].confirmed!.text, "Paid to <IBAN 1>"); assert.ok(!/DE89|3704/.test(JSON.stringify(out)), "nor the beginning of one in a name that was cut");
+  t.job.instruct("And now?"); while (says.length) await once(t.job, "state"); await t.until("open"); t.job.stop(); await t.job.finished;
+  for (const x of seen) assert.ok(!/DE89|3704/.test(hidden(x))); assert.ok(seen.some((x) => /"actions":\[\{"n":1/.test(JSON.stringify(x)))); assert.ok(t.job.state.steps.some((x) => x.proof?.quotes[0]?.text.includes(IBAN)), "the person still sees it below the earlier answer");
+  // After the end the names are gone. What another program gets stays hidden, with the names the answer has.
+  const u = setup(bank({ title: "Bill of GB82 WEST 1234 5698 7654 32" }), async () => ({ done: "x", quotes: [{ text: "Pay to <IBAN 2>", action: 0 }] }), undefined, undefined, 0, { hide: { given: "" } }); await u.job.finished; assert.equal(u.job.state.proof!.quotes[0].text, `Pay to ${IBAN}`); assert.equal(u.job.forPrograms()!.quotes[0].text, "Pay to <IBAN 2>"); assert.equal(u.job.listed().proof!.quotes[0].text, `Pay to ${IBAN}`);
+  const off = setup(bank(), async () => ({ done: "x", quotes: [{ text: `Pay to ${IBAN}`, action: 0 }] })); await off.job.finished; assert.equal(off.job.forPrograms()!.quotes[0].text, `Pay to ${IBAN}`, "switched off");
+});
+test("a page that did not open after a step with an effect is open, not carried out, and confirms nothing", async () => {
+  const run = async (open: object, url: string) => { let n = 0; const view: any = { page: "https://shop.example/", text: "Shop" }, t = setup({ view, open }, async () => (n++ ? { done: "Deleted.", quotes: [{ text: "Entry deleted", action: 1 }] } : { id: 0, act: { do: "open", text: url } }), undefined, undefined, 0, { mode: "all" }); t.job.on("state", () => { if (t.seen.includes("open")) view.text = "Entry deleted"; }); await t.job.finished; return t.job.state; };
+  const lost = await run({ ok: false, why: "the page did not open: net::ERR_ABORTED" }, "https://shop.example/delete/entry"); assert.equal(lost.status, "done", lost.why);
+  assert.deepEqual(lost.proof!.deeds, [{ step: "Opened shop.example/delete/entry, but the page did not open", sure: false, confirmed: null }]); assert.ok(lost.steps.some((x) => /but the page did not open/.test(x.text)));
+  assert.deepEqual((await run({ ok: false, why: "another page is open" }, "https://shop.example/delete/entry")).proof!.deeds, [], "this one had not left");
+  assert.deepEqual((await run({ ok: false, why: "the page did not open: net::ERR_ABORTED" }, "https://shop.example/help")).proof!.deeds, [], "without an effect it is not listed");
+});
+test("a step of unclear outcome is not among those that were carried out, and earlier answers keep their quotes", async () => {
+  let n = 0; const t = shop("Shop", async () => (n++ ? { id: 1 } : { done: "Two tickets.", quotes: [{ text: "2 tickets, 30 €", action: 0 }] }), { mode: "all" }, 60000);
+  await t.until("open"); (t as any).answers.commit = { ok: false, unsure: true, why: "x" }; t.job.instruct("Pay"); await t.job.finished;
+  const s = t.job.state; assert.equal(s.status, "unclear"); assert.equal(s.unclear, "Clicked “Pay” on shop.example"); assert.equal(s.proof, undefined); assert.ok(!s.steps.some((x) => x.kind === "step" && x.text.startsWith("Clicked"))); assert.equal(s.steps.find((x) => x.kind === "answer")!.proof!.quotes.length, 1);
+  const l = t.job.listed(); assert.equal(l.unclear, s.unclear); assert.equal(l.steps.find((x) => x.kind === "answer")!.proof!.quotes.length, 1);
+});
+test("switched off, or written into the job or its workspace by the person, the models get a number as it stands there", async () => {
+  for (const [hide, title, got] of [[undefined, "test", 2], [{ given: "" }, "test", 0], [{ given: `Our bank: ${IBAN}` }, "test", 1]] as const) {
+    let text = ""; const t = setup(bank(), async (v) => { text = v.text; return { done: title }; }, undefined, undefined, 0, { hide }); await t.job.finished; assert.equal([IBAN, CARD].filter((n) => text.includes(n)).length, got);
+  }
+  const texts: string[] = [], t = setup(bank(), async (v) => { texts.push(v.text); return { done: "x" }; }, undefined, undefined, 60000, { hide: { given: "" } });
+  await t.until("open"); t.job.instruct(`Pay to ${IBAN}`); while (texts.length < 2) await new Promise((r) => setTimeout(r, 2)); t.job.stop(); await t.job.finished; assert.ok(!texts[0].includes(IBAN)); assert.ok(texts[1].includes(IBAN)); assert.ok(!texts[1].includes(CARD));
+});
+test("what stands for a number is never entered, and there is no picture of a page that shows one", async () => {
+  const why: unknown[] = [], steps = [{ id: 1, act: { do: "type", text: "<IBAN 1>" } }, { id: 0, act: { do: "open", text: "https://a.example/?q=%3CIBAN%201%3E" } }, { look: true }] as any[];
+  const t = setup(bank(), async (_, last, __, picture) => { assert.equal(picture, undefined); why.push(last?.why); return steps.shift() ?? { done: "x" }; }, undefined, undefined, 0, { hide: { given: "" }, mode: "all" });
+  await t.job.finished; assert.equal(t.job.state.answer, "x"); assert.ok(!t.seen.includes("commit") && !t.seen.includes("open")); assert.match(String(why[1]), /hides bank and card numbers/); assert.match(String(why[3]), /no pictures of a page/);
+  // The number came while the picture was taken.
+  const late = bank(), plain = { ...late.view, title: "", query: "", text: "Loading", frames: [], elements: [] }, answers: any = { view: plain }, got: unknown[] = [];
+  const u = setup(answers, async (_, last, __, picture) => { got.push([picture, last?.why]); if (got.length > 1) return { done: "x" }; answers.view = late.view; return { look: true }; }, undefined, undefined, 0, { hide: { given: "" } });
+  await u.job.finished; assert.equal((got[1] as any)[0], undefined); assert.match((got[1] as any)[1], /no pictures of a page/);
+  const v = setup({ view: plain }, async (_, __, ___, picture) => (picture ? { done: picture } : { look: true }), undefined, undefined, 0, { hide: { given: "" } }); await v.job.finished; assert.equal(v.job.state.answer, "AAAA");
+});
+test("entries that look the same once their numbers are hidden are never mixed up", async () => {
+  const options = [`Giro ${IBAN}`, `Giro ${IBAN.replaceAll(" ", "")}`], elements = [{ id: 1, label: "From", options }], why: unknown[] = [];
+  const t = setup(bank({ elements }), async (_, last) => { why.push(last?.why); return last ? { done: "x" } : { id: 1, act: { do: "choose", text: "Giro <IBAN 1>" } }; }, undefined, undefined, 0, { hide: { given: "" }, mode: "all" });
+  await t.job.finished; assert.ok(!t.seen.includes("commit")); assert.match(String(why[1]), /look the same/);
+  // A plain message, or a question that was cut off, is not one that can be answered.
+  const ask = `Pay from ${IBAN}?`, asked = [{ kind: "alert", text: ask.replaceAll(" 0", "0"), answer: "OK" }, { kind: "confirm", text: ask, answer: "Cancel" }];
+  const u = setup(bank({ asked }), async (_, last) => (last ? null : { id: 1, act: { do: "confirm", text: "Pay from <IBAN 1>?" } }), undefined, undefined, 0, { hide: { given: "" }, mode: "all" }); await u.job.finished; assert.deepEqual(u.acts[0], { do: "confirm", text: ask });
+});
+test("there is no picture of a page with a field for a card, whose number the text never has", async () => {
+  for (const [label, type, got] of [["Numéro de carte", "text", undefined], ["", "tel", undefined], ["Password", "password", "AAAA"]] as const) {
+    let picture: unknown, n = 0; const view = { title: "", query: "", text: "Pay", frames: [], elements: [{ id: 1, label, type, secret: true }] };
+    const t = setup({ view }, async (_, __, ___, p) => { picture = p; return n++ ? { done: "x" } : { look: true }; }, undefined, undefined, 0, { hide: { given: "" } }); await t.job.finished; assert.equal(picture, got, label);
+  }
+});
+test("a text with a hidden number that stands for nothing on the page does nothing, and a number the job does not have is never entered", async () => {
+  const alert = [{ kind: "alert", text: `Paid from ${IBAN}`, answer: "OK" }], cut = [{ kind: "confirm", text: `Pay from ${IBAN}`, answer: "Cancel", cut: true }];
+  for (const act of [{ do: "confirm", text: "Paid from <IBAN 1>" }, { do: "confirm", text: "Pay from <IBAN 1>" }, { do: "choose", text: "Other <IBAN 1>" }, { do: "type", text: IBAN }, { do: "open", text: `https://a.example/?to=${encodeURIComponent(IBAN)}` }, { do: "open", text: "https://a.example/?to=DE8937\t0400440\n532013000" }, { do: "open", text: "https://a.example/?c=41111\t11111111\t111" }] as any[]) {
+    const why: unknown[] = [], t = setup(bank({ asked: act.text.startsWith("Paid") ? alert : cut }), async (_, last) => { why.push(last?.why); return last ? { done: "x" } : { id: act.do === "open" ? 0 : 1, act }; }, undefined, undefined, 0, { hide: { given: "" }, mode: "all" });
+    await t.job.finished; assert.ok(!t.seen.includes("commit") && !t.seen.includes("open"), JSON.stringify(act)); assert.match(String(why[1]), /the app hides/);
+  }
+});
+test("the name of a login may hold a number, and what a login filled in stays hidden beside one", async () => {
+  const name = `${IBAN.replaceAll(" ", "").toLowerCase()}.example`, login = { id: "n", name, sites: ["https://shop.example"], source: "keychain" as const, ref: "n", has: ["user" as const, "password" as const] }, entry = `max.muster@shop.example ${IBAN}`;
+  const field = { ...facts, label: "E-mail", role: "input", type: "email", page: signsIn.page, submits_to: "https://shop.example/in", choice: "user", signin: "f1", alone: true }, answers: Record<string, any> = { view: { ...signsIn, elements: [{ id: 1, label: "E-mail", options: [entry] }] }, prepare: { nonce: "n", facts: field } }, seen: unknown[] = []; let n = 0, option = "";
+  const t = setup(answers, async (v, last) => {
+    seen.push([v, last]); if (!n++) { assert.equal(v.logins![0].name, "<IBAN 1>.example"); return { id: 1, act: { do: "login", text: v.logins![0].name } }; }
+    if (n > 2) return null; answers.prepare = { nonce: "n", facts: { ...facts, label: "Account" } }; option = v.elements[0].options![0]; return { id: 1, act: { do: "choose", text: option } };
+  }, undefined, async (f, _, act) => { seen.push([f, act]); return { level: "important", covered: true, why: "" }; }, 0, { hide: { given: "" }, logins: () => [login], read: async () => "max.muster@shop.example" });
+  await t.until("waiting"); t.job.reply(t.job.state.ask!.id, true, true); while (t.job.state.ask?.act.do !== "choose") await once(t.job, "state");
+  assert.equal(option, "<user name> <IBAN 1>"); assert.equal((t.job.state.ask.act as any).text, entry); t.job.reply(t.job.state.ask.id, true, true); await t.job.finished;
+  assert.deepEqual(t.acts.at(-1), { do: "choose", text: entry }); assert.equal(seen.length, 4); for (const x of seen.slice(1)) assert.ok(!hidden(x).includes("max.muster"), JSON.stringify(x));
 });

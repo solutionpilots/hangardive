@@ -52,6 +52,19 @@ test("elements are sent without empty fields and without repeating the site", as
   await planWith(m, "x", [], async (_, x) => { q = x; return { step: "done", id: 0, text: "", note: "ok" }; })({ ...view, elements: [e(1, "https://a.example/b?c=1"), e(2, "https://a.example.evil/b"), e(3, ""), { ...e(4, ""), value: "" }] }, null, none);
   assert.deepEqual(JSON.parse(q.text).page.elements, [{ id: 1, label: "L", role: "a", href: "/b?c=1" }, { id: 2, label: "L", role: "a", href: "https://a.example.evil/b" }, { id: 3, label: "L", role: "a" }, { id: 4, label: "L", role: "a", value: "" }]);
 });
+test("what the agent wrote down itself goes on to the models without the numbers, too", async () => {
+  const log: string[] = [], texts: string[] = [], hide = <T>(x: T) => JSON.parse(JSON.stringify(x).replaceAll("DE89", "<IBAN 1>")) as T, says = [{ step: "type", id: 4, text: "DE89", note: "Account DE89" }, { step: "done", id: 0, text: "", note: "It is DE89" }, { step: "done", id: 0, text: "", note: "ok" }];
+  const plan = planWith(m, "x", log, async (_, q) => { texts.push(q.text); return says[texts.length - 1]; }), last = { result: "done" as const };
+  await plan(view, null, none, undefined, hide); assert.deepEqual(await plan(view, last, none, undefined, hide), { done: "It is DE89" }); await plan(view, last, none, undefined, hide);
+  assert.equal(texts.length, 3); for (const t of [...texts, ...log]) assert.ok(!t.includes("DE89"), t); assert.ok(texts[2].includes("Account <IBAN 1>") && texts[2].includes("It is <IBAN 1>")); assert.match(log[0], /<IBAN 1>/);
+});
+test("both models are told what stands for a hidden number, only where there is one", async () => {
+  for (const [text, says] of [["Pay to <IBAN 1>", true], ["Pay to us", false]] as const) {
+    let q!: Question; const has = () => assert.equal(q.system.includes("the app hides from you"), says);
+    await planWith(m, "x", [], async (_, x) => { q = x; return { step: "done", id: 0, text: "", note: "ok" }; })({ ...view, text }, null, none); has(); assert.equal(q.system.includes("in the settings of the workspace"), says);
+    await judgeWith(m, "x", [], async (_, x) => { q = x; return null; })({ ...facts, near: text }, none, click); has();
+  }
+});
 test("the answer of the model reaches the person", async () => {
   let tries = 0; assert.deepEqual(await planWith(m, "Which year?", [], async (_, x) => ({ step: "done", id: 0, text: "", note: tries++ ? (assert.match(x.text, /empty "note"/), "1903") : "" }))(view, null, none), { done: "1903" });
   assert.deepEqual(await planWith(m, "Which year?", [], async () => ({ step: "done", id: 0, text: "", note: " 1903 " }))(view, null, none), { done: "1903" });
@@ -70,6 +83,14 @@ test("the planner says how much of the page the model got", async () => {
   assert.deepEqual(await planWith(m, "Do it", [], ask)(long, null, none), { done: "ok" }); assert.equal(JSON.parse(q.text).page.text.length, 10000);
   const sight = { ...long, sight: "On the screen" } as View; assert.deepEqual(await planWith(m, "Do it", [], ask)(sight, null, none), { done: "ok", got: { text: long.text } }); assert.equal(JSON.parse(q.text).page.on_screen, undefined);
   assert.deepEqual((await planWith(m, "Do it", [], ask)({ ...sight, cut: true }, null, none) as any).got.sight, "On the screen");
+});
+test("what the person wrote and what a page shows are hidden each in its own way, beside quotes and steps with an effect", async () => {
+  const swap = (a: string, b: string) => <T>(x: T): T => JSON.parse(JSON.stringify(x).replaceAll(a, b)), own = swap("s3cret", "<password>"), hide = swap("DE89", "<IBAN 1>"), sent: any[] = [], systems: string[] = [];
+  const says = [{ step: "click", id: 4, text: "", note: "s3cret and DE89 on the page" }, { step: "done", id: 0, text: "", note: "DE89 is paid with s3cret", quotes: [{ text: "Pay to <IBAN 1>", action: 0 }, { text: "Paid", action: 1 }] }, { step: "done", id: 0, text: "", note: "ok" }];
+  const plan = planWith(m, "Sign in with s3cret and DE89", ["Typed s3cret"], async (_, q) => { sent.push(JSON.parse(q.text)); systems.push(q.system); return says[sent.length - 1]; }, own), shown = { ...view, text: "Pay to <IBAN 1>. A page may say s3cret", actions: [{ n: 1, step: "Clicked “Pay <IBAN 1>”" }] } as View;
+  assert.deepEqual(await plan(shown, null, none, undefined, hide), { id: 4 }); assert.deepEqual(await plan(shown, { result: "done" }, none, undefined, hide), { done: "DE89 is paid with s3cret", quotes: [{ text: "Pay to <IBAN 1>", action: 0 }, { text: "Paid", action: 1 }] }); await plan(shown, null, none, undefined, hide);
+  for (const s of sent) { assert.equal(s.job, "Sign in with <password> and DE89", "the person wrote this number"); assert.equal(s.history[0], "Typed <password>"); assert.equal(s.page.text, shown.text, "the page comes hidden already"); assert.deepEqual(s.page.actions, shown.actions); }
+  assert.deepEqual(sent[2].found, ["<password> and <IBAN 1> on the page"]); assert.deepEqual(sent[2].answered, ["<IBAN 1> is paid with <password>"]); for (const s of systems) assert.match(s, /in "quotes" copy it exactly/);
 });
 test("the second model sees what is typed", async () => {
   let q!: Question; await judgeWith(m, "Do it", [], async (_, x) => { q = x; return null; })(facts, none, { do: "type", text: "Hello" });
@@ -105,4 +126,12 @@ test("what the agent wrote down on a page comes back later, but not to the secon
 test("a hint about a step that happened stays in the history", async () => {
   const log: string[] = [], plan = planWith(m, "x", log, async () => ({ step: "click", id: 4, text: "", note: "" }));
   await plan(view, null, none); await plan(view, { result: "done", why: "the page did not ask this question" }, none); assert.match(log[0], /Done, but the page did not ask/);
+});
+test("what was filled in is taken out of the job, the history and a typed text, for both models", async () => {
+  const sent: string[] = [], hide = <T>(x: T): T => JSON.parse(JSON.stringify(x).replaceAll("s3cret", "<password>")), job = () => "Sign in with s3cret", log = ["Type s3cret: Done."], m = { provider: { id: "p", name: "P", style: "chat", url: "https://p.example", models: ["m"] }, model: "m", key: "" } as any;
+  const view = { title: "", page: "https://a.example/", query: "", doc: "d", text: "", above: false, below: false, elements: [] } as any, facts = { label: "Note", role: "input", type: "", secret: false, disabled: false, page: "https://a.example/", query: "", href: "", submits_to: "", form: [], dialog: "", near: "", same: "", choice: "" }, act = { do: "type", text: "s3cret" } as const, signal = new AbortController().signal;
+  await planWith(m, job, log, async (_, q) => { sent.push(q.text); return { step: "done", id: 0, text: "", note: "ok", more: [] }; }, hide)(view, null, signal);
+  await judgeWith(m, job, log, async (_, q) => { sent.push(q.text); return { level: "harmless", covered: true, why: "" }; }, hide)(facts, signal, act);
+  await decideWith(m, job, async (_, state) => { sent.push(JSON.stringify(state)); return {}; }, log, hide)({ ...facts, screen: "x" }, signal, act);
+  assert.equal(sent.length, 3); for (const t of sent) { assert.match(t, /Sign in with <password>/); assert.match(t, /Type <password>/); assert.ok(!t.includes("s3cret"), t); }
 });

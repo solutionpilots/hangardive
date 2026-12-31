@@ -94,6 +94,55 @@ test("a long job is marked as shortened and can still be allowed", async () => {
   assert.doesNotMatch(await page.innerText("section"), /Job shortened/);
   assert.equal(await height(), short);
 });
+test("an unclear outcome shows the last step and asks the person to check it", async () => {
+  const win = await browser.newPage();
+  try {
+    await win.addInitScript(() => {
+      (window as any).hangardive = {
+        onState: (f: unknown) => { (window as any).sendState = f; },
+        onScreen() {}, onMachines() {}, onImage() {}, onFar() {}, onModels() {}, onPast() {}, onUpdate() {},
+        image: async () => ({ state: "ready" }), machines: async () => ({ machines: [], spaces: [] }),
+        models: async () => ({ providers: [], text: "Local.", mode: "usual" }),
+        past: async () => [], state: async () => null, update: async () => ({}), offer: async () => null,
+      };
+    });
+    await win.goto(pathToFileURL(resolve("src/app/window.html")).href);
+    const show = (s: object) => win.evaluate((s) => (window as any).sendState({ id: "1", title: "Pay", allowed: [], hosts: [], steps: [], why: "", answer: "", mode: "usual", ...s }), s);
+    await show({ status: "running" }); assert.equal(await win.isVisible("#unclear"), false);
+    await show({ status: "unclear", why: "it is unclear whether the last step happened", unclear: "Clicked “Pay now” on shop.example" });
+    assert.equal(await win.isVisible("#unclear"), true); assert.equal(await win.textContent("#unclear-step"), "Clicked “Pay now” on shop.example");
+    assert.match(await win.innerText("#unclear"), /Check whether this happened[^]*before you start the job again/i);
+    assert.equal(await win.textContent("#status"), "Outcome unclear"); assert.equal(await win.isVisible("#stop"), false); assert.equal(await win.isVisible("#jobs i"), true);
+    await show({ id: "2", status: "failed", why: "the VM is not reachable" }); assert.equal(await win.isVisible("#unclear"), false); assert.equal(await win.isVisible("#jobs i"), false);
+  } finally { await win.close(); }
+});
+test("the window: a refused address can be added quietly, and its button stays where it is while the list grows", async () => {
+  const win = await browser.newPage();
+  try {
+    await win.addInitScript(() => {
+      const quiet = () => {}, w = window as any; w.added = []; w.say = "";
+      w.hangardive = new Proxy({ onState: (f: unknown) => { w.sendState = f; }, image: async () => ({ state: "ready" }), machines: async () => ({ machines: [], spaces: [] }), models: async () => ({ providers: [], text: "Local.", mode: "usual" }), past: async () => [], queue: async () => [], kept: async () => "", state: async () => null, update: async () => ({}), offer: async () => null,
+        addRefused: async (...a: unknown[]) => { w.added.push(a); w.meanwhile?.(); return w.say; } } as any, { get: (t, k) => t[k] ?? quiet });
+    });
+    await win.goto(pathToFileURL(resolve("src/app/window.html")).href);
+    const send = (x: object) => win.evaluate((s) => (window as any).sendState({ id: "1", title: "Pay", status: "running", allowed: [], steps: [], ...s }), x), rows = () => win.locator("#sites li").evaluateAll((all) => all.map((l) => [l.firstChild!.textContent, !!l.querySelector("button:not([hidden])"), l.querySelector("small")?.textContent ?? ""]));
+    const hosts = ["shop.example", "login.example:443 (blocked)", "192.168.1.1:80 (blocked)"], offers = [{ what: "login.example:443", added: false }];
+    await send({ hosts, offers }); assert.equal(await win.textContent("#sites summary"), "1 site contacted, 2 refused"); assert.equal(await win.isVisible("#sites li"), false, "folded up"); await win.click("#sites summary");
+    assert.deepEqual(await rows(), [["shop.example", false, ""], ["login.example:443 (blocked)", true, ""], ["192.168.1.1:80 (blocked)", false, ""]]);
+    const b = win.getByRole("button", { name: "Add login.example:443 to this workspace…" }); assert.equal(await b.textContent(), "Add to this workspace…"); assert.equal(await b.evaluate((e) => e.classList.contains("go")), false);
+    // The list grows while the button is held down.
+    await b.hover(); await win.mouse.down(); await send({ hosts: [...hosts, "cdn.example"], offers, unlisted: { refused: true } }); await win.mouse.up(); assert.deepEqual(await win.evaluate(() => (window as any).added), [["1", "login.example:443"]]);
+    assert.deepEqual((await rows()).map((r) => r[0]), [...hosts, "cdn.example", "and more that were refused"]);
+    await win.evaluate(() => { (window as any).say = "login.example could not be found just now. Nothing was added."; }); await b.click(); await win.getByText("could not be found just now").waitFor(); assert.equal(await b.isEnabled(), true);
+    // Entered in the settings while the name is still being looked up: a late failure does not deny it.
+    await win.evaluate((s) => { (window as any).meanwhile = () => (window as any).sendState(s); }, { id: "1", title: "Pay", status: "running", allowed: [], steps: [], hosts, offers: [{ what: "login.example:443", added: true }] }); await b.click(); await win.waitForTimeout(100); assert.equal((await rows())[1][2], "Added, counts from the next job on"); await send({ hosts, offers });
+    // The new state comes before the answer, as in the app, and what it says stays.
+    await win.evaluate((s) => { const w = window as any; w.say = ""; w.meanwhile = () => w.sendState(s); }, { id: "1", title: "Pay", status: "running", allowed: [], steps: [], hosts, offers: [{ what: "login.example:443", added: true }] }); await b.click(); await win.waitForTimeout(100); assert.deepEqual((await rows())[1], ["login.example:443 (blocked)", false, "Added, counts from the next job on"]);
+    await send({ hosts, offers }); assert.deepEqual((await rows())[1], ["login.example:443 (blocked)", true, ""], "taken out again in the settings"); await send({ hosts, offers: [] }); assert.equal(await b.count(), 0);
+    await send({ id: "2", hosts: ["login.example:443 (blocked)"] }); assert.deepEqual(await rows(), [["login.example:443 (blocked)", false, ""]]);
+    await send({ id: "3", machine: { name: "Linux" }, hosts: ["db.example:1433", "10.1.1.1:80 (blocked)"], offers: [] }); assert.equal(await win.textContent("#sites summary"), "1 contacted, 1 refused"); assert.equal(await win.locator("#sites button").count(), 0);
+  } finally { await win.close(); }
+});
 test("the window follows the running job’s mode even when the job stays the same", async () => {
   const win = await browser.newPage();
   try {

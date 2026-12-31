@@ -3,6 +3,7 @@
 import type { View } from "./guest.ts";
 import { visible } from "./rules.ts";
 import { siteOf } from "./logins.ts";
+import { clear, type Numbers, type Unit } from "./numbers.ts";
 
 /** `at`: the safe parts of the address, "" if the page has none. */
 export type Quote = { text: string; at: string };
@@ -31,7 +32,6 @@ function whole(t: string, from: number, to: number) {
   if (DIGIT.test(first) && (/\p{Nd}[.,:٬٫]$|(^|[^\p{L}\p{N}])-$/u.test(before) || /\p{Nd}[ ']$/u.test(before) && /^\p{Nd}{3}(?!\p{Nd})/u.test(t.slice(from, from + 4)))) return false;
   return !(DIGIT.test(last) && (/^[.,:٬٫]\p{Nd}/u.test(after) || /^[ ']\p{Nd}{3}(?!\p{Nd})/u.test(after) && /(^|\P{Nd})\p{Nd}{1,3}$/u.test(t.slice(Math.max(0, to - 4), to))));
 }
-const ways = (text: string) => { const folded = fold(text); return { text, folded, low: folded.toLowerCase() }; };
 /** `part` stands in it as a word or a number of its own. */
 function holds(t: string, part: string) { for (let i = t.indexOf(part); i >= 0; i = t.indexOf(part, i + 1)) if (whole(t, i, i + part.length)) return true; return false; }
 /** What a quote may look like on the page: without the marks and the full stop a model puts around it. */
@@ -39,7 +39,8 @@ function forms(quote: string): string[] {
   const q = fold(quote);
   return [...new Set([q, q.replace(/^["']+|["']+$/g, "").trim(), q.replace(/[.,;:]+$/, ""), q.replace(/^["']+|["'.,;:]+$/g, "").trim()])].filter((x) => x.length >= SHORTEST && SIGN.test(x));
 }
-const short = (t: string) => (t.length > LONGEST ? `${t.slice(0, LONGEST - 1).replace(/\s+\S*$/, "").toWellFormed()}…` : t);
+/** Never in the middle of a bank or card number: its beginning would no longer be recognised and hidden. */
+const short = (t: string) => (t.length > LONGEST ? `${t.slice(0, clear(t, t.slice(0, LONGEST - 1).replace(/\s+\S*$/, "").length)).trimEnd().toWellFormed()}…` : t);
 
 /** What follows one of these can be a key that opens something. Nobody can tell from its letters: "correct-horse-battery" reads like words. */
 const OPENS = /^([a-z]*token|(api)?keys?|invit\w*|einladung(en)?|join|reset\w*|pass(word|wort)?\w*|kennwort|recover\w*|verif\w*|confirm|activat\w*|aktivier\w*|bestaetig\w*|bestätig\w*|share[ds]?|sharing|freigaben?|links?|magic\w*|sessions?|sid|o?auth\d?|codes?|secrets?|sig(nature)?|unsubscribe|abmelden|[stkijd])$/i;
@@ -75,9 +76,14 @@ function shared(all: string[]): string {
   for (const a of rest) { let i = 0; while (i < n && a[i] === first[i]) i++; n = i; }
   return first.slice(0, n).join("/");
 }
-/** One text of a page. `read`: so much of it the model got. `cut`: there is more, which nobody has seen. */
-type Text = { n: number; doc: string; page: string; frame: boolean; text: string; folded: string; low: string; cut: boolean; read: number };
+/** One text of a page as it is, for the person. `folded` and `low` are for comparing, with each bank or card number as one unit: the model may know it only by a name such as "<IBAN 1>". `read`: so much of `folded` the model got. `cut`: there is more, which nobody has seen. */
+type Text = { n: number; doc: string; page: string; frame: boolean; text: string; units: Unit[]; folded: string; low: string; cut: boolean; read: number };
 type Step = { n: number; step: string; sure: boolean; sites: string[] | null };
+
+/** Where a place in the text for comparing stands in the text of the page, or -1 inside a number. */
+function place(units: Unit[], i: number) { let by = 0; for (const u of units) { if (i <= u.at) break; if (i < u.end) return -1; by = u.to - u.end; } return i + by; }
+/** So far both are the same. */
+function alike(a: string, b: string) { let n = 0; while (n < a.length && a[n] === b[n]) n++; return n; }
 
 /** What a model got of a page. */
 export type Got = Partial<Pick<View, "text" | "sight" | "frames">>;
@@ -91,34 +97,46 @@ export class Pages {
   private n = 0; private size = 0; private from = 0; private places = 0;
   private forgot = false;                                  // nobody can say any more what was new after a step
 
-  /** What the app got of a page. The model has not read it yet. `raw`: the same before logins were taken out, which changes its length. */
+  private numbers: Numbers | null;
+  /** `numbers`: names the bank and card numbers that are hidden from the models. */
+  constructor(numbers: Numbers | null = null) { this.numbers = numbers; }
+  private ways(text: string) { const { text: one, units } = this.numbers?.unite(text) ?? { text, units: [] }, folded = fold(one); return { text, units, folded, low: folded.toLowerCase() }; }
+  /** Words of a model, or what it got: a name in them stands for its number. */
+  private named(text: string) { const t = tidy(text); return this.numbers?.unite(t, true).text ?? t; }
+
+  /** What the app got of a page, with the numbers. The model has not read it yet. `raw`: the same before logins were taken out, which changes its length. */
   saw(v: View, partOfFrame = Infinity, raw = v) {
     const n = ++this.n, doc = String(v.doc);
     for (const p of [{ page: v.page, text: v.text, cut: !!v.cut, frame: false }, ...(v.sight ? [{ page: v.page, text: v.sight, cut: !!v.cut, frame: false }] : []), ...(v.frames ?? []).map((f, i) => ({ ...f, cut: (raw.frames?.[i] ?? f).text.length >= partOfFrame, frame: true }))]) {
       const text = tidy(String(p.text ?? "")), page = String(p.page); if (!text || this.texts.some((o) => o.text === text && o.page === page && o.doc === doc && o.frame === p.frame)) continue;
-      this.texts.push({ n, doc, page, frame: p.frame, ...ways(text), cut: p.cut, read: 0 }); this.size += text.length;
+      this.texts.push({ n, doc, page, frame: p.frame, ...this.ways(text), cut: p.cut, read: 0 }); this.size += text.length;
     }
     while (this.size > KEPT && this.texts.length > 1) { this.size -= this.texts.shift()!.text.length; this.forgot = true; }
   }
-  /** The model got this of the page. Only that can be the source of an answer. */
-  read(v: View, got: Got = v) {
-    const mark = (page: string, frame: boolean, whole: string, part = "") => { const text = tidy(String(whole ?? "")), o = part && this.texts.find((o) => o.text === text && o.page === String(page) && o.doc === String(v.doc) && o.frame === frame); if (o) o.read = Math.max(o.read, part === whole ? text.length : tidy(part).length); };
-    mark(v.page, false, v.text, got.text); if (v.sight) mark(v.page, false, v.sight, got.sight); for (const f of got.frames ?? []) mark(f.page, true, f.text, f.text);
+  /** The model got this of the page. Only that can be the source of an answer. `given`: the whole page as the models get it. */
+  read(v: View, got?: Got, given: View = v) {
+    const mark = (page: string, frame: boolean, is: string, whole: string, part = "") => {
+      const text = tidy(String(is ?? "")), o = part && this.texts.find((o) => o.text === text && o.page === String(page) && o.doc === String(v.doc) && o.frame === frame);
+      if (o) o.read = Math.max(o.read, part === whole ? o.folded.length : alike(fold(this.named(part)), o.folded));
+    };
+    const of = got ?? given;
+    mark(v.page, false, v.text, given.text, of.text); if (v.sight) mark(v.page, false, v.sight, given.sight!, of.sight); of.frames?.forEach((f, i) => { const is = v.frames?.[i]; if (is) mark(is.page, true, is.text, f.text, f.text); });
   }
   /** A login came in, and pages from before can have it in their text: a piece of it would no longer be recognised in a quote. If one had it, this gives back what is left of the quotes below an earlier answer: those that such a page had, and has no more, go. The same words elsewhere do not save them. */
   cover(over: (t: string) => string): ((p: Proof) => Proof) | null {
     const had: { was: Text; is: Text }[] = [];
     for (const t of this.texts) {
-      const text = over(t.text), read = over(t.text.slice(0, t.read)); t.page = over(t.page); if (text === t.text) continue;
-      const was = { ...t }; had.push({ was, is: t }); Object.assign(t, ways(text)); let n = 0; while (n < read.length && read[n] === text[n]) n++; t.read = n;      // the text has another length now
+      let end = t.read; while (place(t.units, end) < 0) end--;
+      const text = over(t.text), read = over(t.text.slice(0, place(t.units, end))); t.page = over(t.page); if (text === t.text) continue;
+      const was = { ...t }; had.push({ was, is: t }); Object.assign(t, this.ways(text)); t.read = alike(this.ways(read).folded, t.folded);      // the text has another length now
     }
     for (const d of this.deeds) d.step = over(d.step);
     if (!had.length) return null;
-    const gone = (q: Quote) => { this.places = 0; const f = forms(tidy(q.text.replace(/…$/, ""))); return had.some((h) => this.stands(h.was, f) && !this.stands(h.is, f)) || this.places > PLACES; };
+    const gone = (q: Quote) => { this.places = 0; const f = forms(this.named(q.text.replace(/…$/, ""))); return had.some((h) => this.stands(h.was, f) && !this.stands(h.is, f)) || this.places > PLACES; };
     return (p) => ({ ...p, quotes: p.quotes.filter((q) => !gone(q)), deeds: p.deeds.map((d) => (d.confirmed && gone(d.confirmed) ? { ...d, confirmed: null } : d)) });
   }
   /** The agent typed this. If a page repeats it, these are not the words of the website. */
-  wrote(text: string) { const t = fold(tidy(text)).toLowerCase(); if (t) this.typed.add(t); }
+  wrote(text: string) { const t = this.ways(tidy(text)).low; if (t) this.typed.add(t); }
   /** A step with an effect happened. `sure`: without anything that speaks against it. `sites`: the website it was on and the one it leads to, or null if nobody knows what the page said right before. */
   did(step: string, sure: boolean, sites: string[] | null) { this.begins.push(++this.n); this.deeds.push({ n: this.n, step, sure, sites }); }
   /** Something else happened: another step, or the person did something themself. */
@@ -127,20 +145,21 @@ export class Pages {
   /** The steps with an effect since the last answer, for the model. */
   open() { return this.deeds.slice(this.from).map((d, i) => ({ n: i + 1, step: d.step })); }
 
-  /** The words as the page has them, or "". Only in what the model read. */
-  private stands(t: Text, quote: string[]): string {
+  /** The words as the page has them, and `low` as they are compared, or null. Only in what the model read. */
+  private stands(t: Text, quote: string[]): { text: string; low: string } | null {
     for (const x of quote) for (let i = t.folded.indexOf(x); i >= 0 && i + x.length <= t.read; i = t.folded.indexOf(x, i + 1)) {
-      if (++this.places > PLACES) return "";
-      if (whole(t.folded, i, i + x.length)) return t.text.slice(i, i + x.length);
+      if (++this.places > PLACES) return null;
+      if (!whole(t.folded, i, i + x.length)) continue;
+      const from = place(t.units, i), to = place(t.units, i + x.length); if (from >= 0 && to >= 0) return { text: t.text.slice(from, to), low: t.folded.slice(i, i + x.length).toLowerCase() };
     }
-    return "";
+    return null;
   }
   private source(quote: string[]): Quote | null {
-    let text = ""; const at = new Set<string>(), sites = new Set<string>();
-    for (const t of this.texts) { const s = this.stands(t, quote); if (s) { text = s; at.add(safeAddress(t.page)); sites.add(siteOf(t.page)); } }
+    let text = "", low = ""; const at = new Set<string>(), sites = new Set<string>();
+    for (const t of this.texts) { const s = this.stands(t, quote); if (s) { ({ text, low } = s); at.add(safeAddress(t.page)); sites.add(siteOf(t.page)); } }
     // On several websites nobody knows which one was meant, nor after a search that did not come to its end.
     if (sites.size !== 1 || this.places > PLACES) return null;
-    const q = fold(text).toLowerCase(); return [...this.typed].some((t) => t.includes(q)) ? null : { text: short(text), at: shared([...at]) };
+    return [...this.typed].some((t) => t.includes(low)) ? null : { text: short(text), at: shared([...at]) };
   }
   /** Words confirm a step only if they were on no page before it, and a page had them before anything else happened. What another website says, also one inside the page, is not the word of this one. */
   private confirms(quote: string[], d: Step): Quote | null {
@@ -148,7 +167,8 @@ export class Pages {
     const end = this.begins.find((b) => b > d.n) ?? Infinity, before = this.texts.filter((t) => t.n < d.n);
     for (const t of this.texts) {
       if (t.n < d.n || t.n > end || !d.sites.includes(siteOf(t.page))) continue;
-      const text = this.stands(t, quote), low = fold(text).toLowerCase(); if (!text) continue;
+      const s = this.stands(t, quote); if (!s) continue;
+      const { text, low } = s;
       if ([...this.typed].some((w) => w.includes(low) || (w.length < SHORTEST ? holds(low, w) : low.includes(w)))) return null;
       // In capitals or as a part of a word it was there, too. And of a page that was cut nobody knows what else it had, also when its address changes.
       if (before.some((o) => o.low.includes(low) || o.cut && (o.page === t.page || o.doc === t.doc && o.frame === t.frame))) return null;
@@ -159,7 +179,7 @@ export class Pages {
   /** What the app can show for an answer. The next one begins after that. */
   proof(claims: Claim[] = []): Proof {
     this.places = 0;
-    const all = this.deeds.slice(this.from), said = claims.slice(0, CLAIMS).map((c) => ({ text: forms(tidy(c.text)), action: c.action > 0 && c.action <= all.length ? c.action : 0 })), quotes: Quote[] = [];
+    const all = this.deeds.slice(this.from), said = claims.slice(0, CLAIMS).map((c) => ({ text: forms(this.named(c.text)), action: c.action > 0 && c.action <= all.length ? c.action : 0 })), quotes: Quote[] = [];
     this.from = this.deeds.length;
     const deeds = all.map((d, i) => ({ step: d.step, sure: d.sure, confirmed: said.filter((c) => c.action === i + 1).map((c) => this.confirms(c.text, d)).find((q) => q) ?? null }));
     for (const c of said) {

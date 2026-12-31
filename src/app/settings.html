@@ -20,7 +20,7 @@
   <p id="notice" role="alert"></p>
   <div data-page="models">
     <h2>Models</h2>
-    <p class="soft">The agent plans the steps, the second model judges them. What the agent sees goes to the providers of both, unless they run on this Mac.</p>
+    <p class="soft">The agent plans the steps, the second model judges them. What the agent sees goes to both. HangarDive cannot see whether an address on this Mac passes it on.</p>
     <section>
       <div class="row"><span>Agent<small>Sees the page and proposes the next step</small></span><button class="pick" id="acts"><b></b></button></div>
       <div class="row"><span>Checked by<small>Judges steps before they happen, except scrolling and saved logins</small></span><button class="pick" id="checks"><b></b></button></div>
@@ -135,6 +135,7 @@
     <div class="logins more"></div>
     <label class="row"><span>Keep sign-ins<small class="stay"></small></span><button type="button" name="forget">Sign Out Everywhere</button><select name="stay"><option value="no">Forget after each job</option><option value="yes">Keep for the next job</option></select></label>
     <label class="row"><span>“Stay signed in” on websites<small>Whether the agent accepts when a website offers it while signing in.</small></span><select name="remember"><option value="no">Leave it to the job</option><option value="yes">Accept</option></select></label>
+    <label class="row"><span>Bank and card numbers<small class="hide"></small></span><select name="hide"><option value="yes">Hide from the models</option><option value="no">Show to the models</option></select></label>
     <label class="row more"><span>Models<small class="models-about"></small></span><select name="own"><option value="no">As under Models</option><option value="yes">Own models</option></select></label>
     <div class="row more roles" hidden><span>Agent</span><button type="button" class="pick acts"><b></b></button></div>
     <div class="row more roles" hidden><span>Checked by</span><button type="button" class="pick checks"><b></b></button></div>

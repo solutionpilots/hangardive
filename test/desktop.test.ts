@@ -15,13 +15,20 @@ import { later } from "../src/platform/machines.ts";
 import { startReader } from "../src/platform/read-mac.ts";
 import type { Mode } from "../src/core/rules.ts";
 import { ModelError, type Patience } from "../src/core/models.ts";
-import { type Step, cell, latin, settles, terminal, dialogOf, find, judgeStep, look, nearly, phrases, presses, readStep, type Focus, type Reader, type Seen } from "../src/core/screen.ts";
+import { type Step, cell, composes, latin, settles, terminal, dialogOf, find, judgeStep, look, nearly, numbered, phrases, presses, keepsPassword, readStep, switched, type Focus, type Reader, type Seen } from "../src/core/screen.ts";
 
 type Words = Record<string, [number, number]>;             // text → its middle
 const seen = (w: Words): Seen => ({ width: 1280, height: 800, words: Object.entries(w).flatMap(([t, [x, y]], line) => { let at = x - t.length * 4; return t.split(" ").map((s): Seen["words"][number] => { const r: Seen["words"][number] = [s, line, at, y - 7, s.length * 8 - 2, 14]; at += s.length * 8 + 3; return r; }); }) });
 const EDITOR: Words = { File: [40, 40], Edit: [90, 40], "Untitled 1 - Mousepad": [640, 15] };
 /** A terminal: a prompt with a command, and the lines below it. */
 const TERM = (cmd = "", ...below: string[]): Words => Object.fromEntries([`user@desktop: ~$ ${cmd}`.trim(), ...below].map((t, i) => [t, [20 + t.length * 4, 60 + i * 18]]));
+/** The ready desktop with its bar of windows, as the text recognition reads it. */
+const BAR = (...windows: string[]): Words => ({ "Applications :": [58, 10], ...Object.fromEntries(windows.map((t, i) => [t, [140 + i * 200 + t.length * 4, 10]])), "2026-12-31": [1217, 6] });
+const WRITER: Words = { ...BAR("Untitled 1 - LibreOffice..."), "Untitled 1 - LibreOffice Writer": [640, 35], File: [40, 60], Edit: [90, 60], View: [140, 60] };
+/** Firefox with a page. */
+const PAGE = (address: string): Words => ({ ...BAR("Shop - Mozilla Firefox"), Shop: [90, 49], [address]: [400, 92] });
+/** A program that knows Ctrl+Shift+U shows a marked u at once. */
+const marks = (on: Words) => (e: HostInput[], show: (w: Words) => void) => { if (e.some((x) => x.t === "key" && x.key === "u")) show({ ...on, u: [300, 300] }); else if (e[0].t === "text") show({ ...on, [/^[0-9a-f]{2,4}$/.test(e[0].text) ? `u${e[0].text}` : `text ${e[0].text}`]: [300, 300] }); };
 const LOSE: Words = { ...EDITOR, "Do you want to save the changes before closing?": [640, 380], "Do not Save": [500, 440], Cancel: [640, 440], Save: [760, 440] };
 const yes: Judge = async () => ({ level: "harmless", covered: true, why: "" }) satisfies Opinion;
 
@@ -47,8 +54,8 @@ const GREY = [
 ].map((t) => gunzipSync(Buffer.from(t, "base64")));
 
 /** Speaks like the engine: one line, its answer, the next line. `stale_target`, `cut_short` and a halt end a turn. */
-function setup(turns: string[][] | null, o: { mode?: Mode; slow?: number; waits?: number[]; screen?: Words; judge?: Judge | null; parkMs?: number; linger?: number; think?: (h: Hands) => Brain; onRead?: () => void; onInput?: (e: HostInput[], show: (w: Words) => void) => void | Promise<void> } = {}) {
-  let now = o.screen ?? EDITOR, seq = 1, over = (_: string) => {}, lose = (_: Error) => {}; const sent: HostInput[][] = [], released: number[] = [], answers: string[] = [], runs: string[] = [], pictures = new Map<Buffer, Words>();
+function setup(turns: string[][] | null, o: { mode?: Mode; slow?: number; waits?: number[]; screen?: Words; judge?: Judge | null; parkMs?: number; linger?: number; think?: (h: Hands) => Brain; onRead?: () => void; near?: (w: Words) => Words; onCompare?: (box: { w: number }) => void; onInput?: (e: HostInput[], show: (w: Words) => void) => void | Promise<void> } = {}) {
+  let now = o.screen ?? EDITOR, seq = 1, over = (_: string) => {}, lose = (_: Error) => {}; const sent: HostInput[][] = [], released: number[] = [], answers: string[] = [], runs: string[] = [], pictures = new Map<Buffer, Words>(), cuts = new Map<string, Words>();
   const show = (w: Words) => { now = w; seq++; };
   let width = 1280;
   const resize = (w: number) => { width = w; seq++; };
@@ -61,8 +68,8 @@ function setup(turns: string[][] | null, o: { mode?: Mode; slow?: number; waits?
     end: () => over("ended"), gone: new Promise((r) => (over = (why) => { lose(new Error(why)); r(why); })),
   };
   const reader: Reader = {
-    words: async (j) => { if (o.slow) await new Promise((r) => setTimeout(r, o.slow)); o.onRead?.(); return seen(pictures.get(j)!); }, cut: async () => "AAAA", end: () => {},
-    changed: async (a, b, box) => { const [x, y] = [a, b].map((j) => Object.entries(pictures.get(j)!)), odd = [...x, ...y].filter(([t, p]) => !(x.some((e) => e[0] === t && e[1][0] === p[0]) && y.some((e) => e[0] === t && e[1][0] === p[0]))); return { columns: odd.some(([, [px, py]]) => px >= box.x && px <= box.x + box.w && py >= box.y && py <= box.y + box.h) ? 40 : 0, all: odd.length / 20 }; },
+    words: async (j) => { if (o.slow) await new Promise((r) => setTimeout(r, o.slow)); o.onRead?.(); return seen(pictures.get(j) ?? cuts.get(j.toString()) ?? {}); }, cut: async (j) => { const id = `cut${cuts.size}`; cuts.set(id, (o.near ?? ((w) => w))(pictures.get(j)!)); return Buffer.from(id).toString("base64"); }, end: () => {},
+    changed: async (a, b, box) => { o.onCompare?.(box); const [x, y] = [a, b].map((j) => Object.entries(pictures.get(j)!)), odd = [...x, ...y].filter(([t, p]) => !(x.some((e) => e[0] === t && e[1][0] === p[0]) && y.some((e) => e[0] === t && e[1][0] === p[0]))); return { columns: odd.some(([t, [px, py]]) => px + t.length * 4 >= box.x && px - t.length * 4 <= box.x + box.w && py >= box.y && py <= box.y + box.h) ? 40 : 0, all: odd.length / 20 }; },
   };
   const think = o.think ?? ((hands: Hands): Brain => {
     let halt: (() => void) | null = null, last = 0, looked = () => {};
@@ -88,7 +95,7 @@ function setup(turns: string[][] | null, o: { mode?: Mode; slow?: number; waits?
   });
   const job = new DesktopJob("test", () => machine, think, 5, o.parkMs, o.judge === undefined ? yes : o.judge, () => reader, { mode: o.mode, linger: o.linger });
   const late = setTimeout(() => job.stop(), 9000); void job.finished.then(() => clearTimeout(late));      // a test that waits for nothing ends
-  const until = async (...s: Status[]) => { while (!s.includes(job.state.status)) { assert.ok(!["done", "stopped", "failed"].includes(job.state.status), `the job ended: ${job.state.why}`); await once(job, "state"); } };
+  const until = async (...s: Status[]) => { while (!s.includes(job.state.status)) { assert.ok(!["done", "stopped", "failed", "unclear"].includes(job.state.status), `the job ended: ${job.state.why}`); await once(job, "state"); } };
   return { job, sent, released, answers, runs, show, resize, until, die: (why: string) => over(why), captures: () => captures, keys: () => sent.flat().map((e) => (e.t === "text" ? `"${e.text}"` : e.t === "key" ? (e.down ? e.key : "") : e.t === "down" ? `${e.button}@${e.x},${e.y}` : "")).filter(Boolean).join(" ") };
 }
 
@@ -168,8 +175,8 @@ test("stop while a question is open: nothing goes out, no late approval, the mac
 test("taking over throws away what is queued, lets go of all keys, and the agent starts again with what is done", async () => {
   const t = setup([["type \"one\"", "click 500 440", "type \"two\""], ["done finished"]], { onInput: (e, show) => { if (e[0].t === "text") show(LOSE); } }); await t.until("waiting");
   t.job.take(); assert.equal(t.job.state.status, "takeover"); assert.equal(t.job.state.ask, null); assert.deepEqual(t.released, [1]);
-  t.job.input([{ t: "key", down: true, key: "s", code: "KeyS", vk: 83, text: "", mods: 2 }, { t: "key", down: true, key: "ü", code: "", vk: 0, text: "ü", mods: 0 }] as any); await new Promise((r) => setTimeout(r, 20));
-  assert.equal(t.keys(), '"one" ctrl s "ü"');
+  t.job.input([{ t: "key", down: true, key: "s", code: "KeyS", vk: 83, text: "", mods: 2 }, { t: "key", down: true, key: "x", code: "", vk: 0, text: "x", mods: 0 }] as any); await sleep(250);
+  assert.equal(t.keys(), '"one" ctrl s "x"');
   t.job.give(); await t.job.finished;
   assert.equal(t.job.state.status, "done"); assert.ok(!t.keys().includes("two"));
   assert.equal(t.runs.length, 2); assert.match(t.runs[1], /^test\nTyped “one”\n# the person may have changed/);
@@ -192,24 +199,196 @@ test("a letter that blocks the mouse up still releases the button and Shift", as
   const mouse = { x: 0.5, y: 0.5, button: 0, clicks: 1 };
   t.job.input([{ ...mouse, t: "down", buttons: 1, mods: 8 }]);
   await new Promise((r) => setTimeout(r, 20));
-  t.job.input([{ ...mouse, t: "up", buttons: 0, mods: 0 }, { t: "key", down: true, key: "ö", code: "", vk: 0, text: "ö", mods: 0, repeat: false }]);
+  t.job.input([{ ...mouse, t: "up", buttons: 0, mods: 0 }, { t: "key", down: true, key: "я", code: "", vk: 0, text: "я", mods: 0, repeat: false }]);
   await once(t.job, "state"); const released = [...t.released]; t.job.stop(); await t.job.finished;
-  assert.match(t.job.state.notice, /US keyboard/); assert.deepEqual(released, [0, 2]);
+  assert.match(t.job.state.notice, /cannot be typed/); assert.deepEqual(released, [0, 3]);
 });
 test("the person hears why a letter cannot be typed on the machine", async () => {
   const t = setup([["ask help"]], { onInput: () => { throw new Error("Text needs a US keyboard character."); } });
   await t.until("waiting"); t.job.take();
-  t.job.input([{ t: "key", down: true, key: "ö", code: "", vk: 0, text: "ö", mods: 0, repeat: false }]);
+  t.job.input([{ t: "key", down: true, key: "я", code: "", vk: 0, text: "я", mods: 0, repeat: false }]);
   await new Promise((r) => setTimeout(r, 20));
   t.job.give(); await new Promise((r) => setTimeout(r, 20));
   const { notice, status } = t.job.state; t.job.stop(); await t.job.finished;
-  assert.equal(status, "takeover"); assert.match(notice, /US keyboard/);
+  assert.equal(status, "takeover"); assert.match(notice, /cannot be typed/);
 });
 test("paste on a machine: a line break is a plain Enter, and a character it cannot type stops all of it", async () => {
   const t = setup([["ask help"]]); await t.until("waiting"); t.job.take(); t.sent.length = 0;
-  await t.job.paste("schön", async () => "keep"); await new Promise((r) => setTimeout(r, 20)); assert.match(t.job.state.notice, /nothing was pasted/); assert.equal(t.sent.length, 0);
-  await t.job.paste("aB\nc", async () => "keep"); await new Promise((r) => setTimeout(r, 20));
+  await t.job.paste("schön", async () => "keep"); await sleep(50); assert.match(t.job.state.notice, /Nothing was pasted.*only in the text editor/); assert.equal(t.sent.length, 0);
+  await t.job.paste("Привет", async () => "keep"); assert.match(t.job.state.notice, /nothing was pasted/); assert.equal(t.sent.length, 0);
+  await t.job.paste("aB\nc", async () => "keep"); await sleep(400);
   assert.deepEqual(t.sent.flat().map((e: any) => (e.t === "text" ? e.text : `${e.key} ${e.down}`)), ["a", "B", "enter true", "enter false", "c"]); assert.equal(t.job.state.notice, ""); t.job.stop(); await t.job.finished;
+});
+const letter = (c: string) => ({ t: "key" as const, down: true, key: c, code: "", vk: 0, text: c, mods: 0, repeat: false }), sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const settled = async (t: ReturnType<typeof setup>) => { for (let n = -1; n !== t.sent.length;) { n = t.sent.length; await sleep(400); } };
+test("in control: letters without a key go out as Ctrl+Shift+U, their number and Space", async () => {
+  const t = setup([["ask help"]], { screen: WRITER, onInput: marks(WRITER) }); await t.until("waiting"); t.job.take(); t.sent.length = 0;
+  t.job.input([..."Mü€"].map(letter)); await settled(t);
+  assert.equal(t.keys(), '"M" ctrl shift u "fc" space ctrl shift u "20ac" space'); assert.equal(t.job.state.notice, "");
+  // The Finder writes ü as two characters.
+  t.sent.length = 0; await t.job.paste("u\u0308b", async () => "keep"); await settled(t); assert.equal(t.keys(), 'ctrl shift u "fc" space "b"');
+  t.job.stop(); await t.job.finished;
+});
+test("in control: without the marked u no number follows, and nothing that was typed after it", async () => {
+  const t = setup([["ask help"]], { screen: WRITER }); await t.until("waiting"); t.job.take(); t.sent.length = 0;
+  t.job.input([..."aüb"].map(letter)); await sleep(3200);
+  assert.equal(t.keys(), '"a" ctrl shift u'); assert.match(t.job.state.notice, /not typed, and nothing after it: the program does not show/);
+  t.job.give(); await sleep(20); assert.equal(t.job.state.status, "takeover"); t.job.stop(); await t.job.finished;
+});
+test("in control: a window that opens instead of the marked u does not get the number", async () => {
+  for (const change of [LOSE, { ...WRITER, ...BAR("Untitled 1 - LibreOffice...", "Application Finder") }] as Words[]) {
+    const t = setup([["ask help"]], { screen: WRITER, onInput: (_, show) => show({ ...WRITER, ...change }) }); await t.until("waiting"); t.job.take(); t.sent.length = 0;
+    t.job.input([letter("ü")]); await sleep(500); assert.equal(t.keys(), "ctrl shift u"); assert.match(t.job.state.notice, /not typed/); t.job.stop(); await t.job.finished;
+  }
+});
+test("in control: Space, which can press a button, only goes out once the number is on the screen", async () => {
+  const t = setup([["ask help"]], { screen: WRITER, onInput: (e, show) => { if (e.some((x) => x.t === "key" && x.key === "u")) show({ ...WRITER, "12:01": [900, 300] }); } }); await t.until("waiting"); t.job.take(); t.sent.length = 0;
+  t.job.input([letter("ü")]); await sleep(3300); assert.equal(t.keys(), 'ctrl shift u "fc"'); assert.match(t.job.state.notice, /does not show/); t.job.stop(); await t.job.finished;
+});
+test("in control: a pasted line break that opens a field for a password is seen before the text after it", async () => {
+  const t = setup([["ask help"]], { screen: WRITER, onInput: (e, show) => { const x = e[0]; if (x.t === "key" && x.key === "enter") show({ ...WRITER, Passwort: [300, 300] }); else show(WRITER); } }); await t.until("waiting"); t.job.take(); t.sent.length = 0;
+  await t.job.paste("\naüb", async () => "keep"); await sleep(1000); assert.equal(t.keys(), 'enter "a"'); assert.match(t.job.state.notice, /password field/); t.job.stop(); await t.job.finished;
+});
+test("in control: a pasted text that begins with a line break goes out whole or not at all", async () => {
+  const t = setup([["ask help"]], { screen: { ...WRITER, ...BAR("Terminal - user@deskto...") } }); await t.until("waiting"); t.job.take(); t.sent.length = 0;
+  await t.job.paste("\naü", async () => "keep"); await sleep(300); assert.equal(t.keys(), ""); assert.match(t.job.state.notice, /^Nothing was pasted/); t.job.stop(); await t.job.finished;
+});
+test("in control: the number that shows up without the u stands somewhere else, and gets no Space", async () => {
+  const t = setup([["ask help"]], { screen: WRITER, onInput: (e, show) => show({ ...WRITER, Search: [300, 300], ...(e[0].t === "text" ? { [e[0].text]: [400, 300] as [number, number] } : {}) }) }); await t.until("waiting"); t.job.take(); t.sent.length = 0;
+  t.job.input([letter("ü")]); await sleep(3300); assert.equal(t.keys(), 'ctrl shift u "fc"'); assert.match(t.job.state.notice, /“fc” may stand somewhere else.*Escape/); t.job.stop(); await t.job.finished;
+});
+test("in control: a number the text recognition leaves out on the whole screen is found close by", async () => {
+  for (const seenThere of [true, false]) {
+    const t = setup([["ask help"]], { screen: WRITER, near: (w): Words => (seenThere && "blur" in w ? { "\u20acue9": [164, 60] } : {} as Words), onInput: (e, show) => { if (e.some((x) => x.t === "key" && x.key === "u")) show({ ...WRITER, u: [300, 300] }); else if (e[0].t === "text") show({ ...WRITER, blur: [300, 300] }); } }); await t.until("waiting"); t.job.take(); t.sent.length = 0;
+    t.job.input([letter("\u00e9")]); await sleep(3300); assert.equal(t.keys(), `ctrl shift u "e9"${seenThere ? " space" : ""}`); if (seenThere) assert.equal(t.job.state.notice, ""); else assert.match(t.job.state.notice, /does not show/); t.job.stop(); await t.job.finished;
+  }
+});
+test("in control: a dialog that opens during the closer look gets no Space, and a screen that never stands still ends the wait", async () => {
+  const start = (look: () => void) => { let on: Words = WRITER; const t = setup([["ask help"]], { screen: WRITER, near: (w) => { look(); return "blur" in w ? { "\u20acue9": [164, 60] } : {} as Words; }, onInput: (e, show) => { if (e.some((x) => x.t === "key" && x.key === "u")) show({ ...WRITER, u: [300, 300] }); else if (e[0].t === "text") show(on = { ...WRITER, blur: [300, 300] }); } }); return { t, on: () => on }; };
+  const box: { show?: (w: Words) => void } = {}, one = start(() => box.show?.({ ...WRITER, ...LOSE })); box.show = one.t.show; await one.t.until("waiting"); one.t.job.take(); one.t.sent.length = 0;
+  one.t.job.input([letter("\u00e9")]); await sleep(1500); assert.equal(one.t.keys(), 'ctrl shift u "e9"'); assert.match(one.t.job.state.notice, /a dialog opened/); one.t.job.stop(); await one.t.job.finished;
+  const two = start(() => {}); await two.t.until("waiting"); two.t.job.take(); two.t.sent.length = 0; two.t.job.input([letter("\u00e9")]);
+  for (let i = 0; i < 100 && !/"e9"/.test(two.t.keys()); i++) await sleep(20);
+  let n = 0; const busy = setInterval(() => two.t.show({ ...two.on(), [`load ${n++}`]: [900, 500] }), 70); await sleep(3000); clearInterval(busy);
+  assert.equal(two.t.keys(), 'ctrl shift u "e9"'); assert.match(two.t.job.state.notice, /does not show/); two.t.job.stop(); await two.t.job.finished;
+});
+test("in control: the digits may come up one by one, also in a line that looks like a title", async () => {
+  const line = (x: string): Words => ({ ...WRITER, [`Preis - M${x}`]: [300, 300] });
+  const t = setup([["ask help"]], { screen: line(""), onInput: (e, show) => { if (e.some((x) => x.t === "key" && x.key === "u")) show(line("u")); else if (e[0].t === "text") { show(line("")); setTimeout(() => show(line("uf")), 60); setTimeout(() => show(line("ufc")), 120); } } }); await t.until("waiting"); t.job.take(); t.sent.length = 0;
+  t.job.input([letter("ü")]); await settled(t); assert.equal(t.job.state.notice, ""); assert.equal(t.keys(), 'ctrl shift u "fc" space'); t.job.stop(); await t.job.finished;
+});
+test("in control: another window in front, whose name differs only by a u, gets no number", async () => {
+  const two = (front: string): Words => ({ ...BAR("a - Mousepad", "u - Mousepad"), [`${front} - Mousepad`]: [640, 35], File: [40, 60] });
+  for (const [from, to] of [[WRITER, { ...WRITER, "Untitled 1 - LibreOffice...": [900, 700], "Untitled 1 - LibreOffice Writer": [900, 730], ...BAR("Untitled 1 - Mousepad") }], [{ ...two("a"), "colour a": [240, 12] }, { ...two("u"), "colour u": [440, 12] }]] as [Words, Words][]) {
+    const t = setup([["ask help"]], { screen: from, onInput: (_, show) => show(to) }); await t.until("waiting"); t.job.take(); t.sent.length = 0;
+    t.job.input([letter("ü")]); await sleep(700); assert.doesNotMatch(t.keys(), /fc/); assert.match(t.job.state.notice, /not typed/); t.job.stop(); await t.job.finished;
+  }
+});
+test("in control: a field known to be for a password stays one after Ctrl+A or a click into it, and a pasted text does not send it", async () => {
+  const ctrlA = { ...letter("a"), text: "", mods: 2 }, at = { x: 0.23, y: 0.37, button: 0, clicks: 1, mods: 0 }, click = [{ ...at, t: "down" as const, buttons: 1 }, { ...at, t: "up" as const, buttons: 0 }];
+  for (const then of [async (t: ReturnType<typeof setup>) => t.job.input([ctrlA, letter("ü")]), async (t: ReturnType<typeof setup>) => t.job.paste("\nü", async () => "keep"),
+    async (t: ReturnType<typeof setup>) => t.job.input([...click, letter("ü")]), async (t: ReturnType<typeof setup>) => { t.job.input(click); await t.job.paste("\nü", async () => "keep"); }]) {
+    const t = setup([["ask help"]], { screen: { ...PAGE("example.com/login"), Passwort: [300, 300] }, onInput: (_, show) => show(PAGE("example.com/login")) }); await t.until("waiting"); t.job.take(); t.sent.length = 0;
+    t.job.input([letter("a")]); await sleep(400); assert.equal(t.keys(), '"a"'); await then(t); await sleep(700); assert.doesNotMatch(t.keys(), /enter|shift/); assert.match(t.job.state.notice, /password field/); t.job.stop(); await t.job.finished;
+  }
+});
+test("in control: once the page with the field for a password is gone, the letters can be typed again", async () => {
+  const next = { ...PAGE("example.com/invoices"), "Sign out": [640, 300] as [number, number] };
+  const t = setup([["ask help"]], { screen: { ...PAGE("example.com/login"), Passwort: [640, 400], "Sign in": [640, 460] }, onInput: (e, show) => { if (e.some((x) => x.t === "key" && x.key === "enter")) show(next); else marks(next)(e, show); } }); await t.until("waiting"); t.job.take(); t.sent.length = 0;
+  t.job.input([letter("a"), { ...letter(""), key: "Enter" }]); await sleep(500); t.job.input([letter("ü")]); await settled(t); assert.equal(t.job.state.notice, ""); assert.match(t.keys(), /"fc" space$/); t.job.stop(); await t.job.finished;
+});
+test("a page with a field for a password stays one as long as its address does", () => {
+  const page = (address: string, w: Words = {}) => seen({ ...PAGE(address), ...w }), login = page("example.com/login", { Passwort: [640, 400], "Sign in": [640, 460] });
+  assert.ok(keepsPassword(login, page("example.com/login", { "Sign in": [640, 780] }))); assert.ok(keepsPassword(login, page("example.com/l0gin")));
+  assert.ok(!keepsPassword(login, page("example.com/invoices", { "Sign out": [640, 300] }))); assert.ok(!keepsPassword(login, seen(WRITER))); assert.ok(!keepsPassword(page("example.com/login"), page("example.com/login")));
+  // Another place in the page, and an address that was not read this time.
+  assert.ok(keepsPassword(login, page("example.com/login#help"))); assert.ok(!keepsPassword(page("example.com/#/login", { Passwort: [640, 400] }), page("example.com/#/home"))); assert.ok(keepsPassword(login, page("x")));
+  const long = (address: string, w: Words = {}) => seen({ ...BAR("Rechnungen bearbeiten..."), "Rechnungen bearbeiten und": [140, 49], [address]: [400, 92], ...w }); assert.ok(keepsPassword(long("example.com/login", { Passwort: [640, 400] }), long("example.com/login")));
+  // The name of a file looks like an address.
+  const notes = (w: Words = {}, name = "notes.txt - Mousepad") => seen({ ...BAR(name), "notes.txt - Mousepad ": [640, 35], "File": [40, 60], ...w }); assert.ok(!keepsPassword(notes({ Passwort: [300, 300] }), notes())); assert.ok(!keepsPassword(notes({ Passwort: [300, 300] }, "notes.txt -..."), notes({}, "notes.txt -...")));
+  assert.ok(keepsPassword(login, page("example.com/login#help/reset"))); assert.ok(keepsPassword(login, page("x", { "example.com/support": [640, 500] })));
+  // Firefox is still open, but the editor is in front, before or after.
+  const both = (w: Words = {}) => seen({ ...BAR("notes.txt - Mousepad", "Shop - Mozilla Firefox"), ...w }), editor: Words = { "notes.txt - Mousepad ": [640, 35], File: [40, 60] }, shop: Words = { Shop: [90, 49], "example.com/login": [400, 92] };
+  assert.ok(!keepsPassword(both({ ...editor, Passwort: [300, 300] }), both(editor))); assert.ok(!keepsPassword(both({ ...shop, Passwort: [640, 400] }), both(editor))); assert.ok(keepsPassword(both({ ...shop, Passwort: [640, 400] }), both(shop)));
+  // What a page or a document says is neither a title nor an address.
+  assert.ok(keepsPassword(login, page("x", { "Support for LibreOffice": [640, 200], "Help - LibreOffice": [640, 240] }))); assert.ok(!keepsPassword(both({ ...editor, "example.com": [90, 92], Passwort: [300, 300] }), both({ ...editor, "example.com": [90, 92] })));
+  // A link in the page is not its address, and in the editor the word may be deleted again.
+  assert.ok(!keepsPassword(login, page("example.com/invoices", { "example.com/login": [640, 300] }))); assert.ok(!keepsPassword(seen({ ...WRITER, Passwort: [300, 300] }), seen(WRITER)));
+});
+test("another window in front is noticed in a full bar of windows, too", async () => {
+  const names = ["a - Mousepad", "b - Mousepad", "c - Mousepad", "d - Mousepad", "e - Mousepad"], full = seen(BAR(...names)), looks: number[] = [];
+  assert.equal(await switched(full, full, async (box) => { looks.push(box.x + box.w); return true; }), true); assert.ok(looks[0] >= 1170 && looks[0] < 1175);
+});
+test("in control: after Stop nothing goes out, not even the first letter that waits for the screen", async () => {
+  const t = setup([["ask help"]], { screen: WRITER }); await t.until("waiting"); t.job.take(); t.sent.length = 0;
+  t.job.input([{ ...letter(""), key: "Enter" }, letter("a")]); await sleep(60); t.job.stop(); await t.job.finished; await sleep(400); assert.equal(t.keys(), "enter");
+});
+test("the number behind the marked u is found, also as the text recognition misreads it, and not where the u is missing", async () => {
+  const on = (t: string) => seen({ ...WRITER, [t]: [400, 300] });
+  for (const [before, u, now, number] of [["", "u", "uf", "fc"], ["M", "Mu", "Mufq", "fc"], ["auf\u20ace", "aufe\u20ac", "auf\u20ac auf6", "f6"], ["Mueller", "u", "ue4", "e4"], ["Stra", "Strau", "Strauzoac", "20ac"], ["caf", "caf\u0446", "caf\u0446eg", "e9"], ["\u00e4", "\u00e4y", "\u00e4\u1ee5f6", "f6"]]) assert.ok(await numbered(on(now), number, [on(before), on(u)], async () => true), now);
+  for (const [before, u, now, number] of [["auf", "auf Search", "auf Search fc", "fc"], ["Mueller", "Mueller Search", "Mueller e4", "e4"]]) assert.ok(!await numbered(on(now), number, [on(before), on(u)], async () => true), now);
+  // Read again after it was missed once, but nothing there has moved.
+  assert.ok(!await numbered(on("Auftrag"), "fc", [on("Auftrag"), on("")], async () => false));
+  // Only the word itself counts, not another one in its line.
+  assert.ok(!await numbered(on("Auftrag 13"), "fc", [on("Auftrag 12"), on("Search")], async (box) => box.w < 30));
+  assert.equal(composes(seen({ ...BAR("Untitled 1 - Mousepad"), "Applications :": [900, 700], "Applications EZ": [66, 10], File: [40, 60] })), "");
+});
+test("a stop in the very last comparison: no Space, for the agent and in control", async () => {
+  for (const agent of [true, false]) {
+    const box: { t?: ReturnType<typeof setup> } = {}, t = (box.t = setup(agent ? [['type "ü"'], ["done ok"]] : [["ask help"]], { screen: WRITER, onInput: marks(WRITER), onCompare: (b) => { if (b.w < 40 && /"fc"$/.test(box.t!.keys())) box.t!.job.stop(); } }));
+    if (!agent) { await t.until("waiting"); t.job.take(); t.sent.length = 0; t.job.input([letter("ü")]); }
+    await t.job.finished; await sleep(200); assert.match(t.keys(), /"fc"$/); if (agent) assert.equal(t.job.state.status, "unclear", "half a letter is out, and nobody has looked");
+  }
+});
+test("in control: a window that opens after the number does not get Space", async () => {
+  const t = setup([["ask help"]], { screen: WRITER, onInput: (e, show) => { if (e[0].t === "text") show({ ...WRITER, ...LOSE }); else marks(WRITER)(e, show); } }); await t.until("waiting"); t.job.take(); t.sent.length = 0;
+  t.job.input([letter("ü")]); await sleep(600); assert.equal(t.keys(), 'ctrl shift u "fc"'); assert.match(t.job.state.notice, /a dialog opened/); t.job.stop(); await t.job.finished;
+});
+test("in control: a pasted line break and a letter, then one without a key by itself: the field for a password is still known", async () => {
+  const t = setup([["ask help"]], { screen: WRITER, onInput: (e, show) => { const x = e[0]; if (x.t === "key" && x.key === "enter") setTimeout(() => show({ ...WRITER, Passwort: [300, 300] }), 40); else if (x.t === "text") show(WRITER); } }); await t.until("waiting"); t.job.take(); t.sent.length = 0;
+  await t.job.paste("\na", async () => "keep"); await sleep(600); t.job.input([letter("ü")]); await sleep(400);
+  assert.equal(t.keys(), 'enter "a"'); assert.match(t.job.state.notice, /password field/); t.job.stop(); await t.job.finished;
+});
+test("in control: a text that cannot be pasted takes nothing with it that came before", async () => {
+  const screen = { ...WRITER, ...BAR("Terminal - user@deskto...") }, t = setup([["ask help"]], { screen, onInput: async () => { await sleep(60); } }); await t.until("waiting"); t.job.take(); t.sent.length = 0;
+  const mouse = { x: 0.5, y: 0.5, button: 0, clicks: 1, mods: 0 }, typed = (c: string) => ({ ...letter(c), code: "Key" });
+  t.job.input([{ ...mouse, t: "down", buttons: 1 }]); await sleep(10); t.job.input([{ ...mouse, t: "up", buttons: 0 }, typed("x")]); await t.job.paste("aü", async () => "keep"); await t.job.paste("abc", async () => "keep"); await sleep(400);
+  assert.deepEqual(t.sent.flat().map((e) => (e.t === "text" ? e.text : e.t)), ["down", "up", "x"]); assert.match(t.job.state.notice, /Nothing was pasted/); t.job.stop(); await t.job.finished;
+});
+test("in control: giving back right after Paste still pastes", async () => {
+  const t = setup([["ask help"], ["done ok"]], { screen: WRITER, onInput: marks(WRITER), slow: 40 }); await t.until("waiting"); t.job.take(); t.sent.length = 0;
+  const pasted = t.job.paste("aü", async () => "keep"); t.job.input([letter("z")]); t.job.give(); await pasted; await t.job.finished; assert.equal(t.keys(), '"a" ctrl shift u "fc" space "z"'); assert.equal(t.job.state.status, "done");
+});
+test("a takeover or a stop before the first key of such a letter: none goes out", async () => {
+  for (const how of ["take", "stop"] as const) {
+    const t = setup([['type "über"', "done ok"]], { screen: WRITER, onInput: marks(WRITER) });
+    await t.until("running"); await sleep(20); t.job[how](); await sleep(700); assert.equal(t.keys(), "", how); t.job.stop(); await t.job.finished;
+  }
+});
+test("in control: in a terminal or a field for a password nothing of it goes out", async () => {
+  for (const [screen, why] of [[{ ...WRITER, ...BAR("Untitled 1 - LibreOffice...", "Terminal - user@deskto...") }, /a terminal is open/], [{ ...WRITER, "Password:": [300, 300] }, /password field/], [{ ...WRITER, "•••••": [300, 300] }, /password field/]] as [Words, RegExp][]) {
+    const t = setup([["ask help"]], { screen, onInput: marks(screen) }); await t.until("waiting"); t.job.take(); t.sent.length = 0;
+    t.job.input([letter("ü")]); await sleep(300); assert.equal(t.keys(), ""); assert.match(t.job.state.notice, why);
+    await t.job.paste("aü", async () => "keep"); await sleep(50); assert.equal(t.keys(), ""); assert.match(t.job.state.notice, /Nothing was pasted/); t.job.stop(); await t.job.finished;
+  }
+});
+test("in control: a field whose name was only written inside it stays a field for a password", async () => {
+  const t = setup([["ask help"]], { screen: { ...WRITER, Passwort: [300, 300] }, onInput: (_, show) => show(WRITER) }); await t.until("waiting"); t.job.take(); t.sent.length = 0;
+  t.job.input([letter("a")]); await sleep(50); t.job.input([letter("ü")]); await sleep(300);
+  assert.equal(t.keys(), '"a"'); assert.match(t.job.state.notice, /password field/); t.job.stop(); await t.job.finished;
+});
+test("the agent types letters without a key where that works, and hears why it does not", async () => {
+  const t = setup([['type "Müller\\n20 €"'], ["done ok"]], { screen: WRITER, onInput: marks(WRITER) }); await t.job.finished;
+  assert.equal(t.keys(), '"M" ctrl shift u "fc" space "ller" enter "20 " ctrl shift u "20ac" space'); assert.equal(t.job.state.answer, "ok");
+  const no = setup([['type "Müller"'], ["done ok"]]); await no.job.finished; assert.equal(no.keys(), ""); assert.match(no.answers[0], /^stale_target: “ü” cannot be typed here: this works only in/);
+  const deaf = setup([['type "Müller"'], ["done ok"]], { screen: WRITER }); await deaf.job.finished; assert.equal(deaf.keys(), '"M" ctrl shift u'); assert.match(deaf.answers[0], /^cut_short: “M” was typed, and not the rest.*does not show that it takes it/);
+});
+test("where letters without a key can be typed: every open window has to be one of the three programs", () => {
+  const can = (w: Words) => composes(seen(w)) === "", page: Words = { "Rechnungen bearbeiten und": [140, 44] };
+  for (const w of [WRITER, { ...WRITER, "terminal: M": [300, 300] }, BAR("terminal notes.txt - Mousepad"), BAR("Form — Mozilla Firefox"), BAR("*Notes.txt - Mousepad", "A letter — Moz...", "Mozilla Firefox"), { ...BAR("*~/A-very-long-name-of..."), "*~/A-very-long-name-of-a-file.txt - Mousepad": [640, 35] },
+    { ...BAR("Rechnungen bearbeiten..."), ...page, "www.example.com/bills": [330, 86] }] as Words[]) assert.ok(can(w), JSON.stringify(w));
+  for (const w of [EDITOR, BAR(), BAR("user - Thunar"), BAR("Notes.txt - Mousepad", "Calculator"), BAR("Application Finder"), BAR("Terminal - user@desktop: ~"), { ...WRITER, ...TERM("ls") }, BAR("Rechnungen bearbeiten..."), { ...BAR("Rechnungen bearbeiten..."), ...page },
+    { ...BAR("*~/A-very-long-name-of..."), "*~/A-very-long-name-of-a-file.txt - Xarchiver": [640, 35] }, { ...WRITER, "New password:": [300, 300] }] as Words[]) assert.ok(!can(w), JSON.stringify(w));
 });
 test("a new instruction during a series of keys drops the rest", async () => {
   const t = setup([["press down 3"], ["done ok"]], { onInput: () => { if (t.sent.length === 1) t.job.instruct("Stop here."); } });
@@ -307,13 +486,14 @@ test("our engine: an instruction or a pause while the step is on its way does no
   for (const meanwhile of ["instruct", "pause"]) {
     const asked: any[] = [], t: ReturnType<typeof setup> = setup(null, { screen: MAIL, mode: "all", think: own(['click 500 440', 'done "ok"'], asked), onInput: () => { if (meanwhile === "pause") t.job.pause("locked"); else t.job.instruct("more"); cutting()(); } });
     if (meanwhile === "pause") { await t.until("paused"); t.job.resume(); } while (!t.job.state.help) await once(t.job, "state");
-    assert.equal(asked.length, 1, meanwhile); t.job.take(); await t.until("takeover"); t.job.give(); await t.job.finished; assert.equal(t.job.state.answer, "ok");
+    assert.equal(asked.length, 1, meanwhile); t.job.take(); await t.until("takeover"); t.job.give(); await t.job.finished; assert.equal(t.job.state.answer, "ok"); assert.equal(t.job.state.status, "done");      // the person has looked
   }
 });
 test("our engine: where everything is allowed, a part of Enter, a click or several clicks is for the person", async () => {
   for (const [line, at, screen] of [["press enter", 1, EDITOR], ['type "a\\nb"', 2, EDITOR], ['click "Save"', 1, LOSE], ["double 500 300", 2, EDITOR]] as [string, number, Words][]) {
     const asked: any[] = [], t = setup(null, { screen, mode: "all", think: own([`${line}\ntype "never"`, 'done "ok"'], asked), onInput: cutting(at) }); while (!t.job.state.help) { assert.ok(!t.job.state.answer, line); await once(t.job, "state"); }
     assert.match(t.job.state.help, /only a part of it went out/, line); assert.equal(asked.length, 1, line); assert.doesNotMatch(t.keys(), /never/); t.job.stop(); await t.job.finished;
+    assert.equal(t.job.state.status, "unclear", line); assert.ok(t.job.state.unclear, line);      // nobody has looked yet
   }
 });
 test("our engine: a text without its Enter and some of several keys are told as a part, with what went out", async () => {
@@ -527,7 +707,7 @@ test("what stands on the screen never gets into the job", async () => {
 test("pause and go on while a step is on its way; a machine lost on the way", async () => {
   let free = () => {}; const t = setup([['type "one"', 'type "two"'], ["done ok"]], { onInput: () => new Promise<void>((r) => (free = r)) }); while (!t.sent.length) await new Promise((r) => setTimeout(r, 2));
   t.job.pause("locked"); t.job.resume(); free(); await t.job.finished; assert.equal(t.job.state.status, "done"); assert.equal(t.runs.length, 2);
-  const u: ReturnType<typeof setup> = setup([["click 500 440"]], { screen: LOSE, onInput: async () => { (u.job as any).machine.end(); await new Promise((r) => setTimeout(r, 20)); } }); await u.until("waiting"); u.job.reply(u.job.state.ask!.id, true); await u.job.finished; assert.equal(u.job.state.status, "failed"); assert.match(u.job.state.why, /unclear whether the last step happened/);
+  const u: ReturnType<typeof setup> = setup([["click 500 440"]], { screen: LOSE, onInput: async () => { (u.job as any).machine.end(); await new Promise((r) => setTimeout(r, 20)); } }); await u.until("waiting"); u.job.reply(u.job.state.ask!.id, true); await u.job.finished; assert.equal(u.job.state.status, "unclear"); assert.match(u.job.state.why, /unclear whether the last step happened/);
 });
 test("our engine: a sign is clicked by its place, also when both are given", async () => {
   const asked: any[] = [], t = setup(null, { think: own(['click "+"\ntype "never"', 'click "+" 90 40\nclick "File" 700 700\nlook', 'done "ok"'], asked) });
@@ -579,7 +759,8 @@ test("lines are read as the engine writes them", () => {
   assert.deepEqual(read("press ctrl++").events.map((e: any) => e.key), ["shift", "ctrl", "=", "=", "ctrl", "shift"]);
   assert.equal(read("click(10, 20)").at.join(), "10,20"); assert.equal(read("click 10 20 right").button, "right"); assert.equal(read("double 10 20").count, 2); assert.equal(read("click 10 20 x3").count, 3);
   assert.equal(read('type "a \\"b\\"\\n"').act.text, 'a "b"\n'); assert.equal(read("scroll 5 5 0 -100").events[0].dy, -1); assert.equal(read("wait 99999").ms, 10000);
-  for (const l of ["open \"Mail\"", "press hyper+x", "click here", "type \"\"", "type \"grün\"", "hold shift", "copy 1 1 50 50"]) assert.equal(typeof read(l), "string", l);
+  assert.equal(read('type "gru\u0308n 5 €"').act.text, "grün 5 €");
+  for (const l of ["open \"Mail\"", "press hyper+x", "click here", "type \"\"", "type \"grün 😀\"", "type \"привет\"", "hold shift", "copy 1 1 50 50"]) assert.equal(typeof read(l), "string", l);
 });
 test("words that stand close together are one name", () => {
   assert.deepEqual(phrases(seen(LOSE)).slice(3).map((p) => p.text), ["Do you want to save the changes before closing?", "Do not Save", "Cancel", "Save"]);
@@ -765,9 +946,45 @@ test("opening a table of text asks nothing, and a box about passwords is no fiel
 test("a machine that is lost while an approved step is on its way: it is unclear, not just failed", async () => {
   const t = setup([["click 500 440", "done ok"]], { screen: LOSE, onInput: () => { t.die("The VM stopped."); return new Promise(() => {}); } });
   await t.until("waiting"); t.job.reply(t.job.state.ask!.id, true); await t.job.finished;
-  assert.equal(t.job.state.status, "failed"); assert.match(t.job.state.why, /unclear whether the last step happened/);
+  assert.equal(t.job.state.status, "unclear"); assert.match(t.job.state.why, /unclear whether the last step happened/); assert.equal(t.job.state.unclear, "Clicked “Do not Save”");
   // Lost between two steps it is simply gone.
   const u = setup([["press tab", "wait 3000"]], { onInput: () => { setTimeout(() => u.die("The VM stopped."), 100); } }); await u.job.finished; assert.deepEqual([u.job.state.status, u.job.state.why], ["failed", "The VM stopped."]);
+  // Moving the pointer or the wheel does nothing that a person would have to check.
+  for (const line of ["move 500 300", "scroll 500 300 0 5"]) {
+    const v = setup([[line]], { onInput: () => { v.die("The VM stopped."); return new Promise(() => {}); } }); await v.job.finished; assert.deepEqual([v.job.state.status, v.job.state.why], ["failed", "The VM stopped."], line);
+  }
+});
+test("a text of several lines that is lost or stopped after its first Enter is unclear; the pointer that goes ahead of a double click is not", async () => {
+  for (const how of ["lost", "stop"]) {
+    const t: ReturnType<typeof setup> = setup([['type "send message\\nmore"']], { mode: "all", onInput: (e) => { if (e.some((x) => x.t === "key" && x.key === "enter")) setTimeout(() => (how === "lost" ? t.die("The VM stopped.") : t.job.stop()), 5); } });
+    await t.job.finished; assert.doesNotMatch(t.keys(), /more/); assert.equal(t.job.state.status, "unclear", how); assert.match(t.job.state.unclear!, /^Typed “send message/);
+  }
+  // Paused there it is known what went out, and the steps say so, also of a line too long to show whole.
+  const p: ReturnType<typeof setup> = setup([[`type "${"long ".repeat(20)}\\nmore"`]], { mode: "all", onInput: (e) => { if (e.some((x) => x.t === "key" && x.key === "enter")) setTimeout(() => p.job.pause("locked"), 5); } });
+  await p.until("paused"); p.job.stop(); await p.job.finished; assert.equal(p.job.state.status, "stopped"); assert.match(p.job.state.steps.map((s) => s.text).join("\n"), /”, with Enter, and not the rest/);
+  const d = setup([["double 500 440"]], { screen: LOSE, mode: "all", onInput: () => { d.die("The VM stopped."); return new Promise(() => {}); } }); await d.job.finished;
+  assert.deepEqual([d.sent.length, d.sent[0].map((e) => e.t).join(), d.job.state.status], [1, "move", "failed"]);
+});
+test("giving back that does not work, as some input got lost, does not count as having looked", async () => {
+  let bad = false; const think = loopWith(() => ({}) as any, undefined, async (_, __, add) => add('click "Save"'));
+  const t = setup(null, { screen: LOSE, mode: "all", think, onInput: () => { throw bad ? new Error("lost") : Object.assign(new Error("only a part"), { partial: true }); } });
+  while (!t.job.state.help) await once(t.job, "state"); t.job.take(); await t.until("takeover");
+  bad = true; t.job.input([{ t: "move", x: 1, y: 1, button: -1, buttons: 0, clicks: 0, mods: 0 } as any]); t.job.give(); await new Promise((r) => setTimeout(r, 30)); assert.equal(t.job.state.status, "takeover");
+  t.job.stop(); await t.job.finished; assert.equal(t.job.state.status, "unclear"); assert.match(t.job.state.unclear!, /Save/);
+});
+test("nobody knows whether a step arrived: an instruction does not answer that, the person has to look", async () => {
+  const asked: string[] = [], think = loopWith(() => ({}) as any, undefined, async (_, q, add) => { asked.push(q.text); add(asked.length > 1 ? 'done "ok"' : 'click "Save"'); });
+  const t = setup(null, { screen: LOSE, mode: "all", think, onInput: () => { throw new Error("no answer"); } }), asks = async () => { while (!/Nobody knows whether this step arrived: Clicked “Save”/.test(t.job.state.help)) await once(t.job, "state"); };
+  await asks(); assert.equal(t.job.instruct("go on"), true); assert.equal(t.job.state.help, ""); await asks(); assert.equal(asked.length, 1);
+  t.job.take(); await t.until("takeover"); t.job.give(); await t.job.finished; assert.equal(t.job.state.status, "done"); assert.equal(asked.length, 2);
+});
+test("nobody knows whether a step arrived: unclear if the job is stopped then, but not once the person has looked", async () => {
+  for (const looked of [false, true]) {
+    let n = 0; const think = loopWith(() => ({}) as any, undefined, async (_, __, add) => { if (n++) return new Promise(() => {}); add("click 500 440"); });
+    const t = setup(null, { screen: LOSE, mode: "all", think, onInput: () => { throw new Error("no answer"); } }); while (!t.job.state.help) await once(t.job, "state");
+    if (looked) { t.job.take(); await t.until("takeover"); t.job.give(); while (n < 2) await new Promise((r) => setTimeout(r, 2)); }
+    t.job.stop(); await t.job.finished; assert.equal(t.job.state.status, looked ? "stopped" : "unclear"); assert.equal(t.job.state.unclear, looked ? undefined : "Clicked “Do not Save”");
+  }
 });
 test("a job whose disk is still being copied can be stopped", async () => {
   let stopped = 0, no = (_: Error) => {}; const made = new Promise<Machine>((_, r) => (no = r)), reader: Reader = { words: async () => seen(EDITOR), cut: async () => "", end: () => {}, changed: async () => ({ columns: 0, all: 0 }) };
@@ -967,4 +1184,9 @@ test("after an answer the machine stays: a later question goes on with it", asyn
 test("while the answer stands, the picture of the machine goes on", async () => {
   const t = setup([["done first"]], { linger: 60000 }); let shown = 0; while (t.job.state.status !== "open") await new Promise((r) => setTimeout(r, 5));
   await new Promise((r) => setTimeout(r, 100)); t.job.on("screen", () => shown++); t.show(EDITOR); for (let n = 0; n < 200 && !shown; n++) await new Promise((r) => setTimeout(r, 5)); assert.ok(shown > 0); t.job.stop(); await t.job.finished;
+});
+test("much text on the screen goes to the second model, and more than it can get always asks", () => {
+  const full = (n: number): Seen => ({ width: 1280, height: 9000, words: Array.from({ length: n }, (_, i): Seen["words"][number] => [`Row${i}abcdefghijklmno`, i, 300, 20 + i * 14, 160, 10]) }), step = readStep("click 380 25") as Step;
+  const some = look(step, full(400), NOTHING), all = look(step, full(900), NOTHING); assert.match(some.facts.screen!, /Row399a/); assert.equal(some.more, false); assert.ok(!judgeStep(some, step).reasons.some((r) => /More text/.test(r)));
+  assert.equal(all.more, true); const v = judgeStep(all, step); assert.ok(v.reasons.includes("More text on the screen than can be checked")); assert.equal(v.repeat, false);
 });

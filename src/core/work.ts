@@ -6,12 +6,14 @@ import type { Action, Facts, Input, Outcome } from "./guest.ts";
 import type { Ask, Extra, Judge, Opinion, State, Status } from "./job.ts";
 import { Veil } from "./logins.ts";
 import type { Proof } from "./proof.ts";
+import { Numbers } from "./numbers.ts";
 import { MODES, sameAction, type Mode, type Verdict } from "./rules.ts";
 
 export const UNANSWERED = "Nobody answered for 30 minutes.";
 export const TAKEN = "the person took over";
 export const INSTRUCTION_LIMIT = 4000;
-export const ENDED: Status[] = ["done", "stopped", "failed"];
+/** "unclear": nobody knows whether the last step happened. It is not "failed", which reads as if nothing had happened. */
+export const ENDED: Status[] = ["done", "stopped", "failed", "unclear"];
 const MOST = 50;                                           // then an approval for the job is asked for again
 
 /** Of several moves in a row only the last one matters. Turns of the wheel add up if they go the same way at the same place. */
@@ -60,6 +62,7 @@ export abstract class Work extends EventEmitter {
   protected why = "";
   protected turn = new AbortController();                   // ends what was planned before a takeover or a new instruction
   protected veil = new Veil();                             // what was filled in stays hidden from both models, until the job ends
+  protected numbers: Numbers | null;                       // hides bank and card numbers from both models, if the person wants that. They themselves see everything
   protected missed = 0;                                    // when some input got lost, until the person can have read it
 
   /** Resolves once nothing can be reached any more, for whatever reason. */
@@ -76,6 +79,8 @@ export abstract class Work extends EventEmitter {
   protected abstract end(): void;
   /** What was allowed for a while no longer is. */
   protected letGo() {}
+  /** The person was in control and has given back: they have seen what was there. */
+  protected looked() {}
   /** The agent has stopped and the person can begin. */
   protected quiet() {}
 
@@ -84,6 +89,7 @@ export abstract class Work extends EventEmitter {
     this.state = { id: randomUUID(), title, status: "starting", page: "", ask: null, help: "", notice: "", why: "", allowed: [], hosts: [], answer: "", client: extra.client ?? "", added: [], mode: extra.mode ?? "usual", steps: [] };
     this.extra = extra;
     this.judge = second;
+    this.numbers = extra.hide ? new Numbers(() => [extra.hide!.given, title, ...this.state.added]) : null;
     this.parkMs = parkMs;
   }
 
@@ -93,7 +99,7 @@ export abstract class Work extends EventEmitter {
   protected set(change: Partial<State>) { Object.assign(this.state, change); this.emit("state", this.state); }
 
   protected async main() {
-    let status: Status = "done", why = "";
+    let status: Status = "done", why = "", unclear: string | undefined;
     try {
       await this.ready();
       if (this.over) throw new Error("stopped");
@@ -101,24 +107,30 @@ export abstract class Work extends EventEmitter {
       void this.watch();
       const last = await this.work();
       // It may have happened. That is said in every case, also when the person pressed Stop meanwhile.
-      if (last?.result === "unknown") { status = "failed"; why = "it is unclear whether the last step happened"; }
+      if (last?.result === "unknown") { status = "unclear"; why = "it is unclear whether the last step happened"; unclear = last.step ?? ""; }
       if (last?.result === "refused") { status = "stopped"; why = "you refused the step"; }
     } catch (e) { status = "failed"; why = this.over ? "" : (e as Error).message; }
-    if (this.state.status === "stopping") { status = "stopped"; if (!why.includes("unclear")) why = ""; }
+    if (this.state.status === "stopping" && status !== "unclear") { status = "stopped"; why = ""; }
     this.answer = null;
     this.set({ status: "stopping", ask: null, help: "" });
     this.end();
     await this.gone;
     this.allowed.clear(); this.letGo();
-    this.set({ status, why, allowed: [] });
-    this.kept = this.hidden();
-    this.veil.clear();                                     // others may keep a finished job for its result, but not what it filled in
+    this.set({ status, why, allowed: [], ...(unclear === undefined ? {} : { unclear }) });
+    this.outside = this.state.proof && this.forModels(this.state.proof); this.kept = this.hidden();
+    this.numbers?.clear(); this.veil.clear();              // others may keep a finished job for its result, but not what it filled in
   }
+
+  /** Everything of the page goes to a model only through here. */
+  protected forModels<T>(x: T): T { const v = this.veil.over(x); return this.numbers ? this.numbers.over(v) : v; }
 
   /** For the list of earlier jobs, which is written to disk: without what a saved login filled in, also if a page or a model repeated it. */
   listed(): State { return this.kept ?? this.hidden(); }
   private kept: State | null = null;
-  private hidden(): State { const s = this.state, v = (t: string) => this.veil.over(t); return structuredClone({ ...s, title: v(s.title), why: v(s.why), answer: v(s.answer), ...(s.proof ? { proof: this.veil.over(s.proof) } : {}), steps: s.steps.map((x) => ({ ...x, text: v(x.text), ...(x.proof ? { proof: this.veil.over(x.proof) } : {}) })) }); }
+  /** What the app can show for the answer, for another program. That is often a model itself, so bank and card numbers are hidden from it as from the models of the job. */
+  forPrograms(): Proof | undefined { return this.kept ? this.outside : this.state.proof && this.forModels(this.state.proof); }
+  private outside: Proof | undefined;
+  private hidden(): State { const s = this.state, v = (t: string) => this.veil.over(t); return structuredClone({ ...s, title: v(s.title), why: v(s.why), answer: v(s.answer), ...(s.unclear === undefined ? {} : { unclear: v(s.unclear) }), ...(s.proof ? { proof: this.veil.over(s.proof) } : {}), steps: s.steps.map((x) => ({ ...x, text: v(x.text), ...(x.proof ? { proof: this.veil.over(x.proof) } : {}) })) }); }
 
   /** A model may take long. A lost VM or Stop does not wait for it. */
   protected orLost<T>(p: Promise<T>): Promise<T> { return Promise.race([p, this.lost.then((e) => { throw e; })]); }
@@ -195,7 +207,7 @@ export abstract class Work extends EventEmitter {
       if (this.over || !back) return;
       // They think it arrived. So they stay in control, see the notice, and hand back again.
       if (this.missed) { this.missed = 0; return this.set({ status: "takeover" }); }
-      this.back = null;
+      this.back = null; this.looked();
       this.set({ status: "running", notice: "" });
       back();
     });
@@ -222,9 +234,11 @@ export abstract class Work extends EventEmitter {
     if (text.includes("\n")) { const how = await lines(); if (!how || !may() || this.pasting) return; if (how === "join") text = text.replace(/\s*\n\s*/g, " "); }
     if (!this.missed) this.set({ notice: "" });
     const all = [...text].flatMap((c) => (c === "\n" ? key("Enter", "Enter", 13, "\r", this.breaks) : key(c, "", 0, c)));
-    this.pasting = all.length; this.typed.push(...all);
+    this.pasting = all.length; this.pasted(all); this.typed.push(...all);
     void this.sendInput();
   }
+  /** A pasted text on its way into the queue. */
+  protected pasted(_: Input[]) {}
   /** Why this text cannot be typed here, or "". */
   protected unpastable(_: string) { return ""; }
   /** The keys held for a line break. With Shift most chats begin a new line and do not send. */
@@ -259,7 +273,7 @@ export abstract class Work extends EventEmitter {
     if (this.state.mode === "ask" && !verdict.reasons.length) verdict.reasons.push("You want to be asked about every step");
     if (verdict.quiet && this.state.mode === "usual" && !("has" in login)) { this.needed = false; return (this.acting = true); }
     const same = verdict.group ?? sameAction(facts, act), known = verdict.repeat ? this.allowed.get(same) : undefined;
-    const second = this.judge && !("has" in login) ? await this.thisTurn((signal) => this.judge!(this.veil.over(facts), signal, act)).catch((e) => { if (takes !== this.takes) return null; throw e; }) : null;
+    const second = this.judge && !("has" in login) ? await this.thisTurn((signal) => this.judge!(this.forModels(facts), signal, this.numbers ? this.forModels(act) : act)).catch((e) => { if (takes !== this.takes) return null; throw e; }) : null;
     if (this.over || takes !== this.takes) return false;
     this.level = second?.level ?? null;
     // A click that only shows something on the same website sends nothing away. There it is enough that it is harmless, whether or not the job needs it.
@@ -329,6 +343,8 @@ export abstract class Work extends EventEmitter {
     this.set({ mode, steps: [...this.state.steps, { text: MODES[mode] + (why && `: ${why}`), kind: why ? "step" as const : "person" as const }].slice(-300), ...(this.state.ask ? { ask: null, status: "running" as const } : {}) });
     answer?.(false);
   }
+  /** Passwords and codes that were filled in, taken out of what the person wrote and of what was done before a model gets it. */
+  hide<T>(x: T): T { return this.veil.own(x); }
   protected listAllowed() { this.set({ allowed: [...this.allowed.values()].map((a) => a.label) }); }
   /** Takes back every approval for the rest of the job, also for a click that has not left yet. */
   forget() {

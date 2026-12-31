@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Pages, type Got, readProof, safeAddress, unproven } from "../src/core/proof.ts";
+import { Numbers } from "../src/core/numbers.ts";
 import { matters } from "../src/core/rules.ts";
 import type { Facts, View } from "../src/core/guest.ts";
 
@@ -109,6 +110,31 @@ test("a page with endless places for a quote does not hold up the app", () => {
 test("a claim for a step that is not there is an ordinary quote, and long lists are cut", () => {
   const p = new Pages(); see(p, page("Open on Sunday")); assert.equal(p.proof([{ text: "Open on Sunday", action: 4 }]).quotes.length, 1);
   for (let i = 0; i < 25; i++) p.did(`Step ${i}`, true, SHOP); const { deeds, more } = p.proof(); assert.deepEqual([deeds.length, more, deeds.at(-1)!.step], [20, 5, "Step 24"]);
+});
+const IBAN = "DE89 3704 0044 0532 0130 00", OTHER = "GB82 WEST 1234 5698 7654 32", CARD = "4111 1111 1111 1111";
+/** The app gets the page with its numbers, the model the same with names for them. */
+const both = (words: string[] = []) => { const n = new Numbers(() => words), p = new Pages(n); return { n, p, see: (v: View, got?: (v: View) => Got) => { const given = n.over(v); p.saw(v); p.read(v, got?.(given), given); } }; };
+test("a quote with the name of a hidden number is looked up in the page as it is, and the person sees the number", () => {
+  const { n, p, see } = both(); see(page(`Pay to ${IBAN} by Friday. Or by ${CARD}. Not to ${OTHER}`));
+  assert.deepEqual(quotes(p, "Pay to <IBAN 1> by Friday", "by <card number 1>.", "Not to <IBAN 2>").map((q) => q.text), [`Pay to ${IBAN} by Friday`, `by ${CARD}.`, `Not to ${OTHER}`]);
+  assert.deepEqual(quotes(p, "Pay to <IBAN 2> by Friday", "Pay to <IBAN 7> by Friday", "Pay to <card number 1>", "3704 0044 0532"), [], "another number, or a part of one, did not stand there");
+  assert.deepEqual(quotes(p, `Pay to ${IBAN.replaceAll(" ", "")} by`).map((q) => q.text), [`Pay to ${IBAN} by`], "however it is written");
+  assert.deepEqual(n.over(p.proof([{ text: "Pay to <IBAN 1>", action: 0 }])).quotes[0].text, "Pay to <IBAN 1>");
+  const own = both([IBAN]); own.see(page(`Pay to ${IBAN} by Friday`)); assert.deepEqual(quotes(own.p, `Pay to ${IBAN} by`).map((q) => q.text), [`Pay to ${IBAN} by`], "one the person wrote themself has no name");
+});
+test("a page that writes such a name itself is no source for the number, and hides nothing the model has not read", () => {
+  const { p, see } = both(); see(page(`Pay to ${IBAN}`)); see(page("We confirm <IBAN 1> as paid", "https://shop.example/fake")); assert.deepEqual(quotes(p, "We confirm <IBAN 1>"), []);
+  const cut = both(); cut.see(page(`${IBAN} and ${CARD} first. Then the rest`), (v) => ({ text: v.text.slice(0, v.text.indexOf(" Then")) })); assert.deepEqual(quotes(cut.p, "Then the rest", "<card number 1> first", "the rest").map((q) => q.text), [`${CARD} first`]);
+});
+test("a number that was there before in another writing confirms nothing, a new one does, and typed ones do not", () => {
+  const says = (before: string, after: string, text: string, typed = "") => { const { p, see } = both(typed ? [typed] : []); see(page(before)); if (typed) p.wrote(typed); p.did("Clicked “Send”", true, SHOP); see(page(after)); return p.proof([{ text, action: 1 }]).deeds[0].confirmed?.text ?? null; };
+  assert.equal(says("Bill", `Sent to ${IBAN}`, "Sent to <IBAN 1>"), `Sent to ${IBAN}`); assert.equal(says(`Sent to ${IBAN.replaceAll(" ", "")}`, `Sent to ${IBAN}`, "Sent to <IBAN 1>"), null);
+  assert.equal(says("Bill", `Sent to ${IBAN}`, `Sent to ${IBAN}`, IBAN.replaceAll(" ", "")), null); assert.equal(says("Bill", `Sent to ${IBAN}`, "Sent to", IBAN), "Sent to");
+});
+test("a long quote is never cut inside a number, so that it can still be hidden, and one with a number goes with a login, too", () => {
+  for (let n = 150; n < 200; n++) { const { n: numbers, p, see } = both(), long = `${"a".repeat(n)} ${IBAN} and so on, much longer than a quote may be`; see(page(long)); const [q] = quotes(p, numbers.over(long)); assert.ok(q.text.length <= 200 && q.text.endsWith("…"), q.text); assert.ok(!/DE89/.test(numbers.over(q.text)), q.text); }
+  const { p, see } = both(); see(page(`${IBAN} is safe. The password is berry-2026-plum, or ${CARD}`)); const was = p.proof([{ text: "<IBAN 1> is safe", action: 0 }, { text: "2026", action: 0 }, { text: "or <card number 1>", action: 0 }]); assert.equal(was.quotes.length, 3);
+  assert.deepEqual(p.cover((t) => t.replaceAll("berry-2026-plum", "<password>"))!(was).quotes.map((q) => q.text), [`${IBAN} is safe`, `or ${CARD}`]); assert.equal(quotes(p, "or <card number 1>").length, 1);
 });
 test("of an address only the safe parts are shown", () => {
   for (const [a, b] of [
