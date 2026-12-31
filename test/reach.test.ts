@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createServer, type AddressInfo } from "node:net";
 import { Duplex } from "node:stream";
 import { test } from "node:test";
-import { answer, Gate, HERE, limits, lookTarget, readReach, readTarget, readTargets, savedReach, widens, type Mode, type Reach, type Target } from "../src/core/reach.ts";
+import { answer, changedList, Gate, HERE, limits, lists, lookTarget, mustBePublic, readReach, readTarget, readTargets, ruleFor, savedReach, widens, type Mode, type Reach, type Target } from "../src/core/reach.ts";
 import { Blocked, dialFor, dialPublic } from "../src/core/relay.ts";
 
 const nets = () => ({ lo0: [{ address: "127.0.0.1", family: "IPv4", cidr: "127.0.0.1/8" }, { address: "::1", family: "IPv6", cidr: "::1/128" }], en0: [{ address: "10.1.0.7", family: "IPv4", cidr: "10.1.0.7/24" }, { address: "2606:4700:1:1::5", family: "IPv6", cidr: "2606:4700:1:1::5/64" }], utun3: [{ address: "100.64.0.9", family: "IPv4", cidr: "100.64.0.9/32" }] }) as any;
@@ -165,4 +165,33 @@ test("a name typed by the person: leading into the internal network is meant tha
   for (const f of [at("93.184.215.14"), at("10.0.0.5"), at("127.0.0.1"), async () => { throw new Error("ENOTFOUND"); }, at("0.0.0.0"), at("198.18.0.5"), at("93.184.215.14", "0.0.0.0"), at("100.100.100.100")]) assert.equal((await lookTarget("db.example.com", f, nets)).inside, false);
   assert.equal((await lookTarget("*.example.com", async () => assert.fail("nobody is asked"), nets)).inside, false);
   await assert.rejects(lookTarget("https://example.com"), /without https/);
+});
+test("a refused address becomes a rule for this host on this port, never a wildcard, an internal address or something that is listed", () => {
+  const start: Reach = { mode: "only", only: ["shop.example.com:443", "*.cdn.example.com", "93.184.216.0/24:443"].map(readTarget) }, rule = (what: string, at = start) => ruleFor(what, at);
+  assert.deepEqual(rule("login.example.com:443"), { to: "login.example.com", ports: "443", inside: false }); assert.deepEqual(rule("login.example.com.:8443"), { to: "login.example.com", ports: "8443", inside: false });
+  assert.deepEqual(rule("shop.example.com:80"), { to: "shop.example.com", ports: "80", inside: false }, "another port of a listed name");
+  for (const what of ["*.example.com:443", "*:443", "a.*.example.com:443", "login.example.com", "login.example.com:", "login.example.com:443,80", "login.example.com:1-65535", "login.example.com:0", "93.184.0.0/16:443", "x y.example.com:443", "",
+    "93.184.215.14:443", "10.1.0.20:443", "192.168.1.1:80", "127.0.0.1:80", "169.254.169.254:80", "100.64.0.9:80", "0.0.0.0:80", "[2606:4700::1111]:443", "2606:4700::1111:443", "[::1]:80",
+    "intranet:443", "localhost:80", "printer.local:80", "erp.corp:443", "nas.home.arpa:443", "db.internal:443", "x.localhost:80", "fritz.lan:80",
+    "shop.example.com:443", "a.cdn.example.com:443", "93.184.216.9:443"]) assert.equal(rule(what), null, what);
+  for (const mode of ["internet", "all", "off"] as Mode[]) assert.equal(rule("login.example.com:443", { ...start, mode }), null, mode);
+  assert.deepEqual([lists(start.only, "a.cdn.example.com", 7), lists(start.only, "cdn.example.com", 7), lists(start.only, "93.184.216.9", 443), lists(start.only, "93.184.216.9", 80)], [true, false, true, false]);
+});
+test("what is added from the refused ones leads to public addresses only, now", async () => {
+  const at = (...ips: string[]) => async () => ips.map((address) => ({ address, family: address.includes(":") ? 6 : 4 })), t = readTarget("login.example.com:443");
+  await mustBePublic(t, at("93.184.215.14", "2606:4800::1"), nets);
+  for (const ips of [["10.1.0.20"], ["93.184.215.14", "10.1.0.20"], ["127.0.0.1"], ["10.1.0.7"], ["0.0.0.0"], ["2606:4700:1:1::9"], ["fd00::1"]]) await assert.rejects(mustBePublic(t, at(...ips), nets), /does not lead only to public addresses/, ips.join());
+  await assert.rejects(mustBePublic(t, at(), nets), /could not be found/); await assert.rejects(mustBePublic(t, async () => { throw new Error("ENOTFOUND"); }, nets), /could not be found/);
+  // Public when it was added, in the network of this Mac later: the rule opens nothing there.
+  await assert.rejects(dialFor({ mode: "only", only: [t] }, at("10.1.0.20"), nets)("login.example.com", 443), Blocked);
+});
+test("a list changed in a window that did not know the newest one: what was added or taken out elsewhere stays that way", () => {
+  const l = (...t: (string | Target)[]) => t.map(readTarget), a = "a.example:443", b = "b.example:443", c = "c.example:443", d = "d.example";
+  assert.deepEqual(changedList(l(a, b, c), l(a, b), l(b)), l(b, c), "one taken out, another one came along"); assert.deepEqual(changedList(l(a, c), l(a), l(a, d)), l(a, d, c));
+  assert.deepEqual(changedList(l(a), l(a, b), l(a, b, d)), l(a, d), "taken out elsewhere"); assert.deepEqual(changedList(l(a, c), l(a), l(inside("a.example", "443"))), [inside("a.example", "443"), ...l(c)]);
+  assert.deepEqual(changedList(l(a, b), undefined, l(c)), l(c)); assert.deepEqual(changedList(l(a, b), l(a, b), []), []); assert.deepEqual(changedList(l(a), l(a), l(a)), l(a));
+  // The same row changed here and elsewhere: one that is gone stays gone, also if it was made internal here, and a change made elsewhere is not undone by another row.
+  const internal = inside("a.example", "443"); assert.deepEqual(changedList(l(b), l(a, b), l(internal, b)), l(b)); assert.deepEqual(changedList(l(internal), l(a), []), []); assert.deepEqual(changedList(l(internal, b), l(a, b), l(a)), [internal]);
+  assert.deepEqual(changedList(l(a), l(internal), l(internal)), l(a), "no wider than now"); assert.deepEqual(changedList(l(a, c), l(b), l(b, internal)), [internal, ...l(c)], "typed here, and there already");
+  const many = Array.from({ length: 200 }, (_, n) => `h${n}.example`); assert.throws(() => changedList(l(a, ...many.slice(1)), l(...many.slice(1)), l(...many)), /at most 200/);
 });

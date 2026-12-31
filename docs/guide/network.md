@@ -27,3 +27,12 @@ For an old program that needs its database and nothing else, choose **Only these
 ## The browser
 
 The **Browser** has its own choice at the end of the Machines page, without **Off**. It starts with public websites only. With **Internet and internal network**, any page the browser opens can send requests to the devices in your internal network, not only the pages you had in mind. Better list the few internal sites you need under **Only these**. A change counts from the next job on. A program that may hand over jobs asks you again once the browser reaches more than when you allowed it.
+
+### A refused address
+
+Sometimes a job stops because a website needs one more address, for example to sign in. While a job in the browser runs with **Only these**, the list below its picture shows what was refused, with the port. **Add to this workspace…** beside it adds exactly this host with this port to the workspace of the job, or to Default. The app first shows the rule, and which programs that may hand over jobs there could reach it, too. It asks you about such a program again, unless you allowed it as much before: with Default when the program next uses HangarDive, with another workspace at its next job there.
+
+- It counts from the next job on. The running one reaches what it did before. As with every wider network, if a program handed over that job and you set it to Everything allowed, it can go back to Auto when the program adds an instruction.
+- A refused address is often only advertising or tracking. Most websites work without it. Add one only if you know what it is for.
+- The name is looked up once you agree, not before. If it cannot be found then, or if one of its addresses is not public, nothing is added and the app says why.
+- There is no such button for names with `*`, for bare addresses such as `10.1.2.3`, and for names that are internal by their form, such as `printer.local` or `intranet`. Enter them in the settings.

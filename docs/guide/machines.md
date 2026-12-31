@@ -12,7 +12,7 @@ The agent sees only the screen of a machine. What it knows about a button or a f
 
 The agent cannot sign in on a machine. A saved login belongs to a website, and a picture cannot prove which one it shows. When a password is needed, the agent says so: press **Take Over**, sign in, and give back.
 
-When you take over a job on a machine, you can only type characters on a US keyboard.
+The keyboard of a machine has the US layout. Letters it does not have, such as ä, ß and é, and signs such as € also work on the ready desktop, for you when you take over and for the agent: in the text editor (Mousepad), LibreOffice and Firefox. The app has to be sure where they go, so it types them only while no other program is open, no terminal, and no field for a password that it recognises is on the screen: by an English or German name, or by the dots in it. An empty one with another name, or with none, looks like any other field. If you have typed into a field for a password in Firefox, these letters are refused as long as the address of the page stays the same, or until you give back and take over again. The app also has to see that the program takes each letter, which needs a screen that stands still. Otherwise it says why and leaves them out, with all that you typed after them. Other alphabets and emoji cannot be typed.
 
 An approval for the rest of the job counts for one button in one window. It ends when you take over, pause or add an instruction.
 

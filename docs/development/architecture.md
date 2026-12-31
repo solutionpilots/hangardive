@@ -12,7 +12,7 @@ The app has two paths. A job in the **browser** runs in a machine that holds not
 | `src/mcp` | the MCP server and its tools |
 | `guest` | runs inside the VM: the executor that controls Chromium, and the way to the relay |
 | `Sources` | three small Swift programs: the VM starter, Touch ID with the Keychain, and the text recognition for steps on a machine. And `panel`, a small library in Objective-C for the small window |
-| `test` | tests, a stand-in for the 1Password tool, and cases to compare checking models |
+| `test` | tests, a stand-in for the 1Password tool, cases to compare checking models, and fixed jobs that measure [whole jobs](testing.md#whole-jobs) |
 
 The TypeScript runs as it is, without a build step. `npm run check` only checks types.
 
@@ -28,13 +28,26 @@ A job sets no time limit for its VM. The VM ends when the line to the app closes
 
 `src/core/workspaces.ts` reads the workspaces and says which logins and which programs a job there may have. A job gets a copy of its workspace when it starts. `src/app/sessions.ts` keeps the cookies between jobs; they travel over the same signed channel as everything else (`cookies` and `bring` in `guest/executor.py`).
 
+## Bank and card numbers
+
+`src/core/numbers.ts` finds IBANs and card numbers and gives each a name for the job, such as `<IBAN 1>`. What a page says goes to a model through `forModels` in `work.ts`: first `Veil` hides what a saved login filled in, then `Numbers` the rest. The agent's own notes, answers and the list of its steps pass it again before a model gets them back. The page, the questions and the live view keep the real text. If the agent chooses an entry of a list, answers a question of the page or names a login, `meant` in `job.ts` turns the name back into the own text, if exactly one fits. Neither a name nor a hidden number is typed or put into an address.
+
+## A model that does not answer
+
+`models.ts` turns every failure of a call into a `ModelError`, which says whether waiting may help (429, 408, 5xx, no answer in time, a lost connection, an answer that breaks off) and how long the provider asks to wait. `PATIENCE` holds the pauses. The SDKs do not repeat anything themselves (`maxRetries: 0`), so that Stop, a takeover and an instruction end the wait at once and a new choice of model counts at the next try.
+
+- In the browser, `job.ts` waits, reads the page again and asks the planner once more. An answer is only used once it is whole.
+- On a machine, `loop.ts` carries out lines while the answer still comes. After the wait it takes a new picture. If commands had already gone out, they are part of what the model hears, so it plans on from there. An answer that only got too long needs no wait.
+- When it gives up, the job pauses in `job.ts` or `desktop.ts`, and the machine stays.
+- The model that checks is not asked again: without its answer the person is asked.
+
 ## Jobs on a machine
 
 `src/core/desktop.ts` runs a job on a machine that is only known as a picture (see [Machines](machines.md)). It shares `work.ts` with the job in the browser: questions, approvals, takeover, pause, later instructions, stop. For each line of the engine:
 
 1. `readStep` in `screen.ts` reads the line. Moving, scrolling, waiting and a few keys that have no effect in any program go out at once: arrows, Home, End, Page Up and Down, Tab, Escape, the menu of programs, select all, copy, find. In a dialog only Tab does.
 2. `look` finds the facts in the recognised text: the name at the target, what is written around it, the title of the window, an open dialog, the command line of a terminal, what was typed since the last click.
-3. `judgeStep` applies the rules and `approve` in `work.ts` decides, with the second model, as in the browser. What no rule knows, the second model decides. It gets the text of the whole screen, and for a place without words a small picture.
+3. `judgeStep` applies the rules and `approve` in `work.ts` decides, with the second model, as in the browser. What no rule knows, the second model decides. It gets the text of the whole screen, up to 12,000 characters, and for a place without words a small picture. With more text on the screen the step always asks.
 4. Right before the step goes out, a new picture is compared with the judged one: the area around the target, an open dialog, the titles of the windows, the command line. If one of them says something else, the engine gets `stale_target` with the reason and plans again. A step that went out only partly is `cut_short`: the engine must not repeat it, and one that needed an approval waits until the person has looked. A clock or a caret elsewhere does not count. After five such steps in a row the person is asked for help.
 
 How the rules stay short:
@@ -48,6 +61,8 @@ How the rules stay short:
 - **Opening is not doing.** A double-click on a folder called Dropbox is no deletion, and the menu File may open even if the job does not mention it.
 
 What a picture cannot tell: where the keyboard goes. The facts of a key or of typed text come from the last click. A dialog is recognised by its row of buttons, in English and German. Text recognition can misread. Between the last picture and the step a few milliseconds remain.
+
+**Characters a US keyboard does not have** go out as Ctrl+Shift+U, their number and Space, which GTK programs understand (`compose` in `desktop.ts`, for the agent and for the person in control). In a terminal such as xterm the same keys erase the line, and elsewhere the number would arrive as text. So `composes` in `screen.ts` first wants every name in the bar of windows to be Mousepad, LibreOffice or Firefox, and no terminal and no password field on the screen. For a person it also looks at the pictures from before they began to type into a field, as the name of a field may stand in the field itself. In Firefox such a picture counts as long as the address stays the same (`keepsPassword`). Then the number goes out only once the screen shows something new after the u, and no other window (`switched`), and Space, which can press a button, only once the text recognition reads the u with its number, or the beginning of it (`numbered`). If it leaves the word out on the whole picture, it reads the changed place once more by itself (`closer`). The u by itself is misread too often to ask for it. So a page that uses these keys itself and moves the cursor may get the number, but no Space, and the app says so. Only if a u already stands right before the cursor there, it looks the same, and Space follows. `HD_APPS=1 node --test test/machine.test.ts` tries it in the real programs.
 
 The engine is `loopWith` in `loop.ts`. It asks the model with the newest picture, the text recognised in it in rows, and what happened so far. The answer is a list of commands, and each line goes through the four steps above as soon as it is complete. A model call takes about a second, a line almost nothing, so the model writes on past a change of the screen:
 

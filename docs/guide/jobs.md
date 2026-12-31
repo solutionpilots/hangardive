@@ -10,7 +10,7 @@ Below the text you choose the two models and see who receives what the agent see
 
 ## While it runs
 
-While the job runs, its steps appear one below the other, with the live view of the browser beside them. Below the live view you find the contacted sites, folded up, and what you allowed. Write into the same field to add an instruction.
+While the job runs, its steps appear one below the other, with the live view of the browser beside them. Below the live view you find the contacted sites and what was refused, folded up, and what you allowed. With **Only these**, a refused address can be [added to the workspace](network.md#a-refused-address) from there. Write into the same field to add an instruction.
 
 You can also choose other models there: they count from the next step on, and the app asks first if someone new would receive what the agent sees.
 
@@ -18,9 +18,15 @@ The last 30 jobs stay in the list on the left, also after you quit the app. They
 
 One job runs at a time. You can write the next ones meanwhile: press **New job**. They wait under **Next** and start by themselves in that order, as soon as the job before has given its answer or has ended, also if you stopped it. A job that waits takes the settings that count when it starts. If one cannot start, for example because you chose other models meanwhile, it stays there with the reason and lets the others pass. Click it to change it, or press × to remove it. The list is gone when you quit the app. While jobs wait, a page with an answer does not stay open for more questions, and other programs cannot start a job.
 
+If the model that acts does not answer, for example because of too many requests or a lost connection, the agent asks it again up to five times, with growing pauses. If the provider says how long to wait, it waits that long. About two minutes after the first failure it starts no further try, and it gives up at once if the provider asks for a longer wait. **Stop** and **Take Over** work meanwhile. Only the question to the model is repeated, with the page or the screen as it is by then, never a step. If it still fails, or waiting cannot help, as with a refused key, the job pauses and says why. Its machine stays. Press **Continue** to try again; you can choose another model first. Until you continue or stop it, the jobs under **Next** wait, too.
+
 A job has no time limit: while it is paused or waits for you, the machine stays as it is, with the page and what is filled in.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="../images/answer-dark.png"><img src="../images/answer.png" alt="A finished job with its answer"></picture>
+
+## Outcome unclear
+
+Sometimes a job ends while a step is on its way, for example because the machine stopped answering or you pressed **Stop** in that moment. Then nobody knows whether the step happened, and HangarDive does not repeat it. The job ends as **Outcome unclear** and shows that step. Look where it would show, such as your orders, your sent messages or your account, before you start the job again.
 
 ## Asking more
 
@@ -29,4 +35,4 @@ After the answer the page stays open for 15 minutes, unless another job waits, w
 ## Taking over
 
 Press **Take Over**, then click and type in the live view. Command-Escape or **Give Back** returns control. The agent looks at the page again before it goes on. This is also the way for steps it cannot do, such as picture puzzles or a code from your phone. The agent tries to tick “I'm not a robot” itself. That does not work everywhere; if it fails or a puzzle follows, it should ask you. 
-**Paste**, beside Give Back, types the text from the clipboard of your Mac where the cursor is, up to 4000 characters. If the text has several lines, HangarDive asks whether to paste the line breaks, because in a form or a chat they can send something. Tabs become spaces. On a machine only characters of a US keyboard are possible. Otherwise the clipboard of your Mac does not reach the browser: Command-V pastes what you copied inside it.
+**Paste**, beside Give Back, types the text from the clipboard of your Mac where the cursor is, up to 4000 characters. If the text has several lines, HangarDive asks whether to paste the line breaks, because in a form or a chat they can send something. Tabs become spaces. On a machine, characters a US keyboard does not have work only in some programs, see [Machines](machines.md#what-the-agent-sees-and-asks). Otherwise the clipboard of your Mac does not reach the browser: Command-V pastes what you copied inside it.

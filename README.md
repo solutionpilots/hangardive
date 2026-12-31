@@ -87,7 +87,7 @@ The desktop is young. Small jobs in a text editor go well, long ones in a spread
 
 **What does it cost?** HangarDive is free. You pay the provider of your models for what a job uses, or nothing with local models.
 
-**What leaves my Mac?** Your job, its steps so far and what the agent sees, as text and pictures, go to the model providers you chose. The app names them before each job. Once a day it asks GitHub for a new version, which you can switch off. There is no telemetry and no server of ours in between. See [Security](docs/security.md#what-you-have-to-trust).
+**What leaves my Mac?** Your job, its steps so far and what the agent sees, as text and pictures, go to the model providers you chose. In the browser, IBANs and card numbers the app recognises in the text of a page are replaced first, unless you switch that off. The app names them before each job. Of a model at an address on your Mac it cannot see whether something there passes it on. Once a day it asks GitHub for a new version, which you can switch off. There is no telemetry and no server of ours in between. See [Security](docs/security.md#what-you-have-to-trust).
 
 **Why a virtual machine and not just a browser profile?** Because the wall is then outside of what the agent and a web page can touch: no shared clipboard, no files but a folder you share with a machine, and a network that is decided on your Mac.
 

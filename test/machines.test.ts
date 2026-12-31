@@ -188,13 +188,30 @@ test("keep: a machine that does not shut down is switched off, and that is noted
   assert.deepEqual(last().asked, ["shutdown", "end"]); assert.equal(store.get(m.id).unclean, true);
 });
 
+test("whether a job can have a machine now: a copy always, the original only one at a time, or once its job makes room", async () => {
+  const { folder, files, image, store } = setup(), m = await store.create("Work", { image });
+  const copy = await store.lease(m.id); assert.equal(store.hinders(m.id), null); copy.drop(); const shared = join(files, "shared"); mkdirSync(shared);
+  store.update(m.id, { after: "keep", share: { path: shared, write: false } }); assert.equal(store.hinders(m.id), null); const own = await store.lease(m.id);
+  assert.deepEqual(store.hinders(m.id), { busy: true, why: "A job is using this machine." }); await assert.rejects(store.lease(m.id), /A job is using this machine/); assert.equal(store.hinders(m.id, true), null);
+  renameSync(shared, `${shared}-gone`); const no = store.hinders(m.id)!; assert.equal(no.busy, false); await assert.rejects(store.lease(m.id), (e: Error) => e.message === no.why); renameSync(`${shared}-gone`, shared);
+  own.drop(); assert.equal(store.hinders(m.id), null);
+  // A lock left by a crash is no hindrance, and looking leaves even that where it is.
+  const lock = join(folder, m.id, "lock"); writeFileSync(lock, JSON.stringify({ what: "setup", owner: "999999 never" })); assert.equal(store.hinders(m.id), null);
+  assert.equal(store.shared("work"), null); assert.equal(store.shared("Nothing"), null); assert.ok(existsSync(lock)); (await store.lease(m.id)).drop(); assert.ok(!existsSync(lock));
+  store.update(m.id, { others: true }); assert.equal(store.shared(" work "), m.id);
+  // Two with one name, as after a damaged one came back: always the one that is found by its name elsewhere, too.
+  for (const ready of ["a", "z"]) {
+    for (const id of ["a", "z"]) { const dir = join(folder, id); mkdirSync(join(dir, "state-1"), { recursive: true }); writeFileSync(join(dir, "state-1", "disk.raw"), "disk"); writeFileSync(join(dir, "machine.json"), JSON.stringify({ name: "Twin", state: "state-1", ready: id === ready, others: id !== ready })); }
+    assert.equal(store.named("Twin")!.id, ready); assert.equal(store.shared("Twin"), null);
+  }
+});
 test("set up: the original in a window, a restore point before each, network only if switched on", async () => {
   const { folder, image, store } = setup();
   const m = await store.create("Work", { image });
   const { done } = await store.setUp(m.id, "internet", start), o = last().o;
   assert.deepEqual([o.disk, o.interactive, o.show, o.net, o.title], [current(folder, m.id), true, true, { mode: "internet", only: [] }, "Work"]);
   assert.equal(store.get(m.id).used, "setup");
-  await assert.rejects(store.lease(m.id), /being set up/); await assert.rejects(store.setUp(m.id, false, start), /being set up/);
+  await assert.rejects(store.lease(m.id), /being set up/); await assert.rejects(store.setUp(m.id, false, start), /being set up/); assert.match(store.hinders(m.id)!.why, /being set up/); assert.equal(store.hinders(m.id)!.busy, true);
   last().finish("shutdown"); assert.deepEqual(await done, { clean: true, why: "shutdown", point: store.get(m.id).points[0] });
   assert.equal(store.get(m.id).used, ""); assert.equal(store.get(m.id).network, "off", "the window's network is not the machine's");
   const stopped = await setUp(store, m.id, "x", "the machine stopped");
@@ -263,7 +280,7 @@ test("settings are checked; a shared folder can never hold the app's own files",
   for (const path of [data, join(data, "machines"), join(data, "machines", m.id), "/", tmpdir(), "relative", image]) assert.throws(() => store.update(m.id, { share: { path, write: true } }), /folder/i);
   const shared = store.update(m.id, { share: { path: files, write: false } }).share!;
   assert.equal(shared.write, false); (await store.lease(m.id)).start(start); assert.deepEqual(last().o.share, shared); last().end();
-  renameSync(files, `${files}-gone`); await assert.rejects(store.lease(m.id), /shared folder is not there/);
+  assert.equal(store.hinders(m.id), null); renameSync(files, `${files}-gone`); await assert.rejects(store.lease(m.id), /shared folder is not there/); assert.match(store.hinders(m.id)!.why, /shared folder is not there/); assert.equal(store.hinders(m.id)!.busy, false);
   assert.equal(store.update(m.id, { share: null }).share, null);
   assert.equal(store.update(m.id, { name: "Other", id: "x", kind: "browser", ready: true } as any).id, m.id); assert.deepEqual([store.get(m.id).name, store.get(m.id).kind, store.get(m.id).ready], ["Other", "own", false]);
 });
@@ -832,17 +849,63 @@ test("helper folders that a killed app left go once nothing runs from them", asy
   } finally { helper.kill("SIGKILL"); if (save === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = save; }
 });
 
-/** The real script that builds the ready desktop, with everything it calls replaced. `download`: what curl does. */
-function building(download: string) {
+/** The real script that builds the ready desktop, with everything it calls replaced. `download`: what curl does. `checked`: the stand-in's file cannot have the real sum, so false lets shasum look for itself. */
+function building(download: string, checked = true) {
   const root = join(import.meta.dirname, ".."), work = temp("w-"), bin = temp("b-");
   script(join(bin, "df"), "echo x; echo x x x 99999999 x");
-  script(join(bin, "curl"), download);
-  script(join(bin, "tar"), 'echo disk > "$4/disk.raw"');
+  script(join(bin, "curl"), `while [ "$1" != -o ]; do shift; done; echo "$3" >> "${bin}/urls"; ${download}`);
+  if (checked) script(join(bin, "shasum"), `case "$*" in *-c*) cat > "${bin}/sum";; *) exec /usr/bin/shasum "$@";; esac`);
+  script(join(bin, "tar"), `touch "${bin}/unpacked"; echo disk > "$4/disk.raw"`);
+  script(join(bin, "hdiutil"), `for last; do :; done; cp "$last/user-data" "${bin}/user-data"`);
   script(join(bin, "hangardive-vm"), 'while [ $# -gt 1 ]; do [ "$1" = --work ] && d=$2; shift; done; echo DESKTOP-READY > "$d/console.log"; echo efi > "$d/disk.raw.efi"');
   const child = spawn("/bin/sh", ["scripts/make-desktop.sh"], { cwd: root, env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, HD_BIN: bin, HD_WORK: work }, stdio: "ignore", detached: true });
   return { place: { root, bin, work }, child, done: new Promise<number | null>((ok) => child.once("close", ok)) };
 }
-const DOWNLOAD = 'while [ "$1" != -o ]; do shift; done; case "$2" in *SHA512SUMS) echo "$(echo debian | shasum -a 512 | cut -c1-128)  debian-13-generic-arm64.tar.xz" > "$2";; *) echo debian > "$2";; esac';
+// The server also has a sum that fits its own file. It is not the one that counts.
+const DOWNLOAD = 'case "$2" in *SHA512SUMS) echo "$(echo debian | shasum -a 512 | cut -c1-128)  debian-13-generic-arm64.tar.xz" > "$2";; *) echo debian > "$2";; esac';
+
+test("the ready desktop starts from one fixed Debian image with a sum of its own", async () => {
+  const { place, done } = building(DOWNLOAD);
+  assert.equal(await done, 0);
+  const asked = readFileSync(join(place.bin, "urls"), "utf8").trim();
+  const [, version] = asked.match(/^https:\/\/cloud\.debian\.org\/images\/cloud\/trixie\/(\d{8}-\d+)\/debian-13-generic-arm64-\1\.tar\.xz$/) ?? [];
+  assert.ok(version, `one download, of a fixed version: ${asked}`);
+  assert.match(readFileSync(join(place.bin, "sum"), "utf8"), new RegExp(`^[0-9a-f]{128}  debian-13-generic-arm64-${version}\\.tar\\.xz\\n$`));
+});
+
+test("another file than the one the desktop was made for is refused before it is unpacked", async () => {
+  const { place, done } = building(DOWNLOAD, false);
+  assert.equal(await done, 1);
+  assert.ok(existsSync(join(place.bin, "urls")), "it was loaded, so it is the sum that ended the build");
+  assert.equal(existsSync(join(place.bin, "unpacked")), false);
+  assert.deepEqual(readdirSync(place.work), []);
+});
+
+test("a desktop whose packages could not be brought up to date is not reported as ready", async () => {
+  const { place, done } = building(DOWNLOAD);
+  assert.equal(await done, 0);
+  const cloud = readFileSync(join(place.bin, "user-data"), "utf8");
+  assert.match(cloud, /^package_upgrade: true$/m);
+  // What cloud-init does with runcmd: one script, which goes on after a step that fails.
+  const steps = cloud.split("\nruncmd:\n")[1].split("\npower_state:")[0].replace(/^  - \|\n/gm, "").replace(/^  - "(.*)"$/gm, "$1").replace(/^  (- )?/gm, "");
+  const NONE = "0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.";
+  const ready = (apt: string, left = NONE, code = 0) => {
+    const vm = temp("g-"), bin = temp("b-");
+    for (const d of ["dev", "etc/cloud", "run", "home/user/Desktop", "home/user/Shared"]) mkdirSync(join(vm, d), { recursive: true });
+    for (const name of ["dpkg", "install", "sed", "sudo", "systemctl"]) script(join(bin, name), "exit 0");
+    script(join(bin, "grep"), 'case "$*" in *upgraded*) exec /usr/bin/grep "$@";; esac');
+    script(join(bin, "apt-get"), `case " $* " in *" -s "*) echo "${left}"; exit ${code};; esac; ${apt}`);
+    spawnSync("/bin/sh", ["-c", steps.replace(/\/(dev|etc|run|home)\//g, `${vm}/$1/`)], { env: { PATH: `${bin}:/usr/bin:/bin` } });
+    return existsSync(join(vm, "dev/hvc0")) && readFileSync(join(vm, "dev/hvc0"), "utf8").includes("DESKTOP-READY");
+  };
+  assert.equal(ready("exit 0"), true);
+  // Without the switch apt only warns about a list it could not load.
+  assert.equal(ready('case "$*" in "update "*--error-on=any*) exit 100;; esac'), false, "update");
+  assert.equal(ready('case " $* " in *" dist-upgrade "*) exit 100;; esac'), false, "dist-upgrade");
+  assert.equal(ready('case " $* " in *" --no-remove "*) exit 100;; esac'), false, "a program would have to go");
+  assert.equal(ready("exit 0", "0 upgraded, 0 newly installed, 0 to remove and 1 not upgraded."), false, "one is held back");
+  assert.equal(ready("exit 0", NONE, 100), false, "what is left could not be found out");
+});
 
 test("the ready desktop has a version of its own, and an older one is seen", async () => {
   const { place, done } = building(DOWNLOAD);

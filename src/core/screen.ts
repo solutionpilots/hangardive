@@ -1,7 +1,8 @@
 // Steps on a machine that is only known as a picture: what one line of the engine means, the facts about it that can be read on the screen, and the rules for them.
 import type { Action, Facts } from "./guest.ts";
 import type { HostInput } from "./machine.ts";
-import { HEAVY, judge, promises, visible, type Verdict } from "./rules.ts";
+import { HEAVY, judge, latin, promises, visible, type Verdict } from "./rules.ts";
+export { latin };
 
 /** What the text recognition found: [text, line, x, y, width, height], in pixels. */
 export type Seen = { width: number; height: number; words: [string, number, number, number, number, number][] };
@@ -25,7 +26,10 @@ const MODIFIERS = ["ctrl", "alt", "shift", "super"];
 const KNOWN = /^([a-z0-9`\-=[\]\\;',./+]|f([1-9]|1[0-2])|enter|tab|space|backspace|escape|super|shift|alt|ctrl|home|end|pageup|pagedown|delete|left|right|up|down)$/;
 const keyName = (k: string) => { const n = k.toLowerCase().replace(/^right(?=.)/, ""); return KEYS[n] ?? n; };
 const unquote = (t: string) => (/^(["'])[^]*\1$/.test(t) && t.length > 1 ? t.slice(1, -1).replace(/\\([^])/g, (all, c) => ({ n: "\n", t: "\t", '"': '"', "'": "'", "\\": "\\" })[c as string] ?? all) : t);
-const TYPES = /^[\x20-\x7e\n\t]*$/;                       // the machine's keyboard has a US layout
+/** Letters with accents, € and the signs of ordinary writing: a US keyboard has no key for them, but see `composes`. */
+export const COMPOSED = /[\u00a1-\u00ac\u00ae-\u017f‚„“”‘’–—…€]/;
+/** What can be typed on a machine: its keyboard has a US layout. */
+export const TYPES = new RegExp(`^(?:[\\x20-\\x7e\\n\\t]|${COMPOSED.source})*$`);
 
 /** The step in a line, or a sentence why there is none. */
 export function readStep(line: string): Step | string {
@@ -58,8 +62,8 @@ export function readStep(line: string): Step | string {
       return { act: { do: "drag", text: "" }, at, to, events: [{ t: "move", x: at[0], y: at[1] }, { t: "down", x: at[0], y: at[1], button: "left" }, { t: "pause", ms: 60 }, { t: "move", x: (at[0] + to[0]) >> 1, y: (at[1] + to[1]) >> 1 }, { t: "pause", ms: 30 }, { t: "move", x: to[0], y: to[1] }, { t: "pause", ms: 60 }, { t: "up", x: to[0], y: to[1], button: "left" }] };
     }
     case "type": {
-      const text = unquote(rest); if (!text) return "The agent wanted to type nothing.";
-      if (!TYPES.test(text)) return `The machine's keyboard has no key for “${/[^\x20-\x7e\n\t]/u.exec(text)![0]}”.`;
+      const text = unquote(rest).normalize("NFC"); if (!text) return "The agent wanted to type nothing.";
+      if (!TYPES.test(text)) return `The machine's keyboard has no key for “${[...text].find((c) => !TYPES.test(c))}”.`;
       return { act: { do: "type", text }, events: [{ t: "text", text }] };
     }
     case "press": {
@@ -100,9 +104,6 @@ export function phrases(s: Seen): Phrase[] {
   return out;
 }
 /** For comparing what was read with what the model wrote. */
-const CYRILLIC = "АВЕКМНОРСТУХаеорсухіІЈѕЅ", GREEK = "ΑΒΕΖΗΙΚΜΝΟΡΤΥΧο", ALIKE = new Map([...CYRILLIC + GREEK].map((c, i) => [c, "ABEKMHOPCTYXaeopcyxiIJsSABEZHIKMNOPTYXo"[i]]));
-/** Apple's text recognition returns OK with a Cyrillic O now and then. Then nobody finds the button, and a dialog is not seen as one. A real word in these alphabets has letters without a double. */
-export const latin = (t: string) => { const all = [...t.replace(/[^\p{L}]/gu, "")]; return all.some((c) => ALIKE.has(c)) && all.every((c) => ALIKE.has(c) || /\p{Script=Latin}/u.test(c)) ? [...t].map((c) => ALIKE.get(c) ?? c).join("") : t; };
 export const plain = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 type Line = { text: string; x: number; y: number };
 /** The lines with this text. */
@@ -201,8 +202,8 @@ const titles = (all: Phrase[]) => all.filter((p) => p.text.length < 120 && /\S [
 /** The window a place is in, as far as titles tell: the closest one above it. For the keyboard all of them, as nobody can see which one is in front. */
 const windowOf = (all: Phrase[], at?: [number, number]) => { const t = titles(all).filter((p) => !at || p.y <= at[1]).sort((a, b) => b.y - a.y); return (at ? t.slice(0, 1) : t).map((p) => p.text.replace(/^\*/, "")).join(" | ").slice(0, 200); };
 /** A step was judged on the screen `a`. What of it is different on `b`, in words, or "". Only what the judgement was about counts: a dialog, the titles of the windows, and what is written around the places.
- *  `typed` is new on purpose. `moved` tells whether a part of the picture looks different at all: text recognition reads the same pixels in two ways now and then. */
-export async function differs(a: Seen, b: Seen, places: [number, number][], typed: string, moved: (box: Box) => Promise<boolean>): Promise<string> {
+ *  `named`: a line that looks like the title of a window is one. `typed` is new on purpose. `moved` tells whether a part of the picture looks different at all: text recognition reads the same pixels in two ways now and then. */
+export async function differs(a: Seen, b: Seen, places: [number, number][], typed: string, moved: (box: Box) => Promise<boolean>, named = true): Promise<string> {
   const was = phrases(a), is = phrases(b), x = dialogOf(was), y = dialogOf(is), own = plain(typed);
   if (!x !== !y) return y ? `a dialog opened: ${y.text.slice(0, 200)}` : "the dialog is gone";
   if (x && y) {
@@ -211,8 +212,8 @@ export async function differs(a: Seen, b: Seen, places: [number, number][], type
     if (!(own && (y.files || y.runs)) && plain(x.text) !== plain(y.text) && (y.files || await moved(y.box)) && y.text.split(" ").some((w) => plain(w) && !plain(x.text).includes(plain(w)) && !own.includes(plain(w)))) return `the dialog says something else: ${y.text.slice(0, 200)}`;
   }
   const lost = (some: Phrase[], s: Seen) => titles(some).find((t) => !shows(s, t.text) && !(own && plain(t.text).includes(own)));
-  const gone = lost(was, b), came = lost(is, a);
-  if (gone && await moved(gone) || came && await moved(came)) return `another window is there: ${came?.text ?? `“${gone!.text}” is gone`}`;
+  const gone = named && lost(was, b), came = named && lost(is, a);
+  if (gone && await moved(gone) || came && await moved(came)) return `another window is there: ${came ? came.text : `“${gone && gone.text}” is gone`}`;
   if (!places.length) {                                    // a key or text: the command line has to be the one that was judged, with nothing but the new text behind it
     const u = terminal(a), v = terminal(b), [old, now] = [u, v].map((t) => t?.line == null ? null : plain(t.line)), last = plain(typed.trimEnd().split("\n").at(-1)!);
     if (u && now !== old && !(now !== null && (now === `${old}${last}` || typed.includes("\n") && now === last)) && (!u.box || await moved(u.box))) return v?.line == null ? "the command line cannot be read any more" : `the command line now says: ${v.line.slice(-200) || "nothing"}`;
@@ -224,7 +225,9 @@ const NAMES: Record<string, string> = { "ctrl+s": "Save the document in front to
 /** The only keys nobody checks: they move, select or open a menu, in every program. In a dialog even an arrow or Escape decides something, there only Tab is left. In a terminal ctrl and a letter are commands. */
 export const SHOWS = /^(super|escape|tab|shift\+tab|alt\+f2|(ctrl\+)?(shift\+)?(up|down|left|right|home|end|pageup|pagedown)|ctrl\+[acf])$/;
 
-export type Looked = { facts: Facts; before: Focus; focus: Focus; box: Box | null; free: boolean; writes: boolean; runs: boolean; files: boolean; term: Terminal | null; opens: boolean; menu: boolean; doc: "text" | "menu" | ""; said: { dialog: string; near: string; lines: string[]; buttons: string[] }; harmless: boolean; writesTo: string; shows: boolean; unsure: string; busy?: boolean };
+export type Looked = { facts: Facts; before: Focus; focus: Focus; box: Box | null; free: boolean; writes: boolean; runs: boolean; files: boolean; term: Terminal | null; opens: boolean; menu: boolean; doc: "text" | "menu" | ""; said: { dialog: string; near: string; lines: string[]; buttons: string[] }; harmless: boolean; writesTo: string; shows: boolean; unsure: string; more: boolean; busy?: boolean };
+/** So much text of a screen goes to the second model. With `more` on it the person is asked. */
+export const MOST_TEXT = 12000;
 const level = (all: Phrase[], p: Phrase) => all.filter((q) => Math.abs(middle(q)[1] - middle(p)[1]) < 12);
 /** The bar that lists the windows, by the menu at its left end. */
 const isBar = (q: Phrase) => q.x < 40 && /^\W*(applications|menu|anwendungen|menü)(?!\p{L})/iu.test(q.text);
@@ -272,6 +275,70 @@ const MANAGER = /thunar|nautilus|dolphin|file manager|dateimanager/i;
 /** A menu with entries is open somewhere. */
 const menuOpen = (all: Phrase[]) => all.filter((p) => CONTEXT.test(bare(p.text))).length >= 2 || all.filter((p) => /^(ctrl|shift|alt)\+/i.test(p.text)).length >= 3;
 const OFFICE = /[-–—] ?(LibreOffice (Writer|Calc|Impress|Draw)|Mousepad|gedit)$/;
+/** Programs in which Ctrl+Shift+U and a number write a character. Mousepad, Writer, Calc and Firefox are tried on the ready desktop. */
+const COMPOSES = ["Mousepad", "LibreOffice", "LibreOffice Writer", "LibreOffice Calc", "LibreOffice Impress", "LibreOffice Draw", "Mozilla Firefox", "Mozilla Firefox Private Browsing"];
+const ADDRESS = /(^|\s)((https?|file|about):|[\p{L}\d-]+(\.[\p{L}\d-]+)+(:\d+)?(\/|$))/iu;
+/** Is this title one of them? The bar of windows cuts long titles off, sometimes in the middle of the program's name. */
+function known(title: string): boolean {
+  const cut = /(\.+|…)$/.test(title), t = title.replace(/[\s.…]+$/, "");
+  return COMPOSES.some((p) => new RegExp(`(^|[^\\p{L}])${p}$`, "u").test(t)) || cut && COMPOSES.some((p) => { const end = /[-–—]\s*([^-–—]{3,})$/.exec(t)?.[1]; return !!end && p.startsWith(end); });
+}
+/** The names in the bar of windows, or null without such a bar. The text recognition may lose the dash in the middle of a name. */
+function windows(all: Phrase[], width: number): string[] | null {
+  const bar = all.find(isBar); if (!bar) return null;
+  const inside = bar.text.replace(/^\W*\p{L}+/u, ""), out: { text: string; x: number; end: number }[] = /\p{L}{3}/u.test(inside) ? [{ text: inside, x: bar.x, end: bar.x + bar.w }] : [];      // read as one with the first window; two letters are the little picture there
+  for (const q of level(all, bar).filter((q) => q.x > bar.x + bar.w && q.x < width - 110 && /\p{L}{2}/u.test(q.text)).sort((a, b) => a.x - b.x)) {
+    const last = out.at(-1), gap = last ? q.x - last.end : 0;
+    if (last && !/(\.\.|…)$/.test(last.text) && gap < 27 && (/^\W?[-–—]/.test(q.text) || q.x - last.x < 110 && /^\W*(LibreOffice|Mozilla|Mousepad)/.test(q.text))) { last.text += ` ${q.text}`; last.end = q.x + q.w; } else out.push({ text: q.text, x: q.x, end: q.x + q.w });
+  }
+  return out.map((w) => w.text);
+}
+/** Whether other windows are open by now, or perhaps another one of them in front: the bar of windows shows that by a colour only. A * before a title is no other window. */
+export async function switched(a: Seen, b: Seen, moved: (box: Box) => Promise<boolean>): Promise<boolean> {
+  const [was, is] = [a, b].map((s) => windows(phrases(s), s.width) ?? []), bar = phrases(a).find(isBar), same = plain(was.join("")) === plain(is.join("")); if (!bar || same && was.length < 2) return !bar;
+  const x = bar.x + bar.w; return moved({ x, y: 0, w: a.width - 110 - x, h: bar.y + bar.h + 4 });
+}
+/** The line under the marked u is often read as a dot or a hook of the letter. What the text recognition makes of the digits of such a number now and then. */
+const DIGITS: Record<string, string> = { "0": "0oö", "2": "2z", "6": "6б", "9": "9gq", c: "cçqdogaö", d: "dԁ", e: "eе", f: "ft" };
+/** Whether the marked u stands there with its number behind it, or with the beginning of it. The u by itself is often misread; a number without it went somewhere else. `before`: the screens without the number, where a text may be read as one, too. `moved`: since the last of them, so that a word that was there and only not read does not count. */
+export async function numbered(s: Seen, number: string, before: Seen[], moved: (box: Box) => Promise<boolean>): Promise<boolean> {
+  const sign = [...number].map((d) => `[${DIGITS[d] ?? d}]`);
+  for (const d of [sign.join(""), sign[0]]) {
+    const all = (s: Seen) => s.words.flatMap((w) => (w[0].match(new RegExp(`[uцµụųṳṵṷ]${d}`, "gi")) ?? []).map(() => w)), found = all(s);
+    if (found.length > Math.min(...before.map((b) => all(b).length))) for (const [, , x, y, w, h] of new Set(found)) if (await moved({ x, y, w, h })) return true;
+  }
+  return false;
+}
+/** The page Firefox shows, or null while the editor or LibreOffice is in front, which have their title at the top of the window. The bar of windows may cut a title off before the name of the program. */
+function pageOf(s: Seen): { address: string; names: string } | null {
+  const all = phrases(s), names = windows(all, s.width) ?? [], own = all.filter((p) => p.y > 24 && p.y < 60 && /[-–—] ?(Mousepad|LibreOffice( \p{L}+)?)\s*$/u.test(p.text));
+  // Below the tabs and above the page. Another place in the same page is no other page, but some change what they show by what follows #/.
+  const address = plain(s.words.findLast(([t, , , y]) => y > 60 && y < 112 && ADDRESS.test(t))?.[0].replace(/#(?![/!]).*$/, "") ?? "");
+  const firefox = names.some((n) => /Firefox/.test(n) || !/Mousepad|LibreOffice/.test(n) && !own.some((p) => squeezed(p.text).startsWith(squeezed(n).replace(/(\.+|…)$/, ""))));
+  return firefox && !own.length ? { address, names: plain(names.join("")) } : null;
+}
+/** Whether a page with a field for a password, seen in Firefox on the screen `a`, is still there on `b`, by its address or, where that cannot be read, by the names of the windows: a name inside the field is gone after the first letter there, and a single dot is not read. In other programs the name stands beside the field and stays. */
+export function keepsPassword(a: Seen, b: Seen): boolean {
+  const p = hasPassword(a) && pageOf(a), q = p && pageOf(b); if (!p || !q) return false;
+  const x = p.address, y = q.address; if (!x || !y) return p.names === q.names;
+  return x === y || x.length === y.length && [...x].filter((c, i) => c !== y[i]).length < 2;      // one letter may be misread
+}
+/** A field for a password, by its name or by the dots in it. */
+const isPassword = (p: Phrase) => asksPassword(p.text) || /[•●]{2,}/.test(p.text);
+export const hasPassword = (s: Seen) => phrases(s).some(isPassword);
+/** Why a character without a key cannot be typed now, or "". Nobody can see where the keyboard goes, so every open window has to be a program that takes it: in a terminal the same keys erase the line. */
+export function composes(s: Seen): string {
+  const all = phrases(s), open = windows(all, s.width);
+  if (hasPassword(s)) return "there is a password field on the screen";
+  if (terminal(s)?.box || open?.some((t) => /^\W*(terminal\s*([-–—.…]|$)|u?xterm|konsole)/iu.test(t))) return "a terminal is open, where these keys can do something else";
+  const sure = (t: string) => {
+    if (known(t)) return true;
+    const start = squeezed(t).replace(/(\.+|…)$/, ""); if (start === squeezed(t) || start.length < 8) return false;
+    // Cut off before the name of the program: the window itself shows all of its title. Firefox shows a tab instead, with the address below it.
+    return all.some((p) => p.y > 24 && squeezed(p.text).startsWith(start) && (known(p.text) || p.w < 230 && !textBelow(all, p) && all.some((q) => q.y > p.y + 32 && q.y < p.y + 52 && ADDRESS.test(q.text))));
+  };
+  return open?.length && open.every(sure) ? "" : "this works only in the text editor, LibreOffice and Firefox of the ready desktop, with no other program open";
+}
 const squeezed = (t: string) => t.replace(/[-–—]/g, "-").replace(/[\s*•]/g, "");
 /** A bar of windows cuts their titles off: is this the beginning of that title? */
 const cutOff = (t: string, title: string) => { const start = /^(.+-\p{L}+)(\.{2,3}|…)$/u.exec(squeezed(t))?.[1]; return !!start && squeezed(title).startsWith(start); };
@@ -300,7 +367,7 @@ export function look(s: Step, seen: Seen, focus: Focus, behind: Seen | null = nu
   const open = (s.at ? dialogs.find((d) => !d.files && inside(d.box, s.at!)) ?? dialogs.find((d) => d.files) : dialogs[0]) ?? null;
   const dialog = !s.at && open?.runs && focus.where === "other" ? null : open;
   const runs = s.at ? !!dialog?.runs : focus.where === "run" || focus.where !== "other" && (!!dialog?.runs || !dialog && !!starters.length);
-  const f: Facts = { ...facts(""), dialog: dialog?.text ?? "", screen: all.map((p) => p.text).join("\n").slice(0, 3000), window: windowOf(all, s.at) };
+  const text = all.map((p) => p.text).join("\n"), f: Facts = { ...facts(""), dialog: dialog?.text ?? "", screen: text.slice(0, MOST_TEXT), window: windowOf(all, s.at) };
   const paper = dialogs.length ? null : documentOf(all, seen.width), mine = !!paper && !!focus.doc && Math.abs(focus.doc[0] - paper.x) < 6 && Math.abs(focus.doc[1] - paper.y) < 6;
   // What was there before a list may have opened is not in that list.
   const listed = (at: [number, number], label: string) => !!focus.popup && !!label && !focus.popup.some((p) => bare(p.text).slice(0, 120) === label && inside({ x: p.x - 24, y: p.y - 10, w: p.w + 48, h: p.h + 20 }, at));
@@ -345,7 +412,7 @@ export function look(s: Step, seen: Seen, focus: Focus, behind: Seen | null = nu
   const over = /^(delete|backspace)$/.test(s.keys ?? "") && !edits && focus.text ? textAt(all, focus.text.at, "", seen.width) : null, unsure = over && over.others === focus.text!.others ? over.title : ""; if (unsure) f.label = "Delete a character or the selected text, if the document has the keyboard";
   // A field for a message has a button that sends it, or stands outside of a document. The head of a table has neither.
   const sends = all.some((p) => p.text.split(" ").length <= 3 && /^(send|reply|post|submit|senden|antworten|absenden)(?!\p{L})/iu.test(bare(p.text))), writesTo = sends || !mine ? `${focus.near} ${focus.label}` : "";
-  return { facts: f, before: focus, focus: next, box, free, writes, runs, files: !!dialog?.files, term, opens, menu, doc, said, harmless, writesTo, unsure, shows: !!(act.do === "press" && SHOWS.test(s.keys!) && !term || starts || edits || doc === "text" && act.do === "click" || act.do === "type" && !!dialog?.files && !act.text.includes("\n")) };
+  return { facts: f, before: focus, focus: next, box, free, writes, runs, files: !!dialog?.files, term, opens, menu, doc, said, harmless, writesTo, unsure, more: text.length > MOST_TEXT, shows: !!(act.do === "press" && SHOWS.test(s.keys!) && !term || starts || edits || doc === "text" && act.do === "click" || act.do === "type" && !!dialog?.files && !act.text.includes("\n")) };
 }
 
 const EXTRA: [string, boolean, RegExp][] = [
@@ -478,6 +545,7 @@ export function judgeStep(l: Looked, s: Step, own: string[] = [], job = ""): Ver
   for (const w of own) if (visible(w).trim() && visible(texts).includes(visible(w).trim().toLowerCase())) add(`your word “${w}”`);
   if (l.term?.who && !l.runs && !alone && v.reasons.join() === "Running a command" && programs[0] && programs.every((p) => p === programs[0])) { v.repeat = true; v.group = `“${programs[0]}” of ${l.term.who} in this terminal`; }
   if (l.unsure && v.reasons.join() === "Deleting text") { v.repeat = true; v.group = `deleting text in “${l.unsure}”`; }
+  if (l.more) { add("More text on the screen than can be checked"); delete v.group; }
   v.quiet = !v.reasons.length && started && (act.do === "enter" || act.do === "type" && act.text.endsWith("\n"));
   return v;
 }

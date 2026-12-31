@@ -2,7 +2,7 @@
 
 `main` takes changes only through pull requests, and the test has to pass. A release is made on GitHub:
 
-1. A pull request raises `version` in `package.json` and `package-lock.json` and gives the changelog a part `## VERSION (DATE)`.
+1. A pull request raises `version` in `package.json` and `package-lock.json`, gives the changelog a part `## VERSION (DATE)` and updates the Debian image of both machines, see below.
 2. After the merge, start **Actions, Release, Run workflow** on `main` and agree to the run. GitHub builds the app, signs it, has Apple notarise it, checks it and puts the four files into a draft release with the text from the changelog. Without the tick there is no draft, to try the workflow out. The files are signed and notarised all the same, and anybody signed in to GitHub can load them from the run for three days, and the app before signing for one.
 3. Look at the draft, change the text if you like, and publish it. That makes the tag.
 
@@ -47,7 +47,17 @@ DESKTOP=1 node test/packed.mjs dist/test/release/HangarDive.app
 
 A test build differs in the two switches and in its bundle ID. It is never notarised, goes to `dist/test` and no installed HangarDive accepts it as an update. Never upload it.
 
-Look at `V` and `SUM` in `scripts/make-image.sh`, too. They name the Debian image that the browser's machine starts from. An old one works, but then every setup loads more packages. Take a newer one from [cloud.debian.org](https://cloud.debian.org/images/cloud/trixie/), which keeps the old ones, and set up the machine once with it.
+### The Debian image
+
+`scripts/make-image.sh`, for the browser's machine, and `scripts/make-desktop.sh`, for the Linux desktop, each name one Debian image with `V` and its checksum `SUM`. Update both with a release: take the newest dated folder on [cloud.debian.org](https://cloud.debian.org/images/cloud/trixie/), which keeps the old ones, and from its `SHA512SUMS` the line of `debian-13-generic-arm64-VERSION.tar.xz`. Then build each once on a Mac:
+
+```sh
+scripts/build.sh
+HD_WORK="$PWD/.work/pin" scripts/make-image.sh
+HD_WORK="$PWD/.work/pin" scripts/make-desktop.sh
+```
+
+An old image works, but then every build loads more packages. A new `scripts/make-desktop.sh` also makes the ready desktop of people who update count as old: it is built again for their next new machine.
 
 ## Updates
 

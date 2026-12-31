@@ -1,8 +1,8 @@
 // Shows what the main process sends. Everything from the VM is text, never markup.
 const $ = (id) => document.getElementById(id);
 let offered = null;      // a program that could be connected
-const WORDS = { starting: "Starting the VM", running: "Running", open: "Done, still open", waiting: "Waiting for approval", takeover: "You are in control", paused: "Paused", stopping: "Ending", done: "Done", stopped: "Stopped", failed: "Failed" };
-const ENDED = ["done", "stopped", "failed"];
+const WORDS = { starting: "Starting the VM", running: "Running", open: "Done, still open", waiting: "Waiting for approval", takeover: "You are in control", paused: "Paused", stopping: "Ending", done: "Done", stopped: "Stopped", failed: "Failed", unclear: "Outcome unclear" };
+const ENDED = ["done", "stopped", "failed", "unclear"];
 let shownAnswer = "", ask = null, point = null, mine = false, agreed = "", ready = false, vm = "missing";
 
 /** An answer with its lists, headings and bold words. Everything stays text: no markup and no links from a page. */
@@ -28,8 +28,8 @@ const over = (s) => !s || ENDED.includes(s.status);
 /** `cur`: the job of the moment. `past`: the ones before it, as long as the app is open. `chosen`: the one on show, or "" for the page that starts a new one. */
 let cur = null, past = [], chosen = "", drawn = "", shownModels = "";      // shownModels: the job whose models are on show, or "" for the next one
 function state(s) {
-  // A new job, or one that needs the person, comes to the front. Not while they write the next one, else its words would go to this job, and not if it only moved up from the queue.
-  if ((sending === "job" || running() || !$("what").value.trim()) && (s && s.id !== cur?.id && !s.queued || s?.ask && s.ask.id !== cur?.ask?.id || s?.help && !cur?.help)) view(s.id);
+  // A new job, or one that needs the person, also to check its last step, comes to the front. Not while they write the next one, else its words would go to this job, and not if it only moved up from the queue.
+  if ((sending === "job" || running() || !$("what").value.trim()) && (s && s.id !== cur?.id && !s.queued || s?.ask && s.ask.id !== cur?.ask?.id || s?.help && !cur?.help || s?.status === "unclear" && cur?.status !== "unclear")) view(s.id);
   const ended = cur && !over(cur) && over(s), before = shownModels, mode = cur?.mode;
   cur = s && { ...s }; draw(); if (ended || before !== (running() ? cur.id : "")) void models();      // a running job may have other models than the next one
   if (running() && mode !== cur.mode) tellAbout();
@@ -73,7 +73,7 @@ function line(j) {
   }
   const { b, t, i, x } = l, live = !over(j), name = j.title.slice(0, 80); l.does = !live ? "remove" : j.status === "open" ? "finish" : "stop";
   t.textContent = j.title; b.title = j.title.slice(0, 300); b.setAttribute("aria-current", String(j.id === chosen));
-  i.hidden = !live || j.status === "open"; i.className = j.ask || j.help ? "waiting" : ""; i.title = i.hidden ? "" : word(j);
+  const check = j.status === "unclear"; i.hidden = !check && (!live || j.status === "open"); i.className = check || j.ask || j.help ? "waiting" : ""; i.title = i.hidden ? "" : word(j);
   x.className = live ? "end" : "remove"; x.textContent = { remove: "×", finish: "Finish", stop: "Stop" }[l.does]; x.disabled = j.status === "stopping"; x.title = live ? "" : "Delete from the list, with its answer"; x.setAttribute("aria-label", `${live ? x.textContent : "Delete"} ${name}`);
   return l.d;
 }
@@ -106,6 +106,24 @@ function earlier(t) {
 const word = (s) => (s.help ? "Needs you" : WORDS[s.status]);
 /** What is left of a job that has ended: the browser's machine, a copy, or the machine itself. */
 const after = (m) => (!m ? "The VM and its data are deleted." : m.trouble === "unclean" ? `“${m.name}” was not shut down cleanly. Review its restore points.` : m.keep ? `Everything stays on “${m.name}”.` : m.trouble ? `The copy of “${m.name}” could not be deleted yet. HangarDive tries again.` : `The copy of “${m.name}” and its data are deleted.`);
+/** What the job contacted and what it was refused. A row stays the same element while the list grows: a button that is moved or replaced while it is pressed would not hear the click. */
+const rowsOf = new Map(); let rowsFor = "";
+function sites(s) {
+  const hosts = s?.hosts ?? [], no = hosts.filter((h) => h.endsWith(" (blocked)")).length, yes = hosts.length - no, cut = s?.unlisted ?? {}, plus = (on) => (on ? "+" : ""), box = $("sites").querySelector("ul");
+  $("sites").querySelector("summary").textContent = [`${yes}${plus(cut.reached)} ${s?.machine ? "" : yes === 1 ? "site " : "sites "}contacted`, no && `${no}${plus(cut.refused)} refused`].filter(Boolean).join(", ");
+  if (rowsFor !== (s?.id ?? "")) { rowsFor = s?.id ?? ""; rowsOf.clear(); box.replaceChildren(); }
+  const row = (text) => { let li = rowsOf.get(text); if (!li) rowsOf.set(text, (li = item(text))); return li; }, offers = new Map((s?.offers ?? []).map((o) => [`${o.what} (blocked)`, o]));
+  [...hosts, ...(cut.reached ? ["and more that were contacted"] : []), ...(cut.refused ? ["and more that were refused"] : [])].forEach((text, i) => { const li = row(text); add(li, s.id, offers.get(text)); if (box.children[i] !== li) box.insertBefore(li, box.children[i] ?? null); });
+}
+/** Beside a refused address: a quiet way to add it, never a suggestion. The question comes from the app itself. */
+function add(li, job, o) {
+  let b = li.querySelector("button"), t = li.querySelector("small"); if (!o) { b?.remove(); t?.remove(); return; }
+  if (!b) {
+    b = document.createElement("button"); t = document.createElement("small"); t.role = "status"; b.textContent = "Add to this workspace…"; b.setAttribute("aria-label", `Add ${o.what} to this workspace…`); li.append(b, t);
+    b.onclick = async () => { b.disabled = true; t.textContent = ""; const bad = await window.hangardive.addRefused(job, o.what).catch(() => "This did not work. Nothing was added."); b.disabled = false; if (bad && !b.hidden) t.textContent = bad; };      // if it worked, the new state has said so already
+  }
+  if (b.hidden !== o.added) { b.hidden = o.added; t.textContent = o.added ? "Added, counts from the next job on" : ""; }
+}
 /** For which job and website a login can be entered right now. What was typed goes away with that. */
 let loginFor = "";
 const LOGIN = ["user", "password", "code"], clearLogin = () => { for (const f of LOGIN) $(`login-${f}`).value = ""; $("login-problem").textContent = ""; };
@@ -118,14 +136,13 @@ function show(s) {
   $("what").placeholder = open ? "Ask more about this" : live ? "Add an instruction" : s ? "Describe another job" : chosenMachine === null ? "Describe a job" : `Describe a job for ${machine()?.name ?? space()?.name ?? "the browser"}`;
   $("take").hidden = !["running", "waiting", "paused", "open"].includes(s?.status); $("give").hidden = $("paste").hidden = s?.status !== "takeover";
   $("allowed").hidden = !live || !s.allowed.length; $("sites").hidden = !live || !s.hosts.length;
-  const no = s?.hosts.filter((h) => h.endsWith(" (blocked)")).length ?? 0, cut = s?.unlisted ?? {}, plus = (on) => (on ? "+" : "");
-  $("sites").querySelector("summary").textContent = !s ? "" : s.machine ? [`${s.hosts.length - no}${plus(cut.reached)} contacted`, no && `${no}${plus(cut.refused)} refused`].filter(Boolean).join(", ") : `${s.hosts.length}${plus(cut.reached || cut.refused)} ${s.hosts.length === 1 ? "site" : "sites"} contacted`;
-  $("sites").querySelector("ul").replaceChildren(...(s?.hosts ?? []).map((h) => item(h)), ...(cut.reached ? [item("and more that were contacted")] : []), ...(cut.refused ? [item("and more that were refused")] : []));
+  sites(s);
   $("allowed").querySelector("ul").replaceChildren(...(s?.allowed ?? []).map((t) => item(t || "Button without a name")));
   $("title").textContent = s?.title ?? "HangarDive"; const { before, turn } = turns(s);
-  const text = s ? word(s) + (s.why ? `: ${s.why}` : "") : "No job yet";
+  const check = s?.status === "unclear", appears = check && $("unclear").hidden;
+  const text = s ? word(s) + (s.why && !check ? `: ${s.why}` : "") : "No job yet";      // "Outcome unclear" says it, and the card says more
   if ($("status").textContent !== text) $("status").textContent = text;
-  $("status").className = s?.ask || s?.help ? "waiting" : ""; $("from").textContent = [s?.machine && `On ${s.machine.name}`, s?.space && `In ${s.space}`, s?.client && `From ${s.client}`].filter(Boolean).join(" · ");
+  $("status").className = s?.ask || s?.help || check ? "waiting" : ""; $("from").textContent = [s?.machine && `On ${s.machine.name}`, s?.space && `In ${s.space}`, s?.client && `From ${s.client}`].filter(Boolean).join(" · ");
   $("mode").hidden = !live; $("mode").value = s?.mode ?? "usual"; $("mode").className = s?.mode === "all" ? "all" : ""; $("mode").disabled = s?.status === "stopping";
   $("screen").alt = s?.machine ? "Screen of the machine" : "Browser in the VM";
   $("goes").textContent = `Mouse and keyboard go to the ${s?.machine ? "machine" : "browser"} while you are in the live view. The agent waits.`;
@@ -138,6 +155,7 @@ function show(s) {
   $("page").textContent = s?.page || (s?.machine?.name ?? "");
   if (!live || s.status === "starting") { $("screen").hidden = true; $("screen").removeAttribute("src"); }
   $("ended").textContent = open ? `The ${s.machine ? "machine" : "page"} stays open for 15 minutes, or until a waiting job starts, so you can ask more. Finish ${s.machine?.keep ? "shuts it down" : `deletes the ${s.machine ? "copy" : "VM"}`} now.` : s && !live ? `${text}. ${after(s.machine)}` : ""; $("finish").hidden = !open; $("finish").title = s?.machine?.keep ? "End the job and shut down the machine" : "End the job and delete its virtual machine"; body.toggle("open", open); $("back").hidden = live || s?.machine?.trouble !== "unclean"; if (other || shownAnswer !== end) { shownAnswer = end; $("result").replaceChildren(...rich(end)); $("copy").textContent = "Copy"; } $("copy").hidden = !end;
+  $("unclear").hidden = !check; $("unclear-step").textContent = check ? s.unclear ?? "" : "";
   if (s?.ask?.id !== (ask ?? undefined)) question(s?.ask ?? null);
   $("ask").hidden = !s?.ask;
   $("paused").querySelector(".end p").textContent = `The agent then looks at the ${s?.machine ? "screen" : "page"} again.`;
@@ -151,7 +169,7 @@ function show(s) {
     if (mine) $("stage").focus();
   }
   if (other) tellAbout();
-  if (low || other || s?.ask || s?.help) thread.scrollTop = thread.scrollHeight;
+  if (low || other || appears || s?.ask || s?.help) thread.scrollTop = thread.scrollHeight;
   place();
 }
 /** How long the step takes that runs now, so that a long answer of the model does not look like a standstill. */

@@ -191,7 +191,7 @@ test("a job in words: without keys it says what is missing; with models one acts
   const s = await openSettings(), url = real ? "http://127.0.0.1:11434/v1" : `http://127.0.0.1:${(server.address() as any).port}/v1`;
   await s.evaluate(async ([url, model]) => { const w = (window as any).settings, r = { provider: "local", model }; await w.save({ id: "local", name: "Local", style: "chat", url, models: [model] }, ""); await w.role("acts", r); await w.role("checks", r); }, [url, real ?? "fake"]);
   await s.close();                                         // the window hears of it by itself
-  await win.waitForFunction(() => /What the agent sees goes to/.test(document.getElementById("models")!.textContent!));
+  await win.waitForFunction(() => /Both models are reached at an address on this Mac/.test(document.getElementById("models")!.textContent!));
   assert.match(await win.evaluate(() => (window as any).hangardive.job("x", "What the agent sees goes to somebody else").then(() => "started", (e: Error) => e.message)), /models changed/);
   await win.fill("#what", "Upload the invoice three times. The page counts the uploads."); const t = Date.now(); await win.click("#new .go");
   await status(/Waiting for approval/); assert.equal(await win.textContent("#question"), "Click “Upload invoice”?"); assert.match((await win.textContent("#second"))!, /^Second model: ./); await shot("second");
@@ -230,6 +230,23 @@ test("logins: from 1Password and into the Keychain, no secret in the settings fi
   await s.locator("#logins .row", { hasText: "Mail" }).getByRole("button", { name: "Remove" }).click(); await s.waitForFunction(() => document.querySelectorAll("#logins select").length === 2);
   for (let n = 2; n; n--) { await s.locator("#logins").getByRole("button", { name: "Remove" }).first().click(); await s.waitForFunction((k) => document.querySelectorAll("#logins select").length === k, n - 1); }
   await s.close();
+});
+test("a model that does not answer: a short failure is waited out, a refused key pauses the job with its machine, and Continue goes on with the corrected one", async () => {
+  const seen: string[] = [], server = createServer(async (q, r) => {
+    if (q.method === "GET") { r.writeHead(404); return r.end(); }
+    for await (const _ of q); const key = String(q.headers.authorization).split(" ")[1]!; seen.push(key);
+    if (seen.length === 1) { r.writeHead(429, { "content-type": "application/json", "retry-after": "1" }); return r.end("{}"); }
+    if (key !== "sk-new") { r.writeHead(401, { "content-type": "application/json" }); return r.end("{}"); }
+    r.writeHead(200, { "content-type": "text/event-stream" }); r.end(`data: ${JSON.stringify({ model: "fake", choices: [{ index: 0, delta: { content: JSON.stringify({ step: "done", id: 0, text: "", note: "All read", more: [] }) }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
+  });
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok)); const url = `http://127.0.0.1:${(server.address() as any).port}/v1`, s = await openSettings();
+  const save = (key: string) => s.evaluate(async ([url, key]) => { const w = (window as any).settings, r = { provider: "local", model: "fake" }; await w.save({ id: "local", name: "Local", style: "chat", url, models: ["fake"] }, key); await w.role("acts", r); await w.role("checks", r); }, [url, key]);
+  await save("sk-old"); await win.click("#fresh"); await win.fill("#what", "Read the page"); await win.waitForFunction(() => !(document.getElementById("go") as HTMLButtonElement).disabled); await win.click("#go");
+  await status(/^Paused/); assert.equal(await win.textContent("#paused-why"), "Local: The provider refused the key (401). Continue tries again. You can choose another model first."); assert.deepEqual(seen, ["sk-old", "sk-old"]); assert.equal(copies().length, 1); await shot("no-answer");
+  await save("sk-new"); await s.close(); await win.evaluate(() => (window as any).hangardive.role("acts", { provider: "local", model: "fake" }, false)); await win.click("#resume");
+  await status(/^Done/); assert.equal((await win.textContent("#result"))!.trim(), "All read"); assert.deepEqual(seen, ["sk-old", "sk-old", "sk-new"]); assert.deepEqual(copies(), []);
+  // Without a key again, as the other tests expect it.
+  const last = await openSettings(); await last.evaluate(() => (window as any).settings.remove("local")); await last.close(); server.closeAllConnections(); server.close();
 });
 test("after the answer the page stays open: ask more in the same thread, start another job, or finish", async () => {
   const server = createServer(async (q, r) => {
@@ -282,23 +299,24 @@ test("another program hands over a job: allowed by the person, approved by the p
   createInterface({ input: p.stdout }).on("line", (l) => { const m = JSON.parse(l); wait.get(m.id)?.(m); });
   const ask = (method: string, params: object) => new Promise<any>((ok) => { const id = ++n; wait.set(id, ok); p.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n"); });
   const call = async (name: string, args: object = {}) => { const { result: r } = await ask("tools/call", { name, arguments: args }); return r.isError ? r.content[0].text : JSON.parse(r.content[0].text); };
-  await ask("initialize", { protocolVersion: "2025-06-18", clientInfo: { name: "Tester" } }); assert.equal((await ask("tools/list", {})).result.tools.length, 7);
-  const no = call("start_job", { task: "Pay" }), p1 = await panel(); await p1.waitForFunction(() => document.getElementById("question")!.textContent === "Let “Tester” hand over jobs?"); assert.match((await p1.textContent("#why"))!, /Approvals stay with you.*goes to no model provider/s); if (pictures) await p1.screenshot({ path: `${pictures}/panel-program.png` });
+  await ask("initialize", { protocolVersion: "2025-06-18", clientInfo: { name: "Tester" } }); assert.equal((await ask("tools/list", {})).result.tools.length, 8);
+  assert.equal((await call("check_job")).reason, "needs_permission"); assert.deepEqual(await app.evaluate(() => (globalThis as any).boxes), []);      // looking asks nobody
+  const no = call("start_job", { task: "Pay" }), p1 = await panel(); await p1.waitForFunction(() => document.getElementById("question")!.textContent === "Let “Tester” hand over jobs?"); assert.match((await p1.textContent("#why"))!, /Approvals stay with you.*an address on this Mac.*cannot see whether it passes anything on/s); if (pictures) await p1.screenshot({ path: `${pictures}/panel-program.png` });
   await press("#no"); assert.match(await no, /did not allow/); await app.evaluate(() => { (globalThis as any).press = 0; });
   // With the window in front it is a dialog there. Locked meanwhile, a yes to that dialog is worth nothing, and the question comes back.
   const mac = (e: string) => app.evaluate(({ powerMonitor }, e) => { powerMonitor.emit(e as any); }, e), front = (on: boolean) => app.evaluate(({ BrowserWindow }, on) => { const w = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith("/window.html"))! as any; w.isFocused = () => on; w.emit(on ? "focus" : "blur"); }, on);
   await app.evaluate(({ dialog }) => { const g = globalThis as any; g.usual = dialog.showMessageBox; g.held = []; dialog.showMessageBox = ((_: unknown, o: any) => new Promise((ok) => g.held.push([o.message, ok]))) as any; }); const held = () => app.evaluate(() => (globalThis as any).held.map((h: any) => h[0])), say = (i: number) => app.evaluate((_, i) => (globalThis as any).held[i][1]({ response: 0 }), i);
   let over = false; await front(true); const yes = call("start_job", { task: "Pay the invoice", login: "Shop" }).finally(() => { over = true; }); while (!(await held()).length) await win.waitForTimeout(30); assert.deepEqual(await held(), ["Let “Tester” hand over jobs?"]);
   await mac("lock-screen"); await say(0); await win.waitForTimeout(150); assert.equal(over, false); await mac("unlock-screen"); while ((await held()).length < 2) await win.waitForTimeout(30); await front(false);
-  await app.evaluate(({ dialog }) => { dialog.showMessageBox = (globalThis as any).usual; }); await press("#yes"); const j = await yes; await say(1); assert.equal(j.status, "starting"); assert.match(await call("start_job", { task: "Another" }), /still running/);
+  await app.evaluate(({ dialog }) => { dialog.showMessageBox = (globalThis as any).usual; }); await press("#yes"); const j = await yes; await say(1); assert.equal(j.status, "starting"); assert.match(await call("start_job", { task: "Another" }), /still running/); assert.equal((await call("check_job")).reason, "busy");
   assert.equal((await call("wait_for_job", { job: j.job, seconds: 40 })).status, "waiting_for_person"); assert.match(await call("get_result", { job: j.job }), /not ended/);
   assert.equal(await win.textContent("#from"), "From Tester"); assert.match(await call("approve", {}).catch(() => "no such tool"), /no such tool/);
   await call("send_instruction", { job: j.job, instruction: "Only one invoice" }); await win.fill("#what", "Be quick"); await win.press("#what", "Enter"); await win.waitForFunction(() => document.querySelectorAll("#steps .person").length === 2); assert.equal(await win.inputValue("#what"), ""); await shot("handed");
   // Another model during the job: the person is asked before somebody new receives anything, and the window shows what the job really uses.
   assert.deepEqual(await app.evaluate(() => (globalThis as any).boxes.splice(0)), []);                 // no dialog, and the window did not come to the front
   const role = (which: string, r: object) => win.evaluate(([w, r]) => (window as any).hangardive.role(w, r).then(() => "", (e: Error) => e.message), [which, r] as const), uses = () => win.evaluate(async () => (await (window as any).hangardive.models()).acts.model);
-  const s2 = await openSettings(); await s2.evaluate(async (url) => { const w = (window as any).settings; await w.save({ id: "far", name: "Far", style: "chat", url: "https://models.example/v1", models: ["far"] }, "k"); await w.save({ id: "near", name: "Near", style: "chat", url, models: ["fake2"] }, ""); }, url);
-  await app.evaluate(() => { (globalThis as any).press = 1; }); assert.equal(await role("checks", { provider: "far", model: "far" }), ""); assert.deepEqual(await app.evaluate(() => (globalThis as any).boxes), ["Continue this job with Far?"]); assert.doesNotMatch((await win.textContent("#models"))!, /Far/);
+  const s2 = await openSettings(); await s2.evaluate(async (url) => { const w = (window as any).settings; await w.save({ id: "far", name: "Far", style: "chat", url: "https://models.example/v1", models: ["far"] }, "k"); await w.save({ id: "near", name: "Near", style: "chat", url, models: ["fake2"] }, ""); await w.save({ id: "gate", name: "Gate", style: "chat", url: "http://127.0.0.1:9/v1", models: ["other"] }, ""); }, url);
+  await app.evaluate(() => { (globalThis as any).press = 1; }); assert.equal(await role("checks", { provider: "far", model: "far" }), ""); assert.deepEqual(await app.evaluate(() => (globalThis as any).boxes), ["Continue this job with Far?"]); assert.equal(await role("checks", { provider: "gate", model: "other" }), ""); assert.deepEqual(await app.evaluate(() => (globalThis as any).boxes.slice(1)), ["Continue this job with Gate?"]); assert.doesNotMatch((await win.textContent("#models"))!, /Far/);
   assert.match(await role("acts", { provider: "far", model: "other" }), /Choose a model/);
   await s2.evaluate(() => (window as any).settings.role("acts", { provider: "far", model: "far" })); assert.equal(await uses(), "fake");         // the settings count for the next job
   assert.equal(await role("acts", { provider: "near", model: "fake2" }), ""); assert.equal(await uses(), "fake2"); await s2.close(); await app.evaluate(() => { (globalThis as any).press = 0; });

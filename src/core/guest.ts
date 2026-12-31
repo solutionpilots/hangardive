@@ -34,13 +34,15 @@ export type Input =
   | { t: "key"; down: boolean; key: string; code: string; vk: number; text: string; repeat: boolean; mods: number };
 /** Decides about one action. `true` means yes, a text says why it is not possible, anything else means no. */
 export type Decide = (facts: Facts) => Promise<boolean | string>;
-export type Outcome = { result: "done" | "refused" | "changed" | "unknown"; why?: string; takeover?: boolean; unsure?: boolean };
+/** `step`: with "unknown", what may have happened, in words for the person. */
+export type Outcome = { result: "done" | "refused" | "changed" | "unknown"; why?: string; takeover?: boolean; unsure?: boolean; step?: string };
 
-/** The VM is not trusted: what it says about an element is only used in exactly the expected shape. */
-function isFacts(f: any): f is Facts {
-  const text = ["label", "role", "type", "page", "query", "href", "submits_to", "dialog", "near", "same", "choice"];
-  return !!f && [f.signin, f.top].every((s) => ["string", "undefined"].includes(typeof s)) && [f.entry, f.alone, f.long].every((b) => ["boolean", "undefined"].includes(typeof b)) && text.every((k) => typeof f[k] === "string") && typeof f.secret === "boolean" && typeof f.disabled === "boolean" &&
-    Array.isArray(f.form) && f.form.every((x: unknown) => Array.isArray(x) && x.length === 2 && x.every((y) => typeof y === "string"));
+const TEXTS = ["label", "role", "type", "page", "query", "href", "submits_to", "dialog", "near", "same", "choice"] as const, FLAGS = ["secret", "disabled"] as const, MAYBE = { signin: "string", top: "string", entry: "boolean", alone: "boolean", long: "boolean" } as const;
+/** The VM is not trusted: what it says about an element is only used in exactly the expected shape. Anything else it adds is left out, such as the parts that only a machine known as a picture has. */
+function readFacts(f: any): Facts | null {
+  if (!f || !TEXTS.every((k) => typeof f[k] === "string") || !FLAGS.every((k) => typeof f[k] === "boolean") || !Object.entries(MAYBE).every(([k, t]) => f[k] === undefined || typeof f[k] === t)) return null;
+  if (!Array.isArray(f.form) || !f.form.every((x: unknown) => Array.isArray(x) && x.length === 2 && x.every((y) => typeof y === "string"))) return null;
+  return Object.fromEntries([...TEXTS, ...FLAGS, "form", ...Object.keys(MAYBE)].filter((k) => f[k] !== undefined).map((k) => [k, f[k]])) as Facts;
 }
 
 /** Everything of one job goes in one line of at most a megabyte, see `serve` in the executor. */
@@ -110,6 +112,13 @@ export class Guest {
     return next;
   }
 
+  /** For what cannot be taken back. After an error nobody knows whether it happened, unless it had not even left: then it did not. */
+  private async once(body: object, still: () => boolean): Promise<any> {
+    let left = false;
+    try { return await this.ask(body, () => (left = still())); }
+    catch (e) { if (!left) throw e; return { ok: false, unsure: true, why: (e as Error).message }; }
+  }
+
   async view(): Promise<View> {
     const v = await this.ask({ do: "view" });
     if (!v.ok) throw new Error(v.why);
@@ -161,10 +170,10 @@ export class Guest {
     const sent = act.do === "login" ? { do: "login" } : act;             // the VM need not know which login
     const first = await this.ask({ do: "prepare", doc, id, act: sent });
     if (!first.ok) return { result: "changed", why: first.why };
-    if (!isFacts(first.facts)) return { result: "changed", why: "the element could not be read" };
-    if ((act.do === "type" || act.do === "choose") && first.facts.secret) return { result: "changed", why: "the agent does not fill in passwords, codes or cards" };
+    const read = readFacts(first.facts); if (!read) return { result: "changed", why: "the element could not be read" };
+    if ((act.do === "type" || act.do === "choose") && read.secret) return { result: "changed", why: "the agent does not fill in passwords, codes or cards" };
     // Behind `same` are raw values of hidden fields. Nobody but the comparison below needs them.
-    const facts: Facts = { ...first.facts, ticks: ticks(first.facts.same), same: createHash("sha256").update(first.facts.same).digest("hex") }, yes = await decide(facts);
+    const facts: Facts = { ...read, ticks: ticks(read.same), same: createHash("sha256").update(read.same).digest("hex") }, yes = await decide(facts);
     if (typeof yes === "string") return { result: "changed", why: yes };
     if (yes !== true) return { result: "refused" };
     let text: string | undefined;
@@ -176,13 +185,9 @@ export class Guest {
     if (!now.ok) return { result: "changed", why: now.why };
     if (JSON.stringify(now.facts) !== JSON.stringify(first.facts)) return { result: "changed", why: "the page changed" };
     if (!still()) return { result: "changed", why: "the approval was taken back before the step" };
-    try {
-      const r = await this.ask({ do: "commit", nonce: now.nonce, action: randomUUID(), ...(text === undefined ? {} : { text }), ...(left ? { within: Math.max(0, left()) } : {}) }, still);
-      if (r.ok) return r.note ? { result: "done", why: String(r.note).slice(0, 200) } : { result: "done" };
-      return { result: r.unsure ? "unknown" : "changed", why: r.why };
-    } catch (e) {
-      return { result: "unknown", why: (e as Error).message }; // it may have happened: never try again by itself
-    }
+    const r = await this.once({ do: "commit", nonce: now.nonce, action: randomUUID(), ...(text === undefined ? {} : { text }), ...(left ? { within: Math.max(0, left()) } : {}) }, still);
+    if (r.ok) return r.note ? { result: "done", why: String(r.note).slice(0, 200) } : { result: "done" };
+    return { result: r.unsure ? "unknown" : "changed", why: r.why };      // unknown: it may have happened, never try again by itself
   }
 
   private async open(doc: string, text: string, decide: Decide, still: () => boolean): Promise<Outcome> {
@@ -196,7 +201,9 @@ export class Guest {
     const yes = await decide(facts);
     if (typeof yes === "string") return { result: "changed", why: yes };
     if (yes !== true) return { result: "refused" };
-    const r = await this.ask({ do: "open", doc, url: u.href, from: [from.page, from.query] }, still);
-    return r.ok ? { result: "done" } : r.unsure ? { result: "unknown", why: "the page may still open" } : { result: "changed", why: r.why };
+    const r = await this.once({ do: "open", doc, url: u.href, from: [from.page, from.query] }, still);      // opening an address can do something on a website, too
+    return r.ok ? { result: "done" } : r.unsure ? { result: "unknown", why: "the page may still open" }
+      // The website may have got the request all the same, as with a download or an empty answer. Too common to end the job, but the agent must not take it for nothing.
+      : { result: "changed", why: r.why, ...(/^the page did not open/.test(String(r.why)) ? { unsure: true } : {}) };
   }
 }

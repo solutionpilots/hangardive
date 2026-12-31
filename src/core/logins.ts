@@ -1,5 +1,6 @@
 // Saved logins: which exist, where they may be used, and hiding their parts from the models. The parts themselves come from a store
 // on this Mac, one at a time, after the person has confirmed. Nothing in here knows Electron or the operating system.
+import { numbersIn, type Numbers } from "./numbers.ts";
 import { createHmac } from "node:crypto";
 import { isLocal } from "./models.ts";
 import type { Facts } from "./guest.ts";
@@ -68,32 +69,54 @@ export class Veil {
   clear() { this.known.clear(); this.raw.clear(); }
   add(value: string, name: string) {
     this.on = true;
-    if (value.trim()) this.raw.set(value.trim(), `<${name}>`);
-    for (const v of [value, visible(value).normalize("NFKC").replace(/\s+/g, " ").trim(), encodeURIComponent(value), new URLSearchParams([["", value]]).toString().slice(1), Buffer.from(value).toString("base64")]) if (v) this.known.set(v, `<${name}>`);
+    const user = name === "user name";      // it never takes the place of a password that is the same
+    if (value.trim() && !(user && this.raw.has(value.trim()))) this.raw.set(value.trim(), `<${name}>`);
+    for (const v of [value, ...(user ? [] : [value.toUpperCase()]), visible(value).normalize("NFKC").replace(/\s+/g, " ").trim(), encodeURIComponent(value), new URLSearchParams([["", value]]).toString().slice(1), Buffer.from(value).toString("base64")]) if (v && !(user && this.known.has(v))) this.known.set(v, `<${name}>`);
   }
   /** A short one counts only as a whole word, or half of a page would go. */
   private find(v: string, flags: string) { const q = v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); return new RegExp(v.length > 4 ? q : `(?<![\\p{L}\\p{N}])${q}(?![\\p{L}\\p{N}])`, flags); }
   /** One piece of an address, decoded up to three times. */
-  private piece(p: string): string {
+  private piece(p: string, but: string): string {
     let v = p;
     for (let n = 0; n < 4; n++) {
-      for (const t of [v, Buffer.from(v, "base64").toString()]) for (const [s, name] of this.raw) if (this.find(s, "iu").test(t)) return name;
+      for (const t of [v, Buffer.from(v, "base64").toString()]) for (const [s, name] of this.raw) if (name !== but && this.find(s, "iu").test(t)) return name;
       let next = v; try { next = decodeURIComponent(v.replaceAll("+", " ")); } catch { /* not encoded */ }
       if (next === v) break;
       v = next;
     }
     return p;
   }
-  private address(a: string) { return a.split(/([/?#&;=]+)/).map((p, n) => (n % 2 || !p ? p : this.piece(p))).join(""); }
-  over<T>(x: T): T {
-    if (!this.on) return x;
+  private address(a: string, but: string) { return a.split(/([/?#&;=]+)/).map((p, n) => (n % 2 || !p ? p : this.piece(p, but))).join(""); }
+  /** The same for what the person wrote: a user name they mention themselves, often an e-mail address, is part of the job. */
+  own<T>(x: T): T { return this.over(x, `<${PART_NAMES.user}>`); }
+  /** `numbers`: hides bank and card numbers in the same go, each as a whole. A user name can be a few digits of one, and what is left of the number would no longer be known as one. */
+  over<T>(x: T, but = "", numbers?: Numbers): T {
+    if (!this.on) return numbers ? numbers.over(x) : x;
     if (typeof x === "string") {
-      let s = x.replace(/https?:\/\/[^\s"<>]+/g, (a) => this.address(a));
-      for (const [v, name] of [...this.known].sort((a, b) => b[0].length - a[0].length)) s = s.replace(this.find(v, "gu"), () => name);
-      return s as T;
+      let s = x.replace(/https?:\/\/[^\s"<>]+/g, (a) => this.address(a, but));
+      const names: string[] = [], known = [...this.known].filter(([, n]) => n !== but).sort((a, b) => b[0].length - a[0].length), take = (some: typeof known) => { for (const [v, name] of some) s = s.replace(this.find(v, name === `<${PART_NAMES.user}>` ? "gu" : "giu"), () => name); };      // a page may show a password in capitals. A user name can be an ordinary word
+      if (!numbers) { take(known); return s as T; }
+      // A secret that begins or ends inside of a number is hidden with it in one piece, or a part of either would stay. For as long as the rest is looked through, a sign no page uses stands for each: the names have words and digits, too.
+      const cuts: { from: number; to: number; out: string }[] = [];
+      const secrets = known.flatMap(([v, name]) => [...s.matchAll(this.find(v, name === `<${PART_NAMES.user}>` ? "gu" : "giu"))].map((m) => ({ a: m.index, b: m.index + m[0].length, name })));
+      for (const f of numbersIn(s)) {
+        const was = s.slice(f.from, f.to), is = numbers.over(was), c = { from: f.from, to: f.to, out: is }; if (is === was) continue;      // one the person gave themselves
+        // Until nothing reaches over its edges any more: with one secret it gets longer, and another may only touch it then.
+        for (let more = true; more; ) {
+          more = false;
+          for (const { a, b, name } of secrets) {
+            if (b <= c.from || a >= c.to || a >= c.from && b <= c.to) continue;
+            c.out = a <= c.from && b >= c.to ? name : a < c.from ? name + c.out : c.out + name; c.from = Math.min(a, c.from); c.to = Math.max(b, c.to); more = true;
+          }
+        }
+        const last = cuts.at(-1); if (last && c.from < last.to) { last.to = Math.max(last.to, c.to); last.out += c.out; } else cuts.push(c);
+      }
+      let at = 0, t = ""; for (const c of cuts) { t += s.slice(at, c.from) + String.fromCodePoint(0x100000 + names.push(c.out) - 1); at = c.to; }
+      s = t + s.slice(at); take(known);
+      return s.replace(/[\u{100000}-\u{10FFFD}]/gu, (c) => names[c.codePointAt(0)! - 0x100000] ?? c) as T;
     }
-    if (Array.isArray(x)) return x.map((y) => this.over(y)) as T;
-    if (x && typeof x === "object") return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, this.over(k === "query" && typeof v === "string" ? this.address(v) : v)])) as T;
+    if (Array.isArray(x)) return x.map((y) => this.over(y, but, numbers)) as T;
+    if (x && typeof x === "object") return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, this.over(k === "query" && typeof v === "string" ? this.address(v, but) : v, but, numbers)])) as T;
     return x;
   }
 }

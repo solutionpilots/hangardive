@@ -56,10 +56,11 @@ test("only Default at first: nothing about workspaces in the menu, and its own p
 });
 test("a new workspace: public web, Auto, every login asks; what is entered counts, what is refused goes back", async () => {
   await s.fill("#space-new input", "Accounting"); await s.click("#space-new button"); const c = card("Accounting"); await c.locator("[name=instructions]").waitFor({ state: "visible" });
-  const id = more().logins[0].id; assert.deepEqual({ ...space("Accounting"), id: 0 }, { id: 0, name: "Accounting", browser: { mode: "internet", only: [] }, mode: "usual", words: [], instructions: "", logins: { [id]: "ask" }, stay: false, remember: false, models: null, others: [] });
+  const id = more().logins[0].id; assert.deepEqual({ ...space("Accounting"), id: 0 }, { id: 0, name: "Accounting", browser: { mode: "internet", only: [] }, mode: "usual", words: [], instructions: "", logins: { [id]: "ask" }, stay: false, remember: false, hide: true, models: null, others: [] });
   for (const [name, why] of [["accounting", /already/], ["Browser", /taken/], ["x".repeat(61), /60/]] as const) assert.match(await s.evaluate(async (n) => (await (window as any).settings.spaceAdd(n)).error, name), why);
   await c.locator("[name=instructions]").fill("Begin at login.example."); await c.locator("[name=words]").fill("Falcon, Osprey"); await c.locator("[name=words]").blur(); await until(() => space("Accounting").words.length === 2); assert.equal(space("Accounting").instructions, "Begin at login.example.");
   await c.locator("[name=network]").selectOption("only"); await c.locator("[name=target]").fill("shop.example"); await c.locator("[name=allow]").click(); await until(() => space("Accounting").browser.only.length === 1); assert.equal(space("Accounting").browser.mode, "only");
+  assert.match(await c.locator("small.hide").innerText(), /pictures the agent asks for can still show them/); await c.locator("[name=hide]").selectOption("no"); await until(() => space("Accounting").hide === false); assert.match(await c.locator("small.hide").innerText(), /as they stand/); assert.equal(more().base.hide ?? true, true);
   // Models of its own, chosen on the card. The general choice stays.
   await c.locator("[name=own]").selectOption("yes"); await c.locator(".acts").click(); await s.keyboard.type("two"); await s.keyboard.press("Enter"); await until(() => space("Accounting").models?.acts.model === "two"); assert.equal(space("Accounting").models.checks.model, "one");
   assert.equal(await s.evaluate(async () => (await (window as any).settings.get()).ok.acts.model), "one"); await shot(s, "workspace");
@@ -86,6 +87,28 @@ test("the job runs in the chosen workspace: its instructions, its models, its na
   await win.evaluate(() => (window as any).hangardive.stop()); await status(/^Stopped/);
   await win.click("#fresh"); await win.click("#machine"); await win.locator(".places button", { hasText: "Browser" }).first().click(); heard.length = 0; await win.fill("#what", "Pay the invoice"); await win.click("#go"); await status(/Waiting for approval/);
   assert.deepEqual([...new Set(heard.map((h) => `${h.model} ${h.job}`))], ["one Pay the invoice"]); assert.doesNotMatch((await win.textContent("#from"))!, /In /); await win.evaluate(() => (window as any).hangardive.stop()); await status(/^Stopped/);
+});
+test("an address the job was refused is added from the list, after the question of the app, for the next job", async () => {
+  // Jobs in these tests have no network, so the relay's word is played, and so is the name server.
+  await app.evaluate(() => { const dns = (process as any).getBuiltinModule("node:dns/promises"); dns.lookup = async () => [{ address: "93.184.215.14", family: 4 }]; (process as any).getBuiltinModule("node:module").syncBuiltinESMExports(); const E = (process as any).getBuiltinModule("node:events").prototype, real = E.emit; E.emit = function (name: string, ...a: unknown[]) { if (name === "state" && this.contacted) (globalThis as any).running = this; return real.call(this, name, ...a); }; });
+  const only = () => space("Accounting").browser.only.map((t: any) => `${t.to}:${t.ports}`), before = only(), rows = () => win.locator("#sites li").evaluateAll((all) => all.map((l) => [l.firstChild!.textContent, !!l.querySelector("button:not([hidden])")])), more = win.getByRole("button", { name: "Add login.example:443 to this workspace…" });
+  await win.click("#fresh"); await win.click("#machine"); await win.locator(".places button", { hasText: "Accounting" }).click(); await win.fill("#what", "Pay the invoice"); await win.click("#go"); await status(/Waiting for approval/);
+  await app.evaluate(() => { const j = (globalThis as any).running; j.contacted("shop.example", true); for (const w of ["login.example:443", "192.168.1.1:80", "*.example:443"]) j.contacted(w, false); });
+  await win.locator("#sites summary", { hasText: "1 site contacted, 3 refused" }).click(); assert.deepEqual(await rows(), [["shop.example", false], ["login.example:443 (blocked)", true], ["192.168.1.1:80 (blocked)", false], ["*.example:443 (blocked)", false]]); await shot(win, "refused");
+  await answers(1); await more.click(); await until(async () => (await boxes()).length === 1); assert.deepEqual(await boxes(), ["Add login.example:443 to “Accounting”?"]); await until(() => more.isEnabled()); assert.deepEqual(only(), before);
+  await answers(0); await more.click(); await win.getByText("Added, counts from the next job on").waitFor(); assert.deepEqual(only(), [...before, "login.example:443"]); assert.equal(await more.count(), 0);
+  // The settings that are open show it at once.
+  await until(async () => (await card("Accounting").locator(".targets li b").allTextContents()).includes("login.example")); const names = await card("Accounting").locator(".targets li b").allTextContents(); assert.equal(names.length, before.length + 1);
+  // Only what this job was refused, and only this job.
+  const add = (id: string | null, what: string) => win.evaluate(async ([id, what]) => (window as any).hangardive.addRefused(id ?? (await (window as any).hangardive.state()).id, what), [id, what] as const);
+  for (const [id, what] of [[null, "other.example:443"], ["another", "login.example:443"]] as const) assert.match(await add(id, what), /no longer there/); assert.match(await add(null, "*.example:443"), /only be entered in the settings/); assert.equal((await boxes()).length, 1);
+  // Taken out in the settings, it can be added again.
+  await update("Accounting", { targets: space("Accounting").browser.only.slice(0, -1) }); await more.waitFor(); assert.deepEqual(only(), before);
+  await win.evaluate(() => (window as any).hangardive.stop()); await status(/^Stopped/);
+  // Default without Only these offers nothing.
+  await win.click("#fresh"); await win.click("#machine"); await win.locator(".places button", { hasText: "Browser" }).first().click(); await win.fill("#what", "Pay the invoice"); await win.click("#go"); await status(/Waiting for approval/);
+  await app.evaluate(() => (globalThis as any).running.contacted("login.example:443", false)); await win.locator("#sites li", { hasText: "login.example:443 (blocked)" }).waitFor({ state: "attached" }); assert.equal(await win.locator("#sites button").count(), 0);
+  await win.evaluate(() => (window as any).hangardive.stop()); await status(/^Stopped/);
 });
 test("another program may use a workspace only with its own key and after the person allowed it there; the name alone is nothing", async () => {
   await s.evaluate(() => (window as any).settings.connect("claude", true)); const key = readFileSync(log, "utf8").split("\n")[1].replace("HANGARDIVE_KEY=", ""), link = more().links[0].id;

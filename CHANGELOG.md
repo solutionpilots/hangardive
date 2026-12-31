@@ -3,12 +3,20 @@
 ## Unreleased
 
 - A copy of the browser’s machine that stayed behind after a crash is deleted at the next start, unless something still uses it or that cannot be told. Settings, Machines shows what takes space, what you can remove, and copies that are still there
+- Bank and card numbers in the text of a page are hidden from the models: IBANs and card numbers are replaced before a model gets the page, and you still see them. It is a help, not a guarantee, pictures can still show them. For jobs that need such a number, switch it off under Settings, Workspaces
+- A short failure of the model no longer ends a job: with too many requests, an error at the provider, no answer in time or a lost connection the agent asks again up to five times, with growing pauses. If that does not help, or waiting cannot, as with a refused key, the job pauses, keeps its machine and says why. Continue then tries again, also with another model. Programs that wait for the job hear of it at once
+- The Linux desktop is built from one fixed version of Debian, whose checksum the app knows, so another file on the server is refused. While it is built it also gets the newer packages Debian has. The ready desktop counts as old after this update and is built again for the next new machine. The machines you have stay as they are
+- If a job ends while a step is on its way, such as an order or a payment, nobody knows whether it happened. The job now ends as Outcome unclear and no longer as Failed or Stopped. The app shows that step and asks you to check it. Programs that hand over jobs get `unclear` as a status of its own, with the advice not to simply start the job again
+- Other programs can give a job an id of their own, `request_id`. If the answer gets lost and they ask again, they get the same job and no second one starts. This counts until you quit the app
+- The app no longer says that a model at an address on your Mac runs there. It cannot see whether a gateway passes anything on, says so, and also asks when such an address is new during a job. Ollama’s cloud models are named as what they are. Other programs you allowed with a model at such an address ask you once more
+- Umlauts, accents and € can be typed on the ready Linux desktop, by you while you are in control and by the agent: in the text editor, LibreOffice and Firefox. Not while a terminal is open, or a field that the app recognises as one for a password is on the screen. Where it does not work, the app says so
 - The two chosen models are still chosen after a restart. Before, the choice was gone at every start unless both models ran on your Mac
 - The list of the last 30 jobs stays when you quit the app, encrypted on your Mac
 - Jobs that have ended can be deleted from the list, with × beside their name
 - Finish, which ends a job after its answer and deletes its machine, is easy to find now: beside the arrow for sending, and in the list of jobs. Stop is in the same places. A virtual machine that no longer answers is ended by force
 - You can write the next jobs while one runs. They wait under Next and start one after the other. What is typed for one job stays with it when you look at another
 - If setting up the browser’s machine or the Linux desktop fails, Show Log opens what the machine wrote, for the desktop under Settings, Machines
+- With Only these, an address that a job in the browser was refused can be added to its workspace right from the list below the live view, for this host and port and from the next job on. The app shows the rule first, and which programs could then reach it too. The list names the port of what was refused
 - Installation disks use the same cache mode as the other disks
 - The arrow in the lists to choose from no longer sticks to the edge
 - A new version is offered, in the window and under Settings, Updates: Download & Install or Skip, and a restart once it is loaded. Nothing is loaded by itself anymore
@@ -16,8 +24,22 @@
 - Paste, beside Give Back, types the text from the clipboard of your Mac into the page or the machine while you are in control
 - A link that is only a picture no longer asks just because it has no name, if it leads to another page of the same website and the second model finds it harmless. Questions about steps without a name say so
 - If no login is saved for a website, you can enter one right in the job. It goes into your Keychain, and the agent goes on with it at once
+- For developers: 20 fixed jobs measure whether whole jobs end with the right result, for each pair of models. See [Run and test](docs/development/testing.md#whole-jobs)
 - Logins from Apple’s Passwords app can be imported from the file it exports. You choose which ones
 - Saved logins can be edited: name, websites and, for those in the Keychain, user name, password and setup key
+- Other programs can look with `check_job` whether a job could start, before they hand one over: a wrong name, no model chosen, busy, or to be allowed in the app. It starts nothing and asks you nothing
+
+Safety:
+
+- If you take back **Signs in without asking** while a job signs in, the rest of that sign-in asks you
+- An approved sign-in also ends when the agent goes on to something else before the form was sent
+- A password or code that was filled in is hidden from the models in your own instructions and in the history, too
+- Settings that lost how much jobs ask, or your words that always ask, count as damaged, and jobs ask
+- Two workspaces with the same name in the settings file count as damage, too, and the sign-ins that were kept stay
+- A broken escape in an address, or letters of another alphabet that look like ours, no longer hide a word from the rules
+- What the virtual machine adds to the description of an element is left out
+- On a machine the second model gets up to 12,000 characters of the screen instead of 3,000. With more on it, the step asks
+- Another program that names a machine, workspace or login in a wrong way gets an error, instead of a job in another place
 
 ## 0.3.1 (2026-12-30)
 

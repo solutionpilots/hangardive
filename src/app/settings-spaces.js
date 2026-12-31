@@ -1,6 +1,6 @@
 // The network list that machines and workspaces share, and the "Workspaces" page.
 const SAYS = { off: "The machine can reach nothing.", only: "The targets below and nothing else, with any program.", internet: "Everything public, but not your internal network.", all: "The internet and your internal network, not your Mac itself." };
-/** The network row and its list. `now`: what is set. `save` sends { network } or { targets }. `problem` tells what is wrong with a typed target. */
+/** The network row and its list. `now`: what is set. `save` sends { network }, or { targets } with the list that was `seen` before, as it may have changed elsewhere. `problem` tells what is wrong with a typed target. */
 const wire = (c, now, save, problem) => {
   const e = (name) => c.querySelector(`[name=${name}]`), add = async () => {
     const typed = e("target").value.trim(); if (!typed) return;
@@ -9,7 +9,7 @@ const wire = (c, now, save, problem) => {
     e("allow").disabled = false;
     if (r.error) return problem(r.error);
     e("target").value = "";
-    await save({ targets: [...now().targets, r.ok] });
+    await save({ targets: [...now().targets, r.ok], seen: now().targets });
   };
   e("network").onchange = () => save({ network: e("network").value });
   e("allow").onclick = add; e("target").onkeydown = (k) => { if (k.key === "Enter") { k.preventDefault(); void add(); } };
@@ -18,7 +18,7 @@ const reach = (c, { network, targets }, during, save, says = SAYS, warn = false)
   c.querySelector("[name=network]").value = network; c.querySelector("small.network").textContent = says[network]; c.querySelector("small.network").classList.toggle("warn", warn);
   c.querySelector(".targets").hidden = network !== "only" && during !== "only";
   c.querySelector(".targets ul").replaceChildren(...targets.map((t) => {
-    const li = $("target").content.firstElementChild.cloneNode(true), name = !/^[\d./]+$/.test(t.to), box = li.querySelector("input"), others = (f) => save({ targets: targets.flatMap((o) => (o === t ? f : [o])) });
+    const li = $("target").content.firstElementChild.cloneNode(true), name = !/^[\d./]+$/.test(t.to), box = li.querySelector("input"), others = (f) => save({ targets: targets.flatMap((o) => (o === t ? f : [o])), seen: targets });
     li.querySelector("b").textContent = t.to; li.querySelector("small").textContent = t.ports ? `${/[-,]/.test(t.ports) ? "Ports" : "Port"} ${t.ports.replaceAll(",", ", ")}` : "All ports";
     li.querySelector(".inside").hidden = !name; li.querySelector(".inside").title = "This name leads to a computer in your internal network. Without this, such an answer is refused."; box.checked = t.inside;
     box.onchange = () => others([{ ...t, inside: box.checked }]);
@@ -41,7 +41,7 @@ const reach = (c, { network, targets }, during, save, says = SAYS, warn = false)
     const c = $("space").content.firstElementChild.cloneNode(true), e = (n) => c.querySelector(`[name=${n}]`), save = (x) => act("spaceUpdate", id, x); c.dataset.id = id;
     e("name").onchange = () => save({ name: e("name").value }); e("name").onkeydown = (k) => { if (k.key === "Enter") e("name").blur(); };
     e("instructions").onchange = () => save({ instructions: e("instructions").value }); e("words").onchange = () => save({ words: e("words").value.split(",") });
-    e("mode").onchange = () => save({ mode: e("mode").value }); for (const k of ["stay", "remember", "own"]) e(k).onchange = () => save({ [k]: e(k).value === "yes" });
+    e("mode").onchange = () => save({ mode: e("mode").value }); for (const k of ["stay", "remember", "hide", "own"]) e(k).onchange = () => save({ [k]: e(k).value === "yes" });
     e("forget").onclick = () => act("spaceForget", id); e("remove").onclick = () => act("spaceRemove", id);
     for (const x of c.querySelectorAll(".more")) if (!id) x.remove();
     if (id) {
@@ -53,8 +53,9 @@ const reach = (c, { network, targets }, during, save, says = SAYS, warn = false)
   const fill = (c, w, s) => {
     const e = (n) => c.querySelector(`[name=${n}]`), text = (n, t) => { c.querySelector(`small.${n}`).textContent = t; }, put = (n, v) => { if (document.activeElement !== e(n)) e(n).value = v; };
     c.querySelector("summary b").textContent = w.name; put("instructions", w.instructions);
-    e("stay").value = w.stay ? "yes" : "no"; e("remember").value = w.remember ? "yes" : "no"; e("forget").hidden = !w.kept;
+    e("stay").value = w.stay ? "yes" : "no"; e("remember").value = w.remember ? "yes" : "no"; e("hide").value = w.hide ? "yes" : "no"; e("forget").hidden = !w.kept;
     text("stay", w.stay ? "The next job is signed in without asking, also one from another program you allow here. Kept encrypted on this Mac." : w.kept ? "Each job begins signed out. Older sign-ins are still on this Mac and may count again when you keep them. Sign Out Everywhere deletes them." : "Each job begins signed out.");
+    text("hide", w.hide ? "IBANs and card numbers in the text of a page are replaced before a model gets it. It is a help, not a guarantee: pictures the agent asks for can still show them. Switch it off for jobs that have to copy or tell such a number." : "The models get IBANs and card numbers as they stand in a page.");
     if (!w.id) { c.querySelector("summary small").textContent = w.stay ? "For the browser. Sign-ins are kept" : "For the browser, as long as you choose no other"; return; }
     const on = s.logins.filter((l) => w.logins[l.id]).length;
     c.querySelector("summary small").classList.toggle("warn", unchosen(w)); c.querySelector("summary small").textContent = unchosen(w) ? "Choose its models again" : `${NETS[w.browser.mode] ?? `Only ${w.browser.only.length} ${w.browser.only.length === 1 ? "address" : "addresses"}`}, ${on ? `${on} ${on === 1 ? "login" : "logins"}` : "no logins"}, ${ASKS[w.mode]}`;
