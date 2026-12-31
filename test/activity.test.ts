@@ -111,7 +111,8 @@ test("other programs: who, which tool, when and whether it was allowed, and a pr
 });
 test("lines go after 90 days, and too many of them leave a gap that is said", async () => {
   const p = place(); try {
-    const s = p.start(); await s.load(); s.gone({ id: "a", client: "" }, "deleted"); s.gone({ id: "a", client: "" }, "full"); p.clock.now += 50 * DAY; s.gone({ id: "b", client: "Codex" }, "full"); await s.flush();
+    const s = p.start(); await s.load(); s.gone({ id: "a", client: "" }, "full"); s.gone({ id: "a", client: "" }, "deleted"); s.gone({ id: "a", client: "" }, "full");      // one that came back and was deleted then
+    p.clock.now += 50 * DAY; s.gone({ id: "b", client: "Codex" }, "full"); await s.flush();
     const texts = () => look([], s.view(), readQuery({ what: "gone" })).rows.map((r) => r.text); assert.deepEqual(texts(), ["A job and its log are gone, as only the last 30 jobs are kept. “Codex” had started it", "A job was deleted, with its log. You had started it"]);
     p.clock.now += 41 * DAY; assert.equal(texts().length, 1); await s.flush(); assert.ok(!readFileSync(join(p.dir, "activity"), "utf8").includes('"id":"a"')); const next = p.start(); await next.load(); assert.equal(next.view().lines.length, 1); assert.ok(!readFileSync(join(p.dir, "activity"), "utf8").includes('"id":"a"'));      // from the disk, too
     for (let i = 0; i < 5010; i++) next.called(`p${i}`, false, "list_jobs", "done"); const v = next.view(); assert.equal(v.lines.length, 5000); assert.equal(v.lost, 11); assert.ok(look([], v, readQuery({ what: "gap" })).rows[0]!.text.startsWith("11 earlier lines"));

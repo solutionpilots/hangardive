@@ -44,7 +44,7 @@ Versions before 0.4.0 kept no list. Lists of 0.4.0 have no times, no models and 
 
 ## The log
 
-`Work.jot` in `work.ts` adds a line with its time. It passes the veil first, and when a saved login fills something in, the lines before are gone through again. If one had it, the entry on the disk is written anew before the login goes out, for which the step waits at most two seconds. `by` says what let a step run. A job keeps its newest 2,000 lines and counts what it lost. Sites are counted apart, 500 contacted and 500 refused, so that a page that calls hundreds of them pushes nothing out.
+`Work.jot` in `work.ts` adds a line with its time. It passes the veil first, and when a saved login fills something in, the lines before are gone through again. If one had it, the entry on the disk is written anew before the login goes out, for which the step waits at most two seconds. If that write fails or takes longer, the login goes out all the same, and the app says that it cannot save: until the next write works, the old entry stays as it was. `by` says what let a step run. A job keeps its newest 2,000 lines and counts what it lost. Sites are counted apart, 500 contacted and 500 refused, so that a page that calls hundreds of them pushes nothing out.
 
 The log is not in `Work.state`, which goes to the window with every change, but only in `listed()`, which is what is written. It is written with the job. Lines that are no step, such as a question, its answer, a takeover or other models, now also write the entry of the running job. A write that has not begun yet serves every later one, so at most one is ahead of a step.
 

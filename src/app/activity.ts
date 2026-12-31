@@ -74,7 +74,7 @@ export function activityFile(dir: string, crypt: Crypt, tell: () => void = () =>
       if (same) { same.until = t; same.n = (same.n ?? 1) + 1; } else lines.push({ kind: "program", at, program, connected, tool, how });
       trim(); changed();
     },
-    gone(job: { id: string; client: string }, why: Gone["why"]) { if (lines.some((l) => l.kind === "gone" && l.id === job.id)) return; lines.push({ kind: "gone", at: now(), id: job.id, why, by: job.client }); trim(); changed(); },
+    gone(job: { id: string; client: string }, why: Gone["why"]) { const was = lines.findIndex((l) => l.kind === "gone" && l.id === job.id); if (was >= 0 && why === "full") return; if (was >= 0) lines.splice(was, 1); /* it had come back, and now the person deleted it */ lines.push({ kind: "gone", at: now(), id: job.id, why, by: job.client }); trim(); changed(); },
     view: () => { if (fresh()) later(); return { lines, lost, lostAt, unread, trouble }; },
   };
 }
