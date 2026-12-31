@@ -232,7 +232,7 @@ test("a job on a machine: from the window on a copy, from another program by nam
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok)); const url = `http://127.0.0.1:${(server.address() as any).port}/v1`;
   await settings.evaluate(async (url) => { const w = (window as any).settings, r = { provider: "local", model: "fake" }; await w.save({ id: "local", name: "Local", style: "chat", url, models: ["fake"] }, ""); await w.role("acts", r); await w.role("checks", r); }, url);
   await settings.close();
-  await win.waitForFunction(() => /What the agent sees goes|Both models/.test(document.getElementById("models")!.textContent!));
+  await win.waitForFunction(() => /What the agent sees goes|Both models are reached/.test(document.getElementById("models")!.textContent!));
   await win.click("#machine"); await win.locator(".places button", { hasText: "Linux desktop" }).click();
   await win.fill("#what", "Write a note"); assert.equal(await win.isDisabled("#go"), false); await win.click("#go"); await status(/^Running/);
   await win.waitForFunction(() => (document.getElementById("screen") as HTMLImageElement).naturalWidth > 0);

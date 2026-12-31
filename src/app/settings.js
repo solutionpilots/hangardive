@@ -127,14 +127,14 @@ function card(p) {
   e.name.value = p.name; e.style.value = p.style; e.url.value = p.url; e.models.value = p.models.join(", ");
   /** Thousands of models are possible, so only the first that fit are drawn. */
   const draw = () => {
-    const { models = [], decides = [] } = known() ?? {}, words = e.search.value.toLowerCase().split(/\s+/).filter(Boolean), fits = models.filter((m) => words.every((w) => `${m}${decides.includes(m) ? " decision" : ""}`.toLowerCase().includes(w)));
-    list.querySelector("ul").replaceChildren(...fits.slice(0, 100).map((m) => { const li = document.createElement("li"); li.textContent = m; if (decides.includes(m)) { const t = document.createElement("small"); t.textContent = "Only decides"; li.append(t); } return li; }));
+    const { models = [], decides = [], cloud = [] } = known() ?? {}, words = e.search.value.toLowerCase().split(/\s+/).filter(Boolean), fits = models.filter((m) => words.every((w) => `${m}${decides.includes(m) ? " decision" : ""}${cloud.includes(m) ? " cloud" : ""}`.toLowerCase().includes(w)));
+    list.querySelector("ul").replaceChildren(...fits.slice(0, 100).map((m) => { const li = document.createElement("li"); li.textContent = m; const about = [decides.includes(m) ? "Only decides" : "", cloud.includes(m) ? "In Ollama’s cloud" : ""].filter(Boolean).join(", "); if (about) { const t = document.createElement("small"); t.textContent = about; li.append(t); } return li; }));
     list.querySelector("p").textContent = !fits.length ? "No model found." : fits.length > 100 ? `The first 100 of ${fits.length.toLocaleString("en")}. Type to find others.` : "";
   };
   /** Names are only typed in where the provider has no list. */
   f.count = () => { const o = mine(), k = known(), listed = !!k?.listed, n = o?.models.length ?? 0, open = f.querySelector(".count button");
     f.querySelector("summary b").textContent = o?.name || "New provider";
-    f.querySelector("summary small").textContent = !o ? "Not saved yet" : `${now.keys.includes(p.id) ? "Key saved" : local(o.url) ? "On this Mac" : "No key yet"}${n && (now.keys.includes(p.id) || local(o.url)) ? `, ${n} ${n === 1 ? "model" : "models"}` : ""}`; f.querySelector(".names").hidden = listed; f.querySelector(".count").hidden = !listed;
+    f.querySelector("summary small").textContent = !o ? "Not saved yet" : `${now.keys.includes(p.id) ? "Key saved" : local(o.url) ? "Address on this Mac" : "No key yet"}${n && (now.keys.includes(p.id) || local(o.url)) ? `, ${n} ${n === 1 ? "model" : "models"}` : ""}`; f.querySelector(".names").hidden = listed; f.querySelector(".count").hidden = !listed;
     open.textContent = listed ? `${k.models.length.toLocaleString("en")} available` : ""; if (!listed) list.hidden = true; open.setAttribute("aria-expanded", String(!list.hidden)); if (!list.hidden) draw(); };
   f.querySelector(".count button").onclick = () => { list.hidden = !list.hidden; f.count(); if (!list.hidden) { e.search.value = ""; draw(); e.search.focus(); } };
   f.count(); f.querySelector(".remove").hidden = p.id === "ollama";      // it would be found again at once

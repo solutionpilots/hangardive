@@ -185,6 +185,16 @@ test("no job starts in a workspace whose models are missing, until the person ch
   await s.call("space-update", "a", { own: true });
   await s.call("remove", "local"); assert.deepEqual(onDisk().spaces[0].models, { acts: null, checks: null }); assert.ok(existsSync(session("a")));
 });
+test("a model that Ollama passes on under a name of its own stays known, also while Ollama is off", async (t) => {
+  let far = true; const tags = createServer((_, r) => { r.setHeader("connection", "close"); r.end(JSON.stringify({ models: [{ name: "mine", capabilities: ["completion"], ...(far ? { remote_host: "https://ollama.com" } : {}) }] })); });
+  await new Promise<void>((ok) => tags.listen(0, "127.0.0.1", ok)); t.after(() => tags.close()); const port = (tags.address() as any).port, url = `http://127.0.0.1:${port}/v1`;
+  plant(); let s = await launch(); s.loadSettings(); s.open(); const cloud = () => JSON.parse(readFileSync(file(), "utf8")).settings.providers.find((p: any) => p.id === "o").cloud, form = { id: "o", name: "Ollama", style: "chat", url, models: [] };
+  await s.call("save", form, ""); assert.deepEqual(cloud(), ["mine"]); await s.chooseRole("acts", { provider: "o", model: "mine" });
+  await new Promise((ok) => tags.close(ok)); s = await launch(); s.loadSettings(); s.open(); assert.deepEqual((await s.rolesForJob()).acts.provider.cloud, ["mine"]);
+  await s.call("save", { ...form, name: "Mine" }, ""); assert.deepEqual(cloud(), ["mine"]); await s.call("save", { ...form, models: ["mine"] }, ""); assert.deepEqual(cloud(), ["mine"]);
+  // Ollama runs it itself now, and says so.
+  far = false; await new Promise<void>((ok) => tags.listen(port, "127.0.0.1", ok)); await s.call("save", form, ""); assert.equal(cloud(), undefined);
+});
 test("settings that cannot be read just now: nothing is deleted or written, and the person can try again", async () => {
   plant(); const s = await launch(), before = readFileSync(file(), "utf8"); chmodSync(file(), 0);
   try {
@@ -265,6 +275,18 @@ test("models that changed while the last job makes room: the next one does not s
     await late(() => mode("all"), () => mode("usual")); assert.equal(now(), "usual");
     await late(() => mode("all"), () => { const s = jobs()[2].state; s.added = [...s.added, "Something else"]; }); assert.equal(now(), "usual", "what was added meanwhile is not covered");
     await late(() => mode("all"), () => {}); assert.equal(now(), "all");
+  });
+  await t.test("a running job: an address on this Mac that is new for it asks, and so does Ollama's cloud behind an address it uses", async () => {
+    const at = "http://127.0.0.1:7/v1", state = jobs()[2].state, before = state.status, uses = async () => (await window("models", false, "m")).checks.model, pick = (provider: string, model: string) => window("role", "checks", { provider, model }, false, "m"); state.status = "running";
+    for (const p of [{ id: "gate", name: "Gate", style: "chat", url: "http://127.0.0.1:6/v1", models: ["g"] }, { id: "o", name: "Ollama", style: "ollama", url: at, models: ["here", "gemma4:cloud"] }]) assert.equal((await settings("settings:save", p, "")).error, undefined);
+    const answer = async (n: number, what: Promise<unknown>) => { await until(() => dialogs.length > n); dialogs[n].press(n % 2 ? 0 : 1); await soon(what); return dialogs[n]; }; dialogs.length = 0;
+    const no = await answer(0, pick("gate", "g")); assert.equal(no.message, "Continue this job with Gate?"); assert.match(no.detail, /Both models are reached at an address on this Mac\. HangarDive cannot see/); assert.equal(await uses(), "one");
+    await answer(1, pick("o", "here")); assert.equal(await uses(), "here");
+    const cloud = await answer(2, pick("o", "gemma4:cloud")); assert.equal(cloud.message, "Continue this job with Ollama’s cloud?"); assert.match(cloud.detail, /goes to Ollama’s cloud\. The other model/); assert.equal(await uses(), "here");
+    await answer(3, pick("o", "gemma4:cloud")); assert.equal(await uses(), "gemma4:cloud"); await pick("o", "here"); await pick("local", "one"); assert.equal(dialogs.length, 4, "both receivers are in the job already"); state.status = before;
+    // A yes counts for a model in the cloud only if that was known.
+    const agreed = async (model: string) => { await window("role", "checks", { provider: "o", model }, true, ""); return JSON.parse((await window("models", true, "m")).agreed)[1]; };
+    assert.deepEqual(await agreed("here"), ["here", "o", "ollama", at]); assert.deepEqual(await agreed("gemma4:cloud"), ["gemma4:cloud", "o", "ollama", at, "cloud"]); await window("role", "checks", one, true, "");
   });
   // The next ones wait, also behind one that could not start, and a program cannot step in.
   const waiting = () => window("queue").map((q: any) => [q.title, q.problem ? "problem" : ""]), begun = () => jobs().map((j) => j.state.title);

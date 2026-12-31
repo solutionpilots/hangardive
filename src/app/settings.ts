@@ -100,7 +100,7 @@ async function refresh(p: Provider): Promise<string> {
     if (!now || now.url !== p.url || now.style !== p.style || keys[p.id]?.data !== by) return;      // another account may have other models
     // One that was chosen to act stays able to, whatever the list says today: a choice must not go away by itself. If it really cannot act any more, the job says so.
     const kept = chosenOf(p.id), acting = [settings, ...more.spaces.map((w) => w.models)].flatMap((r) => (r?.acts?.provider === p.id ? [r.acts.model] : [])), decides = [...new Set([...(got.decides ?? []).filter((m) => !acting.includes(m)), ...(now.decides ?? []).filter((m) => kept.includes(m) || !got.decides?.length && got.models.includes(m))])];
-    const next = readProvider({ ...now, style: got.style ?? now.style, models: withNames(got.models, kept), decides, listed: true });
+    const next = readProvider({ ...now, style: got.style ?? now.style, models: withNames(got.models, kept), decides, cloud: [...(got.cloud ?? []), ...(now.cloud ?? []).filter((m) => !got.models.includes(m))], listed: true });
     if (JSON.stringify(next) !== JSON.stringify(now)) save(filled(readSettings({ ...settings, providers: settings.providers.map((o) => (o === now ? next : o)) })), keys);
   })();
   return "";
@@ -317,11 +317,11 @@ async function saveProvider(x: unknown, key: unknown) {
   }
   if (next[p.id]) { if (sameServer(next[p.id].url, p.url)) next[p.id] = { ...next[p.id], url: p.url }; else delete next[p.id]; }
   // The window sends no list if the provider has one. What it can do was learned from the provider and stays with the address.
-  if (old?.url === p.url && old.listed && (old.style === "systemone") === (p.style === "systemone") && !p.models.length) Object.assign(p, { models: old.models, decides: old.decides, listed: true });
-  // Without a list yet: the chosen models stay, until the provider sends one. What was known to decide only is not forgotten.
+  if (old?.url === p.url && old.listed && (old.style === "systemone") === (p.style === "systemone") && !p.models.length) Object.assign(p, { models: old.models, decides: old.decides, cloud: old.cloud, listed: true });
+  // Without a list yet: the chosen models stay, until the provider sends one. What was known to decide only, or to be in the cloud, is not forgotten.
   else if (old && sameServer(old.url, p.url)) {
     if (!p.models.length || p.listed) p.models = withNames(p.models, chosenOf(p.id));
-    p = readProvider({ ...p, decides: [...(p.decides ?? []), ...(old.decides ?? [])] });
+    p = readProvider({ ...p, decides: [...(p.decides ?? []), ...(old.decides ?? [])], cloud: old.cloud });
   }
   save(filled(readSettings({ ...settings, providers: all.some((o) => o.id === p.id) ? all.map((o) => (o.id === p.id ? p : o)) : [...all, p] }), next), next);
   return shown();
