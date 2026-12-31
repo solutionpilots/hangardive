@@ -1,7 +1,7 @@
 // What the two windows can do with the machines. The store keeps the files; the person is asked here. Nothing in here is reachable for other programs.
 import { app, dialog, shell, type BrowserWindow, type MessageBoxOptions, type OpenDialogOptions } from "electron";
 import { basename, extname, join } from "node:path";
-import { buildDesktop, desktopImage, desktopState, stopBuilding, sweepBuilds, type Progress } from "../platform/image-mac.ts";
+import { buildDesktop, desktopImage, desktopLog, desktopState, stopBuilding, sweepBuilds, type Progress } from "../platform/image-mac.ts";
 import { sweepHelpers } from "../platform/machine-mac.ts";
 import { LIMITS, Machines, type Lost, type Source, type Start } from "../platform/machines.ts";
 import { allowAll, reach, wider } from "./mode.ts";
@@ -22,6 +22,8 @@ function loses({ setups, jobs, last, unsure, blank }: Lost) {
   return `${lost}${blank ? " No system was installed yet at that time." : ""} How it is now is kept as a restore point, so you can go back to it.`;
 }
 
+/** Opens in the Mac's program for logs. If there is none, the Finder shows the file. */
+export const openLog = async (path: string) => { if (path && await shell.openPath(path)) shell.showItemInFolder(path); };
 /** `driver` starts the real machine. `window` is where questions appear. `changed`: something the windows show is different now. */
 export function machineDesk(place: Place, userData: string, o: { driver: () => Promise<Start>; window: () => BrowserWindow | null; changed: () => void; progress?: (now: Progress) => void }) {
   // The app's own code, programs and work files are never a shared folder, like its data.
@@ -30,12 +32,12 @@ export function machineDesk(place: Place, userData: string, o: { driver: () => P
   const store = new Machines(join(userData, "machines"), { own, sweep, trash: (path) => shell.trashItem(path), changed: () => o.changed() });
   store.recover();
   const open = new Map<string, { machine: Machine; done: Promise<unknown> }>();     // machines in a "Set up" window
-  let working = "", far: Progress | null = null, problem = "", closing = false;          // a sentence while something takes long, or why it failed
+  let working = "", far: Progress | null = null, problem = "", log = "", closing = false;          // a sentence while something takes long, or why it failed and the log about it
 
   const view = () => ({
     machines: store.list().map((m) => ({ ...m, share: m.share && { ...m.share, name: basename(m.share.path) }, dates: m.points.map((at) => ({ at, text: day(at) })) })),
     damaged: store.damaged().map((path) => basename(path)), spare: store.spare().map(({ id, name }) => ({ id, name })), desktop: desktopState(place),
-    working, far, problem, limits: LIMITS,
+    working, far, problem, log: !!log, limits: LIMITS,
   });
   const ask = (q: MessageBoxOptions) => { const w = o.window(); return w ? dialog.showMessageBox(w, q) : dialog.showMessageBox(q); };
   const choose = async (q: OpenDialogOptions) => { const w = o.window(), r = await (w ? dialog.showOpenDialog(w, q) : dialog.showOpenDialog(q)); return r.canceled ? "" : r.filePaths[0] ?? ""; };
@@ -43,13 +45,13 @@ export function machineDesk(place: Place, userData: string, o: { driver: () => P
   /** One long thing at a time, with a sentence about it in both windows. */
   async function long(what: string, f: () => Promise<unknown>) {
     if (working) throw new Error("Wait until the other step is done.");
-    working = what; problem = ""; o.changed();
+    working = what; problem = log = ""; o.changed();
     try { await store.track(async (signal) => { signal.addEventListener("abort", stopBuilding); await f(); }); } catch (e) { problem = (e as Error).message; throw e; } finally { working = ""; far = null; o.changed(); }
   }
   const add = (name: string, source: Source) => store.create(store.freeName(name.slice(0, 50).trim() || "Machine"), source);
   /** A new machine from the ready desktop, which is built first if there is none or a newer one. */
   const desktop = () => long("Preparing the Linux desktop", async () => {
-    if (desktopState(place) !== "ready") await buildDesktop(place, (now) => { const next = `${now.step}. This takes some minutes, you can keep using your Mac`, other = next !== working; far = now; working = next; if (other) o.changed(); else o.progress?.(now); });
+    if (desktopState(place) !== "ready") await buildDesktop(place, (now) => { const next = `${now.step}. This takes some minutes, you can keep using your Mac`, other = next !== working; far = now; working = next; if (other) o.changed(); else o.progress?.(now); }).catch((e) => { log = desktopLog(place); throw e; });
     far = null; working = "Preparing the Linux desktop"; o.changed();
     await add(NAME, { ready: desktopImage(place) });
   });
@@ -67,7 +69,7 @@ export function machineDesk(place: Place, userData: string, o: { driver: () => P
     if (r.response !== 0) return;
     const now = await store.setUp(id, net as Mode, start);
     open.set(id, now); o.changed();
-    void now.done.finally(() => { open.delete(id); o.changed(); }).then(({ clean, why, point }) => (closing ? undefined : after(id, clean, why, point))).catch((e) => { problem = (e as Error).message; o.changed(); });
+    void now.done.finally(() => { open.delete(id); o.changed(); }).then(({ clean, why, point }) => (closing ? undefined : after(id, clean, why, point))).catch((e) => { problem = (e as Error).message; log = ""; o.changed(); });
   }
   /** What is left to say or ask after "Set up". `point`: how it was before, null if nothing was touched. */
   async function after(id: string, clean: boolean, why: string, point: number | null) {
@@ -127,6 +129,7 @@ export function machineDesk(place: Place, userData: string, o: { driver: () => P
     },
     /** Shows the folder of a machine that cannot be read, or what lies unused in a machine's folder. */
     reveal: (id: unknown) => { const path = store.damaged().find((p) => basename(p) === id) ?? store.spare().find((s) => s.id === id)?.path; if (path) shell.showItemInFolder(path); },
+    log: () => openLog(log),
     remove: async (id: unknown) => {
       const m = store.get(String(id));
       const r = await ask({ type: "question", message: `Move “${m.name}” to the Trash?`, detail: "Its disk and restore points go with it. The space is free once you empty the Trash.", buttons: ["Move to Trash", "Cancel"], defaultId: 1, cancelId: 1 });

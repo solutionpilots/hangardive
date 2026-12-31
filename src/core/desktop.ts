@@ -6,6 +6,7 @@ import { CUT, STALE, type Brain, type StartBrain } from "./loop.ts";
 import type { HostInput, Machine, Picture, ScreenSize } from "./machine.ts";
 import { cell, differs, find, judgeStep, look, nearly, placed, presses, readStep, settles, shows, SHOWS, terminal, written, type Box, type Focus, type Looked, type Reader, type Seen, type Step } from "./screen.ts";
 import { Work } from "./work.ts";
+import { CONTINUE } from "./models.ts";
 
 const MISSES = 5;                                          // steps in a row that could not happen. After that the person is asked for help
 const PARTLY = "The screen size changed in the middle of it. Look in the picture what it did, and do only what is missing.";
@@ -122,6 +123,8 @@ export class DesktopJob extends Work {
       if (this.wanted || known !== this.takes) continue;
       if (this.stuck) { await this.askForHelp(this.stuck); known = -1; continue; }
       if (end.how === "halted") { known = -1; continue; }  // paused and gone on again while a step was on its way
+      // The model could not be asked. The machine stays: the person goes on later, perhaps with another model.
+      if (end.how === "unanswered") { this.pause(`${end.text} ${CONTINUE}`); known = -1; continue; }
       if (end.how === "done") { this.set({ answer: end.text.trim().slice(0, 4000) || "The agent says it is finished, but gave no answer." }); if (await this.stay()) continue; return { result: "done" }; }
       await this.askForHelp(end.how === "asked" ? /^\W*sign[ -]?in\W*$/i.test(end.text) ? SIGN_IN : end.text.slice(0, 300) || "The agent needs you." : short(`The agent stopped: ${end.text || "it does not know how to go on"}`, 300)); known = -1;
     }
