@@ -136,8 +136,8 @@
     <p class="soft">New versions come from GitHub. macOS installs only one that is signed by the same developer. Your settings, logins and machines stay.</p>
   <section>
     <label class="row"><span>Look for updates<small>Once a day. HangarDive tells you about a new version, and you decide whether to install it.</small></span><select id="update-auto"><option value="yes">On</option><option value="no">Off</option></select></label>
-    <div class="row"><span><b id="update-version"></b><small id="update-text" role="status"></small></span><button id="update-skip" hidden>Skip</button><button id="update-go">Check Now</button></div>
-    <div class="row"><span>Browser machine<small id="update-browser"></small></span></div>
+    <div class="row"><span><b id="update-version"></b><small id="update-text" role="status"></small><progress id="update-bar" aria-label="How much of the new version is loaded" hidden></progress><small id="update-far" hidden></small></span><button id="update-skip" hidden>Skip</button><button id="update-go">Check Now</button></div>
+    <div class="row"><span>Browser machine<small id="update-browser"></small><progress id="browser-bar" aria-label="Progress of this step" hidden></progress><small id="browser-far" hidden></small></span></div>
   </section>
   </div>
 </main>

@@ -9,7 +9,7 @@
 - **The job is paused, because the machine sent no picture or the text recognition gave no answer:** rare. The machine is still there, and nothing was repeated. Press **Continue** to try again. If a part of a step was out already, the job asks you to look at it first. If it pauses again, press **Stop**. With a [connected computer](computers.md) Continue may first connect again, as after a lost connection.
 - **A page does not react to typing or clicking:** lists with several choices and some closed page components are not supported yet. Take over for that step.
 - **The sign-in is embedded from another website:** the agent does not fill logins in there. Take over for that step.
-- **An update does not arrive:** Settings, Updates says why. HangarDive has to be where it can replace itself, best in the Applications folder and not in the DMG. A copy you built yourself does not update itself.
+- **An update does not arrive:** Settings, Updates says why. If nothing arrives for 30 seconds, HangarDive stops loading; **Try Again** starts from the beginning. HangarDive has to be where it can replace itself, best in the Applications folder and not in the DMG. A copy you built yourself does not update itself.
 - **“1Password: …”:** the text after the colon comes from 1Password. Usually the app is locked or the command line integration is off.
 - **A machine does not start for lack of space:** the message says how much is needed. Delete a machine you no longer use and empty the Trash.
 - **Start over:** quit HangarDive and delete `~/Library/Application Support/HangarDive`. Remove Keychain logins in the settings first. This also deletes your machines, so copy out what you still need.

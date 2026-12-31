@@ -9,6 +9,7 @@
 - If a connected computer refuses the connection, HangarDive says so in its own words. What the computer wrote as the reason, which can hold its VNC password, went into the outcome of the job before
 - If you pause, change or delete a schedule right before you quit, HangarDive waits up to three seconds until that is saved. Before, it could close at once and the change was lost
 - If a file is saved while its job runs and that cannot be noted in the list, the app keeps its own copy. Before, a file could be listed as not saved after a crash and be gone
+- While a new version loads, a bar shows how much is there and about how long it still takes, in Settings, Updates and in the window, and Cancel stops it. If nothing arrives for 30 seconds, HangarDive says so and offers Try Again. After the restart a note says that the new version is there, and how far the browser is if it is set up again. The bar is there from the next update on, as this one is still loaded by the version you have
 
 ## 0.5.0 (2026-12-31)
 
