@@ -14,6 +14,8 @@ A button without a name always asks. A link without a name, often just a picture
 
 If a button shows something else than it tells screen readers, the question names both, the visible text first: “Delete account (Show details)”. Both count for the rules. A very long label is cut to 1,000 characters, and “…” shows where. Such a button always asks, because nobody knows what the rest says, except where everything is allowed.
 
+If the click also sets off a button or link around the one the agent chose, or the button it is the label of, the question names that one under **Also presses**. Its words count for the rules, too.
+
 Some pages ask back in a small dialog, such as “Really delete this?”. It gets Cancel at first. If the job needs an OK, you are asked with the text of that dialog, and the OK counts only for exactly this text. If it is longer than 4,000 characters, it cannot be answered with OK, not even if you take over.
 
 **For the rest of the job** covers the same button on the same page with the same destination. After 50 times it asks again. **Ask Again** below the live view takes it back.
