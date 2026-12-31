@@ -403,8 +403,9 @@ async function startNow(what: string, roles: Roles, client: Caller | null, machi
   if (machine) { preparing = true; try { desktop = await prepare(machine); } finally { preparing = false; } }
   // Making room and preparing take a moment. What another program was allowed must still be so, and the models must still be the chosen ones, at the same addresses.
   try {
-    if (tpl && tpl.added !== addedBy(space, machine)) throw new Error("What the workspace adds to a job changed since you filled this in. Open the job to look again.");
     const chosen = await rolesOf(space, tpl?.t), now = spaceOf(space); if (!now || !still(now) || terms(chosen) !== terms(roles)) throw new Error(CHANGED);
+    // Compared after the last wait: nothing comes between this and the job, which takes its words from the workspace as it is now.
+    if (tpl && tpl.added !== addedBy(space, machine)) throw new Error("What the workspace adds to a job changed since you filled this in. Open the job to look again.");
     if (loggingOut) throw new Error("The Mac is shutting down."); turn(); const no = client ? queue.refuses(client) : ""; if (no) throw new Error(no);
     begins = !!waited; try { return startWords(what, chosen, client, now, desktop, tpl); } finally { begins = false; }
   } catch (e) { desktop?.stop.abort(); await desktop?.lease.then((l) => l.drop(), () => {}); throw e; }      // given back before another job may ask for the same machine
@@ -412,7 +413,8 @@ async function startNow(what: string, roles: Roles, client: Caller | null, machi
 const asksAt = (space: string, machine?: string): Asks => (machine ? { mode: desk.store.get(machine).mode, newSites: false } : { mode: spaceOf(space)!.mode, newSites: spaceOf(space)!.newSites });
 /** What the workspace puts below the words of every job, as both models get it. */
 const addedBy = (space: string, machine?: string) => (machine ? "" : jobText("", spaceOf(space)!, []).trim());
-/** A setting changed since never makes the job ask less. It may make it ask more. */
+/** Of the mode and the question about new websites: a change since never makes the job ask less, it may make it ask more.
+ *  The websites that may receive text and the words that always ask count as they are when the job starts, as for every job. */
 const stricter = (a: Asks, b: Asks): Asks => { const order: Mode[] = ["ask", "usual", "all"]; return { mode: order[Math.min(order.indexOf(a.mode), order.indexOf(b.mode))]!, newSites: a.newSites || b.newSites }; };
 const rolesOf = async (space: string, t?: Template): Promise<Roles> => (t ? { acts: await modelFor(t.acts), checks: await modelFor(t.checks) } : rolesForJob(space));
 /** Starts a job of the person now, or lines it up behind the others: true. */
@@ -450,7 +452,7 @@ function lacks(t: Template): string {
 async function prepareTemplate(id: unknown, values: Record<string, unknown>, day?: Date) {
   const t = await templateById(id), no = lacks(t); if (no) throw new Error(no);
   const what = jobFor(t, values ?? {}, day), space = spaceIn(t.place), machine = t.place && !space ? t.place : undefined, roles = await rolesOf(space, t);
-  // A waiting job that is filled in again never asks less than before.
+  // A waiting job that is filled in again keeps the stricter mode and question about new websites.
   const held = queue.list.find((q) => q.id === id)?.tpl, now = asksAt(space, machine);
   const tpl: From = { t, values: values ?? {}, asks: held ? stricter(held.asks, now) : now, added: addedBy(space, machine), ...(day ? { day } : {}) };
   /** Everything the person sees before Start. */

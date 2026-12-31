@@ -12,7 +12,7 @@ export type From = { t: Template; values: Record<string, unknown>; asks: Asks; a
 export const MOST = 100, LONGEST_JOB = 4000;
 /** A place that cannot be read. It never counts as the browser. */
 export const DAMAGED = "?";
-export const damaged = (t: Template) => (t.place === DAMAGED ? "This template is damaged: where it runs cannot be read. Change the template and choose a place." : "");
+export const damaged = (t: Template) => (t.place === DAMAGED ? "This template is damaged: parts of it cannot be read. Change the template and choose where it runs." : "");
 /** The last line of an answer that was too long. */
 export const CUT = "[The answer was cut off here, as it is longer than 12,000 characters.]";
 
@@ -28,7 +28,7 @@ export function readTemplate(x: any): Template {
   if (want.length > 500) throw new Error("What the result should be can have at most 500 characters.");
   if (columns.length > 12 || columns.some((c: string) => c.length > 40 || c.includes("|"))) throw new Error("A table can have at most 12 columns, each with at most 40 characters and without “|”.");
   if (new Set(columns.map((c: string) => c.toLowerCase())).size !== columns.length) throw new Error("Each column needs a name of its own.");
-  return { id: x.id, name, text, place: typeof x.place === "string" ? x.place : DAMAGED, placeName: line(x.placeName), acts: role(x.acts), checks: role(x.checks), want, columns };
+  return { id: x.id, name, text, place: typeof x.place === "string" && (x.columns === undefined || Array.isArray(x.columns) && x.columns.every((c: unknown) => typeof c === "string")) ? x.place : DAMAGED, placeName: line(x.placeName), acts: role(x.acts), checks: role(x.checks), want, columns };
 }
 
 /** `{word}` is a field. `{{` and `}}` stand for real braces. */

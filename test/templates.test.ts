@@ -104,8 +104,8 @@ test("an answer that was cut off, or ends in the middle of a row, is said", asyn
 test("a damaged place never becomes the browser, and stays in the file as it was", async () => {
   const p = place(); try {
     const odd = { ...raw, id: "d4", place: 7, placeName: "Accounting" }, hidden = (t: string) => Buffer.from(Buffer.from(t).map((b) => b ^ 90));
-    writeFileSync(join(p.dir, "templates"), hidden(JSON.stringify([odd])));
-    const s = p.start(), [t] = await s.all(); assert.notEqual(t!.place, ""); assert.match(damaged(t!), /damaged/); assert.equal(damaged(readTemplate(raw)), "");
-    await s.save(readTemplate(raw)); assert.deepEqual(JSON.parse(Buffer.from(readFileSync(join(p.dir, "templates")).map((b) => b ^ 90)).toString())[0], odd);
+    const torn = { ...raw, id: "e5", columns: ["Date", 7, "Amount"] }; writeFileSync(join(p.dir, "templates"), hidden(JSON.stringify([odd, torn])));
+    const s = p.start(), [t, u] = await s.all(); assert.match(damaged(u!), /damaged/); assert.notEqual(t!.place, ""); assert.match(damaged(t!), /damaged/); assert.equal(damaged(readTemplate(raw)), "");
+    await s.save(readTemplate(raw)); assert.deepEqual(JSON.parse(Buffer.from(readFileSync(join(p.dir, "templates")).map((b) => b ^ 90)).toString()).slice(0, 2), [odd, torn]);
   } finally { p.end(); }
 });

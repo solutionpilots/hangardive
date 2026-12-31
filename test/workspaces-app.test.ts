@@ -195,7 +195,15 @@ test("a template is saved, filled in and started with its own models, asks as us
   await win.click("#open-templates"); await d.locator("#t-own li", { hasText: "Pay a bill" }).getByRole("button", { name: "Use" }).click(); await d.locator("#t-fields input").fill("Acme"); await until(async () => /Added by the workspace: Use account B\./.test((await d.locator("#t-sees").textContent())!)); await d.locator("#t-close").click();
   await win.click("#fresh"); await win.fill("#what", "Pay the invoice"); await win.click("#go"); await status(/Waiting for approval/); assert.equal(await start(await look()), true); await tell("Use account C.");
   heard.length = 0; await win.evaluate(() => (window as any).hangardive.stop()); await until(async () => (await win.locator("#next small").allTextContents()).some((x) => /workspace adds to a job changed/.test(x))); assert.ok(!heard.some((h) => h.job.includes("of Waiting")));
-  await win.locator("#next .remove").click(); await tell("");
+  await win.locator("#next .remove").click(); await win.evaluate(() => (window as any).hangardive.stop()); await tell("Use account A.");
+  // Saved while the start waits for the keys, its last wait: the job does not run with what nobody saw. The third key read is the first of the start itself.
+  await s.evaluate(async (url) => (window as any).settings.save({ id: "local", name: "Local", style: "chat", url, models: ["one", "two"] }, "made-up-key"), `http://127.0.0.1:${(server.address() as any).port}/v1`);
+  const late = await look(); await win.click("#fresh");
+  await app.evaluate(({ safeStorage, BrowserWindow }) => {
+    const g = globalThis as any, real = safeStorage.decryptStringAsync; let n = 0; g.changed = false;
+    safeStorage.decryptStringAsync = async (b) => { if (++n === 3) { await BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith("/settings.html"))!.webContents.executeJavaScript(`settings.spaceUpdate("", { instructions: "Use account B." })`); g.changed = true; safeStorage.decryptStringAsync = real; } return real.call(safeStorage, b); };
+  });
+  heard.length = 0; assert.match(String(await start(late)), /workspace adds to a job changed/); assert.equal(await app.evaluate(() => (globalThis as any).changed), true); assert.deepEqual(heard, []); await tell("");
   // A job is found again by the id of its workspace, not by its name. One whose workspace is gone leaves the choice to the person.
   await s.evaluate(() => (window as any).settings.spaceAdd("Twin")); const twin = `space:${space("Twin").id}`;
   await win.evaluate(async (place) => { const h = (window as any).hangardive, m = await h.models(true, place); return h.job("Pay the invoice", m.agreed, place); }, twin); await status(/Waiting for approval/);
