@@ -111,7 +111,7 @@ test("the big window: Continue counts for the pause that was on show when it was
   try {
     await win.addInitScript(() => {
       const quiet = () => {}, w = window as any; w.resumed = [];
-      w.hangardive = new Proxy({ onState: (f: unknown) => { w.sendState = f; }, image: async () => ({ state: "ready" }), machines: async () => ({ machines: [], spaces: [] }), models: async () => ({ providers: [], text: "Local." }), past: async () => [], queue: async () => [], kept: async () => "", state: async () => null, update: async () => ({}), offer: async () => null, resume: async (...a: unknown[]) => { w.resumed.push(a); } } as any, { get: (t, k) => t[k] ?? quiet });
+      w.hangardive = new Proxy({ onState: (f: unknown) => { w.sendState = f; }, image: async () => ({ state: "ready" }), machines: async () => ({ machines: [], computers: [], spaces: [] }), models: async () => ({ providers: [], text: "Local." }), past: async () => [], queue: async () => [], kept: async () => "", state: async () => null, update: async () => ({}), offer: async () => null, resume: async (...a: unknown[]) => { w.resumed.push(a); } } as any, { get: (t, k) => t[k] ?? quiet });
     });
     await win.goto(pathToFileURL(resolve("src/app/window.html")).href);
     await win.waitForFunction(() => document.getElementById("models")!.textContent !== "");
@@ -141,7 +141,7 @@ test("the big window: Allow, Refuse and Take Over count only for what was on sho
   try {
     await win.addInitScript(() => {
       const quiet = () => {}, w = window as any; w.done = [];
-      w.hangardive = new Proxy({ onState: (f: unknown) => { w.sendState = f; }, image: async () => ({ state: "ready" }), machines: async () => ({ machines: [], spaces: [] }), models: async () => ({ providers: [], text: "Local." }), past: async () => [], queue: async () => [], kept: async () => "", state: async () => null, update: async () => ({}), offer: async () => null, reply: async (...a: unknown[]) => { w.done.push(a); return true; }, take: async () => { w.done.push("take"); } } as any, { get: (t, k) => t[k] ?? quiet });
+      w.hangardive = new Proxy({ onState: (f: unknown) => { w.sendState = f; }, image: async () => ({ state: "ready" }), machines: async () => ({ machines: [], computers: [], spaces: [] }), models: async () => ({ providers: [], text: "Local." }), past: async () => [], queue: async () => [], kept: async () => "", state: async () => null, update: async () => ({}), offer: async () => null, reply: async (...a: unknown[]) => { w.done.push(a); return true; }, take: async () => { w.done.push("take"); } } as any, { get: (t, k) => t[k] ?? quiet });
     });
     await win.goto(pathToFileURL(resolve("src/app/window.html")).href);
     await win.waitForFunction(() => document.getElementById("models")!.textContent !== "");
