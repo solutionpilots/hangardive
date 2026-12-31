@@ -26,6 +26,12 @@
       <div class="row"><span>Checked by<small>Judges steps before they happen, except scrolling and saved logins</small></span><button class="pick" id="checks"><b></b></button></div>
     </section>
     <ul id="warnings"></ul>
+    <h3>Limit</h3>
+    <section><label class="row"><span>Model calls in one job<small>Of both models together. Then the job pauses until you press Continue. Counts from the next job on.</small></span><input id="calls" type="number" min="1" max="100000" step="1"></label>
+      <label class="row"><span>Money in one job, in US dollars<small>Empty for no limit. It counts by estimate, so it slows you down before it gets expensive. Only your provider can set a hard cap.</small></span><input id="money" type="number" min="0.01" max="10000" step="0.01" placeholder="No limit"></label></section>
+    <h3>Prices</h3>
+    <p class="soft">US dollars per million tokens, in and out. Enter them only where HangarDive does not know them, or knows them wrong.</p>
+    <section id="prices"></section>
     <h3>Providers</h3>
     <div id="providers"></div>
     <div class="add"><button id="add">Add Provider</button></div>

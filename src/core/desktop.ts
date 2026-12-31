@@ -99,7 +99,9 @@ export class DesktopJob extends Work {
   protected cut() { this.brain.end(); }
   protected end() { this.brain.end(); this.reader.end(); this.machine.end(); }
   /** Before anything else: what is planned and not done yet is gone, also when the hold itself has to wait for a click on its way. */
-  protected letGo() { this.brain.halt(); }
+  protected letGo() { if (!this.waits) this.brain.halt(); }
+  /** As after every pause: what was allowed for the rest of the job is asked for again. */
+  protected waited() { this.allowed.clear(); this.listAllowed(); }
   /** Whatever was approved for the rest of the job was approved for the screen of that time. After a takeover, a pause or an instruction it is asked for again. */
   protected newTurn(why: string) { super.newTurn(why); this.brain.halt(); this.allowed.clear(); this.state.allowed = []; this.point = null; this.behind = null; this.began = null; this.fields = []; if (!this.acting) this.letLoose(); }
   private letLoose() { this.mouseKeys = []; this.focus = { label: "", near: "", typed: "" }; void this.machine.release().catch(() => {}); }
@@ -118,7 +120,10 @@ export class DesktopJob extends Work {
       this.settle(this.forPerson(this.going)); void this.keepStep("");      // written down, too: the app may end before the person has looked
     }
     const notice = `${why} The computer keeps running. Continue connects again.`;
-    if (this.back) { this.typed = []; this.held = null; this.letGo(); return this.set({ status: "paused", ask: null, help: "", notice }); }
+    if (this.back) {
+      if (this.waits) this.newTurn("the job was paused");    // a step that waits at a limit was planned for the screen of before
+      this.typed = []; this.held = null; this.letGo(); return this.set({ status: "paused", ask: null, help: "", notice, pause: ++this.pauses });
+    }
     if (this.wanted === "takeover") this.wanted = null;    // there is nothing to take over any more
     this.pause(notice);
   }
@@ -131,7 +136,7 @@ export class DesktopJob extends Work {
     try {
       await this.machine.link!.again(); const { cuts } = this, p = await this.machine.frame(); if (this.over) return false;
       if (cuts !== this.cuts) throw new Error(this.offline);
-      this.offline = ""; this.unseen = []; this.backAt = performance.now(); this.size = p; this.show(p, null); this.set({ notice: LOOK }); return true;
+      this.offline = ""; this.unseen = []; this.backAt = performance.now(); this.size = p; this.show(p, null); this.set({ notice: LOOK, pause: ++this.pauses }); return true;
     } catch (e) { this.offline = (e as Error).message; if (!this.over) this.set({ notice: `${this.offline} Continue tries again.` }); return false; }
     finally { this.linking = false; }
   }

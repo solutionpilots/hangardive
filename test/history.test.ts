@@ -87,6 +87,12 @@ test("a job with an unclear outcome is still there after a restart, with the ste
     assert.deepEqual((await p.start().load()).jobs.map((j) => [j.id, j.status, j.unclear]), [["a", "unclear", step], ["b", "failed", undefined]]);
   } finally { p.end(); }
 });
+test("how many calls a job made, and what they took, comes back with it", async () => {
+  const p = place(), used = { acts: { calls: 7, tokens: 9000, cost: 0.12, unpriced: 1, guessed: 0 }, checks: { calls: 2, tokens: 0, cost: 0, unpriced: 0, guessed: 2 } }; try {
+    await p.start().save([{ ...job("a"), used }, job("b"), { ...job("c"), used: { acts: { ...used.acts, cost: -1 }, checks: used.checks } }]);
+    const { jobs } = await p.start().load(); assert.deepEqual(jobs[0].used, used); assert.ok(!("used" in jobs[1]) && !("used" in jobs[2]));
+  } finally { p.end(); }
+});
 /** As version 0.4.0 writes them: without times and models, alone or with the names of older lists. */
 const V040 = '[{"id":"a1","title":"Pay the bill","status":"done","page":"","ask":null,"help":"","notice":"","why":"","allowed":[],"hosts":[],"answer":"Paid","client":"","added":[],"mode":"usual","steps":[{"text":"Clicked “Pay”","kind":"step"}],"space":"Home","proof":{"quotes":[{"text":"Thank you","at":"a.example/done"}],"deeds":[],"more":0}},{"id":"b2","title":"Sort","status":"unclear","page":"","ask":null,"help":"","notice":"","why":"it is unclear whether the last step happened","allowed":[],"hosts":[],"answer":"","unclear":"Pressed Enter","client":"Claude Code","added":[],"mode":"all","steps":[],"space":"","machine":{"name":"Desk","keep":true,"trouble":""}}]';
 test("a list of version 0.4.0 is read as it was written", async () => {
@@ -213,5 +219,15 @@ test("the entry of a job that cannot be read today stays, and comes back", async
   const p = place(); try {
     await p.start().running({ ...job("a"), status: "running" }); p.key.there = false; let s = p.start(); assert.deepEqual(await s.load(), { jobs: [], lost: true }); await assert.rejects(s.running({ ...job("b"), status: "running" }), /Keychain/);
     p.key.there = true; await s.save([job("c")]); assert.equal(p.files().length, 2); assert.deepEqual(ids(await p.start().load()), ["a", "c"]); assert.deepEqual(p.files(), ["jobs"]);
+  } finally { p.end(); }
+});
+test("what a job used is kept while it runs and after, and no pause or limit comes back from the disk", async () => {
+  const p = place(), used = { acts: { calls: 5, tokens: 9000, cost: 0.12, unpriced: 0, guessed: 0, most: 1 }, checks: { calls: 0, tokens: 0, cost: 0, unpriced: 0, guessed: 0 } }; try {
+    // As a job stands that waits at a raised limit.
+    await p.start().running({ ...job("a"), status: "paused", pause: 2, notice: "This job reached its limit of 5 model calls. Continue allows 5 more.", used, times: { started: 1 } });
+    for (const again of [false, true]) {                                   // first from its own entry, then from the list it was taken into
+      const [j] = (await p.start().load()).jobs;
+      assert.deepEqual([j.status, j.used, j.notice, j.pause, again || p.files().join()], ["failed", used, "", undefined, again || "jobs"]);
+    }
   } finally { p.end(); }
 });

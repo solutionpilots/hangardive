@@ -44,6 +44,7 @@ section summary:hover { background: var(--hover); } section summary:focus-visibl
 #own { margin-top: 18px; } #own section { margin-top: 8px; }
 #storage > p { margin: 0 0 8px; } #storage b { font-weight: 500; font-size: 12px; white-space: nowrap; } #storage small.warn { color: var(--warn); }
 #logins select, #clients select { flex: 0 1 200px; }
+#calls, #money, .price { flex-basis: 110px; }
 button.link { border: 0; padding: 0; background: none; color: var(--go); }
 #op-help { margin-top: 10px; }
 #op-brew code { display: block; margin-top: 2px; user-select: text; }

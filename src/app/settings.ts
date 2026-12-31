@@ -13,7 +13,7 @@ import { fitModels, granted, loginsIn, MOST_SPACES, readInstructions, readName, 
 import { clearSignIns, forgetSignIns, hasSignIns, signIns } from "./sessions.ts";
 import type { Caller } from "./bridge.ts";
 import { allowAll, web } from "./mode.ts";
-import { FRESH, readSaved, readWords, type More, type Stored } from "./saved.ts";
+import { FRESH, priceKey, readCalls, readMoney, readPrice, readSaved, readWords, type More, type Stored } from "./saved.ts";
 import { changedList, forBrowser, lists, lookTarget, MOST, mustBePublic, readReach, readTarget, readTargets, ruleFor, savedReach, widens, type Find, type Reach } from "../core/reach.ts";
 import { OP, deleteKeychain, listOnePassword, openKeychain, openOnePassword, partOf, readOnePassword, saveKeychain, type Secret } from "../platform/logins-mac.ts";
 import { present } from "../platform/presence-mac.ts";
@@ -24,7 +24,7 @@ import type { Updates } from "./updates.ts";
 import type { Model } from "../core/engine.ts";
 import { pathToFileURL } from "node:url";
 import { connect, goesBy, nameOf, programs } from "../platform/programs-mac.ts";
-import { DEFAULTS, explain, findOut, isLocal, listModels, readProvider, readSettings, readTyped, readUrl, sameServer, STYLES, suggest, tryModel, warnings, withNames, type Provider, type Role, type Settings } from "../core/models.ts";
+import { DEFAULTS, explain, findOut, isLocal, priceOf, sendsCost, listModels, readProvider, readSettings, readTyped, readUrl, sameServer, STYLES, suggest, tryModel, warnings, withNames, type Provider, type Role, type Settings } from "../core/models.ts";
 
 let more: More = FRESH, place: Place;
 const page = join(import.meta.dirname, "settings.html");
@@ -107,7 +107,7 @@ async function refresh(p: Provider): Promise<string> {
     const cloud = { ...Object.fromEntries(Object.entries(now.cloud ?? {}).filter(([m]) => got.style !== "ollama" || !got.models.includes(m))), ...got.cloud };
     // One that was chosen to act stays able to, whatever the list says today: a choice must not go away by itself. If it really cannot act any more, the job says so.
     const kept = chosenOf(p.id), acting = [settings, ...more.spaces.map((w) => w.models)].flatMap((r) => (r?.acts?.provider === p.id ? [r.acts.model] : [])), decides = [...new Set([...(got.decides ?? []).filter((m) => !acting.includes(m)), ...(now.decides ?? []).filter((m) => kept.includes(m) || !got.decides?.length && got.models.includes(m))])];
-    const next = readProvider(got.models.length ? { ...now, style: got.style ?? now.style, models: withNames(got.models, kept), decides, cloud, listed: true } : { ...now, cloud });
+    const next = readProvider(got.models.length ? { ...now, style: got.style ?? now.style, models: withNames(got.models, kept), decides, cloud, prices: got.prices, listed: true } : { ...now, cloud });
     if (JSON.stringify(next) !== JSON.stringify(now)) save(filled(readSettings({ ...settings, providers: settings.providers.map((o) => (o === now ? next : o)) })), keys);
   })();
   return got.models.length ? "" : "The provider named no usable models.";
@@ -149,7 +149,7 @@ export const extra = (space = "", at = spaceOf(space)!, given = releasedIn(space
   const since = offs;
   /** Logins the person saved while this job waited for them. */
   const added = new Set<string>();
-  return { logins: () => { const now = spaceOf(space); return more.logins.filter((l) => added.has(l.id) && !!now && Object.hasOwn(now.logins, l.id)).concat(loginsIn(more.logins, at, now)); }, add: {
+  return { calls: more.calls, money: more.money ?? undefined, logins: () => { const now = spaceOf(space); return more.logins.filter((l) => added.has(l.id) && !!now && Object.hasOwn(now.logins, l.id)).concat(loginsIn(more.logins, at, now)); }, add: {
   // One that is saved but switched off here stays off: that was the person's choice.
   may: (site) => !!spaceOf(space) && !more.logins.some((l) => l.sites.includes(site)),
   save: (site, x, still) => inTurn(async () => {
@@ -315,7 +315,7 @@ export async function offer() { if (!more.offer) return null; const all = await 
 export async function answerOffer(id: unknown) { await inTurn(async () => { if (typeof id === "string") await link(id, true); save(settings, keys, { ...more, offer: false }); })(); }
 /** The only addresses this window can open, by name. */
 const LINKS: Record<string, string> = { computers: "https://github.com/solutionpilots/hangardive/blob/main/docs/guide/computers.md", "op-settings": "onepassword://settings/developers", "op-download": "https://app-updates.agilebits.com/product_history/CLI2", "op-more": "https://www.1password.dev/cli/get-started/", privacy: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders" };
-const shown = () => ({ op: !!OP(), logins: more.logins.map((l) => ({ ...l, released: more.released.some((r) => r.id === l.id) })), mode: more.mode, panel: more.panel, words: more.words, clients: more.clients.map((c) => ({ name: c.name, id: c.id ?? "", all: c.all === true })), base: { ...more.base, kept: hasSignIns("") }, spaces: more.spaces.map((w) => ({ ...w, kept: hasSignIns(w.id), others: more.links.map((l) => ({ id: l.id, name: nameOf(l.program), on: w.others.some((g) => g.id === l.id) })) })), token: !!more.token, mcp: mcp(), ...settings, styles: STYLES, warnings: warnings(settings), notice, keys: settings.providers.filter((p) => hasKey(p)).map((p) => p.id) });
+const shown = () => ({ op: !!OP(), logins: more.logins.map((l) => ({ ...l, released: more.released.some((r) => r.id === l.id) })), mode: more.mode, panel: more.panel, words: more.words, calls: more.calls, money: more.money, prices: prices(), clients: more.clients.map((c) => ({ name: c.name, id: c.id ?? "", all: c.all === true })), base: { ...more.base, kept: hasSignIns("") }, spaces: more.spaces.map((w) => ({ ...w, kept: hasSignIns(w.id), others: more.links.map((l) => ({ id: l.id, name: nameOf(l.program), on: w.others.some((g) => g.id === l.id) })) })), token: !!more.token, mcp: mcp(), ...settings, styles: STYLES, warnings: warnings(settings), notice, keys: settings.providers.filter((p) => hasKey(p)).map((p) => p.id) });
 
 /** Saves one provider. An empty key field keeps the saved key, as long as the address stays on the same server. */
 async function saveProvider(x: unknown, key: unknown) {
@@ -328,11 +328,11 @@ async function saveProvider(x: unknown, key: unknown) {
   }
   if (next[p.id]) { if (sameServer(next[p.id].url, p.url)) next[p.id] = { ...next[p.id], url: p.url }; else delete next[p.id]; }
   // The window sends no list if the provider has one. What it can do was learned from the provider and stays with the address.
-  if (old?.url === p.url && old.listed && (old.style === "systemone") === (p.style === "systemone") && !p.models.length) Object.assign(p, { models: old.models, decides: old.decides, cloud: old.cloud, listed: true });
+  if (old?.url === p.url && old.listed && (old.style === "systemone") === (p.style === "systemone") && !p.models.length) Object.assign(p, { models: old.models, decides: old.decides, cloud: old.cloud, prices: old.prices, listed: true });
   // Without a list yet: the chosen models stay, until the provider sends one. What was known to decide only, or to be in the cloud, is not forgotten.
   else if (old && sameServer(old.url, p.url)) {
     if (!p.models.length || p.listed) p.models = withNames(p.models, chosenOf(p.id));
-    p = readProvider({ ...p, decides: [...(p.decides ?? []), ...(old.decides ?? [])], cloud: { ...old.cloud, ...p.cloud } });
+    p = readProvider({ ...p, decides: [...(p.decides ?? []), ...(old.decides ?? [])], cloud: { ...old.cloud, ...p.cloud }, prices: old.prices });
   }
   save(filled(readSettings({ ...settings, providers: all.some((o) => o.id === p.id) ? all.map((o) => (o.id === p.id ? p : o)) : [...all, p] }), next), next);
   return shown();
@@ -365,6 +365,17 @@ export function rolesChosen(space = ""): { acts: Omit<Model, "key">; checks: Omi
   return { acts, checks };
 }
 
+/** What a job needs to count the cost of a model. The price is read each time: the person may enter it while the job waits. */
+export const priced = ({ provider, model }: { provider: Provider; model: string }) => ({ name: model, sends: sendsCost(provider), price: () => priceOf(settings.providers.find((p) => p.id === provider.id) ?? provider, model, more.prices[priceKey(provider.id, model)]) });
+/** A line for each model that is chosen somewhere. */
+function prices() {
+  const all = [settings, ...more.spaces.flatMap((w) => (w.models ? [w.models] : []))].flatMap((r) => [r.acts, r.checks]);
+  return [...new Set(all.flatMap((r) => (r ? [priceKey(r.provider, r.model)] : [])))].flatMap((key) => {
+    const [id, model] = key.split("\n"), p = settings.providers.find((o) => o.id === id); if (!p) return [];
+    const at = priceOf(p, model);
+    return [{ provider: id, model, name: p.name, own: more.prices[key] ?? null, else: sendsCost(p) ? "sends" : at ? [at.input, at.output] : null }];
+  });
+}
 export const settingsWindow = () => win;
 export const tellSettings = (channel: string, data?: unknown) => { if (win && !win.webContents.isDestroyed()) win.webContents.send(channel, data); };
 /** `tab`: the page to open at, else where it was. */
@@ -578,6 +589,13 @@ export function settingsChannels(where: Place, onChange: () => void) {
   }));
   handle("panel", inTurn((on) => { save(settings, keys, { ...more, panel: on === true }); return shown(); }));
   handle("words", inTurn((w) => { save(settings, keys, { ...more, words: readWords(w) }); return shown(); }));
+  handle("calls", inTurn((n) => { const calls = readCalls(n); if (calls === null) throw new Error("Enter a whole number from 1 to 100000."); save(settings, keys, { ...more, calls }); return shown(); }));
+  handle("money", inTurn((n) => { const money = n === null ? null : readMoney(n); if (n !== null && money === null) throw new Error("Enter an amount from 0.01 to 10000, or nothing."); save(settings, keys, { ...more, money }); return shown(); }));
+  handle("price", inTurn((provider, model, x) => {
+    const key = priceKey(String(provider), String(model)), at = x === null ? null : readPrice(x), { [key]: _, ...rest } = more.prices;
+    if (x !== null && !at) throw new Error("Enter both prices per million tokens, or neither.");
+    save(settings, keys, { ...more, prices: at ? { ...rest, [key]: at } : rest }); return shown();
+  }));
   handle("client", inTurn((name, id) => { const gone = isClient({ name: String(name), id: String(id ?? "") }); save(settings, keys, { ...more, clients: more.clients.filter((c) => !gone(c)), spaces: more.spaces.map((w) => ({ ...w, others: w.others.filter((g) => !id || g.id !== id) })) }); return shown(); }));
   handle("programs", allPrograms);
   handle("connect", async (id, on) => { await inTurn(() => link(String(id), on === true))(); return allPrograms(); });

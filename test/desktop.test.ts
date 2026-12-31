@@ -55,7 +55,7 @@ const GREY = [
 ].map((t) => gunzipSync(Buffer.from(t, "base64")));
 
 /** Speaks like the engine: one line, its answer, the next line. `stale_target`, `cut_short` and a halt end a turn. */
-function setup(turns: string[][] | null, o: { mode?: Mode; slow?: number; waits?: number[]; screen?: Words; judge?: Judge | null; parkMs?: number; linger?: number; link?: { again?: () => Promise<void>; checked?: Promise<void> }; think?: (h: Hands) => Brain; keepStep?: (step: string) => Promise<void>; onRead?: () => void; near?: (w: Words) => Words; onCompare?: (box: { w: number }) => void; onInput?: (e: HostInput[], show: (w: Words) => void) => void | Promise<void> } = {}) {
+function setup(turns: string[][] | null, o: { mode?: Mode; slow?: number; waits?: number[]; screen?: Words; judge?: Judge | null; parkMs?: number; linger?: number; link?: { again?: () => Promise<void>; checked?: Promise<void> }; think?: (h: Hands) => Brain; keepStep?: (step: string) => Promise<void>; onRead?: () => void; calls?: number; near?: (w: Words) => Words; onCompare?: (box: { w: number }) => void; onInput?: (e: HostInput[], show: (w: Words) => void) => void | Promise<void> } = {}) {
   let now = o.screen ?? EDITOR, seq = 1, over = (_: string) => {}, lose = (_: Error) => {}; const sent: HostInput[][] = [], released: number[] = [], answers: string[] = [], runs: string[] = [], pictures = new Map<Buffer, Words>(), cuts = new Map<string, Words>();
   const show = (w: Words) => { now = w; seq++; };
   let width = 1280;
@@ -102,7 +102,7 @@ function setup(turns: string[][] | null, o: { mode?: Mode; slow?: number; waits?
       }),
     };
   });
-  const job = new DesktopJob("test", () => machine, think, 5, o.parkMs, o.judge === undefined ? yes : o.judge, () => reader, { mode: o.mode, linger: o.linger, keepStep: o.keepStep });
+  const job = new DesktopJob("test", () => machine, think, 5, o.parkMs, o.judge === undefined ? yes : o.judge, () => reader, { mode: o.mode, linger: o.linger, calls: o.calls, keepStep: o.keepStep });
   const late = setTimeout(() => job.stop(), 9000); void job.finished.then(() => clearTimeout(late));      // a test that waits for nothing ends
   const until = async (...s: Status[]) => { while (!s.includes(job.state.status)) { assert.ok(!["done", "stopped", "failed", "unclear"].includes(job.state.status), `the job ended: ${job.state.why}`); await once(job, "state"); } };
   return { job, sent, released, answers, runs, show, resize, until, drop, hold, die: (why: string) => over(why), captures: () => captures, keys: () => sent.flat().map((e) => (e.t === "text" ? `"${e.text}"` : e.t === "key" ? (e.down ? e.key : "") : e.t === "down" ? `${e.button}@${e.x},${e.y}` : "")).filter(Boolean).join(" ") };
@@ -110,6 +110,33 @@ function setup(turns: string[][] | null, o: { mode?: Mode; slow?: number; waits?
 
 // Each job waits until its screen stands still, so they run at the same time.
 describe("a job on a machine", { concurrency: true }, () => {
+  test("at the limit of model calls it pauses, whichever model wanted one, and goes on only with the person's Continue", async () => {
+    let sent = 0, t!: ReturnType<typeof setup>; const answers = ["look\n", 'click "File"\n', 'done "ok"\n'];
+    const brain = loopWith(() => ({ spend: () => t.job.spend("acts") }) as any, undefined, async (m, _q, add) => { m.spend?.(); add(answers[sent++]!); });
+    const judge: Judge = async () => { t.job.spend("checks"); return { level: "harmless", covered: true, why: "" }; };
+    t = setup(null, { think: brain, judge, calls: 1 });
+    const stands = async (limit: number, calls: number, out = /^$/) => {
+      await t.until("paused");
+      assert.equal(t.job.state.notice, `This job reached its limit of ${limit} model call${limit === 1 ? "" : "s"}. Continue allows 1 more.`);
+      const went = new Set<Status>(), look = () => { went.add(t.job.state.status); }; t.job.on("state", look);
+      t.job.resume(); await sleep(300); assert.deepEqual([...went, t.job.state.status, sent], ["paused", calls]); assert.match(t.keys(), out); t.job.off("state", look);
+    };
+    await stands(1, 1);                                     // the acting model wanted the second call
+    t.job.goOn(); await stands(2, 2);                       // the checker wanted the third: the step waits, and the job does not count it as refused
+    t.job.goOn(); await stands(3, 2, /^left@/);         // its check follows without planning again, and the click goes out
+    t.job.goOn(); await t.job.finished;
+    assert.deepEqual([t.job.state.status, t.job.state.answer, sent], ["done", "ok", 3]); assert.deepEqual(t.job.state.used, { acts: { calls: 3, tokens: 0, cost: 0, unpriced: 0, guessed: 0 }, checks: { calls: 1, tokens: 0, cost: 0, unpriced: 0, guessed: 0 } });
+  });
+test("a step on a machine that waited at a limit does not go out if the screen changed meanwhile, or the person took over", async () => {
+  for (const how of ["screen", "takeover"]) {
+    let t!: ReturnType<typeof setup>;
+    const judge: Judge = async () => { t.job.spend("checks"); return { level: "harmless", covered: true, why: "" }; };
+    t = setup([['click "File"', "done ok"], ["done ok"]], { judge, calls: 1 }); t.job.spend("acts");
+    await t.until("paused");
+    if (how === "screen") t.show(LOSE); else { t.job.take(); t.job.give(); await sleep(100); }
+    t.job.goOn(); await t.until("paused", "done", "waiting"); await sleep(100); assert.equal(t.keys(), "", how); t.job.stop(); await t.job.finished;
+  }
+});
 test("no more pictures while waiting for an answer or paused", async () => {
   const t = setup([["click 500 440", "done ok"]], { screen: LOSE });
   await t.until("waiting");
@@ -1329,6 +1356,18 @@ describe("a connected computer", { concurrency: true }, () => {
     let come = () => {}; const t = real([['click "File"'], ['done "ok"']], { link: { again: () => new Promise<void>((r) => (come = r)) } }); await t.until("waiting"); t.drop(); t.job.resume(); await sleep(20); t.job.resume(); t.job.take(); await sleep(20); assert.equal(t.job.state.status, "paused");
     t.hold(true); come(); await sleep(20); t.job.resume(); await sleep(20); assert.equal(t.job.state.status, "paused", "the picture is still missing"); t.drop("Lost again."); t.hold(false); await sleep(50);
     assert.equal(t.job.state.status, "paused"); assert.match(t.job.state.notice, /Lost again.*tries again/); t.job.stop(); await t.job.finished; assert.equal(t.job.state.status, "stopped");
+  });
+  test("Continue counts for the pause the person saw, also after a line lost while they were in control or at a limit", async () => {
+    /** As the window sends it. */
+    const press = (t: ReturnType<typeof setup>, pause = t.job.state.pause) => t.job.goOn(Number(pause)), back = async (t: ReturnType<typeof setup>) => { while (!/connection is back/.test(t.job.state.notice)) await once(t.job, "state"); await sleep(1050); };
+    const a = real([['click "File"'], ['done "ok"']]); await a.until("waiting"); a.job.take(); await a.until("takeover"); a.drop(); const seen = a.job.state.pause; assert.equal(a.job.state.status, "paused");
+    press(a); await back(a); press(a, seen); assert.equal(a.job.state.status, "paused", "a press from before the screen was back"); press(a); await a.job.finished; assert.equal(a.job.state.status, "done");
+    // The check of a step waits at a limit. After the loss that step is planned anew, and the limit still holds.
+    let t!: ReturnType<typeof setup>; const judge: Judge = async () => { t.job.spend("checks"); return { level: "harmless", covered: true, why: "" }; };
+    t = real([['click "File"'], ['click "Edit"'], ['done "ok"']], { judge, calls: 1 }); t.job.spend("acts"); await t.until("paused"); assert.ok(t.job.atLimit); const limit = t.job.state.pause;
+    t.drop(); assert.equal(t.job.atLimit, false); press(t, limit); await sleep(50); assert.match(t.job.state.notice, /Continue connects again/); press(t); await back(t); press(t);
+    while (!t.job.atLimit) await once(t.job, "state"); assert.equal(t.job.state.used!.checks.calls, 0); assert.equal(t.keys(), ""); assert.equal(t.runs.length, 2);
+    press(t); await t.until("waiting"); assert.equal(t.job.state.ask!.facts.label, "Edit"); assert.equal(t.keys(), ""); t.job.stop(); await t.job.finished;
   });
   test("Give Back lets go of everything on the computer before the agent goes on", async () => {
     const t = real([["press escape"], ['done "ok"']]); await t.until("waiting"); t.job.take(); await t.until("takeover"); await sleep(50); const before = t.released.length, at = { x: 0.5, y: 0.5, clicks: 1, mods: 0 };
