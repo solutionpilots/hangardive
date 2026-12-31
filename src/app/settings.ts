@@ -468,6 +468,9 @@ export function updateChannels(u: Updates, restart: () => void, browser: () => s
 export const autoUpdate = () => more.updates;
 /** Whether questions come up above other programs. Without it there is only a notification. */
 export const panelWanted = () => more.panel;
+/** Whether the page of an answer stays open while other jobs wait. Chosen beside the list of these jobs. */
+export const keepsPage = () => more.keep;
+export const keepPage = inTurn((on) => save(settings, keys, { ...more, keep: on === true }));
 /** What a confirmation is about: the login exactly as it is now. After a change it counts no more. */
 const asLogin = ({ id, name, sites, ref }: Login) => `login ${JSON.stringify([id, name, sites, ref])}`;
 /** Reading it once is the confirmation. What is kept then, encrypted: the parts of a Keychain login, with 1Password only the permission. Null: not confirmed. */

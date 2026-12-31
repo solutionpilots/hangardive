@@ -16,8 +16,6 @@ You can also choose other models there: they count from the next step on, and th
 
 The last 30 jobs stay in the list on the left, also after you quit the app. They are kept encrypted on your Mac. Point at one that has ended and press × to delete it from the list, with its steps and its answer. **Archive**, below a job that has ended, moves it out of the list into the **Archive** under it, which you can search. Archived jobs stay until you delete them and do not count towards the 30. There is no way back into the list. If saving takes long, the app says so under the list. If HangarDive ends while a job runs, for example in a crash, the job is in the list afterwards with its steps. If a step with an effect was on its way, it is shown as **Outcome unclear**, else as **Failed**. Look at what was done before you start it again. In what is kept, common forms of keys and tokens are replaced by `<key>`, so copy one that you need before you quit. **Stop** ends a job at any time, in the list or below the conversation, also while the agent works, asks or waits, and deletes its virtual machine or copy. You can close the window: the job goes on, and **Stop Job** is in the menu bar.
 
-One job runs at a time. You can write the next ones meanwhile: press **New job**. They wait under **Next** and start by themselves in that order, as soon as the job before has given its answer or has ended, also if you stopped it. A job that waits takes the settings that count when it starts. If one cannot start, for example because you chose other models meanwhile, it stays there with the reason and lets the others pass. Click it to change it, or press × to remove it. The list is gone when you quit the app. While jobs wait, a page with an answer does not stay open for more questions, and other programs cannot start a job.
-
 If the model that acts does not answer, for example because of too many requests or a lost connection, the agent asks it again up to five times, with growing pauses. If the provider says how long to wait, it waits that long. About two minutes after the first failure it starts no further try, and it gives up at once if the provider asks for a longer wait. **Stop** and **Take Over** work meanwhile. Only the question to the model is repeated, with the page or the screen as it is by then, never a step. If it still fails, or waiting cannot help, as with a refused key, the job pauses and says why. Its machine stays. Press **Continue** to try again; you can choose another model first. Until you continue or stop it, the jobs under **Next** wait, too.
 
 A job has no time limit: while it is paused or waits for you, the machine stays as it is, with the page and what is filled in.
@@ -42,11 +40,22 @@ Signing in and refusing or accepting cookies are not listed. Jobs on a machine h
 
 ## Outcome unclear
 
-Sometimes a job ends while a step is on its way, for example because the machine stopped answering or you pressed **Stop** in that moment. Then nobody knows whether the step happened, and HangarDive does not repeat it. The job ends as **Outcome unclear** and shows that step. Look where it would show, such as your orders, your sent messages or your account, before you start the job again.
+Sometimes a job ends while a step is on its way, for example because the machine stopped answering or you pressed **Stop** in that moment. Then nobody knows whether the step happened, and HangarDive does not repeat it. The job ends as **Outcome unclear** and shows that step. Look where it would show, such as your orders, your sent messages or your account, before you start the job again. Until you press **Checked, Continue**, the jobs under **Next** wait and new ones line up, and a program that handed over this job cannot start another one. HangarDive never repeats the job by itself.
 
 ## Asking more
 
-After the answer the page stays open for 15 minutes, unless another job waits, with the machine and everything you are signed in to. Write into the same field to ask more about it, for example “show me the whole list”. The agent goes on from there. **Finish**, in the list or beside the arrow for sending, ends the job at once and deletes the machine, and so does starting another job.
+After the answer the page stays open for 15 minutes, unless another job waits and you did not choose [Keep the page open](#several-jobs), with the machine and everything you are signed in to. Write into the same field to ask more about it, for example “show me the whole list”. The agent goes on from there. **Finish**, in the list or beside the arrow for sending, ends the job at once and deletes the machine, and so does starting another job, unless you chose **Keep the page open**.
+
+## Several jobs
+
+One job runs at a time. You can write the next ones meanwhile: press **New job**. They wait under **Next** and start by themselves in that order, as soon as the job before has given its answer or has ended, also if it failed or you stopped it. A job that waits takes the settings that count when it starts. If one cannot start, for example because you chose other models meanwhile, it stays there with the reason and lets the others pass. Click it to change it, or press × to remove it. While jobs wait, other programs cannot start one.
+
+- **Order.** The arrows beside a waiting job move it up or down.
+- **Pause.** The running job goes on, but no other one starts by itself. New jobs line up, and other programs cannot start one until you press **Continue**, also if the list is empty by then.
+- **After an answer.** Below the list you choose what happens to the page of an answer while jobs wait. **Start the next job right away** closes it. **Keep the page open** leaves it there, so that you can ask more: the next job starts when you press **Finish**, or after 15 minutes without a question. A new job you write meanwhile lines up, too. HangarDive remembers the choice.
+- **Outcome unclear.** If nobody knows whether the last step of a job [happened](#outcome-unclear), no other job starts by itself, so that nothing is done twice. The list shows the step. Look whether it happened, then press **Checked, Continue**.
+
+The list, a pause and the stop after an unclear outcome last until you quit the app. After that a program can hand over jobs again, so check an unclear step before you quit; the job stays in the list with it. HangarDive asks before it quits if jobs are waiting. It does not ask when you log out or shut down the Mac.
 
 ## Taking over
 
