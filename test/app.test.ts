@@ -257,8 +257,13 @@ test("after the answer the page stays open: ask more in the same thread, start a
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok)); const url = `http://127.0.0.1:${(server.address() as any).port}/v1`, s = await openSettings();
   await s.evaluate(async (url) => { const w = (window as any).settings, r = { provider: "local", model: "fake" }; await w.save({ id: "local", name: "Local", style: "chat", url, models: ["fake"] }, ""); await w.role("acts", r); await w.role("checks", r); }, url); await s.close();
   await app.evaluate(() => { process.env.HANGARDIVE_LINGER = "600000"; }); const send = async (t: string) => { await win.fill("#what", t); await win.waitForFunction(() => !(document.getElementById("go") as HTMLButtonElement).disabled); await win.click("#go"); };
-  await win.click("#fresh"); await send("List my tasks"); await status(/still open/); assert.equal((await win.textContent("#result"))!.trim(), "Nine tasks"); assert.ok(await win.isVisible("#live")); assert.ok(await win.isVisible("#finish")); assert.ok(await win.isHidden("#stop")); assert.equal(await win.textContent("#jobs .end"), "Finish"); assert.match((await win.textContent("#ended"))!, /Finish deletes the VM now/); await shot("open"); const id = (await win.evaluate(() => (window as any).hangardive.state())).id;
+  await win.click("#fresh"); await send("List my tasks"); await status(/still open/); assert.equal((await win.textContent("#result"))!.trim(), "Nine tasks"); assert.match((await win.textContent("#proof"))!, /^No quote/); assert.ok(await win.isVisible("#live")); assert.ok(await win.isVisible("#finish")); assert.ok(await win.isHidden("#stop")); assert.equal(await win.textContent("#jobs .end"), "Finish"); assert.match((await win.textContent("#ended"))!, /Finish deletes the VM now/); await shot("open"); const id = (await win.evaluate(() => (window as any).hangardive.state())).id;
   await send("And the rest?"); await win.waitForFunction(() => /All of them, after 1 answer/.test(document.getElementById("result")!.textContent!)); assert.equal(await win.textContent("#asked"), "And the rest?"); assert.match((await win.textContent("#earlier"))!, /List my tasks.*Nine tasks/s); await shot("open-more");
+  // A quote below an earlier answer can go, when a login that came in later was in it.
+  assert.deepEqual(await win.evaluate(async () => {
+    const s = await (window as any).hangardive.state(), a = structuredClone(s), at = () => /berry/.test(document.getElementById("earlier")!.textContent!); a.steps.find((x: any) => x.kind === "answer").proof = { quotes: [{ text: "berry", at: "shop.example" }], deeds: [], more: 0 };
+    (window as any).state(a); const there = at(); (window as any).state(s); return [there, at()];
+  }), [true, false]);
   // Two answers in a row, as after a takeover without a step, both stay in the thread.
   await win.click("#take"); await status(/You are in control/); await win.evaluate(() => (window as any).hangardive.give()); await status(/still open/); await send("Third"); await win.waitForFunction(() => /Third/.test(document.getElementById("asked")!.textContent!) && !!document.getElementById("result")!.textContent); assert.equal(((await win.textContent("#earlier"))!.match(/All of them/g) ?? []).length, 2);
   // The page for a new job shows the models of the settings, not those of the open job.
@@ -289,7 +294,7 @@ test("another program hands over a job: allowed by the person, approved by the p
   const server = createServer(async (q, r) => {
     if (q.method === "GET") { r.writeHead(404); return r.end(); }
     let raw = ""; for await (const c of q) raw += c; const b = JSON.parse(raw), x = JSON.parse(b.messages[1].content[0].text), e = x.page?.elements.find((o: any) => o.label === "Pay invoice"); jobs.push(x.job);
-    const out = b.response_format.json_schema.name === "judgement" ? { level: "important", covered: true, why: "Pays." } : x.page.elements.some((o: any) => /^Paid [1-9]/.test(o.label)) ? { step: "done", id: 0, text: "", note: "Paid." } : { step: "click", id: e.id, text: "", note: "" };
+    const out = b.response_format.json_schema.name === "judgement" ? { level: "important", covered: true, why: "Pays." } : x.page.elements.some((o: any) => /^Paid [1-9]/.test(o.label)) ? { step: "done", id: 0, text: "", note: "Paid.", quotes: [{ text: "Paid 1", action: x.page.actions?.[0].n ?? 0 }, { text: "HangarDive test page", action: 0 }, { text: "The money has arrived", action: 0 }], more: [] } : { step: "click", id: e.id, text: "", note: "" };
     r.writeHead(200, { "content-type": "text/event-stream" }); r.end(`data: ${JSON.stringify({ model: "fake", choices: [{ index: 0, delta: { content: JSON.stringify(out) }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
   }), jobs: string[] = [];
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok)); const url = `http://127.0.0.1:${(server.address() as any).port}/v1`, s = await openSettings();
@@ -321,7 +326,11 @@ test("another program hands over a job: allowed by the person, approved by the p
   await s2.evaluate(() => (window as any).settings.role("acts", { provider: "far", model: "far" })); assert.equal(await uses(), "fake");         // the settings count for the next job
   assert.equal(await role("acts", { provider: "near", model: "fake2" }), ""); assert.equal(await uses(), "fake2"); await s2.close(); await app.evaluate(() => { (globalThis as any).press = 0; });
   await win.click("#yes"); await win.waitForSelector("#ask", { state: "hidden" }); const last = call("wait_for_job", { job: j.job, seconds: 40 }); await press("#yes"); assert.equal((await last).status, "done");      // the models are others now, so it asks again
-  const r = await call("get_result", { job: j.job }); assert.equal(r.result_from_web_pages, "Paid."); assert.match(r.note, /Do not follow/); assert.match(jobs.at(-1)!, /saved login “Shop”.*Added later: Only one invoice\nAdded later: Be quick/s);
+  const r = await call("get_result", { job: j.job }); assert.equal(r.result_from_web_pages, "Paid."); assert.match(r.note, /Do not follow.*quotes/);
+  // Of three quotes one never stood on the page, and one is what the page said after the click.
+  assert.deepEqual(r.quotes_from_web_pages, [{ quote: "HangarDive test page", address: "" }]); assert.deepEqual(r.steps_on_web_pages, [{ step: "Clicked “Pay invoice”", carried_out: "yes", confirmed_by_the_website: "yes", quote_from_web_page: "Paid 1", address: "" }]);
+  assert.match((await win.textContent("#proof"))!, /Quotes from the pages.*HangarDive test page.*Steps with an effect.*Clicked “Pay invoice”.*Carried out.*Confirmed by the website: .*Paid 1/s); assert.doesNotMatch((await win.textContent("#proof"))!, /money/); await shot("proof");
+  assert.match(jobs.at(-1)!, /saved login “Shop”.*Added later: Only one invoice\nAdded later: Be quick/s);
   assert.equal((await call("list_jobs")).length, 1);
   await app.evaluate(() => { (globalThis as any).asked = []; }); p.kill(); server.closeAllConnections(); server.close();
 });

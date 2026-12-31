@@ -54,9 +54,15 @@ export function numbersIn(s: string): Found[] {
   return out.sort((a, b) => a.from - b.from);
 }
 
+/** Where a text can end at the latest at `to` without cutting a number: the rest of one would no longer be recognised. */
+export const clear = (s: string, to: number) => numbersIn(s).find((f) => f.from < to && to < f.to)?.from ?? to;
+
 /** What stands for a number, as it is and as an address has it. */
 const MARK = /(?:<|%3C)(?:IBAN|card(?: |%20|\+)number)(?: |%20|\+)\d+(?:>|%3E)/i;
 export const marked = (text: string) => MARK.test(text);
+const NAME = /<(?:IBAN|card number) \d+>/g;
+/** A number in a text where each is one unit: `at` to `end` there, `from` to `to` in the text as it was. */
+export type Unit = { at: number; end: number; from: number; to: number };
 /** For a model that gets a text with one of them. */
 export const HIDDEN = `"<IBAN 1>", "<card number 1>" and the like stand for a bank or card number that the app hides from you. The same number always has the same name, so you can compare them.`;
 
@@ -71,6 +77,13 @@ export class Numbers {
     const text = (s: string) => { let out = "", at = 0; for (const f of numbersIn(s)) if (!open.has(f.id)) { out += s.slice(at, f.from) + name(f); at = f.to; } return at ? out + s.slice(at) : s; };
     const all = (y: unknown): unknown => (typeof y === "string" ? text(y) : Array.isArray(y) ? y.map(all) : y && typeof y === "object" ? Object.fromEntries(Object.entries(y).map(([k, v]) => [k, all(v)])) : y);
     return all(x) as T;
+  }
+  /** For comparing: each number as one unit between two signs that belong to no word, the same for every way to write it and whether or not it is hidden. `named`: also where a model wrote the name of one. `units`: where each stands now, and where it stood. */
+  unite(s: string, named = false): { text: string; units: Unit[] } {
+    const all: { from: number; to: number; id: string }[] = numbersIn(s), units: Unit[] = []; let text = "", at = 0;
+    if (named) { const of = new Map([...this.names].map(([id, n]) => [n, id])); for (const m of s.matchAll(NAME)) { const id = of.get(m[0]); if (id) all.push({ from: m.index, to: m.index + m[0].length, id }); } all.sort((a, b) => a.from - b.from); }
+    for (const f of all) { text += s.slice(at, f.from); const one = `\ue000${f.id}\ue001`; units.push({ at: text.length, end: text.length + one.length, from: f.from, to: f.to }); text += one; at = f.to; }
+    return { text: text + s.slice(at), units };
   }
   /** Whether something in it would be hidden. */
   hides(x: unknown): boolean { return JSON.stringify(this.over(x)) !== JSON.stringify(x); }

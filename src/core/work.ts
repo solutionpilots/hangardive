@@ -3,8 +3,9 @@
 import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
 import type { Action, Facts, Input, Outcome } from "./guest.ts";
-import type { Ask, Extra, Judge, State, Status } from "./job.ts";
+import type { Ask, Extra, Judge, Opinion, State, Status } from "./job.ts";
 import { Veil } from "./logins.ts";
+import type { Proof } from "./proof.ts";
 import { Numbers } from "./numbers.ts";
 import { MODES, sameAction, type Mode, type Verdict } from "./rules.ts";
 
@@ -39,6 +40,7 @@ export abstract class Work extends EventEmitter {
   protected answer: ((yes: boolean) => void) | null = null;
   /** The last step was one that needs an approval, whether it was given just now or earlier. */
   protected needed = false;
+  protected level: Opinion["level"] | null = null;         // what the second model said about the last step, if it was asked
   protected acting = false;                                // no pictures while an approved click is on its way
   protected parkMs: number;                                // a question nobody answers for this long pauses the job
   protected takes = 0;                                     // how often the person took over
@@ -115,17 +117,23 @@ export abstract class Work extends EventEmitter {
     await this.gone;
     this.allowed.clear(); this.letGo();
     this.set({ status, why, allowed: [], ...(unclear === undefined ? {} : { unclear }) });
-    this.kept = this.hidden();
+    this.outside = this.state.proof && this.forModels(this.state.proof); this.kept = this.hidden();
     this.numbers?.clear(); this.veil.clear();              // others may keep a finished job for its result, but not what it filled in
   }
 
   /** Everything of the page goes to a model only through here. */
   protected forModels<T>(x: T): T { return this.veil.over(x, "", this.numbers ?? undefined); }
 
+  /** What the app keeps of a page for the person, such as quotes: without what a saved login filled in, but with whole numbers, so that `forModels` still finds each one if a part of it goes to a model or another program. */
+  protected forPerson<T>(x: T): T { return this.veil.over(x, "", this.numbers ?? undefined, true); }
+
   /** For the list of earlier jobs, which is written to disk: without what a saved login filled in, also if a page or a model repeated it. */
   listed(): State { return this.kept ?? this.hidden(); }
   private kept: State | null = null;
-  private hidden(): State { const s = this.state, v = (t: string) => this.veil.over(t); return structuredClone({ ...s, title: v(s.title), why: v(s.why), answer: v(s.answer), ...(s.unclear === undefined ? {} : { unclear: v(s.unclear) }), steps: s.steps.map((x) => ({ ...x, text: v(x.text) })) }); }
+  /** What the app can show for the answer, for another program. That is often a model itself, so bank and card numbers are hidden from it as from the models of the job. */
+  forPrograms(): Proof | undefined { return this.kept ? this.outside : this.state.proof && this.forModels(this.state.proof); }
+  private outside: Proof | undefined;
+  private hidden(): State { const s = this.state, v = (t: string) => this.veil.over(t); return structuredClone({ ...s, title: v(s.title), why: v(s.why), answer: v(s.answer), ...(s.unclear === undefined ? {} : { unclear: v(s.unclear) }), ...(s.proof ? { proof: this.veil.over(s.proof) } : {}), steps: s.steps.map((x) => ({ ...x, text: v(x.text), ...(x.proof ? { proof: this.veil.over(x.proof) } : {}) })) }); }
 
   /** A model may take long. A lost VM or Stop does not wait for it. */
   protected orLost<T>(p: Promise<T>): Promise<T> { return Promise.race([p, this.lost.then((e) => { throw e; })]); }
@@ -154,7 +162,7 @@ export abstract class Work extends EventEmitter {
   }
   private close: (() => void) | null = null;
   /** An answer that was given stays in the thread when the job goes on. */
-  protected turned(): Partial<State> { return this.state.answer ? { steps: [...this.state.steps, { text: this.state.answer, kind: "answer" as const }].slice(-300), answer: "" } : {}; }
+  protected turned(): Partial<State> { return this.state.answer ? { steps: [...this.state.steps, { text: this.state.answer, kind: "answer" as const, ...(this.state.proof ? { proof: this.state.proof } : {}) }].slice(-300), answer: "", proof: undefined } : {}; }
   protected parkLater() { return setTimeout(() => this.pause(UNANSWERED), this.parkMs); }
 
   /** The person takes mouse and keyboard. The agent does nothing until they hand back. */
@@ -263,13 +271,14 @@ export abstract class Work extends EventEmitter {
 
   /** The one place that lets a step happen: approved for the job, harmless, or the person says yes. `here`: it stays where it is and sends nothing. `has`: a saved login, which always asks. */
   protected async approve(facts: Facts, act: Action, takes: number, verdict: Verdict, { here, ...login }: { here: boolean; has?: Ask["has"] }): Promise<boolean> {
-    this.needed = this.state.mode !== "all" || "has" in login;
+    this.needed = this.state.mode !== "all" || "has" in login; this.level = null;
     if (this.state.mode === "all" && !("has" in login)) return (this.acting = true);
     if (this.state.mode === "ask" && !verdict.reasons.length) verdict.reasons.push("You want to be asked about every step");
     if (verdict.quiet && this.state.mode === "usual" && !("has" in login)) { this.needed = false; return (this.acting = true); }
     const same = verdict.group ?? sameAction(facts, act), known = verdict.repeat ? this.allowed.get(same) : undefined;
     const second = this.judge && !("has" in login) ? await this.thisTurn((signal) => this.judge!(this.forModels(facts), signal, this.numbers ? this.forModels(act) : act)).catch((e) => { if (takes !== this.takes) return null; throw e; }) : null;
     if (this.over || takes !== this.takes) return false;
+    this.level = second?.level ?? null;
     // A click that only shows something on the same website sends nothing away. There it is enough that it is harmless, whether or not the job needs it.
     const shows = (act.do === "click" || facts.screen !== undefined) && second?.level === "harmless" && !verdict.reasons.length && here;
     const fits = !second || (second.covered && second.level !== "severe");
