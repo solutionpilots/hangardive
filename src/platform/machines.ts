@@ -12,7 +12,7 @@
 // in .jobs. It does so only for a machine whose current state and disk are there. Everything else stays, and the person is told.
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statfsSync, statSync, truncateSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statfsSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { cpus, totalmem } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import type { Machine, MachineOptions } from "../core/machine.ts";
@@ -81,6 +81,10 @@ const disks = (state: string) => readdirSync(state).filter((f) => !NOTES.include
 const hasDisk = (state: string) => { try { const s = statSync(join(state, "disk.raw")); return s.isFile() && s.size > 0; } catch { return false; } };
 /** No system is installed. The mark says so. An installation disk's empty disk with nothing at all written to it says the same, also where an earlier version left no mark. */
 const blank = (state: string) => { if (existsSync(join(state, "installing"))) return true; try { const s = statSync(join(state, "disk.raw")); return s.size === DISK && s.blocks === 0; } catch { return false; } };
+/** The name of a restore point: the time in milliseconds. Another number is somebody else's. */
+const TIME = /^\d{13}$/;
+/** A restore point as `save` makes it: the time as its name, and a disk in it. Nothing else among them is ever counted or removed. */
+export const isPoint = (path: string) => { try { return TIME.test(basename(path)) && lstatSync(path).isDirectory() && lstatSync(join(path, "disk.raw")).isFile() && hasDisk(path); } catch { return false; } };
 /** Removes a state folder. It gets a temporary name first, so that a crash half way leaves nothing that looks like a state. */
 const discard = (state: string) => { const old = join(dirname(state), `.old-${basename(state)}`); renameSync(state, old); remove(old); };
 /** Changes whenever one of these files was written to. Copies keep the times of their original, to the nanosecond: in milliseconds two different states could look the same. */
@@ -350,19 +354,21 @@ export class Machines {
 
   /** Puts the current state aside as the newest restore point, which appears whole or not at all. */
   private async save(id: string, signal?: AbortSignal): Promise<number> {
-    const at = Math.max(Date.now(), (this.points(id)[0] ?? 0) + 1), to = join(this.folder, id, "restore"), part = join(to, `.new-${at}`);
+    const at = Math.max(Date.now(), (this.points(id).find((p) => TIME.test(String(p))) ?? 0) + 1), to = join(this.folder, id, "restore"), part = join(to, `.new-${at}`);
     mkdirSync(to, { recursive: true });
     try { await this.copyState(this.state(id), part, CARRIED, "save a restore point", signal); signal?.throwIfAborted(); renameSync(part, this.point(id, at)); }
     finally { attempt(() => remove(part)); }
     return at;
   }
+  /** Those that are a way back. A person may have put something else there, or taken a disk out. */
+  private whole(id: string) { return this.points(id).filter((p) => isPoint(this.point(id, p))); }
   private drop(id: string, at: number) {
     const old = join(this.folder, id, "restore", `.old-${at}`);
     renameSync(this.point(id, at), old); attempt(() => remove(old));
   }
   /** The last three stay, and among them always the newest from a state that was shut down cleanly. One that only repeats a newer one goes first. */
   private prune(id: string) {
-    for (let all = this.points(id); all.length > KEPT; all = this.points(id)) {
+    for (let all = this.whole(id); all.length > KEPT; all = this.whole(id)) {
       const held = all.map((p) => print(this.point(id, p))), clean = all.find((p) => !existsSync(join(this.point(id, p), "open")));
       const twin = all.findIndex((p, i) => p !== clean && held.indexOf(held[i]) < i);
       this.drop(id, all[twin < 0 ? all.findLastIndex((p) => p !== clean) : twin]);
@@ -377,7 +383,8 @@ export class Machines {
   private async session(id: string, what: Entry["what"], signal?: AbortSignal) {
     const state = this.state(id), open = join(state, "open"), saved = join(state, "saved");
     const wasOpen = existsSync(open), wasSaved = existsSync(saved), log: Entry[] = logOf(state) ?? [{ id: randomUUID(), at: Date.now(), what: "unknown" }];
-    const point = what === "job" && wasSaved ? null : await this.save(id, signal);
+    const kept = wasSaved && this.whole(id).length > 0;     // the person may have deleted the points
+    const point = what === "job" && kept ? null : await this.save(id, signal);
     const files = disks(state), before = print(state, files);             // a file that a start which failed left behind does not count
     const note = (list: Entry[]) => { writeFileSync(`${state}.log.part`, JSON.stringify(list)); renameSync(`${state}.log.part`, join(state, "log.json")); };
     return {
