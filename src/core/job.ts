@@ -8,7 +8,7 @@ import { Guest, type Action, type Facts, type Input, type Outcome, type Screen, 
 import { Downloads, risky, safeName, type JobFile, type Keep, type Limits } from "./files.ts";
 import { Pages, safeAddress, type Claim, type Got, type Proof } from "./proof.ts";
 import { lasting, receivers, written } from "./receivers.ts";
-import { alsoPresses, TAKEN, Work } from "./work.ts";
+import { presses, TAKEN, Work } from "./work.ts";
 import { clear, marked, numbersIn } from "./numbers.ts";
 import { CONTINUE, ModelError, pauseFor, type Patience } from "./models.ts";
 
@@ -68,9 +68,9 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const SIGNING = "It belongs to the sign-in that was allowed";
 
 const short = (t: string, n = 80) => (t.length > n ? `${t.slice(0, clear(t, n - 1))}…` : t);
-/** `also`: what else the click set off, so that a step never reads more harmless than it was. Nothing of it is cut: the word that counts can stand at the end. */
-function told(act: Action, label: string, also: Facts["also"] = []): string {
-  const more = alsoPresses(act, also); if (more) return told(act, label) + more;
+/** `f`: what else the step set off, so that a step never reads more harmless than it was. Nothing of it is cut: the word that counts can stand at the end. */
+function told(act: Action, label: string, f: Parameters<typeof presses>[1] = {}): string {
+  const more = presses(act, f); if (more) return told(act, label) + more;
   const name = label ? `“${short(label)}”` : "a button without a name";
   switch (act.do) {
     case "open": try { const u = new URL(act.text); return `Opened ${short(u.host + (u.pathname === "/" ? "" : u.pathname))}`; } catch { return "Opened a page"; }
@@ -113,7 +113,7 @@ export class Job extends Work {
   private offered = "";                                    // the page where skipping "stay signed in" was refused once
   private pages = new Pages(this.numbers);
   /** What else the step that is on its way sets off. */
-  private presses: NonNullable<Facts["also"]> = [];
+  private presses: Parameters<typeof presses>[1] = {};
   private effect: { sites: string[] | null } | null = null;   // the current step is one whose outcome matters. sites: where it is and where it leads, or null if the page could not be read right before
   private beside = false;                                  // the current step only shows something on the page of the sign-in, such as closing a notice
   private leaning: SignIn | null = null;                   // the current step has no other permission than this sign-in
@@ -289,8 +289,8 @@ export class Job extends Work {
       const again = JSON.stringify([act, next.id]), times = tried.get(again) ?? 0;
       if (times >= SAME) { tried.clear(); await this.askForHelp(`The agent tried the same step ${SAME} times, and nothing on the page changed.`); continue; }
       this.target = { doc: view.doc, id: next.id };
-      this.effect = null; this.presses = []; this.by = ""; this.links = view.elements; this.guest.sites = !!this.extra.receivers && this.state.mode !== "all";
-      last = await this.guest.act(view.doc, next.id, act, (f) => { this.presses = f.also ?? []; return this.decide(f, act, takes); }, () => !this.recalled && takes === this.takes && this.relies.every((s) => this.known(s)) && (!this.leaning || this.valid(this.leaning)), (f) => this.fill(f, act), this.leaves);
+      this.effect = null; this.presses = {}; this.by = ""; this.links = view.elements; this.guest.sites = !!this.extra.receivers && this.state.mode !== "all";
+      last = await this.guest.act(view.doc, next.id, act, (f) => { this.presses = { choice: f.choice, also: f.also ?? [] }; return this.decide(f, act, takes); }, () => !this.recalled && takes === this.takes && this.relies.every((s) => this.known(s)) && (!this.leaning || this.valid(this.leaning)), (f) => this.fill(f, act), this.leaves);
       const did = told(this.forPerson(act), this.forPerson(view.elements.find((e) => e.id === next.id)?.label ?? ""), this.forPerson(this.presses)), effect = this.effect as { sites: string[] | null } | null;
       // A page that did not open may have got the request all the same: that is a step nobody is certain of, not one that did not happen.
       const lost = last.result === "changed" && !!last.unsure && !!effect, but = lost ? ", but the page did not open" : last.why ? `, but ${this.forPerson(last.why)}` : "";
@@ -483,7 +483,7 @@ export class Job extends Work {
       // While the question was open the page can have changed: what it says by now is not the answer to this step.
       this.effect = { sites: null };
       try { const v = await this.guest.view(); this.pages.saw(this.forPerson(v), FRAME_TEXT, v); this.effect.sites = (act.do === "open" ? [act.text] : [facts.page, facts.top ?? "", facts.submits_to, facts.href]).map(siteOf).filter(Boolean); } catch { /* then nobody can say what is new after the step */ }
-      await this.keepStep(told(this.forPerson(act), this.forPerson(facts.label), this.forPerson(facts.also ?? [])) + (act.do === "open" ? "" : on(this.veil.over(facts.page))));
+      await this.keepStep(told(this.forPerson(act), this.forPerson(facts.label), this.forPerson({ choice: facts.choice, also: facts.also ?? [] })) + (act.do === "open" ? "" : on(this.veil.over(facts.page))));
     }
     this.beside = yes && !login && !this.needed && act.do !== "open" && top === this.signIn?.top && !facts.submits_to && (!facts.href || facts.href.split("#")[0] === `${facts.page}${facts.query}`.split("#")[0]);
     return yes;

@@ -49,12 +49,16 @@ const key = (key: string, code: string, vk: number, text: string, mods = 0): Inp
 export const RULE = "A rule of the app allows it without a question";
 const ASKS: Record<Action["do"], string> = { click: "Click", type: "Type into", choose: "Choose in", enter: "Press Enter in", confirm: "Answer with OK:", open: "Open", login: "Fill in", press: "Press keys in", drag: "Drag", scroll: "Turn the wheel at", move: "Move the pointer to" };
 const cutTo = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
-/** What else a step sets off, in words. Nothing of it is cut. */
-export const alsoPresses = (act: Action, also: Facts["also"] = []) => (also.length && /^(click|enter|confirm)$/.test(act.do) ? `, which also presses ${also.map(([, t]) => `“${t}”`).join(" and ")}` : "");
+/** Which buttons a step presses besides what it names: the one that Enter sends a form with, and what else is set off. Nothing of it is cut. */
+export function presses(act: Action, f: Partial<Pick<Facts, "choice" | "also">>): string {
+  if (!/^(click|enter|confirm)$/.test(act.do)) return "";
+  const more = (f.also ?? []).map(([, t]) => `“${t}”`).join(" and "), sends = act.do === "enter" && f.choice ? `, which presses “${f.choice}”` : "";
+  return sends + (more && `${sends ? " and" : ", which"} also ${sends ? "" : "presses "}${more}`);
+}
 /** A question to the person, for the log. */
 function asks({ act, facts: f, to, reasons, second }: Omit<Ask, "id">): string {
   const host = (() => { try { return new URL(f.page).host; } catch { return ""; } })(), text = "text" in act && act.do !== "login" && !f.secret ? cutTo(act.text, 200) : "";
-  const what = `${ASKS[act.do]} ${f.label ? `“${cutTo(f.label, 80)}”` : "the marked place"}${text && act.do !== "open" ? `: “${text}”` : ""}${act.do === "login" ? ` from the saved login “${act.text}”` : ""}${alsoPresses(act, f.also)}${host && act.do !== "open" ? ` on ${host}` : ""}`;
+  const what = `${ASKS[act.do]} ${f.label ? `“${cutTo(f.label, 80)}”` : "the marked place"}${text && act.do !== "open" ? `: “${text}”` : ""}${act.do === "login" ? ` from the saved login “${act.text}”` : ""}${presses(act, f)}${host && act.do !== "open" ? ` on ${host}` : ""}`;
   return `Asked: ${to ? `May ${to.join(" and ")} receive text? ` : ""}${what}${reasons.length ? `. Reasons: ${reasons.join(", ")}` : ""}${second ? `. The second model said: ${cutTo(second, 300)}` : ""}`;
 }
 

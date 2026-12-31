@@ -73,6 +73,16 @@ test("the question and the step name what else a click presses, uncut, also in t
   assert.equal(not.texts("step")[0], `Not carried out: Clicked ${says}, but the page changed`);
 });
 
+test("Enter names the button that sends the form, in the question, the step and the outcome that is unclear", async () => {
+  for (const [also, says] of [[[], "“Email”, which presses “Pay now” on shop.example"], [[["button", "Remove"]], "“Email”, which presses “Pay now” and also “Remove” on shop.example"]] as const) {
+    const enter = () => { let n = 0; return async () => (n++ ? { done: "ok" } : { id: 1, act: { do: "enter" as const } }); }, facts = { label: "Email", role: "textbox", choice: "Pay now", also };
+    const t = setup(enter(), null, {}, { facts }); await t.until("waiting"); t.job.reply(t.job.state.ask!.id, true, true); await t.job.finished;
+    assert.ok(t.texts("approval")[0]!.startsWith(`Asked: Press Enter in ${says}. Reasons: `), t.texts("approval")[0]); assert.equal(t.texts("step")[0], `Pressed Enter in ${says}`);
+    const lost = setup(enter(), null, {}, { facts, commit: { ok: false, unsure: true, why: "no answer" } }); await lost.until("waiting"); lost.job.reply(lost.job.state.ask!.id, true, true); await lost.job.finished;
+    assert.equal(lost.job.state.status, "unclear"); assert.ok(lost.texts("control").at(-1)!.includes(`Pressed Enter in ${says}`), lost.texts("control").at(-1));
+  }
+});
+
 test("a job that a program stops names the program in the log, and no rule as the reason", async () => {
   const folder = mkdtempSync(join(tmpdir(), "a-")), t = setup(click, null, { client: "Tester" });
   const bridge = new Bridge(folder, { allowed: async () => "yes", mayAll: () => false, start: async () => t.job });
