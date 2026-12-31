@@ -424,15 +424,23 @@ test("in control: a window that opens after the number does not get Space", asyn
   const t = setup([["ask help"]], { screen: WRITER, onInput: (e, show) => { if (e[0].t === "text") show({ ...WRITER, ...LOSE }); else marks(WRITER)(e, show); } }); await t.until("waiting"); t.job.take(); t.sent.length = 0;
   t.job.input([letter("ü")]); await idle(t); assert.equal(t.keys(), 'ctrl shift u "fc"'); assert.match(t.job.state.notice, /a dialog opened/); t.job.stop(); await t.job.finished;
 });
+/** A field for a password opens 5 ms after Enter, and what is typed then makes it go again. By the clock, as a real program does: a timer here would wait with a busy Mac. */
+const asksPassword = () => {
+  let at = Infinity;
+  const t = setup([["ask help"]], { screen: WRITER, onInput: (e, show) => { const x = e[0]; if (x.t === "key" && x.key === "enter") at = performance.now() + 5; else if (x.t === "text") { at = Infinity; show(WRITER); } } });
+  const m = (t.job as any).machine, frame = m.frame.bind(m);
+  m.frame = (...a: unknown[]) => { if (performance.now() >= at) { at = Infinity; t.show({ ...WRITER, Passwort: [300, 300] }); } return frame(...a); };
+  return t;
+};
 test("in control: a pasted line break and a letter, then one without a key by itself: the field for a password is still known", async () => {
-  const t = setup([["ask help"]], { screen: WRITER, onInput: (e, show) => { const x = e[0]; if (x.t === "key" && x.key === "enter") setTimeout(() => show({ ...WRITER, Passwort: [300, 300] }), 5); else if (x.t === "text") show(WRITER); } }); await t.until("waiting"); t.job.take(); t.sent.length = 0;
+  const t = asksPassword(); await t.until("waiting"); t.job.take(); t.sent.length = 0;
   await t.job.paste("\na", async () => "keep"); await idle(t); t.job.input([letter("ü")]); await idle(t);
   assert.equal(t.keys(), 'enter "a"'); assert.match(t.job.state.notice, /password field/); t.job.stop(); await t.job.finished;
 });
 /** Every picture is taken when it is asked for and arrives so much later, as on a busy Mac. */
 const comesLate = (t: ReturnType<typeof setup>, ms: number) => { const m = (t.job as any).machine, frame = m.frame.bind(m); m.frame = async (...a: unknown[]) => { const p = await frame(...a); await sleep(ms); return p; }; };
 test("in control: a picture that comes late does not make the screen stand still: the field for a password that opens after Enter is seen", async () => {
-  const t = setup([["ask help"]], { screen: WRITER, onInput: (e, show) => { const x = e[0]; if (x.t === "key" && x.key === "enter") setTimeout(() => show({ ...WRITER, Passwort: [300, 300] }), 5); else if (x.t === "text") show(WRITER); } }); await t.until("waiting"); t.job.take(); t.sent.length = 0;
+  const t = asksPassword(); await t.until("waiting"); t.job.take(); t.sent.length = 0;
   comesLate(t, 200);
   await t.job.paste("\na", async () => "keep"); await (t.job as any).sending; t.job.input([letter("ü")]); await (t.job as any).sending;
   assert.equal(t.keys(), 'enter "a"'); assert.match(t.job.state.notice, /password field/); t.job.stop(); await t.job.finished;
