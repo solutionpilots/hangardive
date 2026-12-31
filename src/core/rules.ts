@@ -35,9 +35,11 @@ const CYRILLIC = "АВЕКМНОРСТУХаеорсухіІЈѕЅ", GREEK = "Α
 export const latin = (t: string) => { const all = [...t.replace(/[^\p{L}]/gu, "")]; return all.some((c) => ALIKE.has(c)) && all.every((c) => ALIKE.has(c) || /\p{Script=Latin}/u.test(c)) ? [...t].map((c) => ALIKE.get(c) ?? c).join("") : t; };
 /** What an address escapes, piece by piece: one that is broken hides no other. */
 const unescaped = (s: string) => s.replace(/(?:%[\da-f]{2})+/gi, (p) => new TextDecoder().decode(Uint8Array.from(p.slice(1).split("%"), (h) => parseInt(h, 16))));
+/** How letters that look like ours are read right now, see `judge`. */
+let read = latin;
 /** One spelling for all: no little words such as "my", no camelCase, no address escapes. */
 function plain(s: string) {
-  return visible(unescaped(s.replaceAll("+", " "))).normalize("NFKC").replace(/\p{L}+/gu, latin).replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").toLowerCase().replace(SMALL, " ").replace(/\s+/g, " ").trim();
+  return visible(unescaped(s.replaceAll("+", " "))).normalize("NFKC").replace(/\p{L}+/gu, (w) => read(w)).replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").toLowerCase().replace(SMALL, " ").replace(/\s+/g, " ").trim();
 }
 const path = (address: string) => address.replace(/^[a-z]+:\/\/[^/]*/i, "");
 /** The address where every sign-in through OAuth begins says "authorize", and nobody agrees to anything by that. Only for the rule about accepting. */
@@ -51,7 +53,14 @@ export function promises(label: string): string[] {
 export const HEAVY = KINDS.filter(([, heavy]) => heavy).map(([name]) => name);
 
 /** `own`: words the person added. A step whose texts contain one of them always asks. `stay`: the person wants to stay signed in where a website offers it. */
+/** Reads everything twice, with letters that look like ours as ours and as they are. What either finds counts: reading “ΝΑΙ” as “NAI” must not lose an own word in Greek, nor “Nο thanks” become a refusal that nobody checks. */
 export function judge(f: Facts, act: Action = { do: "click" }, own: string[] = [], stay = false): Verdict {
+  const a = once(f, act, own, stay); let b: Verdict;
+  read = (w) => w; try { b = once(f, act, own, stay); } finally { read = latin; }
+  if (JSON.stringify(a) === JSON.stringify(b)) return a;
+  return { reasons: [...new Set([...a.reasons, ...b.reasons])], heavy: a.heavy || b.heavy, repeat: a.repeat && b.repeat, ...(a.quiet && b.quiet ? { quiet: true } : {}) };
+}
+function once(f: Facts, act: Action, own: string[], stay: boolean): Verdict {
   // A link to "#" goes nowhere, so the address of the page in it says nothing.
   const v = check(act.do === "click" && f.href === `${f.page}${f.query.split("#")[0]}#` ? { ...f, href: "#" } : f, act);
   if (stay && accepts(f, act)) {
