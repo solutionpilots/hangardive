@@ -11,7 +11,7 @@ hdiutil convert -quiet scripts/dmg/window.dmg -format UDRW -o "$T/new.dmg"
 hdiutil resize -size "$(($(du -sm "$1" | cut -f1) * 5 / 4 + 50))m" "$T/new.dmg"
 mkdir "$T/volume"; on=1; hdiutil attach -quiet -nobrowse -mountpoint "$T/volume" "$T/new.dmg"
 ditto "$1" "$T/volume/HangarDive.app"; rm -rf "$T/volume/.fseventsd" "$T/volume/.Trashes"
-# Spotlight may still be looking at it.
-for i in 1 2 3 4 5; do hdiutil detach -quiet "$T/volume" && on= && break; sleep 2; done
-[ -z "$on" ] || { echo "the volume of the DMG is still in use" >&2; exit 1; }
+# Spotlight or a virus scanner may still be looking at it, on a busy computer for longer than a few seconds.
+for i in $(seq 1 60); do hdiutil detach -quiet "$T/volume" && on= && break; sleep 2; done
+[ -z "$on" ] || { echo "the volume of the DMG is still in use, by:" >&2; lsof +f -- "$T/volume" >&2 || true; exit 1; }
 rm -f "$2"; hdiutil convert -quiet "$T/new.dmg" -format ULFO -o "$2"
