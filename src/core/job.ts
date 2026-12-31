@@ -113,14 +113,16 @@ export class Job extends Work {
     this.everyMs = everyMs;
     this.vm = start();
     this.guest = new Guest(this.vm.line, this.vm.line, 40000, blank);
-    if (extra.files) this.downloads = new Downloads(extra.files, (id, at) => this.guest.fetch(id, at), (f) => this.filed(f), extra);
+    if (extra.files) this.downloads = new Downloads(extra.files, (id, at) => this.guest.fetch(id, at), (f) => this.filed(f), extra, this.halted.signal);
     void this.guest.lost.then((e) => { this.ended.abort(); if (/did not answer/.test(e.message)) this.emit("frozen"); });
     this.finished = this.main();
   }
   protected get lost() { return this.guest.lost; }
   protected get gone() { return this.vm.gone; }
   protected pass(events: Input[]) { if (events.some((e) => e.t !== "move" && e.t !== "up")) this.pages.moved(); return this.guest.input(events).then(() => {}); }
-  protected cut() { this.guest.close("stopped"); }
+  /** Set by Stop alone: `ended` also goes when the VM is lost, and why that was is the better thing to say. */
+  private halted = new AbortController();
+  protected cut() { this.halted.abort(); this.guest.close("stopped"); }
   protected end() { this.vm.end(); }
   protected letGo() { this.endSignIn(); }
   protected quiet() { this.target = null; }
@@ -169,18 +171,21 @@ export class Job extends Work {
   }
   /** Before the job says that it is done: what is still being downloaded gets time to arrive, for as long as it moves and the time for this answer lasts. A new instruction or a takeover does not wait. */
   private async settle(takes: number) {
-    if (!this.downloads) return;
-    for (let told = false; !this.over && takes === this.takes; ) {
-      let got: Awaited<ReturnType<Guest["files"]>>;
-      try { got = await this.guest.files(); } catch (e) { if (!this.over) this.unsure(true); throw e; }
-      this.unsure(!got);
-      if (!got) break;
-      await this.downloads.take(got.downloads, this.state.page); this.tooMany(got.more);
-      if (!this.downloads.running() || this.downloads.left() <= 0) break;
-      if (!told) { told = true; this.note("Waiting for a download to finish"); }
-      const began = Date.now(); await wait(this.everyMs); this.downloads.waited(Date.now() - began);
-    }
-    if (takes === this.takes && !this.over) this.downloads.missing();
+    const d = this.downloads;
+    if (!d) return;
+    await d.timed(async () => {
+      for (let told = false; !this.over && takes === this.takes; ) {
+        let got: Awaited<ReturnType<Guest["files"]>> | undefined;
+        try { got = await d.within(() => this.guest.files()); } catch (e) { if (!this.over) this.unsure(true); throw e; }
+        this.unsure(!got);
+        if (!got) break;
+        await d.take(got.downloads, this.state.page); this.tooMany(got.more);
+        if (!d.running() || d.left() <= 0) break;
+        if (!told) { told = true; this.note("Waiting for a download to finish"); }
+        await d.within(() => wait(this.everyMs));
+      }
+    });
+    if (takes === this.takes && !this.over) d.missing();
   }
 
   protected async work(): Promise<Outcome | null> {

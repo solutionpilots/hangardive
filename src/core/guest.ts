@@ -155,7 +155,7 @@ export class Guest {
   async fetch(id: string, at: number): Promise<Buffer | null> {
     const r = await this.ask({ do: "fetch", id, at });
     if (typeof r.data === "string" && r.data.length > Math.ceil(PART / 3) * 4) { this.close(TOO_MUCH); throw this.closed!; }
-    return r.ok && typeof r.data === "string" && /^[A-Za-z0-9+/]*={0,2}$/.test(r.data) ? Buffer.from(r.data, "base64") : null;
+    return r.ok && typeof r.data === "string" && r.data.length % 4 === 0 && /^[A-Za-z0-9+/]*={0,2}$/.test(r.data) ? Buffer.from(r.data, "base64") : null;
   }
 
   async screen(target: { doc: string; id: number } | null = null): Promise<Screen> {

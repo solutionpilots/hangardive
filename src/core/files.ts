@@ -37,15 +37,16 @@ export function safeName(raw: string): string {
 const RISKY = /\.(app|appex|command|sh|bash|zsh|csh|tool|scpt|scptd|applescript|terminal|workflow|action|shortcut|pkg|mpkg|dmg|iso|jar|ksh|fish|run|desktop|py|pyw|pyz|pyc|rb|pl|php|js|mjs|cjs|jse|wsf|hta|reg|lnk|jnlp|vbe|psm1|html?|xhtml|svg|webloc|inetloc|fileloc|url|mobileconfig|provisionprofile|prefpane|saver|qlgenerator|kext|plugin|crx|exe|msi|bat|cmd|ps1|vbs|scr|com|docm|dotm|xlsm|xltm|pptm)$/i;
 export const risky = (name: string) => RISKY.test(name);
 
-/** Only entries in exactly the expected form count. More of anything than the VM ever sends is not looked at, and the connection counts as broken. */
+/** Anything that is not in exactly the expected form, or more of anything than the VM ever sends, is an error and not an empty list: the connection counts as broken. */
 export function readDownloads(x: unknown): Download[] {
   const num = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
-  const long = () => new Error("the VM sent more than it may");
-  if (Array.isArray(x) && x.length > LISTED) throw long();
-  return (Array.isArray(x) ? x : []).flatMap((d: any) => {
+  const long = () => new Error("the VM sent more than it may"), bad = () => new Error("the VM sent what cannot be read");
+  if (!Array.isArray(x)) throw bad();
+  if (x.length > LISTED) throw long();
+  return x.map((d: any) => {
     if (typeof d?.name === "string" && d.name.length > NAME || typeof d?.url === "string" && d.url.length > ADDRESS) throw long();
-    return d && typeof d.id === "string" && d.id.length <= 64 && /^[\w-]+$/.test(d.id) && typeof d.name === "string" && typeof d.url === "string" && num(d.size) && num(d.got) && ["running", "done", "failed"].includes(d.state)
-      ? [{ id: d.id, name: d.name, url: d.url, size: d.size, got: d.got, state: d.state as Download["state"] }] : [];
+    if (!(d && typeof d.id === "string" && d.id.length <= 64 && /^[\w-]+$/.test(d.id) && typeof d.name === "string" && typeof d.url === "string" && num(d.size) && num(d.got) && ["running", "done", "failed"].includes(d.state))) throw bad();
+    return { id: d.id, name: d.name, url: d.url, size: d.size, got: d.got, state: d.state as Download["state"] };
   });
 }
 const host = (url: string) => { try { const u = new URL(url); return /^https?:$/.test(u.protocol) ? u.host : ""; } catch { return ""; } };
@@ -63,21 +64,43 @@ export class Downloads {
   private stallMs: number;
   private downloadMs: number;
   private startMs: number;
-  /** Time spent fetching and waiting since the last answer. */
+  private stop: AbortSignal;
+  /** Time that went into downloads since the last answer, and since when something for them is under way. */
   private spent = 0;
-  /** `part`: null if the VM does not give it; it throws once the VM is out of reach. `tell`: a file arrived, or will not. */
-  constructor(keep: Keep, part: (id: string, at: number) => Promise<Buffer | null>, tell: (f: JobFile) => void, { stallMs = 30000, downloadMs = DOWNLOAD_MS, startMs = START_MS }: Limits = {}) {
-    this.keep = keep; this.part = part; this.tell = tell; this.stallMs = stallMs; this.downloadMs = downloadMs; this.startMs = startMs;
+  private since: number | null = null;
+  /** `part`: null if the VM does not give it; it throws once the VM is out of reach. `tell`: a file arrived, or will not. `stop`: the job is stopped. */
+  constructor(keep: Keep, part: (id: string, at: number) => Promise<Buffer | null>, tell: (f: JobFile) => void, { stallMs = 30000, downloadMs = DOWNLOAD_MS, startMs = START_MS }: Limits = {}, stop: AbortSignal = new AbortController().signal) {
+    this.keep = keep; this.part = part; this.tell = tell; this.stop = stop; this.stallMs = stallMs; this.downloadMs = downloadMs; this.startMs = startMs;
   }
   /** How much of the time before this answer is left. */
-  left() { return this.downloadMs - this.spent; }
-  waited(ms: number) { this.spent += ms; }
+  left() { return this.downloadMs - this.spent - (this.since === null ? 0 : Date.now() - this.since); }
+  /** Asking the browser, setting up the storage, fetching and waiting all count against the one time of an answer. */
+  async timed<T>(work: () => Promise<T>): Promise<T> {
+    if (this.since !== null) return work();
+    this.since = Date.now();
+    try { return await work(); } finally { this.spent += Date.now() - this.since; this.since = null; }
+  }
+  /** What `step` gives, or nothing once `until` has passed: it is looked at before the step starts, and the step is not waited for any longer. Stop ends the wait at once, and nothing more is done or told. `late` puts away what still comes. */
+  async within<T>(step: () => Promise<T>, until = Date.now() + this.left(), late?: (x: T) => unknown): Promise<T | undefined> {
+    this.stop.throwIfAborted();
+    if (Date.now() >= until) return undefined;
+    const doing = step();
+    let t: ReturnType<typeof setTimeout> | undefined, over = () => {};
+    try {
+      const done = await Promise.race([doing.then((x) => ({ x })), new Promise<null>((r) => { over = () => r(null); t = setTimeout(over, until - Date.now()); this.stop.addEventListener("abort", over, { once: true }); })]);
+      if (done && !this.stop.aborted) return done.x;
+      doing.then(late, () => {}).catch(() => {});
+      this.stop.throwIfAborted();
+      return undefined;
+    } finally { clearTimeout(t); this.stop.removeEventListener("abort", over); }
+  }
   answered() { this.spent = 0; }
   /** Downloads that are not in the list at all. */
   get unlisted() { return this.beyond.size; }
 
   /** What the VM reports now. `page`: the address of the page, for downloads that have none of their own. */
-  async take(list: Download[], page: string): Promise<void> {
+  async take(list: Download[], page: string): Promise<void> { return this.timed(() => this.taken(list, page)); }
+  private async taken(list: Download[], page: string): Promise<void> {
     for (const d of list) {
       let k = this.known.get(d.id);
       if (!k) {
@@ -112,35 +135,31 @@ export class Downloads {
   private async fetch(k: Known) {
     const { id, size, got } = k.d, fail = (why: string) => { k.settled = true; this.miss(k, why); };
     if (got !== size) return fail("it did not arrive whole");
-    if (this.left() <= 0) return fail(LONG);
-    const no = await this.keep.room(size).catch(() => HERE);
+    const no = await this.within(() => this.keep.room(size).catch(() => HERE));
+    if (no === undefined) return fail(LONG);
     if (no) return fail(no);
-    const into = await this.keep.open(k.file.id).catch(() => null);
-    if (!into) return fail(HERE);
-    const gone = async (why: string) => { await into.drop(); fail(why); };
-    const began = Date.now(), own = this.startMs + (size / LEAST) * 1000, until = began + Math.min(own, this.left()), late = own <= this.left() ? SLOW : LONG;
+    const into = await this.within(() => this.keep.open(k.file.id).catch((e: Error) => (e.message === FULL ? FULL : HERE)), undefined, (x) => (typeof x === "string" ? 0 : x.drop()));
+    if (into === undefined) return fail(LONG);
+    if (typeof into === "string") return fail(into);
+    // Not waited for: a write that hangs would hang this, too.
+    const away = () => { into.drop().catch(() => {}); }, gone = (why: string) => { away(); fail(why); };
+    const began = Date.now(), own = began + this.startMs + (size / LEAST) * 1000, end = began + this.left(), until = Math.min(own, end), late = own <= end ? SLOW : LONG;
     try {
       // The last round asks for what comes after the end: there has to be nothing.
       for (let at = 0; ; ) {
-        const part = await this.before(until, () => this.part(id, at));
-        if (part === undefined) return await gone(late);
-        if (!part || part.length !== Math.min(PART, size - at)) return await gone(NOT_THERE);
+        const part = await this.within(() => this.part(id, at), until);
+        if (part === undefined) return gone(late);
+        if (!part || part.length !== Math.min(PART, size - at)) return gone(NOT_THERE);
         if (!part.length) break;
-        try { await into.write(part); } catch (e) { return await gone((e as Error).message === FULL ? FULL : HERE); }
+        const no = await this.within(() => into.write(part).then(() => "", (e: Error) => (e.message === FULL ? FULL : HERE)), until);
+        if (no === undefined) return gone(late);
+        if (no) return gone(no);
         at += part.length;
       }
-      let held: number;
-      try { held = await into.close(); } catch { return await gone(HERE); }
+      const held = await this.within(() => into.close().catch(() => 0), until, away);
+      if (held === undefined) return gone(late);
+      if (!held) return gone(HERE);
       k.settled = true; const { why: _, ...file } = k.file; k.file = { ...file, size, until: held }; this.tell(k.file);
-    } catch (e) { await into.drop(); throw e; }             // the VM is out of reach, as after Stop: nothing half stays
-    finally { this.spent += Date.now() - began; }
-  }
-  /** What `ask` gives, or nothing if that takes longer than until then. After the deadline nothing is asked. */
-  private async before<T>(until: number, ask: () => Promise<T>): Promise<T | undefined> {
-    if (Date.now() >= until) return undefined;
-    const answer = ask(); answer.catch(() => {});
-    let t: ReturnType<typeof setTimeout> | undefined;
-    try { return await Promise.race([answer, new Promise<undefined>((r) => (t = setTimeout(() => r(undefined), until - Date.now())))]); }
-    finally { clearTimeout(t); }
+    } catch (e) { away(); throw e; }                        // Stop, or the VM is out of reach: nothing half stays
   }
 }

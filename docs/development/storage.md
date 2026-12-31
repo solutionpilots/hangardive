@@ -36,7 +36,7 @@ The first three are written beside themselves first and then moved into place.
 
 A downloaded file (`src/app/files.ts`) is encrypted with AES-256-GCM, with a key of its own that the Keychain seals and that stands at the start of the file. It is written in parts, each bound to its place, so that a file that was cut or changed is not saved. It goes once it is saved, when its job is deleted or falls out of the list, and 30 days after it arrived. While a list of jobs cannot be read, only the age counts, and the files of a job that is deleted still go.
 
-Order: the entry is written first, then the file is removed, when saving and when deleting. An entry without its file is shown as gone. A copy into a chosen folder is private until it is complete, marked before it has its name, and never replaces anything.
+Order: the entry is written first, then the file is removed, when saving and when deleting. An entry without its file is shown as gone. A copy into a chosen folder is private until it is complete, marked before it has its name, and never replaces anything. On a disk without hard links the name is taken with an empty file first and the finished copy moves onto it; if the app ends between the two, the empty file stays. At a start the app removes from a folder only what is surely its own: a random name of its own form and the very file it made. In doubt it leaves it.
 
 What the machine says about a download is not trusted: names, types and addresses have a longest length, and what was announced under an id stays. Each file has to come at 256 KB a second or faster, and all that is fetched before one answer shares ten minutes.
 

@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
+import { chromium } from "playwright-core";
 import { fileStore } from "../src/app/files.ts";
 import { jobList, type Crypt } from "../src/app/history.ts";
 
@@ -55,4 +56,24 @@ test("held files follow the list of jobs: gone ones are shown as gone, saving wr
 
   await call("remove", "two");
   assert.ok(!existsSync(held(ids.other)), "also with a list that is not whole");
+});
+
+test("saving does not take away the line that files may be missing", async () => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM!, args: ["--use-mock-keychain"] });
+  try {
+    const page = await browser.newPage();
+    // The app behind the real page is played: it says nothing on its own.
+    await page.addInitScript(() => { (window as any).hangardive = new Proxy({ saveFiles: async () => "Saved to “Downloads”." } as any, { get: (t, k) => t[k] ?? (String(k).startsWith("on") ? () => {} : () => new Promise(() => {})) }); });
+    await page.goto(pathToFileURL(resolve("src/app/window.html")).href);
+    const shown = () => page.evaluate(() => [...document.querySelectorAll<HTMLElement>("#files p")].filter((p) => !p.hidden).map((p) => p.textContent).join(" "));
+    const job = { id: "j", filesUnsure: true, files: [{ id: "f", name: "a.pdf", size: 3, site: "", until: Date.now() + 3600000 }] };
+    await page.evaluate((s) => (window as any).files(s), job);
+    assert.match(await shown(), /files may be missing/);
+    await page.evaluate(() => (document.querySelector("#files li button") as HTMLButtonElement).click());
+    await page.waitForFunction(() => /Saved to/.test(document.querySelector("#files")!.textContent!));
+    await page.evaluate((s) => (window as any).files({ ...s, files: [{ ...s.files[0], saved: true }] }), job);
+    assert.match(await shown(), /files may be missing/); assert.match(await shown(), /Saved to/);
+    await page.evaluate((s) => (window as any).files({ ...s, id: "other", filesUnsure: false }), job);
+    assert.doesNotMatch(await shown(), /files may be missing|Saved to/);
+  } finally { await browser.close(); }
 });
