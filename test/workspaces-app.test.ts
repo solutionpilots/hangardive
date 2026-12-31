@@ -227,11 +227,12 @@ test("a template is saved, filled in and started with its own models, asks as us
 });
 test("what a broken-off request reports after the next job began is counted for its own job", async () => {
   // The report of the request that Stop breaks off is held back until the next job runs.
-  await app.evaluate(() => { const g = globalThis as any, f = g.fetch; g.fetch = async (...a: any[]) => { try { return await f(...a); } catch (e) { await new Promise((r) => setTimeout(r, 8000)); throw e; } }; });
+  await app.evaluate(() => { const g = globalThis as any, f = g.fetch; g.fetch = async (...a: any[]) => { try { return await f(...a); } catch (e) { await new Promise((r) => setTimeout(r, 15000)); throw e; } }; });
   const first = () => win.evaluate(async () => (await (window as any).hangardive.past()).find((j: any) => j.title === "Slow job")?.used.acts.tokens);
   heard.length = 0; await win.click("#fresh"); await win.click("#machine"); await win.locator(".places button", { hasText: "Browser" }).first().click(); await win.fill("#what", "Slow job"); await win.click("#go"); await until(() => heard.some((h) => h.job === "Slow job"));
   await win.evaluate(() => (window as any).hangardive.stop()); await status(/^Stopped/);
-  await win.click("#fresh"); await win.fill("#what", "Pay the invoice"); await win.click("#go"); await status(/Waiting for approval/); assert.equal(await first(), 0);
+  await win.click("#fresh"); await win.fill("#what", "Pay the invoice"); await win.click("#go"); await until(async () => await first() !== undefined); assert.equal(await first(), 0);      // the next job has begun, the report is still out
+  await status(/Waiting for approval/);
   await until(async () => (await first())! > 0);
   await win.evaluate(() => (window as any).hangardive.stop()); await status(/^Stopped/);
 });
