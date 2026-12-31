@@ -58,6 +58,15 @@ test("a program that lost the workspace of its job adds nothing to it, and canno
     may = false; assert.match((await ask("send_instruction", more, "right")).error, /no longer allows/); assert.deepEqual(added, ["more"]); s.destroy();
   } finally { bridge.close(); rmSync(folder, { recursive: true, force: true }); }
 });
+test("looking whether a job could start never asks the person, and says no path of this Mac", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "b-")), seen: unknown[] = [];
+  const bridge = new Bridge(folder, { allowed: async () => assert.fail("asked"), mayAll: () => false, start: async () => assert.fail("started"), check: (who, machine, space) => { seen.push([who, machine, space]); return { can_start: false, reason: "not_ready", why: "ENOENT: open '/Users/someone/x'" }; } });
+  try {
+    await new Promise((ok) => setTimeout(ok, 100)); const s = connect(bridge.path), lines = createInterface({ input: s })[Symbol.asyncIterator](), ask = async (args?: object) => { s.write(JSON.stringify({ id: 1, tool: "check_job", client: "Tester", args }) + "\n"); return JSON.parse(String((await lines.next()).value)); };
+    const { ok } = await ask({ machine: " Work ", workspace: " " }); assert.match((await ask({ workspace: 7 })).error, /has to be a text/); assert.deepEqual([ok.can_start, ok.reason], [false, "not_ready"]); assert.doesNotMatch(ok.why, /Users/);
+    await ask(); await ask({ machine: "Browser", workspace: "A" }); const who = { name: "Tester", id: "" }; assert.deepEqual(seen, [[who, "Work", ""], [who, "", ""], [who, "", "A"]]); s.destroy();
+  } finally { bridge.close(); rmSync(folder, { recursive: true, force: true }); }
+});
 test("a program loses the right to add to a job on a machine but can still read its answer", async () => {
   const folder = mkdtempSync(join(tmpdir(), "b-")), machine = { id: "m", others: true };
   const job = Object.assign(new EventEmitter(), { state: { id: "j", title: "x", status: "running", mode: "usual", answer: "ready" }, instruct: () => true });

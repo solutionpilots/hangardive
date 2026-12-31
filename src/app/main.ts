@@ -15,9 +15,10 @@ import { limits } from "../core/reach.ts";
 import { Attention } from "./attention.ts";
 import { Panel, type Click, type Shown } from "./panel.ts";
 import { readInput } from "./input.ts";
-import { Bridge, mayAdd, type Caller } from "./bridge.ts";
+import { BOTH, Bridge, mayAdd, type Caller } from "./bridge.ts";
+import type { Check } from "../mcp/tools.ts";
 import { granted, jobText, type Workspace } from "../core/workspaces.ts";
-import { allOf, allowClient, allowIn, answerOffer, autoUpdate, choices, chooseRole, extra, isAllowed, known, lock, lookForModels, machineChannels, mayAll, offer, openSettings, panelWanted, poses, spaceNamed, spaceOf, spacesShown, settingsWindow, tellSettings, unlock, modelFor, rolesForJob, settingsChannels, startSettings, updateChannels } from "./settings.ts";
+import { allOf, allowClient, allowIn, answerOffer, autoUpdate, choices, chooseRole, extra, isAllowed, keyless, known, lock, lookForModels, machineChannels, mayAll, offer, openSettings, panelWanted, poses, spaceNamed, spaceOf, spacesShown, settingsWindow, tellSettings, unlock, modelFor, rolesChosen, rolesForJob, settingsChannels, startSettings, updateChannels } from "./settings.ts";
 import { Updates } from "./updates.ts";
 import { jobList, type Listed } from "./history.ts";
 import { openReport, startReport } from "./report.ts";
@@ -264,10 +265,17 @@ function begin(make: () => Work): Work {
   try { send("past", past); changed(); } catch (e) { console.error("a window was not told about the new job:", (e as Error).message); }
   return now;
 }
+const noImage = () => (!renewing && imageState(place) !== "ready" ? "The VM is not set up yet. The person can do this in the app." : "");
+/** Why no job of another program can start now, or "". A job that has given its answer makes room, but the page of the person's own job is not taken away. */
+function full(): string {
+  if (closing) return "HangarDive is closing."; if (loggingOut) return "The Mac is shutting down.";
+  if (queued()) return "The person has more jobs waiting. Try again later.";
+  if (job?.state.status === "open") return job.state.client ? "" : "The person still has the page of their last job open. Try again in a few minutes.";
+  return busy() || preparing ? "Another job is still running." : "";
+}
 /** Jobs in words begin with an empty page and may use the network. The two test jobs, and jobs in the app's own tests, stay on the test page without any. */
 function start(title: string, plan: Planner, second: Judge | null = null, online = false, client = "", mode: Mode = "usual", space = spaceOf("")!): Work {
-  free();
-  if (!renewing && imageState(place) !== "ready") throw new Error("The VM is not set up yet. The person can do this in the app.");
+  free(); const missing = noImage(); if (missing) throw new Error(missing);
   const dial = dialFor(space.browser);                      // as it is now, for the whole job
   return begin(() => {
     const made: Job = new Job(title, () => startVm(place, online ? new Relay((h, ok) => made.contacted(h, ok), dial) : undefined), plan, undefined, undefined, second, online, { ...extra(space.id, space), client, mode, linger: linger() }); within.set(made, space);
@@ -300,10 +308,9 @@ let dropped: Promise<unknown> = Promise.resolve();
 const CHANGED = "The models or the permission changed meanwhile. Try again.";
 /** The one way a job in words starts. The slot is taken before anything is prepared. */
 async function startOn(what: string, roles: Roles, client: Caller | null, machine?: string, space = "", still: (at: Workspace) => boolean = () => true, waited = false): Promise<Work> {
-  if (client && queued()) throw new Error("The person has more jobs waiting. Try again later.");
-  // A job that has given its answer makes room. The page of the person's own job is not taken away by another program.
+  const no = client ? full() : ""; if (no) throw new Error(no);
+  // A job that has given its answer makes room.
   if (job?.state.status === "open") {
-    if (client && !job.state.client) throw new Error("The person still has the page of their last job open. Try again in a few minutes.");
     const last = job; last.stop(); await last.finished; await dropped;
   }
   const at = spaceOf(space); if (!at) throw new Error("This workspace was deleted.");       // never another one instead
@@ -351,7 +358,7 @@ const allowed = (who: Caller, gone: AbortSignal) => permitted(who, "", gone);
 /** The name for the person. A program that only says it is the connected one is told apart. */
 const titled = (who: Caller) => (poses(who) ? `${who.name} (not the connected one)` : who.name);
 /** What a program was allowed: these models, and whether it may come into sign-ins that are kept. */
-const deal = (roles: Roles, space: Workspace) => terms(roles) + (space.stay ? " with kept sign-ins" : "");
+const deal = (roles: Chosen, space: Workspace) => terms(roles) + (space.stay ? " with kept sign-ins" : "");
 /** For "Default" the question that lets a program in at all, for another workspace one more. */
 async function permitted(who: Caller, id: string, gone: AbortSignal): Promise<string | null> {
   const roles = await rolesForJob(id), at = spaceOf(id); if (!at) throw new Error("This workspace was deleted.");
@@ -368,6 +375,37 @@ async function permitted(who: Caller, id: string, gone: AbortSignal): Promise<st
     return yes;
   })();
   try { return (await asking) && yet() ? agreed : null; } finally { asking = null; }
+}
+
+/** The machine or the workspace another program named, as an id. Neither is the browser with the settings of Default. A name it may not use sounds like one that does not exist. */
+function named(client: Caller, machine: string, space: string): { machine?: string; space: string } {
+  if (space && space.toLowerCase() !== "default") {
+    const w = spaceNamed(space), open = client.id ? spacesShown().filter((s) => spaceOf(s.id)!.others.some((g) => g.id === client.id)).map((s) => `“${s.name}”`) : [];
+    if (!w?.others.some((g) => client.id && g.id === client.id)) throw new Error(`There is no workspace with this name that you may use. ${open.length ? `You may use ${open.join(", ")}.` : client.id ? "The person can allow one in the app, under Settings, Workspaces." : "For that, the person connects your program with the button in the app, under Settings, Other programs."}`);
+    return { space: w.id };
+  }
+  // By name only. "Browser" is the engine that needs no machine. A machine takes jobs from other programs only if the person said so for it.
+  if (!machine || machine.toLowerCase() === "browser") return { space: "" };
+  const own = desk.store.shared(machine); if (!own) throw new Error("There is no machine with this name that other programs may use. The person can allow one in the app, under Settings, Machines.");
+  return { machine: own, space: "" };
+}
+/** Whether a job of this program could start now, in the order in which `start` finds out. It only looks: no question, no key, no machine. Who is not allowed yet learns that and nothing else. */
+function check(client: Caller, machine: string, space: string): Check {
+  const no = (reason: Check["reason"], why: string): Check => ({ can_start: false, reason, why });
+  const may = (id: string, where: string) => {
+    const at = spaceOf(id)!, ok = (agreed: string | null) => (id ? granted(at, client.id, agreed) : isAllowed(client, agreed)), ask = no("needs_permission", `The person has to allow this program to hand over jobs${where} in the app. start_job is the way to ask them.`);
+    // Without two models nobody can say whether they are the ones the program was allowed. That it was allowed at all is enough then, and the sentence names none.
+    let roles: Chosen; try { roles = rolesChosen(id); } catch (e) { return ok(null) ? no("no_model", (e as Error).message) : ask; }
+    const missing = keyless(roles); return !ok(deal(roles, at)) ? ask : missing ? no("no_model", missing) : null;
+  };
+  const first = may("", ""); if (first) return first;
+  if (machine && space) throw new Error(BOTH);
+  let at: ReturnType<typeof named>; try { at = named(client, machine, space); } catch (e) { return no("unknown_name", (e as Error).message); }
+  const there = at.space ? may(at.space, " in this workspace") : null; if (there) return there;
+  const why = full(); if (why) return no("busy", why);
+  const missing = at.machine ? desk.store.hinders(at.machine, job?.state.status === "open" && on.get(job)?.spec.id === at.machine) : { busy: false, why: noImage() };
+  if (missing?.why) return no(missing.busy ? "busy" : "not_ready", missing.why);
+  return { can_start: true, reason: "ready", why: "A job could start now. start_job checks everything again." };
 }
 
 /** What the window shows about the VM image, and the one time it is made. */
@@ -397,8 +435,10 @@ function browserAge(): string {
 }
 
 type Roles = Awaited<ReturnType<typeof rolesForJob>>;
+/** The same without the keys. */
+type Chosen = ReturnType<typeof rolesChosen>;
 /** Exactly these two models at these addresses. Of an address on this Mac also what was said about it: that the app cannot see further, or where Ollama passes it on. An older yes, to "goes to no model provider", does not count for either. The window gives it back when a job starts. */
-const terms = ({ acts, checks }: Roles) => JSON.stringify([acts, checks].map((m) => [m.model, m.provider.id, m.provider.style, m.provider.url, ...(isLocal(m.provider.url) ? [passedTo(m.provider, m.model) || "unseen"] : [])]));
+const terms = ({ acts, checks }: Chosen) => JSON.stringify([acts, checks].map((m) => [m.model, m.provider.id, m.provider.style, m.provider.url, ...(isLocal(m.provider.url) ? [passedTo(m.provider, m.model) || "unseen"] : [])]));
 
 /** The place the window names: "" the browser with "Default", "space:…" another workspace, else a machine. */
 const spaceIn = (place: unknown) => (typeof place === "string" && place.startsWith("space:") ? place.slice(6) : "");
@@ -549,22 +589,18 @@ else {
     });
     handle("forget", () => job?.forget());
     handle("instruct", (text: unknown, id: unknown) => job?.state.id === id && job!.instruct(String(text)));
-    if (process.platform === "darwin") bridge = new Bridge(join(app.getPath("userData"), "mcp"), { allowed, known,
+    if (process.platform === "darwin") bridge = new Bridge(join(app.getPath("userData"), "mcp"), { allowed, known, check,
       mayAdd: (who, j) => mayAdd(who, on.get(j)?.spec.id, within.get(j)?.id, desk.store, spaceOf),
       mayAll: (who, agreed, j) => { const w = within.get(j), now = w?.id ? spaceOf(w.id) : undefined; return w?.id ? !!now && now.others.some((g) => g.id === who.id && mayAll(who, g.agreed, now)) : mayAll(who, agreed); }, start: async (task, client, agreed, machine, space, gone) => {
       const roles = await rolesForJob(), changed = CHANGED;
       if (deal(roles, spaceOf("")!) !== agreed || !isAllowed(client, agreed)) throw new Error(changed);
-      if (space && space.toLowerCase() !== "default") {
-        const w = spaceNamed(space), open = client.id ? spacesShown().filter((s) => spaceOf(s.id)!.others.some((g) => g.id === client.id)).map((s) => `“${s.name}”`) : [];
-        if (!w?.others.some((g) => client.id && g.id === client.id)) throw new Error(`There is no workspace with this name that you may use. ${open.length ? `You may use ${open.join(", ")}.` : client.id ? "The person can allow one in the app, under Settings, Workspaces." : "For that, the person connects your program with the button in the app, under Settings, Other programs."}`);
-        const yes = await permitted(client, w.id, gone); if (!yes || gone.aborted) throw new Error("The person did not allow this program to use this workspace.");
-        const mine = await rolesForJob(w.id), now = spaceOf(w.id); if (!now || !granted(now, client.id, yes) || deal(mine, now) !== yes) throw new Error(changed);
-        return startOn(task, mine, client, undefined, w.id, (at) => granted(at, client.id, yes) && deal(mine, at) === yes);
+      const to = named(client, machine, space);
+      if (to.space) {
+        const yes = await permitted(client, to.space, gone); if (!yes || gone.aborted) throw new Error("The person did not allow this program to use this workspace.");
+        const mine = await rolesForJob(to.space), now = spaceOf(to.space); if (!now || !granted(now, client.id, yes) || deal(mine, now) !== yes) throw new Error(changed);
+        return startOn(task, mine, client, undefined, to.space, (at) => granted(at, client.id, yes) && deal(mine, at) === yes);
       }
-      // By name only. "Browser" is the engine that needs no machine. A machine takes jobs from other programs only if the person said so for it.
-      const wanted = !!machine && machine.toLowerCase() !== "browser", own = wanted ? desk.store.named(machine!) : null;
-      if (wanted && !own?.others) throw new Error("There is no machine with this name that other programs may use. The person can allow one in the app, under Settings, Machines.");
-      return startOn(task, roles, client, own?.id, "", (at) => isAllowed(client, agreed) && deal(roles, at) === agreed && (!own || desk.store.named(machine!)?.others === true));
+      return startOn(task, roles, client, to.machine, "", (at) => isAllowed(client, agreed) && deal(roles, at) === agreed && (!to.machine || desk.store.shared(machine) === to.machine));
     } });
     changed();
     show();

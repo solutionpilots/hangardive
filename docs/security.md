@@ -44,7 +44,7 @@ For Keychain logins, the small program that reads them asks for Touch ID or your
 
 **Keys.** API keys are encrypted with a key from your Keychain, bound to the address you entered, and never sent into the virtual machine.
 
-**Other programs.** The MCP connection is a socket that only your user account can open. A program needs your permission once, sees only its own jobs, and has no tool to approve anything or read a login. That permission is for the browser. A saved machine takes a job from another program only after you allow it for that machine. A workspace does so only for a program connected with the button: that one has a key in its own settings, of which the app keeps only the hash.
+**Other programs.** The MCP connection is a socket that only your user account can open. A program needs your permission once, sees only its own jobs, and has no tool to approve anything or read a login. Before you allow it, `check_job` tells it only that it needs your permission. For a machine or workspace it may not use, the answer is the same as for one that does not exist. That permission is for the browser. A saved machine takes a job from another program only after you allow it for that machine. A workspace does so only for a program connected with the button: that one has a key in its own settings, of which the app keeps only the hash.
 
 ## What you have to trust
 

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { State } from "../core/job.ts";
 import { ENDED, INSTRUCTION_LIMIT, type Work } from "../core/work.ts";
-import { programName, TOOLS, type Request } from "../mcp/tools.ts";
+import { programName, TOOLS, type Check, type Request } from "../mcp/tools.ts";
 
 /** The longest names there can be. */
 const NAMES: Record<string, number> = { machine: 60, workspace: 60, login: 80 };
@@ -28,6 +28,8 @@ export type Desk = {
   /** Whether this program may still give work to this job. The person can take away its machine or workspace. */
   mayAdd?: (client: Caller, job: Work) => boolean;
   mayAll: (client: Caller, agreed: string, job: Work) => boolean;
+  /** Whether `start` could work now, for the same names. Only looks, and tells a program that is not allowed nothing but that. `machine`: "" for the browser. Throws if both are named. */
+  check?: (client: Caller, machine: string, space: string) => Check;
   /** Starts a job, or throws a sentence for the program. `machine`: the name of a saved one, else the browser. `space`: the name of a workspace, else "Default". */
   start: (task: string, client: Caller, agreed: string, machine: string, space: string, gone: AbortSignal) => Promise<Work>;
 };
@@ -37,6 +39,12 @@ const SETTLED = ["open", ...ENDED], KEPT = 20;
 const UNCLEAR = "Nobody knows whether the last step happened: an order, a message or a payment may already have gone out. Do not simply start this job again. Ask the person to check it first.";
 /** What a start_job with a request_id has brought. `what`: a hash of its content, so that no words of a deleted job stay. `state`: that of the job, none once the person has deleted it. */
 type Begun = { what: string; made: Promise<void>; id?: string; state?: State };
+/** Where a job shall run, as the program wrote it. `whole`: on a machine of its own, not in the browser. */
+function target(a: Request["args"]) {
+  const machine = typeof a.machine === "string" ? a.machine.trim() : "", space = typeof a.workspace === "string" ? a.workspace.trim() : "";
+  return { machine, space, whole: !!machine && machine.toLowerCase() !== "browser" };
+}
+export const BOTH = "A machine has its own settings and takes no workspace.";
 /** Paused for a reason, such as a model that does not answer. The person's own pause gives none. */
 const halted = (s: State) => s.status === "paused" && !!s.notice;
 /** A path of this Mac would tell a program the person's name and folders. */
@@ -80,14 +88,17 @@ export class Bridge {
     try { return await this.answer(r, s, client, own, a, gone.signal); } finally { s.off("close", end); }
   }
   private async answer(r: Request, s: Socket, client: Caller, own: string, a: Request["args"], gone: AbortSignal): Promise<unknown> {
+    if (r.tool === "check_job") {                            // before anything that asks the person
+      const { machine, space, whole } = target(a), c = this.desk.check?.(client, whole ? machine : "", space); if (!c) throw new Error("There is no such tool.");
+      return { ...c, why: plain(c.why) };
+    }
     const agreed = await this.desk.allowed(client, gone); if (s.destroyed) throw new Error("The program is gone.");      // nobody is left who wants this
     if (!agreed) throw new Error("The person did not allow this program to hand over jobs.");
     const mine = () => this.jobs.filter((j) => this.from.get(j) === own);
     if (r.tool === "list_jobs") return mine().map((j) => this.say(j.state));
     if (r.tool === "start_job") {
       const task = String(a.task).trim(); if (task.length > 4000) throw new Error("The job is longer than 4,000 characters.");
-      const machine = typeof a.machine === "string" ? a.machine.trim() : "", whole = !!machine && machine.toLowerCase() !== "browser", space = typeof a.workspace === "string" ? a.workspace.trim() : "";
-      if (whole && space) throw new Error("A machine has its own settings and takes no workspace.");
+      const { machine, space, whole } = target(a); if (whole && space) throw new Error(BOTH);
       // Saved logins belong to websites in the browser. On a machine the person signs in.
       const login = typeof a.login === "string" && !whole ? a.login.trim() : "", words = task + (login ? `\nUse the saved login “${login}” where a sign-in is needed.` : "");
       const start = async () => {
