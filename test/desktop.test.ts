@@ -381,7 +381,7 @@ test("in control: a window that opens after the number does not get Space", asyn
   t.job.input([letter("ü")]); await sleep(600); assert.equal(t.keys(), 'ctrl shift u "fc"'); assert.match(t.job.state.notice, /a dialog opened/); t.job.stop(); await t.job.finished;
 });
 test("in control: a pasted line break and a letter, then one without a key by itself: the field for a password is still known", async () => {
-  const t = setup([["ask help"]], { screen: WRITER, onInput: (e, show) => { const x = e[0]; if (x.t === "key" && x.key === "enter") setTimeout(() => show({ ...WRITER, Passwort: [300, 300] }), 40); else if (x.t === "text") show(WRITER); } }); await t.until("waiting"); t.job.take(); t.sent.length = 0;
+  const t = setup([["ask help"]], { screen: WRITER, onInput: (e, show) => { const x = e[0]; if (x.t === "key" && x.key === "enter") setTimeout(() => show({ ...WRITER, Passwort: [300, 300] }), 5); else if (x.t === "text") show(WRITER); } }); await t.until("waiting"); t.job.take(); t.sent.length = 0;
   await t.job.paste("\na", async () => "keep"); await sleep(600); t.job.input([letter("ü")]); await sleep(400);
   assert.equal(t.keys(), 'enter "a"'); assert.match(t.job.state.notice, /password field/); t.job.stop(); await t.job.finished;
 });
