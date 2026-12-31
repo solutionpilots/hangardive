@@ -173,6 +173,23 @@ $("add").onclick = () => add({ name: "", style: "auto", url: "https://", models:
 const show = (r) => { head(r.ok); for (const p of now.providers) if (![...document.forms].some((f) => f.dataset.id === p.id)) $("providers").append(card(p)); };
 // Only once the scripts after this one are there: they draw parts of the page.
 addEventListener("DOMContentLoaded", () => void window.settings.get().then((r) => { show(r); return window.settings.look().then(show); }));
+/** Local models: one button that goes from looking to loading. While Ollama is not there yet, it is looked for again and again. */
+let onMac = { state: "idle" };
+function drawLocal(v) {
+  const was = onMac.state; onMac = v;
+  $("local-text").textContent = v.text; const b = $("local-go"); b.textContent = v.button; b.disabled = false; b.classList.toggle("go", v.state === "offer");
+  $("local-busy").hidden = v.state !== "busy"; if (v.state === "busy") { $("local-busy").querySelector("progress").value = v.done; $("local-busy").querySelector("small").textContent = `${Math.floor(v.done * 100)} %`; }
+  if (was === "busy" && v.state !== "busy") void window.settings.get().then(show);
+}
+const answered = (r) => drawLocal(r.ok ?? { state: "failed", text: r.error, button: "Check Again" });
+$("local-go").onclick = async () => {
+  const v = onMac, b = $("local-go");
+  if (v.state === "ollama") return void window.settings.open("ollama-download").then((r) => { if (r.error) $("local-text").textContent = r.error; });
+  b.disabled = true;
+  answered(await (v.state === "busy" ? window.settings.localStop() : v.state === "offer" ? window.settings.localGet(v.key) : window.settings.local(true)));
+};
+setInterval(async () => { if (onMac.state !== "ollama" || document.hidden) return; const r = await window.settings.local(true); if (onMac.state === "ollama") answered(r); }, 3000);
+window.settings.onLocal(drawLocal); void window.settings.local(false).then(answered);
 /** Updates: what is installed, what is loaded, and the switch. */
 function updates(r, problem = "") {
   const u = r.ok; if (!u) return void ($("update-text").textContent = r.error);

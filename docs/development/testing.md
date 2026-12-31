@@ -57,6 +57,8 @@ Answers and questions are compared with patterns, which cannot know every wordin
 
 The keys are taken out of everything that is shown or kept, but the answers of the models are in it. A job on the desktop ends when it has written more than 50 MB or 200 files into the shared folder.
 
+**Which local models the app suggests** stands in `PAIRS` in `src/core/local.ts`. A pair goes in only if it did every job right in three runs on a Mac, with the memory measured while the jobs ran (`ollama ps`, and the memory of the machine). Each entry names the exact version by its digest, so a model that Ollama has renewed meanwhile is not set.
+
 **A failure that somebody reports becomes a new case**: rebuild the page that caused it as simply as possible in `cases.ts`, without anything private, say in code what the right result is, and write the two courses.
 
 ## The documentation

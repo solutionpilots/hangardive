@@ -30,7 +30,7 @@ Open HangarDive and press **Set Up**. It downloads Debian and Chromium, about 35
 
 ## 3. Choose the models
 
-Open **Settings, Models**, unfold a provider, enter its API key and save. Ollama appears by itself while it runs. Then choose two models:
+Open **Settings, Models**, unfold a provider, enter its API key and save. Ollama appears by itself while it runs. Without a key, **Set Up** under [On this Mac](guide/models.md#models-on-this-mac) looks for local models that your Mac can run. Then choose two models:
 
 - **Agent** sees the page and plans the steps.
 - **Checked by** judges the steps. Take one of a different family.

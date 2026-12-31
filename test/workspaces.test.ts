@@ -21,6 +21,7 @@ import { DEFAULTS } from "../src/core/models.ts";
 import { readTarget } from "../src/core/reach.ts";
 import { judge } from "../src/core/rules.ts";
 import { granted, jobText, loginsIn, readWorkspace } from "../src/core/workspaces.ts";
+import { PAIRS } from "../src/core/local.ts";
 
 const db = readTarget("db.example.com:443"), whole = { id: "a", name: "Accounting", browser: { mode: "only", only: [db] }, mode: "all", words: ["falcon"], instructions: "Begin at login.example.", logins: { "1": "ask", "2": "alone" }, stay: true, remember: true, hide: false, models: null, others: [{ id: "c", agreed: "x", reach: { mode: "only", only: [db] } }] };
 
@@ -466,4 +467,55 @@ test("a provider of one's own and the models chosen from it are there after ever
 test("one provider that cannot be read takes neither the others with it nor the models chosen from them", () => {
   const good = { id: "p", name: "P", style: "chat", url: "https://p.example", models: ["m"] }, m = { provider: "p", model: "m" };
   for (const bad of [{ ...good, id: "q", style: "later" }, 7, { ...good, name: "Twice" }]) { const r = readSaved(JSON.stringify({ settings: { providers: [good, bad], acts: m, checks: m }, keys: {}, more: {} })); assert.deepEqual([r.settings.providers.map((p) => p.name), r.settings.acts, r.settings.checks], [["P"], m, m]); assert.ok(r.lost.includes("the providers and the chosen models")); }
+});
+test("local models: nothing is loaded or set before the person says so, and only what was tested is set", async (t) => {
+  let models: any[] = [], pulls: string[] = [], calls = 0, there = false, newer = false, wait: Promise<void> | null = null;
+  const ollama = createServer(async (q, r) => {
+    r.setHeader("connection", "close"); calls++; let raw = ""; for await (const c of q) raw += c;
+    if (q.url === "/api/tags" && there) return r.end(JSON.stringify({ models }));
+    if (q.url !== "/api/pull") { r.writeHead(404); return r.end(); }
+    const { model } = JSON.parse(raw); pulls.push(model); r.write(`${JSON.stringify({ status: "pulling a", digest: "a", total: 1, completed: 1 })}\n`); if (wait) await wait; if (r.destroyed) return;
+    models.push({ name: model, digest: newer ? "sha-newer" : `sha-${model}`, capabilities: [model === "judge:latest" ? "decision" : "completion"] }); r.end(`${JSON.stringify({ status: "success" })}\n`);
+  });
+  await new Promise<void>((ok) => ollama.listen(0, "127.0.0.1", ok)); const url = `http://127.0.0.1:${(ollama.address() as any).port}`;
+  process.env.HANGARDIVE_OLLAMA = url; t.after(() => { delete process.env.HANGARDIVE_OLLAMA; PAIRS.length = 0; ollama.closeAllConnections(); ollama.close(); });
+  plant(); const s = await launch(); s.loadSettings(); s.open(); const look = () => s.call("local", true) as Promise<any>, chosen = () => { const x = JSON.parse(readFileSync(file(), "utf8")).settings; return [x.acts, x.checks]; }, untouched = () => assert.deepEqual(chosen(), [one, one]);
+  // Without a tested pair the app says so and asks nobody.
+  let v = await look(); assert.equal(v.state, "no"); assert.match(v.text, /suggests none/); assert.equal(calls, 0);
+  PAIRS.push({ acts: { model: "act:9b", digest: "sha-act:9b", bytes: 2 }, checks: { model: "judge:latest", digest: "sha-judge:latest", bytes: 1 }, takes: 1, from: 1 });
+  v = await look(); assert.deepEqual([v.state, v.button], ["ollama", "Get Ollama"]); await assert.rejects(s.call("local-get", "x"), /changed/);
+  there = true; v = await look(); assert.deepEqual([v.state, v.button], ["offer", "Download and Use"]); assert.match(v.text, /act:9b.*judge:latest.*Download: 1 GB/s); assert.deepEqual(pulls, []); untouched();
+  await assert.rejects(s.call("local-get", "another offer"), /changed/); assert.deepEqual(pulls, []);
+  // A version that was not tested is not set.
+  newer = true; v = await s.call("local-get", v.key) as any; assert.equal(v.state, "failed"); assert.match(v.text, /another version of act:9b/); untouched();
+  // Stop: nothing more is loaded, nothing is set.
+  models = []; pulls = []; newer = false; let release = () => {}; wait = new Promise((ok) => { release = ok; });
+  v = await look(); let run = s.call("local-get", v.key) as Promise<any>; await until(() => pulls.length); assert.equal((await look()).state, "busy"); await s.call("local-stop"); v = await run; assert.equal(v.state, "idle"); assert.deepEqual(pulls, ["act:9b"]); untouched(); release();
+  // What the person chooses meanwhile stays.
+  models = []; pulls = []; wait = new Promise((ok) => { release = ok; });
+  v = await look(); run = s.call("local-get", v.key) as Promise<any>; await until(() => pulls.length); await s.call("role", "acts", two, ""); release(); v = await run; assert.equal(v.state, "done"); assert.match(v.text, /choose them above/); assert.deepEqual(chosen(), [two, one]);
+  // Both are there now: nothing to load, and both are set.
+  wait = null; pulls = []; v = await look(); assert.deepEqual([v.state, v.button], ["offer", "Use These"]); v = await s.call("local-get", v.key) as any; assert.equal(v.state, "done"); assert.deepEqual(pulls, []);
+  assert.deepEqual(chosen(), [{ provider: "ollama", model: "act:9b" }, { provider: "ollama", model: "judge:latest" }]);
+  const p = JSON.parse(readFileSync(file(), "utf8")).settings.providers.find((o: any) => o.id === "ollama"); assert.deepEqual([p.style, p.url, p.decides], ["ollama", `${url}/v1`, ["judge:latest"]]);
+});
+test("the settings window: the button first looks, and loads only the offer on the screen when pressed again", async () => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM!, args: ["--use-mock-keychain"] });
+  try {
+    const page = await browser.newPage(), errors: string[] = []; page.setDefaultTimeout(5000); page.on("pageerror", (e) => errors.push(e.message));
+    await page.addInitScript(() => {
+      const s = { op: false, logins: [], mode: "usual", panel: true, words: [], clients: [], base: { instructions: "", stay: false, remember: false, kept: false }, spaces: [], token: false, mcp: "", providers: [], acts: null, checks: null, styles: {}, warnings: [], notice: "", keys: [] };
+      const ok = async () => ({ ok: structuredClone(s) }), quiet = () => {}, said: unknown[][] = (window as any).said = [], idle = { state: "idle", text: "No key needed.", button: "Set Up" };
+      const offer = { state: "offer", text: "act:9b as Agent. Download: 1 GB.", button: "Download and Use", key: "exactly this" };
+      (window as any).settings = new Proxy({ programs: async () => ({ ok: [] }), updates: async () => ({ ok: { phase: "off", text: "", current: "0", auto: true } }), machines: () => new Promise(quiet), onUpdates: quiet, onMachines: quiet, onTab: quiet, onLocal: (f: unknown) => { (window as any).hear = f; },
+        local: async (look: boolean) => { said.push(["local", look]); return { ok: look ? offer : idle }; }, localGet: (key: string) => { said.push(["get", key]); return new Promise(quiet); }, localStop: async () => { said.push(["stop"]); return { ok: idle }; } } as any, { get: (t, k) => t[k] ?? ok });
+    });
+    await page.goto(pathToFileURL(resolve("src/app/settings.html")).href); const go = page.locator("#local-go"), said = () => page.evaluate(() => (window as any).said);
+    await page.getByText("No key needed.").waitFor(); assert.deepEqual(await said(), [["local", false]]);
+    await go.click(); await page.getByText("act:9b as Agent. Download: 1 GB.").waitFor(); assert.equal(await go.textContent(), "Download and Use"); assert.deepEqual(await said(), [["local", false], ["local", true]]);
+    await go.click(); await page.waitForFunction(() => (window as any).said.length === 3); assert.deepEqual((await said())[2], ["get", "exactly this"]);
+    await page.evaluate(() => (window as any).hear({ state: "busy", text: "Loading.", button: "Stop", done: 0.42 })); await page.getByText("42 %").waitFor(); assert.equal(await go.textContent(), "Stop"); assert.equal(await go.isEnabled(), true);
+    await go.click(); await page.getByText("No key needed.").waitFor(); assert.deepEqual((await said())[3], ["stop"]); assert.equal(await page.locator("#local-busy").isVisible(), false);
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
 });
