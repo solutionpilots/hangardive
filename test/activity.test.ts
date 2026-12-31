@@ -63,6 +63,16 @@ test("a step says whether the second model, an earlier yes or no question at all
   assert.deepEqual(await by("usual", async () => ({ level: "important", covered: true, why: "it uploads" }), "Upload", true, true, 2), ["You allowed it", "You had allowed this for the rest of the job", "You allowed it for the rest of the job"]);
   assert.deepEqual(await by("usual", null, "Pay", false), ["You refused"]);
 });
+test("the question and the step name what else a click presses, uncut, also in the export and when it did not happen", async () => {
+  const outer = `Invoice for ${"the parcels of this month ".repeat(8)}Pay now`, facts = { label: "View invoice", also: [["button", outer], ["link", "Shop"]] }, says = `“View invoice”, which also presses “${outer}” and “Shop” on shop.example`;
+  const t = setup(click, null, {}, { facts }); await t.until("waiting"); t.job.reply(t.job.state.ask!.id, true, true); await t.job.finished;
+  const log = t.job.listed().log!; assert.ok(log.some((e) => e.what === "approval" && e.text.startsWith(`Asked: Click ${says}. Reasons: `) && e.text.includes("Paying")), t.texts("approval").join("\n"));
+  assert.equal(log.find((e) => e.what === "step")!.text, `Clicked ${says}`); assert.equal(log.find((e) => e.what === "step")!.by, "You allowed it");
+  assert.ok(asText(t.job.listed()).includes(`Clicked ${says}`)); assert.ok(readLog(JSON.parse(JSON.stringify(t.job.listed()))).log!.some((e) => e.text === `Clicked ${says}`));
+  let n = 0; const not = setup(async () => (n++ ? { done: "ok" } : { id: 1 }), null, {}, { facts, commit: { ok: false, why: "the page changed" } }); await not.until("waiting"); not.job.reply(not.job.state.ask!.id, true, true); await not.job.finished;
+  assert.equal(not.texts("step")[0], `Not carried out: Clicked ${says}, but the page changed`);
+});
+
 test("a job that a program stops names the program in the log, and no rule as the reason", async () => {
   const folder = mkdtempSync(join(tmpdir(), "a-")), t = setup(click, null, { client: "Tester" });
   const bridge = new Bridge(folder, { allowed: async () => "yes", mayAll: () => false, start: async () => t.job });

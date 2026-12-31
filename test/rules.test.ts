@@ -129,3 +129,15 @@ test("a broken escape in an address, or letters of another alphabet that look li
   for (const label of ["D\u0435lete", "\u0420ay now", "Delete \u0430ccount"]) assert.equal(judge(f({ label })).heavy, true, label);
   assert.equal(judge(f({ label: "D\u0435tails of \u041f\u0440\u0438\u0432\u0435\u0442", role: "a", href: "https://a.example/a%20b?q=100%" })).reasons.length, 0);
 });
+test("what else a click sets off counts as well, and only ever adds", () => {
+  const also = (kind: string, label: string, x: Partial<Facts> = {}, own: string[] = [], act: any = { do: "click" }) => judge(f({ label: "View invoice", also: [[kind, label]], ...x }), act, own);
+  for (const kind of ["button", "link"]) for (const label of ["Pay now", "Delete"]) for (const act of [{ do: "click" }, { do: "enter" }, { do: "confirm", text: "Sure?" }]) assert.deepEqual([also(kind, label, {}, [], act).heavy, also(kind, label, {}, [], act).repeat], [true, false], `${kind} ${label} ${act.do}`);
+  assert.deepEqual(also("button", "Send").reasons, ["Sending"]); assert.deepEqual(also("file", "Picture").reasons, ["Uploading"]); assert.deepEqual(also("button", "OK").reasons, ["A button that only says “OK”"]);
+  assert.deepEqual(also("link", "OK").reasons, []); assert.deepEqual(also("link", "How we send and handle your parcels every day").reasons, []);      // where a link leads counts already
+  assert.deepEqual(also("link", "Falcon", {}, ["falcon"]).reasons, ["your word “falcon”"]); assert.deepEqual(also("button", "Pay now", {}, [], { do: "type", text: "x" }).reasons, []);
+  // Nothing around it takes a question away, and what was allowed for the job counts only with the same things around it.
+  for (const x of [{ label: "Pay now" }, { label: "Delete" }, { label: "OK" }, { label: "Send" }]) for (const [kind, label] of [["button", "Cancel"], ["button", "Skip"], ["link", "Show"], ["button", "Remember this device"]]) {
+    const was = judge(f({ ...x, dialog: "Remember this device?" })), is = also(kind, label, { ...x, dialog: "Remember this device?" }); assert.ok(was.reasons.every((r) => is.reasons.includes(r)) && is.heavy >= was.heavy && is.repeat <= was.repeat, `${x.label} ${label}`); }
+  const skip = { label: "Skip", near: "Remember this device?" }; assert.equal(judge(f(skip)).quiet, true); assert.equal(also("button", "Pay now", skip).quiet, undefined);
+  assert.notEqual(sameAction(f({ also: [["button", "Show"]] })), sameAction(f({ also: [["button", "Open"]] })));
+});

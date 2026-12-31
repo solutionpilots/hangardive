@@ -61,6 +61,16 @@ export const HEAVY = KINDS.filter(([, heavy]) => heavy).map(([name]) => name);
 /** `own`: words the person added. A step whose texts contain one of them always asks. `stay`: the person wants to stay signed in where a website offers it. */
 /** Reads everything twice, as a person sees it (letters that look like ours as ours, a broken address piece by piece) and as it is written. What either finds counts: reading “ΝΑΙ” as “NAI” must not lose an own word in Greek, nor “Nο thanks” become a refusal that nobody checks. */
 export function judge(f: Facts, act: Action = { do: "click" }, own: string[] = [], stay = false): Verdict {
+  const v = twice(f, act, own, stay);
+  for (const w of around(f, act, own, stay)) if (w.reasons.length) { v.reasons = [...new Set([...v.reasons, ...w.reasons])]; v.heavy ||= w.heavy; v.repeat &&= w.repeat && !w.heavy; delete v.quiet; }
+  return v;
+}
+/** What the rules say about each button and link that the step also sets off. They can only add to what it says itself. Where a link leads counts already, so of its words only those that promise something do. */
+export const around = (f: Facts, act: Action, own: string[] = [], stay = false): Verdict[] => (/^(click|enter|confirm)$/.test(act.do) ? f.also ?? [] : []).map(([kind, label]) => {
+  if (kind !== "link") return twice({ ...f, label, choice: "", role: "button", type: kind === "file" ? "file" : "button" }, act, own, stay);
+  const reasons = promises(label), heavy = reasons.some((r) => HEAVY.includes(r)); return { reasons, heavy, repeat: !heavy };
+});
+function twice(f: Facts, act: Action, own: string[], stay: boolean): Verdict {
   const a = once(f, act, own, stay); let b: Verdict;
   seen = false; try { b = once(f, act, own, stay); } finally { seen = true; }
   if (JSON.stringify(a) === JSON.stringify(b)) return a;
@@ -80,7 +90,7 @@ function once(f: Facts, act: Action, own: string[], stay: boolean): Verdict {
   // Nobody has seen the end of it, so neither the rules nor the person know what it says.
   if (f.long && act.do !== "type" && act.do !== "login") { v.reasons.push(`A ${act.do === "choose" ? "choice" : "button"} with more text than can be shown`); v.repeat = v.quiet = false; }
   if (!own.length) return v;
-  const all = [f.label, f.near, f.dialog, f.choice, path(f.href), path(f.submits_to), ...f.form.flat(), "text" in act ? act.text : ""].map(plain).join(" \n ");
+  const all = [f.label, f.near, f.dialog, f.choice, path(f.href), path(f.submits_to), ...f.form.flat(), ...(f.also ?? []).map(([, label]) => label), "text" in act ? act.text : ""].map(plain).join(" \n ");
   for (const w of own) if (plain(w) && all.includes(plain(w))) { v.reasons.push(`your word “${w}”`); v.quiet = false; }
   return v;
 }
@@ -172,5 +182,5 @@ function accepts(f: Facts, act: Action) {
 /** Two steps with the same key are the same action: same page, same button in the same place, same destination, and the same choices around it
  *  (boxes, lists, preset values; the guest puts these into `same`). What was typed or which file was chosen may differ. */
 export function sameAction(f: Facts, act: Action = { do: "click" }): string {
-  return JSON.stringify([act.do, ...(act.do === "choose" ? [act.text, f.choice] : []), f.page, f.query, f.top ?? "", f.label, f.role, f.type, f.href, f.submits_to, f.dialog, f.form.map(([k]) => k), f.same, judge(f, act).reasons]);
+  return JSON.stringify([act.do, ...(act.do === "choose" ? [act.text, f.choice] : []), f.page, f.query, f.top ?? "", f.label, f.role, f.type, f.href, f.submits_to, f.dialog, f.form.map(([k]) => k), f.also ?? [], f.same, judge(f, act).reasons]);
 }

@@ -110,7 +110,7 @@ A PDF that a page offers as a download becomes a file like any other. One that t
 **Activity**, at the bottom left, shows what happened in all jobs that are kept, the newest first and with times. **Activity** above a job shows only that one. You can filter by job and by kind, and search. A job says:
 
 - who started it, you, one of your schedules or another program, what was asked, with which template, and every later instruction
-- each step, and what let it run: a rule of the app, the second model, your approval, or that everything was allowed. Scrolling a page several times is one line. Moving the pointer, scrolling and waiting on a machine are not listed. On a [connected computer](computers.md) moving and scrolling are, because each asks you
+- each step, with what else a click pressed, and what let it run: a rule of the app, the second model, your approval, or that everything was allowed. Scrolling a page several times is one line. Moving the pointer, scrolling and waiting on a machine are not listed. On a [connected computer](computers.md) moving and scrolling are, because each asks you
 - each question to you with its reasons, and your answer
 - which saved login was used on which website, by its name
 - the contacted sites and those that were refused
