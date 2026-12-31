@@ -9,6 +9,11 @@ import { promisify } from "node:util";
 import { constants, deflateRawSync } from "node:zlib";
 import { connectTo, type Guard } from "../src/platform/remote-mac.ts";
 import type { Place } from "../src/platform/place.ts";
+import { asText, look, readQuery } from "../src/app/activity.ts";
+import type { Listed } from "../src/app/history.ts";
+import { DesktopJob } from "../src/core/desktop.ts";
+import type { StartBrain } from "../src/core/loop.ts";
+import type { Reader } from "../src/core/screen.ts";
 import { fakeVnc, type FakeOptions } from "./fake-vnc.ts";
 
 const bin = mkdtempSync(join(tmpdir(), "remote-")), place = { bin } as Place, open: { close: () => void }[] = [];
@@ -54,6 +59,18 @@ test("what a computer writes when it refuses is not passed on: it may hold a pas
   for (const o of [{ version: "RFB 003.003\n", kinds: [19283746] }, { kinds: [192, 83, 74, 30] }, { encoding: 19283746 }, { width: 19283, height: 7465 }]) {
     const { c } = await meet(o); for (const s of [await c.frame().then(() => "", (e) => e.message), await c.gone]) { assert.match(s, /does not know|cannot use/); assert.doesNotMatch(s, /\d/); }
   }
+});
+test("no password gets into the outcome of a job, its Activity or the saved text, also when the connection is lost and then refused", async () => {
+  const reader = { words: async () => ({ words: [], lines: [], width: 320, height: 200 }), changed: async () => ({ columns: 0, all: 0 }), cut: async () => "", end: () => {} } as unknown as Reader, brain = (() => new Proxy({ run: () => new Promise(() => {}) }, { get: (x: any, k) => x[k] ?? (() => new Promise(() => {})) })) as unknown as StartBrain;
+  const begin = async (o: FakeOptions & { with?: string }) => { const { c, server } = await meet(o); return { server, job: new DesktopJob("Look at the screen", () => c, brain, undefined, undefined, null, () => reader) }; };
+  // Everything that is kept, shown in the window or written into a file.
+  const clean = (job: DesktopJob, why: RegExp) => { const j = job.listed() as Listed, all = [JSON.stringify(job.state), JSON.stringify(j), JSON.stringify(look([j], { lines: [], lost: 0, lostAt: 0, unread: false, trouble: "" }, readQuery({}))), asText(j)]; for (const t of all) assert.doesNotMatch(t, /secret12|typed-it|19283746/); assert.match(all[3]!, why); };
+  for (const [o, why] of [[{ refuse: "The password secret12 is needed" }, /refused the connection/], [{ with: "typed-it", denied: "typed-it is wrong, it is secret12" }, /password is wrong/], [{ version: "RFB 003.003\n", kinds: [19283746] }, /classic VNC password/]] as [FakeOptions, RegExp][]) {
+    const { job } = await begin(o); await job.finished; assert.equal(job.state.status, "failed"); clean(job, why);
+  }
+  const o: FakeOptions = {}, { server, job } = await begin(o); await until(() => job.state.status === "running");
+  o.refuse = "Too many tries with secret12"; server.drop(); await until(() => job.state.status === "paused"); job.resume(); await until(() => /too many tries/.test(job.state.notice)); clean(job, /Paused: .*Continue connects again/);
+  job.stop(); await job.finished; clean(job, /Outcome: stopped/);
 });
 test("the program that listens on this Mac is found by address, port and kind, so that a tunnel is not taken for the Mac's own screen", async () => {
   // As netstat writes them, with a name that has a space in it.

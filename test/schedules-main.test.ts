@@ -150,9 +150,9 @@ test("a schedule in the app: what holds it back, what is said first, the last lo
   const kept = () => JSON.parse(readFileSync(at("schedules"), "utf8")) as any[], quit = () => { let stays = false; events.get("before-quit")({ preventDefault: () => { stays = true; } }); return stays; }, soon = () => new Promise((r) => setTimeout(r, 100));
   await soon(); gate = (k) => k === "other-key"; const saved = call("schedule-save", next, agreed); await until(() => held.length);
   assert.equal(quit(), true, "it waits"); assert.equal(kept().length, 1);
-  const sealing: { text: string; go: () => void }[] = [], one = async () => { await until(() => sealing.length); return sealing.pop()!; }; seal = (text) => new Promise((go) => { sealing.push({ text, go }); });
+  const sealing: { text: string; go: () => void }[] = [], one = async () => { await until(() => sealing.length); return sealing.pop()!; }; let refused = 0; seal = (text) => (text.startsWith('{"lines"') ? (refused++, Promise.reject(new Error("the disk is full"))) : new Promise((go) => { sealing.push({ text, go }); }));      // the lines about deleted jobs cannot be written at all, and that holds up nothing
   goOn(); const first = await one(); assert.match(first.text, /"agreed"/); const removed = call("remove", "old"), list = await one(); assert.match(list.text, /"jobs"|"status"/);
   first.go(); await saved; await soon(); assert.deepEqual([quits, kept().length], [0, 2], "the list of jobs is still being written");
   const paused = call("schedule-pause", id, true), last2 = await one(); list.go(); await removed; await soon(); assert.deepEqual([quits, kept()[0].paused], [0, false], "asked for while it waited");
-  last2.go(); await paused; await until(() => quits === 1); assert.equal(kept()[0].paused, true); assert.equal(quit(), false, "now it goes");
+  const let_go = performance.now(); last2.go(); await paused; await until(() => quits === 1); assert.ok(performance.now() - let_go < 1500, "it does not wait for what cannot be written"); assert.ok(refused > 0 && refused < 10, `tried ${refused} times`); assert.equal(kept()[0].paused, true); assert.equal(quit(), false, "now it goes");
 });

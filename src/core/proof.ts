@@ -198,7 +198,7 @@ export function readProof(x: any): Proof | undefined {
   const at = (a: string) => { const [host, ...parts] = a.split("/"); return [host, ...safeParts(parts.filter(Boolean))].join("/"); };
   const quote = (q: any): Quote | null => (typeof q?.text === "string" && q.text.trim() && q.text.length <= LONGEST && typeof q.at === "string" && q.at.length <= 1000 && !/[?#@\\\p{Cc}]|:\/|^[^/]*\s/u.test(q.at) ? { text: q.text, at: at(q.at) } : null);
   return { quotes: x.quotes.map(quote).filter((q: Quote | null) => q).slice(0, QUOTES), more: Number.isInteger(x.more) && x.more > 0 ? x.more : 0,
-    deeds: x.deeds.filter((d: any) => typeof d?.step === "string" && d.step.trim()).slice(-DEEDS).map((d: any) => ({ step: d.step.slice(0, 1000), sure: d.sure === true, confirmed: d.sure === true ? quote(d.confirmed) : null })) };
+    deeds: x.deeds.filter((d: any) => typeof d?.step === "string" && d.step.trim()).slice(-DEEDS).map((d: any) => ({ step: d.step.slice(0, 20000), sure: d.sure === true, confirmed: d.sure === true ? quote(d.confirmed) : null })) };
 }
 /** For an answer nothing can be shown for. */
 export const unproven = (p: Proof) => !p.quotes.length && !p.deeds.some((d) => d.confirmed);

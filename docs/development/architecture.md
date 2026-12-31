@@ -7,7 +7,7 @@ The app has two paths. A job in the **browser** runs in a machine that holds not
 | Folder | What |
 |---|---|
 | `src/core` | jobs, rules, models, logins, the relay. Knows neither Electron nor macOS |
-| `src/app` | the Electron app and its windows: jobs, settings, the small window for questions, About |
+| `src/app` | the Electron app and its windows: jobs, settings, [Activity](storage.md#the-log), the small window for questions, About |
 | `src/platform` | what only macOS can do: start the VM, Touch ID, Keychain, 1Password, building the image |
 | `src/mcp` | the MCP server and its tools |
 | `guest` | runs inside the VM: the executor that controls Chromium, and the way to the relay |
@@ -17,7 +17,7 @@ The app has two paths. A job in the **browser** runs in a machine that holds not
 
 The TypeScript runs as it is, without a build step. `npm run check` only checks types.
 
-A step on an element takes two kinds of messages. `prepare` returns the facts about an element and a one-time number. After the decision the app prepares the step again, and the facts must still be the same. `commit` sends the latest number back, and the executor acts only if element, page and values are still the same. Both directions are signed with a key made for the job.
+A step on an element takes two kinds of messages. `prepare` returns the facts about an element and a one-time number. After the decision the app prepares the step again, and the facts must still be the same. `commit` sends the latest number back, and the executor acts only if element, page and values are still the same. `also` in the facts names what else the click reaches on its way up (`reached` in `guest/executor.py`), and `judge` in `rules.ts` looks at each: at a button as if it had been clicked itself, at the words of a link only if they promise something, as where it leads counts already. That can only add a question. Both directions are signed with a key made for the job.
 
 ## The browser's machine
 
