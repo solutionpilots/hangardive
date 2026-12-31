@@ -791,6 +791,22 @@ test("the list of the workspace: exact websites need no question, others do, and
   // Taken off after the check and before the step: it does not happen.
   let looks = 0; const late = ["https://shop.example"], u = strict([hi], () => field, { known: late }); const has = late.includes.bind(late); late.includes = (x) => (looks++ ? false : has(x)); await u.all(); assert.equal(u.commits(), 0); assert.match(u.log[0].why, /taken back/);
 });
+test("Ask Again while the step itself is still in question: what was allowed for the job a moment ago does not count any more", async () => {
+  const pay = { ...go, label: "Pay now" }, t = strict([{ do: "click" }], () => pay), asked = await t.all((a) => { if (!a.to) t.job.forget(); return [true, !!a.to]; });
+  assert.deepEqual(asked, [SHOP, "click"]); assert.equal(t.commits(), 0); assert.match(t.log[0].why, /taken back/); assert.equal(t.job.state.steps.length, 0);
+});
+test("the question about a website is no answer to the one after 50 steps", async () => {
+  let n = 0; const answers: Record<string, any> = { view: { page: field.page, elements: [{ id: 1, label: "Note" }] } }, t = setup(answers, async () => { if (n++ > 50) return null; answers.prepare = { nonce: "n", facts: n > 50 ? field : { ...facts, label: `Show ${n}`, type: "button", page: field.page } }; return { id: 1, act: n > 50 ? hi : { do: "click" } } as any; }, undefined, async () => ({ level: "harmless", covered: true, why: "" }), 0, { receivers: { known: () => [], given: "" } });
+  const asked: string[] = []; t.job.on("state", (s) => { const a = s.ask as any; if (a && asked.at(-1) !== a.id) { asked.push(a.to ? "to" : a.reasons.join(), a.id); setImmediate(() => t.job.reply(a.id, true)); } }); await t.job.finished;
+  assert.equal(asked[0], "to"); assert.match(asked[2], /50 steps in a row/);
+});
+test("more text than a question can show is not sent, unless the website is allowed already", async () => {
+  const big = { ...go, goes: go.submits_to, more: true }, t = strict([{ do: "click" }], () => big); assert.deepEqual(await t.all(), []); assert.equal(t.commits(), 0); assert.match(t.log[0].why, /more text than a question/);
+  const u = strict([{ do: "click" }], () => big, { known: ["https://shop.example"] }); await u.all(); assert.equal(u.commits(), 1);
+});
+test("the guest is told to look for receivers only if the question is on", async () => {
+  const t = strict([hi]); await t.all(); assert.equal(t.acts[0].sites, true); const off = setup(); await off.until("waiting"); assert.equal("sites" in off.acts[0], false); off.job.stop(); await off.job.finished;
+});
 test("without https nobody knows who it is the next time: allowed only once", async () => {
   const t = strict([hi], () => ({ ...field, page: "http://shop.example/x" })); await t.until("waiting"); const a = t.job.state.ask!; assert.deepEqual([a.to, a.repeat], [["http://shop.example"], false]);
   assert.equal(t.job.reply(a.id, true, false, true), false); t.job.stop(); await t.job.finished;

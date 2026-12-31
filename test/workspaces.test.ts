@@ -63,7 +63,7 @@ test("the question before text goes to a new website: files from before have it 
   assert.deepEqual(read({}), [false, [], false]); assert.deepEqual(read({ newSites: false, receivers: ["https://a.example"] }), [false, ["https://a.example"], false]);
   for (const newSites of ["no", 0, null, 1]) assert.deepEqual(read({ newSites }), [true, [], true], JSON.stringify(newSites));
   assert.deepEqual(read({ newSites: true, receivers: ["https://a.example", 7, null, "http://b.example", "*.c.example", "https://a.example"] }), [true, ["https://a.example"], true]);
-  assert.deepEqual(read({ newSites: true, receivers: "https://a.example" }), [true, [], true]);
+  assert.deepEqual(read({ newSites: true, receivers: "https://a.example" }), [true, [], true]); assert.deepEqual(read({ receivers: ["https://a.example"] }), [true, ["https://a.example"], true], "written together, so one alone is damage");
   const file = (base: object) => { const r = readSaved(JSON.stringify({ settings: DEFAULTS, keys: {}, more: { browser: { mode: "internet", only: [] }, logins: [], words: [], clients: [], token: "", mode: "usual", released: [], links: [], opened: [], spaces: [], base: { instructions: "", stay: false, remember: false, ...base } } })); return [r.more.base.newSites, r.more.base.receivers, r.lost]; };
   assert.deepEqual(file({}), [false, [], []]); assert.deepEqual(file({ newSites: "x", receivers: ["y z"] }), [true, [], ["which websites may receive text"]]);
 });
@@ -407,6 +407,15 @@ test("a running job in Default gets no login that was added or released after it
   await s.call("release", "1", false); touch(null); const seen = readFileSync(at("asked"), "utf8").length, late = s.call("release", "1", true); await until(() => readFileSync(at("asked"), "utf8").length > seen);
   await s.call("release", "1", false); touch(true); await late; assert.deepEqual(onDisk().released, []);
   await s.call("logout", "1"); assert.deepEqual([names(), names(next)], [[], ["New"]]);
+});
+test("a website taken off the list is gone for a running job at once, also if it comes back; one that is added counts from the next job on", async (t) => {
+  for (const id of ["a", ""]) {
+    plant({ base: { instructions: "", stay: false, remember: false, hide: true, newSites: true, receivers: ["https://shop.example", "https://b.example"] } }, { newSites: true, receivers: ["https://shop.example", "https://b.example"] }); touch(true);
+    const s = await launch(); t.after(s.lock); s.loadSettings(); s.open(); const job = s.extra(id), set = (x: object) => s.call("space-update", id, x), known = (e = job) => e.receivers!.known();
+    assert.deepEqual(known(), ["https://shop.example", "https://b.example"]); await set({ receivers: ["b.example", "new.example"] }); assert.deepEqual(known(), ["https://b.example"]); assert.deepEqual(known(s.extra(id)), ["https://b.example", "https://new.example"]);
+    await set({ receivers: ["shop.example", "b.example"] }); assert.deepEqual(known(), ["https://b.example"]); assert.deepEqual(known(s.extra(id)), ["https://shop.example", "https://b.example"]);
+    await set({ newSites: false }); assert.equal(s.extra(id).receivers, undefined); assert.deepEqual(known(), ["https://b.example"]);
+  }
 });
 test("an open dialog holds up no other change; what changed meanwhile is asked again, and the newest choice counts", async () => {
   plant({ mode: "all", base: { instructions: "", stay: false, remember: false } }); const s = await launch(); s.loadSettings(); s.open(); touch(true);

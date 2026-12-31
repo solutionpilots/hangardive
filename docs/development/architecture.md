@@ -34,7 +34,7 @@ A job sets no time limit for its VM. The VM ends when the line to the app closes
 
 ## Text to new websites
 
-`src/core/receivers.ts` says who gets text by a step: the page of the field and where its form sends (`goes` for typing and choosing, `submits_to` and `texts` for sending, all from `guest/executor.py`), or the address that is opened. `mayGet` in `job.ts` asks before every other check, and `approve` in `work.ts` judges the step afterwards as if nobody had been asked. Right before the step, `still` looks again whether a website it relied on is still allowed. What the guest does not say counts as an unknown receiver.
+`src/core/receivers.ts` says who gets text by a step: the page of the field and where its form sends (`goes` and `texts`, which `guest/executor.py` adds only while the question is on, and `submits_to`), or the address that is opened. `mayGet` in `job.ts` asks before every other check, and `approve` in `work.ts` judges the step afterwards as if nobody had been asked. Right before the step, `still` looks again whether a website it relied on is still allowed. What the guest does not say counts as an unknown receiver.
 
 ## A model that does not answer
 

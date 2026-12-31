@@ -108,10 +108,11 @@ export class Job extends Work {
 
   constructor(title: string, start: StartVm, planner: Planner, everyMs = 250, parkMs = 30 * 60000, second: Judge | null = null, blank = false, extra: Extra = {}) {
     super(title, parkMs, second, extra);
-    this.planner = planner; if (extra.receivers) this.state.newSites = true;
+    this.planner = planner;
     this.everyMs = everyMs;
     this.vm = start();
     this.guest = new Guest(this.vm.line, this.vm.line, 40000, blank);
+    if (extra.receivers) this.state.newSites = this.guest.sites = true;
     void this.guest.lost.then((e) => { this.ended.abort(); if (/did not answer/.test(e.message)) this.emit("frozen"); });
     this.finished = this.main();
   }
@@ -371,7 +372,7 @@ export class Job extends Work {
   private relies: string[] = [];                           // websites that get text by the current step because they were allowed before
   private known(s: string) { return this.receiving.has(s) || !!this.extra.receivers?.known().includes(s); }
   /** Before text goes to a website the person has not allowed, they are asked, whatever else is allowed. The answer says nothing about the step itself: that is judged afterwards, as ever. */
-  private async mayGet(facts: Facts, act: Action, takes: number): Promise<boolean> {
+  private async mayGet(facts: Facts, act: Action, takes: number): Promise<boolean | string> {
     const x = this.extra.receivers; this.relies = []; if (!x || this.state.mode === "all") return true;
     const f = this.veil.over(facts);
     // What a saved login filled in has its own approval, also where the page shows it again in another field.
@@ -379,14 +380,16 @@ export class Job extends Work {
     if (f.texts && !f.texts.length && this.signingIn(facts)) return true;
     // An address the agent made up can carry something. One of the page, or in the words of the person, says nothing new. What another program wrote is not theirs, and nobody can tell who added an instruction to its job.
     if (act.do === "open" && (this.links.some((e) => e.href === facts.href) || written([x.given, ...(this.extra.client ? [] : [this.state.title, ...this.state.added])]).has(facts.href))) return true;
-    const all = receivers({ ...facts, texts: f.texts }, act), to = all.filter((s) => !this.known(s)); this.relies = all.filter((s) => !to.includes(s));
-    return !to.length || this.question({ facts: f, act, second: "", to, reasons: [], heavy: false, repeat: to.every(lasting) }, takes);
+    const all = receivers({ ...facts, texts: f.texts }, act), to = all.filter((s) => !this.known(s));
+    if (to.length && facts.more) return "the form holds more text than a question about a new website can show; the person can send it themselves";
+    const yes = !to.length || await this.question({ facts: f, act, second: "", to, reasons: [], heavy: false, repeat: to.every(lasting) }, takes);
+    this.relies = all.filter((s) => !to.includes(s) || this.known(s)); return yes;      // also what was allowed for the job just now: taken back before the step, it does not count
   }
   private async decide(facts: Facts, act: Action, takes: number): Promise<boolean | string> {
     if (this.over || takes !== this.takes) return false;
     // What stands for a number would be entered as it is. And a number that is hidden, however the model got it, does not go out either.
     if (this.numbers && /^(type|open)$/.test(act.do) && "text" in act && (marked(act.text) || this.numbers.hides([act.text, ...(act.do === "open" ? [facts.href] : [])]))) return NO_NUMBER;      // an address counts as it is sent
-    this.recalled = false; if (!await this.mayGet(facts, act, takes) || takes !== this.takes) return false;
+    this.recalled = false; const may = await this.mayGet(facts, act, takes); if (may !== true || takes !== this.takes) return typeof may === "string" ? may : false;
     this.beside = false; this.leaning = null; const top = this.target!.doc;
     const verdict = judge(facts, act, this.extra.words, this.extra.remember), reasons = [...verdict.reasons];
     this.within = !!this.extra.remember && !!verdict.quiet && siteOf(facts.page) === this.signIn?.site || act.do === "click" && !!facts.entry && VERIFY.test(facts.label) && siteOf(facts.page) === this.signIn?.site && !verdict.reasons.length;

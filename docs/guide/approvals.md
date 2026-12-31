@@ -26,15 +26,15 @@ If a form has filled hidden fields with secrets, such as a code, the question sa
 
 A [workspace](workspaces.md) and Default can ask before the agent gives text to a website you have not allowed yet. It is off at first: switch it on in **Settings, Workspaces**, under **Text to new websites**.
 
-The question names the website and shows the whole text. It counts for typing, for choosing from a list, and once more when the agent sends a form, because a page can change where the form goes. If a field is in an embedded page, that page is the one that gets the text. If its form sends to another website, the question names both.
+The question names the website and shows the whole text, with signs nobody sees written out. A form with more than 100,000 characters cannot be shown, so the agent does not send it to a new website. It counts for typing, for choosing from a list, and once more when the agent sends a form, because a page can change where the form goes. If a field is in an embedded page, that page is the one that gets the text. If its form sends to another website, the question names both.
 
 - **Allow Once** covers this one step, so sending the form asks again.
 - **Allow for This Job** covers every later text to this website in the job, also text from other websites. It ends with a new instruction, another choice of how much the job asks, or **Ask Again**.
-- **May receive text** in the workspace lists the websites that never need this question. Each address counts exactly, so `example.com` does not include `www.example.com`. One you take off counts at once, also for a running job, one you add from the next job on.
+- **May receive text** in the workspace lists the websites that never need this question. Each address counts exactly, so `example.com` does not include `www.example.com`. One you take off is gone at once, also for a running job, which does not get it back. One you add counts from the next job on.
 
 A website without `https://` can only be allowed once. A website that you name in the job is not allowed by that, and neither is one in the network list.
 
-An address the agent writes itself counts as text, because it can carry something. It opens without this question if you wrote exactly this address in the job, in what you added or in the instructions, or if it is an unchanged link on the page. In a job from another program only the instructions of the workspace count as your words.
+An address the agent writes itself counts as text, because it can carry something. It opens without this question if you wrote exactly this address, apart from a punctuation mark at its end, in the job, in what you added or in the instructions, or if it is an unchanged link on the page. In a job from another program only the instructions of the workspace count as your words.
 
 The question is only about the website. If the step itself needs you, such as a payment, you are asked about it afterwards, and allowing a step never allows a website. Saved logins keep [their own way](logins.md). With **Everything allowed** nothing asks about new websites, and the app says so.
 

@@ -290,12 +290,12 @@ export abstract class Work extends EventEmitter {
     if (second?.level === "harmless" && (second.covered || shows) && !verdict.reasons.length && !tired) { this.free++; this.needed = false; return (this.acting = true); }
     if (second?.level === "severe") { verdict.heavy = true; verdict.repeat = false; }
     if (tired) verdict.reasons.push(`${MOST} steps in a row without a question`);
+    this.free = 0;
     this.askedFor = same;
     return (this.acting = await this.question({ facts: this.veil.over(facts), act, second: second?.why ?? "", ...login, ...verdict }, takes));
   }
   /** Asks the person and waits for the answer. No, if the job went on without it. */
   protected async question(ask: Omit<Ask, "id">, takes: number): Promise<boolean> {
-    this.free = 0;
     const park = this.parkLater();
     const yes = await new Promise<boolean>((resolve, reject) => {
       this.answer = resolve;

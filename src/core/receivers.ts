@@ -8,7 +8,7 @@ export const MOST_RECEIVERS = 200;
 export function readReceiver(x: unknown): string {
   const typed = typeof x === "string" ? x.trim().slice(0, 300) : ""; let site = "";
   try { site = readSite(typed); } catch { /* said below */ }
-  if (!site || /[*]/.test(site)) throw new Error(`“${typed}” cannot be used. Enter websites such as example.com, each subdomain by itself. Only https:// works.`);
+  if (!site.startsWith("https://") || /[*]/.test(site)) throw new Error(`“${typed}” cannot be used. Enter websites such as example.com, each subdomain by itself. Only https:// works.`);
   return site;
 }
 export const readReceivers = (x: unknown): string[] => {
@@ -25,7 +25,7 @@ const site = (address: string) => { try { const u = new URL(address); if (/^http
 export function receivers(f: Facts, act: Action): string[] {
   if (act.do === "open") return [site(f.href)];
   if (act.do === "login" || (act.do === "type" || act.do === "choose") && !act.text) return [];
-  const enters = act.do === "type" || act.do === "choose", to = enters ? f.goes : f.submits_to;
+  const enters = act.do === "type" || act.do === "choose", to = enters ? f.goes : f.goes || f.submits_to;
   if (!enters) {
     if (!to) return [];
     // A form in which nothing was entered sends no text of the job, unless it carries something on to another website. An answer that is missing counts as text.

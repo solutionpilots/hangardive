@@ -22,13 +22,14 @@ test("sending: only with text in the form, or if it carries anything on to anoth
   assert.deepEqual(send({ submits_to: "https://b.example/s", texts: [], form: [["token", "7"]] }), ["https://a.example", "https://b.example"]);
   assert.deepEqual(send({ submits_to: "https://b.example/s", texts: [], form: [["token", ""], ["box", "false"]] }), []);
   assert.deepEqual(receivers(f({ submits_to: "https://b.example/s", texts: [["q", "hi"]] }), { do: "enter" }), ["https://a.example", "https://b.example"]);
+  assert.deepEqual(send({ goes: "https://b.example/s", texts: [["q", "hi"]] }), ["https://a.example", "https://b.example"], "through the label of a button");
   assert.deepEqual(receivers(f({ href: "https://c.example/?q=1" }), { do: "open", text: "" }), ["https://c.example"]);
 });
 test("the list takes exact websites with https, and nothing wider", () => {
   assert.deepEqual(readReceivers([" Example.com ", "https://example.com/path", "shop.example:8443", "intranet", ""]), ["https://example.com", "https://shop.example:8443", "https://intranet"]);
-  for (const x of ["*.example.com", "http://example.com", "", "two words", "ftp://a.example", 7, null]) assert.throws(() => readReceiver(x), /cannot be used/, String(x));
+  for (const x of ["*.example.com", "http://example.com", "http://localhost:3000", "", "two words", "ftp://a.example", 7, null]) assert.throws(() => readReceiver(x), /cannot be used/, String(x));
   assert.throws(() => readReceivers(Array.from({ length: 201 }, (_, i) => `a${i}.example`)), /at most 200/);
-  for (const [site, is] of [["https://a.example", true], ["http://a.example", false], ["mailto:x@a.example", false], ["an unknown address", false], ["about:srcdoc", false]] as const) assert.equal(lasting(site), is, site);
+  for (const [site, is] of [["https://a.example", true], ["http://a.example", false], ["http://localhost:3000", false], ["mailto:x@a.example", false], ["an unknown address", false], ["about:srcdoc", false]] as const) assert.equal(lasting(site), is, site);
 });
 test("the addresses of the person are exactly those they wrote", () => {
   const all = written(["Look at https://a.example/x?q=1, then (www.b.example/y). And c.example!", "“https://d.example/z”"]);

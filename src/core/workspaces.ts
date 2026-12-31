@@ -27,11 +27,11 @@ export const readInstructions = (x: unknown): string => {
   return t;
 };
 const role = (r: any): Role => (typeof r?.provider === "string" && typeof r.model === "string" ? { provider: r.provider, model: r.model } : null);
-/** The question before text goes to a new website, from the file. Damage switches it on and makes the list shorter. Files from before it was there have neither. */
+/** The question before text goes to a new website, from the file. Damage switches it on and makes the list shorter. Files from before it was there have neither, and one without the other is damage. */
 export function readNewSites(x: any, lose: (what: string) => void): Pick<Workspace, "newSites" | "receivers"> {
-  const said = (v: unknown, good: boolean) => { if (v !== undefined && !good) lose("which websites may receive text"); };
+  const none = x?.newSites === undefined && x?.receivers === undefined, said = (v: unknown, good: boolean) => { if (!none && !good) lose("which websites may receive text"); };
   said(x?.newSites, typeof x?.newSites === "boolean"); said(x?.receivers, Array.isArray(x?.receivers));
-  return { newSites: x?.newSites !== undefined && x.newSites !== false, receivers: [...new Set<string>((Array.isArray(x?.receivers) ? x.receivers : []).flatMap((s: unknown) => { try { return [readReceiver(s)]; } catch { said(s ?? null, false); return []; } }))] };
+  return { newSites: !none && x.newSites !== false, receivers: [...new Set<string>((Array.isArray(x?.receivers) ? x.receivers : []).flatMap((s: unknown) => { try { return [readReceiver(s)]; } catch { said(s ?? null, false); return []; } }))] };
 }
 /** One saved workspace. What is unclear gets narrower, never wider. Where that is not possible, the whole is unusable: without its own words fewer steps would ask. Models that cannot be read have to be chosen again, or others would get to see the pages. `lose` hears what else was damaged. */
 export function readWorkspace(x: any, lose: (what: string) => void = () => {}): Workspace {

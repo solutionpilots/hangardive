@@ -79,9 +79,16 @@ JS = r"""
       out.unshift(q.tagName + n + (q.id ? '#' + q.id : '')); } return out.join('>'); };
   const same = (e, f) => JSON.stringify([place(e), e.name || '', e.matches(typed) && !e.readOnly || secret(e) ? '' : String(e.value || ''), ...fields(e, f).filter(x => !x.matches(edit) && (!x.matches(typed) || x.readOnly || x.matches(":disabled")) && (!secret(x) || x.type === 'hidden') && !/csrf|xsrf|authenticity_token|nonce/i.test(x.name))
     .map(x => [x.name || x.id, x.type === 'checkbox' || x.type === 'radio' ? [x.value, x.checked] : x.multiple ? [...x.selectedOptions].map(o => o.value) : x.value])]);
-  // What was entered in the fields of a form, whole: whatever the agent put in, and every text that can be seen there. Not what a saved login filled in, nor a password.
-  const wrote = new WeakSet(), entered = (e, f) => fields(e, f).filter(x => !secret(x) && !filled.has(x) && (wrote.has(x) || (x.matches(typed) || x.matches(edit)) && seen(x)))
-    .map(x => [named(x), clean(x.matches('select') ? [...x.selectedOptions].map(o => o.label).join(', ') : val(x), 20000)]).filter(x => x[1]);
+  // For the question before text goes to a new website. What was entered in the fields of a form, exactly as it goes out: whatever the agent put in, and every text that can be seen there. Not what a saved login filled in, nor a password.
+  // Signs nobody sees are named, so that nothing is approved unseen. `b`: the button that sends it. Its own value counts if the form goes to another website, unless the form is one of a saved login, which has its own approval.
+  const plain = s => String(s).replace(/\r\n?/g, '\n').replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]|[^\P{Cc}\n\t]/gu, c => `‹U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}›`).toWellFormed();
+  const wrote = new WeakSet(), elsewhere = a => { try { return new URL(a).origin !== location.origin; } catch { return true; } };
+  const entered = (f, b, to) => { let left = 100000, more = false; const out = fields(b || f, f).filter(x => x !== b && !secret(x) && !filled.has(x) && (wrote.has(x) || (x.matches(typed) || x.matches(edit)) && seen(x)))
+      .map(x => [named(x), x.matches('select') ? [...x.selectedOptions].map(o => o.label === o.value ? o.value : `${o.label} (${o.value})`).join(', ') : val(x)]);
+    if (b && b.name && b.value && elsewhere(to) && ![...formFields(f)].some(x => filled.has(x))) out.push([named(b), b.value]);
+    return [out.filter(x => x[1]).map(([k, v]) => { const t = plain(v); if (t.length > left) more = true; const cut = t.slice(0, left).toWellFormed(); left -= cut.length; return [k, cut]; }), more]; };
+  // The button that sends a form if this element is clicked: itself, or one around it, or the one it is the label of.
+  const sender = e => { const q = above(e, 'button,input,label'), b = q && q.matches('label') ? q.control : q; return b && b.form && (b.type === 'submit' || b.type === 'image') ? b : null; };
   const facts = e => {
     const f = e.form || closest(e, 'form'), d = closest(e, 'dialog,[role=dialog],[role=alertdialog]');
     return { label: label(e), role: e.getAttribute('role') || e.tagName.toLowerCase(), type: e.type || '', secret: secret(e), disabled: !!e.disabled,
@@ -209,13 +216,15 @@ JS = r"""
       // What decides about this step, if it was cut: the element, the entry of a list, or the button that Enter presses.
       const says = act.do === 'choose' ? lists(e).find(o => choice(o) === act.text) : act.do === 'enter' ? main(e) : e;
       if (says && (act.do === 'choose' ? choice(says) : label(says)).includes('…')) f.long = true;
-      if (act.do === 'type' || act.do === 'choose') { const o = e.form || closest(e, 'form'); f.goes = o && method(o, main(e)) !== 'dialog' ? target(o, main(e)) : ''; }
       if (act.do === 'choose') f.choice = says.value.toWellFormed();      // what the page gets, not only what it shows
       if (act.do === 'login') { f.choice = part(e); f.submits_to = e.form ? target(e.form, main(e)) : ''; f.signin = signin(e.form); }
       if (act.do === 'click' && main(e) === e) f.signin = signin(e.form);
       if (act.do === 'enter') { const b = main(e); f.choice = b ? label(b) : ''; f.submits_to = e.form ? target(e.form, b) : ''; f.same = JSON.stringify([f.same, e.form ? JSON.parse(sends(e.form, b))[1] : '']); f.signin = signin(e.form); }
       if (f.signin) f.alone = alone(e.form);
-      if (f.submits_to && (act.do === 'click' || act.do === 'confirm' || act.do === 'enter')) f.texts = entered(e, e.form || closest(e, 'form'));
+      // Only for who wants to be asked before text goes to a new website: where it goes, and what.
+      if (act.sites && (act.do === 'type' || act.do === 'choose')) { const o = e.form || closest(e, 'form'); f.goes = o && method(o, main(e)) !== 'dialog' ? target(o, main(e)) : ''; }
+      if (act.sites && /^(click|confirm|enter)$/.test(act.do)) { const b = act.do === 'enter' ? main(e) : sender(e), o = b ? b.form : act.do === 'enter' ? e.form : null;
+        f.goes = o && method(o, b) !== 'dialog' ? target(o, b) : ''; if (f.goes) [f.texts, f.more] = entered(o, b, f.goes); }
       return f; },
     size() { return [innerWidth, innerHeight]; },
     at() { return [here(), location.search + location.hash]; },

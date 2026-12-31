@@ -59,11 +59,14 @@ export function startSettings(): string | null {
     if (press !== 0) return null;
   }
 }
+/** When a website was taken off a list of those that may receive text, so that a running job does not get it back. */
+const off = new Map<string, number>(); let offs = 0;
 function save(next: Settings, nextKeys: Record<string, Stored>, nextMore = more) {
   nextMore = { ...nextMore, spaces: nextMore.spaces.map((w) => fitModels(w, next.providers)) };
   // Written next to it first, so that a crash leaves the old file whole.
   writeFileSync(`${file()}.new`, JSON.stringify({ settings: next, keys: nextKeys, more: nextMore }, null, 1), { mode: 0o600 });
   renameSync(`${file()}.new`, file());
+  for (const [id, was, now] of [["", more.base, nextMore.base] as const, ...more.spaces.map((w) => [w.id, w, nextMore.spaces.find((n) => n.id === w.id)] as const)]) for (const s of was.receivers) if (!now?.receivers.includes(s)) off.set(`${id} ${s}`, ++offs);
   settings = next; keys = nextKeys; more = nextMore; notice = ""; changed();
 }
 const hasKey = (p: Provider, by = keys) => !!by[p.id] && sameServer(by[p.id].url, p.url);
@@ -142,6 +145,7 @@ const releasedIn = (space: string) => (space ? more.opened : more.released);
 export const extra = (space = "", at = spaceOf(space)!, given = releasedIn(space)): Extra => {
   // The permission from the start of the job. Taken away and given again, it counts from the next job on.
   const free = (id: string) => releasedIn(space).some((o) => o.id === id && given.includes(o)) && at.logins[id] === "alone" && spaceOf(space)?.logins[id] === "alone";
+  const since = offs;
   /** Logins the person saved while this job waited for them. */
   const added = new Set<string>();
   return { logins: () => { const now = spaceOf(space); return more.logins.filter((l) => added.has(l.id) && !!now && Object.hasOwn(now.logins, l.id)).concat(loginsIn(more.logins, at, now)); }, add: {
@@ -159,8 +163,8 @@ export const extra = (space = "", at = spaceOf(space)!, given = releasedIn(space
     } catch (e) { await deleteKeychain(place, login.ref).catch(() => {}); throw e; }
     added.add(login.id); keep(login.id, secret); return login.id;
   })() as Promise<string> }, remember: at.remember, ...(at.hide ? { hide: { given: at.instructions } } : {}),
-  // A website taken off the list is gone at once, one that is added counts from the next job on.
-  ...(at.newSites ? { receivers: { given: at.instructions, known: () => { const now = spaceOf(space)?.receivers ?? []; return at.receivers.filter((s) => now.includes(s)); } } } : {}), ...(at.stay ? { kept: signIns(space, () => spaceOf(space)?.stay === true) } : {}), read: async (l, part, signal) => {
+  // A website taken off the list is gone at once, also if it comes back. One that is added counts from the next job on.
+  ...(at.newSites ? { receivers: { given: at.instructions, known: () => { const now = spaceOf(space)?.receivers ?? []; return at.receivers.filter((s) => now.includes(s) && (off.get(`${space} ${s}`) ?? 0) <= since); } } } : {}), ...(at.stay ? { kept: signIns(space, () => spaceOf(space)?.stay === true) } : {}), read: async (l, part, signal) => {
   const mine = opened?.id === l.id && Date.now() <= opened.until;
   if (l.source === "1password" && (!mine || part === "code" && !opened!.secret.code)) return readOnePassword(l, part, await token(), signal);
   if (!opened || opened.id !== l.id || Date.now() > opened.until) throw new Error("the login has to be confirmed again");
