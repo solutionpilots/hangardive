@@ -16,10 +16,10 @@ const dir = mkdtempSync(join(tmpdir(), "up-")); after(() => rmSync(dir, { recurs
 const ZIP = "the new version", sum = (s: string) => createHash("sha256").update(s).digest("hex");
 const reply = (body: any = ZIP, more: Record<string, string> = { "content-length": String(ZIP.length) }, status = 200) => new Response(body, { status, headers: more });
 const feed = (v: string, more = {}) => ({ currentRelease: v, releases: [{ version: v, updateTo: { version: v, url: `https://x/v${v}/HangarDive.zip`, minimumSystemVersion: "15.0", sha256: sum(ZIP), ...more } }] });
-function make(answer: (url: string) => unknown, more: Partial<ConstructorParameters<typeof Updates>[0]> = {}) {
+function make(answer: (url: string, signal?: AbortSignal) => unknown, more: Partial<ConstructorParameters<typeof Updates>[0]> = {}) {
   const dir = join(mkdtempSync(join(tmpdir(), "ul-")), "update"), calls: string[] = [], up = Object.assign(new EventEmitter(), { setFeedURL: (o: { url: string }) => { calls.push(o.url); }, checkForUpdates: () => { calls.push("check"); }, quitAndInstall: () => { calls.push("install"); } });
   const at = { now: 1e12, wanted: true, asked: 0, far: 0, urls: [] as string[] };
-  const u = new Updates({ version: "0.1.0", system: "15.2", feed: "https://x/update.json", updater: up, get: async (url) => { if (url === "https://x/update.json") at.asked++; return answer(url); }, wanted: () => at.wanted, tell: () => {}, far: () => { at.far++; }, dir, load: async (url) => { at.urls.push(url); return reply(); }, movable: () => false, now: () => at.now, ...more });
+  const u = new Updates({ version: "0.1.0", system: "15.2", feed: "https://x/update.json", updater: up, get: async (url, signal) => { if (url === "https://x/update.json") at.asked++; return answer(url, signal); }, wanted: () => at.wanted, tell: () => {}, far: () => { at.far++; }, dir, load: async (url) => { at.urls.push(url); return reply(); }, movable: () => false, now: () => at.now, ...more });
   return { u, up, calls, at, dir };
 }
 const until = async (u: Updates, phase: string) => { for (const end = Date.now() + 5000; u.state.phase !== phase; await new Promise((r) => setTimeout(r, 2))) if (Date.now() > end) assert.fail(`${u.state.phase}, not ${phase}: ${u.state.text}`); };
@@ -100,7 +100,7 @@ test("while it loads: how much of how much, and Cancel leaves nothing behind and
   u.cancel(); await again; assert.equal(u.state.phase, "found"); assert.deepEqual(readdirSync(dir), []); assert.deepEqual(calls, []);
 });
 test("Cancel before the first byte", async () => {
-  let go = () => {}; const wait = new Promise<void>((r) => { go = r; }), m = make(async (url) => { if (url.includes("/v")) await wait; return feed("0.2.0"); }); await m.u.look(); const gone = m.u.load("0.2.0"); m.u.cancel(); go(); await gone;
+  const m = make((url, signal) => (url.includes("/v") ? new Promise((_, no) => { signal!.addEventListener("abort", () => no(new Error("aborted"))); }) : feed("0.2.0"))); await m.u.look(); const gone = m.u.load("0.2.0"); m.u.cancel(); await gone;
   assert.equal(m.u.state.phase, "found"); assert.deepEqual([m.at.urls, m.calls], [[], []]);
 });
 test("nothing arrives any more: it says so, and Try Again loads it", async () => {

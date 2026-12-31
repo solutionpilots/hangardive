@@ -870,7 +870,7 @@ else {
     app.dock?.setIcon(join(root, "assets/icon.png"));
     refuseMedia(session.defaultSession);
     guardDialogs(dialog); onPrompt(() => voice?.interrupt());      // before any dialog of the app
-    const before = existsSync(join(app.getPath("userData"), "settings.json")), damaged = startSettings(); if (damaged === null) return app.quit();
+    const damaged = startSettings(); if (damaged === null) return app.quit();
     try { files().recover(); } catch (e) { console.error("old copies of files were not removed:", (e as Error).message); }
     void inLine(() => store().load()).then(({ jobs: l, lost }) => { past = trim([...past, ...l.filter((j) => !past.some((p) => p.id === j.id))]); send("past", pastShown()); if (lost) { gap = true; send("schedules", null); unread = "Some earlier jobs could not be read. HangarDive tries again at the next start."; tellKept(); } loaded = true; tidy(); setInterval(tidy, 3600000).unref(); void schedules.settle((id) => past.find((p) => p.id === id)).catch(() => {}); }).catch(() => {});
     panel = new Panel(place.bin, { drawn: (id) => attention.drawn(id), click: clicked, lost: (id) => { attention.close(id); look(); } }); locked = powerMonitor.getSystemIdleState(3600) === "locked";
@@ -898,7 +898,8 @@ else {
     void lookForModels();
     updates = new Updates({ version: app.getVersion(), system: process.getSystemVersion(), feed: feed(), updater: autoUpdater, wanted: autoUpdate, file: join(app.getPath("userData"), "last-look"), skip: join(app.getPath("userData"), "skipped-version"), movable: () => app.isPackaged && !app.isInApplicationsFolder(),
       get: async (url, signal) => { const r = await net.fetch(url, { cache: "no-store", credentials: "omit", signal: AbortSignal.any([AbortSignal.timeout(30000), ...(signal ? [signal] : [])]) }); if (!r.ok) throw new Error(`the server answered ${r.status}`); return r.json(); },
-      dir: join(app.getPath("userData"), "update"), seen: join(app.getPath("userData"), "last-version"), before, load: (url, signal) => net.fetch(url, { signal, credentials: "omit", cache: "no-store" }),
+      dir: join(app.getPath("userData"), "update"), seen: join(app.getPath("userData"), "last-version"), before: existsSync(join(app.getPath("userData"), "mcp")),      // every version makes this folder at its first start, further below
+      load: (url, signal) => net.fetch(url, { signal, credentials: "omit", cache: "no-store" }),
       fixed: () => { try { accessSync(process.execPath, constants.W_OK); return false; } catch (e) { return (e as NodeJS.ErrnoException).code === "EROFS"; } },
       // Not `changed`: that would build the menu anew twice a second, also while it is open.
       far: () => { send("update", update()); tellSettings("updates"); }, tell: () => { changed(); tellSettings("updates"); } });
