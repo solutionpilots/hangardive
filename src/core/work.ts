@@ -237,7 +237,8 @@ export abstract class Work extends EventEmitter {
   /** The person has saved a file, also after the job has ended. */
   savedFile(id: string) {
     for (const s of [this.state, ...(this.kept ? [this.kept] : [])]) s.files = s.files?.map((f) => (f.id === id ? { ...f, saved: true } : f));
-    const line = savedLine(this.state.files?.find((f) => f.id === id)?.name); if (this.kept) this.kept.log = [...(this.kept.log ?? []), line]; else this.jot(line.what, line.text);
+    // After the end nothing hides any more what a saved login filled in: the name is then the one that is kept.
+    const line = savedLine((this.kept ?? this.state).files?.find((f) => f.id === id)?.name); if (this.kept) this.kept.log = [...(this.kept.log ?? []), line]; else this.jot(line.what, line.text);
     this.emit("state", this.state);
   }
   /** What another program learns of the files that arrived: never their content, their website or a path on this Mac. */

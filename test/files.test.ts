@@ -205,6 +205,12 @@ test("website and type are hidden like the name", async () => {
   assert.doesNotMatch(JSON.stringify(t.job.filesForPrograms()), /41111111/);
 });
 
+test("a name with what a saved login filled in only later is hidden in the log, too, also when the file is saved after the end", async () => {
+  const t = job((b) => (b.do === "view" || b.do === "files" ? { downloads: [download("g1", "hunter2secret.pdf", 0)] } : b.do === "fetch" ? { data: "" } : {}), async () => { (t.job as any).veil.add("hunter2secret", "password"); await (t.job as any).veiled(); return { done: "ok" }; }, { files: memory().keep, hide: { given: "" } });
+  await t.job.finished; t.job.savedFile(t.job.state.files![0].id);
+  const log = t.job.listed().log!.map((l) => l.text); assert.match(log.at(-1)!, /^You saved “.*\.pdf”$/); assert.doesNotMatch(log.join("\n"), /hunter2secret/);
+});
+
 test("the models are told what arrived, from which website, and whether it is complete", async () => {
   const told: (string[] | undefined)[] = []; let n = 0;
   const t = job((b) => (b.do === "view" || b.do === "files" ? { downloads: [download("g1", "a.pdf", 0), { ...download("g2", "b.zip", 9, "running", 1), url: "" }] } : b.do === "fetch" ? { data: "" } : {}), async (v) => { told.push(v.files); return n++ ? { done: "ok" } : { wait: true }; }, { files: memory().keep, stallMs: 30 });

@@ -345,10 +345,11 @@ async function remove(id: unknown) {
     try { await saveList(id); } catch (e) { throw new Error(`The job was not deleted, as the list could not be saved: ${(e as Error).message}`); }
     const had = (job?.state.id === id ? job!.state : past.find((p) => p.id === id))?.files ?? [];
     if (job?.state.id === id) { job = null; last = null; } past = past.filter((p) => p.id !== id); bridge?.forget(String(id));
+    if (was) { others().gone(was, "deleted"); void others().flush(); }      // at once: its files may take a while
     // First the entry, then its files. They go also when a part of the list cannot be read and no file is swept by it.
     if ((await Promise.all(had.map((f) => files().drop(f.id)))).includes(false)) { stuck = "A file of a deleted job could not be removed. HangarDive tries again at the next start."; tellKept(); }
   });
-  if (was) { others().gone(was, "deleted"); void others().flush(); } tellActivity(true); tidy(); tellPast(); changed();
+  tellActivity(true); tidy(); tellPast(); changed();
 }
 async function savedFile(id: unknown, file: string) {
   let running: Promise<unknown> | undefined;
