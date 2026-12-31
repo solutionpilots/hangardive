@@ -144,16 +144,23 @@ test("a file that is being copied is listed with a ×: Start waits for it, and �
   } finally { await win.close(); }
 });
 
-test("while a job starts or a waiting job is opened, the field takes no files", async () => {
+test("while a job starts or a waiting job is opened, the field takes no files and gives none up", async () => {
   const win = await open();
   try {
-    await win.evaluate(() => { const w = window as any;
-      const held: Record<string, unknown> = { job: () => new Promise((r) => (w.started = () => r(true))), unqueue: () => new Promise((r) => (w.opened = () => r({ what: "waiting words", on: "", place: "", files: [{ id: "q1", name: "waiting.pdf", size: 3 }] }))) };
+    await win.evaluate(() => { const w = window as any; w.jobs = [];
+      const held: Record<string, unknown> = { job: (...a: unknown[]) => new Promise((r, no) => { w.jobs.push(a[3]); w.started = () => r(true); w.failed = () => no(new Error("The browser is not set up.")); }), unqueue: () => new Promise((r) => (w.opened = () => r({ what: "waiting words", on: "", place: "", files: [{ id: "q1", name: "waiting.pdf", size: 3 }] }))) };
       w.hangardive = new Proxy(w.hangardive, { get: (t, k) => held[k as string] ?? t[k] }); });
     const nothing = async (why: RegExp) => { await drag(win, "#what", ["late.csv"]); assert.match((await win.textContent("#models"))!, why); await win.click("#attach", { force: true }); assert.deepEqual(await said(win), []); };
     await win.fill("#what", "Upload it"); await win.click("#attach"); await win.waitForSelector("#held li"); await said(win);
     await win.press("#what", "Enter"); await win.waitForFunction(() => (window as any).started);
     await nothing(/The job is starting/); assert.deepEqual(await chips(win), ["invoice.pdf"]);
+    // The job has its files by now: × takes none, so a start that fails finds the field as the app holds it.
+    const remove = win.locator("#held li button"); assert.equal(await remove.isDisabled(), true);
+    await remove.click({ force: true }); assert.deepEqual([await said(win), await chips(win)], [[], ["invoice.pdf"]]);
+    await win.evaluate(() => (window as any).failed()); await win.waitForFunction(() => !document.querySelector<HTMLButtonElement>("#held li button")!.disabled);
+    assert.match((await win.textContent("#models"))!, /not set up/); assert.deepEqual(await chips(win), ["invoice.pdf"]);
+    await win.press("#what", "Enter"); await win.waitForFunction(() => (window as any).jobs.length === 2);
+    assert.deepEqual(await win.evaluate(() => (window as any).jobs), [["f1"], ["f1"]], "the next start has the file, too");
     await win.evaluate(() => (window as any).started()); await win.waitForFunction(() => !document.querySelector("#held li"));
     await win.evaluate(() => (window as any).sendQueue({ jobs: [{ id: "next 1", title: "waiting words", on: "", problem: "", files: 1 }], paused: false, keep: false, unclear: [] }));
     await win.click("#next [role=listitem] > button:first-child"); await win.waitForFunction(() => (window as any).opened);

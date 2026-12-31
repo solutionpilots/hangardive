@@ -84,7 +84,7 @@ function queue(now) {
     t.textContent = q.title; b.append(t); b.title = `${q.title.slice(0, 300)}\n\nClick to change it`; if (q.on || q.problem || q.files) { const s = document.createElement("small"); s.textContent = q.problem || [q.on && `On ${q.on}`, q.files && `With ${q.files} ${q.files === 1 ? "file" : "files"}`].filter(Boolean).join(" · "); s.className = q.problem ? "bad" : ""; t.append(s); }
     if (q.scheduled) { const s = document.createElement("small"); s.textContent = "Scheduled"; t.append(s); }
     b.onclick = async () => { if (q.template) return window.templateAgain(q);      // filled in again: it keeps its models
-      if ($("what").readOnly) return; hush(); view(""); draw(); if ($("what").value.trim() || chips.length || copying("")) return said(new Error("Send or delete the text here first. Then this job can be changed.")); $("what").readOnly = true; const was = await window.hangardive.unqueue(q.id, true).finally(() => { $("what").readOnly = false; }); if (!was) return; view(""); $("what").value = was.what; chips = was.files ?? []; showHeld(); chosenName = was.on; choosePlace(was.place); };
+      if ($("what").readOnly) return; hush(); view(""); draw(); if ($("what").value.trim() || chips.length || copying("")) return said(new Error("Send or delete the text here first. Then this job can be changed.")); $("what").readOnly = true; showHeld(); const was = await window.hangardive.unqueue(q.id, true).finally(() => { $("what").readOnly = false; showHeld(); }); if (!was) return; view(""); $("what").value = was.what; chips = was.files ?? []; showHeld(); chosenName = was.on; choosePlace(was.place); };
     x.className = "remove"; x.textContent = "×"; x.title = "Remove"; x.setAttribute("aria-label", `Remove ${q.title.slice(0, 80)}`); x.onclick = () => window.hangardive.unqueue(q.id);
     const order = document.createElement("div"); order.className = "order"; order.hidden = list.length < 2;
     for (const [up, sign] of [[true, "▴"], [false, "▾"]]) { const o = document.createElement("button"); o.textContent = sign; o.title = up ? "Move up" : "Move down"; o.setAttribute("aria-label", `${o.title}: ${q.title.slice(0, 80)}`); o.dataset.does = `${q.id} ${up}`; o.disabled = up ? !i : i === list.length - 1; o.onclick = () => window.hangardive.moveQueued(q.id, up); order.append(o); }
@@ -492,10 +492,10 @@ $("new").onsubmit = async (e) => {
   if (!id && copying(from)) return said(new Error("A file is still being copied. Press Start again when it has its size, or take it out with ×."));
   if (!id && meant) { meant = ""; return said(new Error("That job has ended. Send it again to start a new job with these words.")); }
   if (id && t.length > 4000) return said(new Error("An instruction can be at most 4,000 characters long."));
-  sending = id ? "words" : "job"; const sent = id ? [] : chips.map((f) => f.id);
+  sending = id ? "words" : "job"; const sent = id ? [] : chips.map((f) => f.id); showHeld();
   try { if (id ? await window.hangardive.instruct(t, id) : (await window.hangardive.job(t, agreed, chosenMachine, sent), true)) { gone(sent); if (chosen === from) { if ($("what").value === t) { $("what").value = ""; meant = ""; } } else if (drafts.get(from)?.[0] === t && !drafts.get(from)[2]?.length) drafts.delete(from); tellAbout(); go(); } else said(new Error("The job takes no more instructions.")); }
   catch (x) { await models(); if (!/models changed/.test(x.message)) said(x); }
-  finally { sending = ""; }
+  finally { sending = ""; showHeld(); }
 };
 /** Files for the job that is being written. Only a browser job takes them: there the app can tell which website gets one. */
 function noFiles() { return running() ? "Files can be added only when a job starts." : chosenMachine === null ? "Choose where this job runs first." : inBrowser() ? "" : places.computers.some((c) => c.id === chosenMachine) ? "No files on a computer connected over VNC: there the app cannot tell which website gets one." : "No files on a machine yet: there the app cannot tell which website gets one."; }
@@ -504,9 +504,9 @@ function fields(change) { chips = change(chips); for (const d of drafts.values()
 /** The files leave their field: they were removed, or went with their job. */
 function gone(ids) { if (ids.length) fields((list) => list.filter((f) => !ids.includes(f.id))); }
 /** Why the field takes no files just now: what came in would be lost, or go with another job. */
-const busy = () => sending === "job" ? "The job is starting. Add files when it has started." : $("what").readOnly ? "The waiting job is being opened. Add files when it is here." : "";
+function busy() { return sending === "job" ? "The job is starting. Add files when it has started." : $("what").readOnly ? "The waiting job is being opened. Add files when it is here." : ""; }
 function showHeld() {
-  const no = noFiles(), list = running() ? [] : chips, now = JSON.stringify([chosen, list, no]);
+  const no = noFiles(), list = running() ? [] : chips, stays = !!busy(), now = JSON.stringify([chosen, list, no, stays]);
   $("attach").classList.toggle("no", !!no); $("attach").setAttribute("aria-disabled", String(!!no)); $("attach").title = no || "Attach files: up to 10, 100 MB together";
   if (now === heldShown) return; heldShown = now;
   $("held").hidden = $("held-note").hidden = !list.length;
@@ -514,6 +514,7 @@ function showHeld() {
   $("held").replaceChildren(...list.map((f) => {
     const li = document.createElement("li"), name = document.createElement("span"), size = document.createElement("small"), x = document.createElement("button");
     name.textContent = name.title = f.name; size.textContent = f.copying ? "Copying…" : bytes(f.size); x.type = "button"; x.textContent = "×"; x.title = "Remove"; x.setAttribute("aria-label", `Remove ${f.name}`);
+    x.disabled = stays;                                    // a job that is starting has its files already
     x.onclick = () => { void window.hangardive.attachRemove(f.id); gone([f.id]); };
     li.append(name, size, x); return li;
   }));
