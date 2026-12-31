@@ -74,7 +74,23 @@ function rest(s) {
   $("browser-mode").value = s.mode; $("browser-mode-about").textContent = ABOUT[s.mode];
   $("panel").value = s.panel ? "panel" : "note"; $("panel-about").textContent = s.panel ? "You answer in a small window, without leaving your work" : "Nothing covers your screen, for example while you share it";
   if (document.activeElement !== $("words")) $("words").value = s.words.join(", ");
+  if (document.activeElement !== $("calls")) $("calls").value = s.calls;
+  if (document.activeElement !== $("money")) $("money").value = s.money ?? "";
+  if (!$("prices").contains(document.activeElement)) $("prices").replaceChildren(...(s.prices.length ? s.prices.map(price) : [none("Choose your models first")]));
   $("mcp").textContent = s.mcp; $("op-token").placeholder = s.token ? "Saved" : "None";
+}
+/** One model and its price. Empty fields show what counts without them. */
+function price(m) {
+  const known = m.else === "sends" ? "The provider says the cost with each answer" : m.else ? "Price known" : "No price known";
+  const field = (i, what) => { const f = document.createElement("input"); f.type = "number"; f.min = "0"; f.step = "any"; f.className = "price"; f.setAttribute("aria-label", `${what} price of ${m.model}`); f.placeholder = Array.isArray(m.else) ? m.else[i] : what; f.value = m.own?.[i] ?? ""; return f; };
+  const into = field(0, "In"), out = field(1, "Out"), row = document.createElement("div"), title = document.createElement("span"), small = document.createElement("small");
+  row.className = "row"; title.textContent = m.model; small.textContent = `${m.name}. ${m.own ? "Your price" : known}`; title.append(small); row.append(title, into, out);
+  into.onchange = out.onchange = async () => {
+    if (!into.value !== !out.value) return;                  // the other one is still to come
+    const r = await window.settings.price(m.provider, m.model, into.value ? [Number(into.value), Number(out.value)] : null);
+    if (r.ok) head(r.ok); else $("notice").textContent = r.error;
+  };
+  return row;
 }
 /** The list to choose from: logins in 1Password, or those of an exported file. */
 let vault = [], fromFile = "";
@@ -135,6 +151,8 @@ $("op-save").onclick = async () => { if (done(await window.settings.token($("op-
 $("browser-mode").onchange = async () => { const r = await window.settings.mode($("browser-mode").value); if (r.ok) head(r.ok); else rest(now); };
 $("panel").onchange = async () => { const r = await window.settings.panel($("panel").value === "panel"); if (r.ok) head(r.ok); else rest(now); };
 $("words").onchange = async () => { const r = await window.settings.words($("words").value.split(",")); if (r.ok) head(r.ok); };
+$("money").onchange = async () => { const r = await window.settings.money($("money").value ? Number($("money").value) : null); if (r.ok) head(r.ok); else { $("notice").textContent = r.error; $("money").value = now.money ?? ""; } };
+$("calls").onchange = async () => { const r = await window.settings.calls(Number($("calls").value)); if (r.ok) head(r.ok); else { $("notice").textContent = r.error; $("calls").value = now.calls; } };
 /** Claude Code and Codex, if they are on this Mac. One press connects them. */
 async function programs(answer) {
   const say = (t, bad = false) => { $("programs-notice").textContent = t; $("programs-notice").classList.toggle("bad", bad); }, r = answer ?? await window.settings.programs(); if (r.error) return say(r.error, true);

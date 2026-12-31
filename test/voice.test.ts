@@ -10,13 +10,14 @@ import { LOCAL_MODELS, localModels, PARAKEET, sizeOf, SpeechStore, type SpeechMo
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, test } from "node:test";
-import { listModels, type Provider } from "../src/core/models.ts";
+import { DEFAULTS, listModels, type Provider } from "../src/core/models.ts";
+import { CALLS } from "../src/core/work.ts";
 import { MINUTES, NO_VOICE, readVoice, refuseMedia, speechModels, transcribe, Voice, wav, wordsNote, type Deps, type Recording, type VoiceChoice } from "../src/core/voice.ts";
-import { readSaved } from "../src/app/saved.ts";
+import { FRESH, readSaved } from "../src/app/saved.ts";
 import { macVoice, recogniser } from "../src/platform/voice-mac.ts";
 import { guardDialogs, onPrompt } from "../src/platform/prompts.ts";
 import { present } from "../src/platform/presence-mac.ts";
-import { listOnePassword, openKeychain } from "../src/platform/logins-mac.ts";
+import { deleteKeychain, listOnePassword, openKeychain, saveKeychain } from "../src/platform/logins-mac.ts";
 
 const calls: { url: string; headers: IncomingMessage["headers"]; body: Buffer }[] = [];
 let move = "", plain_ = "";      // where the fake server sends the next request on to, and what it answers as plain text
@@ -173,6 +174,10 @@ test("the choice is kept in the settings, and a damaged one means this Mac witho
   assert.deepEqual(readSaved(JSON.stringify({ more: {} })).more.voice, NO_VOICE);
   assert.deepEqual(readVoice({ kind: "cloud", to: 7, agreed: {}, words: 7 }), NO_VOICE);
 });
+test("settings of 0.4.0, without voice and without limits, are read as before", () => {
+  const { voice, calls, money, prices, ...old } = FRESH, read = readSaved(JSON.stringify({ settings: DEFAULTS, keys: {}, more: old }));
+  assert.deepEqual(read.lost, []); assert.deepEqual(read.more, FRESH); assert.deepEqual([voice, calls, money, prices], [NO_VOICE, CALLS, null, {}]);
+});
 test("no page of the app gets the microphone or the camera", () => {
   let request!: (c: unknown, what: string, done: (ok: boolean) => void) => void, check!: (c: unknown, what: string) => boolean;
   refuseMedia({ setPermissionRequestHandler: (f: any) => { request = f; }, setPermissionCheckHandler: (f: any) => { check = f; } });
@@ -188,7 +193,7 @@ test("whatever dialog of the app or of macOS opens, it ends the recording first,
   writeFileSync(join(bin, "HangarDive"), "#!/bin/sh\necho {}\n"); chmodSync(join(bin, "HangarDive"), 0o755);
   const signal = new AbortController().signal, env = { ...process.env }; process.env.HANGARDIVE_TEST_PAGE = "1"; process.env.HANGARDIVE_OP = join(bin, "HangarDive");
   const prompts: [string, () => unknown][] = [...Object.entries(box).map(([name, f]) => [name, f] as [string, () => unknown]),
-    ["Touch ID", () => present({ bin } as any, "why", signal)], ["the Keychain", () => openKeychain({ bin } as any, "id", "why", signal)], ["1Password", () => listOnePassword("", signal).catch(() => {})]];
+    ["Touch ID", () => present({ bin } as any, "why", signal)], ["the Keychain", () => openKeychain({ bin } as any, "id", "why", signal)], ["saving a login", () => saveKeychain({ bin } as any, "id", { user: "u", password: "p", code: "" })], ["deleting a login", () => deleteKeychain({ bin } as any, "id")], ["1Password", () => listOnePassword("", signal).catch(() => {})]];
   for (const [what, open] of prompts) {
     const w = world({ kind: "provider", to: "fake", model: "whisper-1" }), before = calls.length; onPrompt(() => w.voice.interrupt());
     w.deps.ask = async () => (await box.showMessageBox()).response === 0;      // the question before the first recording is a dialog, too

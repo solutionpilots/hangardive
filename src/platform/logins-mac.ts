@@ -55,6 +55,7 @@ export async function openOnePassword(l: Login, token: string, signal: AbortSign
 export type Secret = { user: string; password: string; code: string };            // code: the setup key, not the six digits
 const problem = (r: { code: number | null; err: string }) => (r.code === 3 ? "The Keychain has no such login any more." : r.code === 2 ? "This Mac cannot ask for Touch ID or a password right now." : `The Keychain refused: ${r.err.slice(0, 200) || "no reason given"}`);
 async function keychain(p: Place, what: "save" | "delete", id: string, input: string | null) {
+  prompting();      // macOS may ask to unlock the keychain
   const r = await run(join(p.bin, "HangarDive"), ["--keychain", what, id], base(), input, AbortSignal.timeout(90000));
   if (r.code !== 0) throw new Error(problem(r));
 }

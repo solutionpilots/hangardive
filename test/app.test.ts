@@ -256,6 +256,52 @@ test("a model that does not answer: a short failure is waited out, a refused key
   // Without a key again, as the other tests expect it.
   const last = await openSettings(); await last.evaluate(() => (window as any).settings.remove("local")); await last.close(); server.closeAllConnections(); server.close();
 });
+test("the limit of model calls: the job pauses at it, sleeping and unlocking do not end that, and Continue in the window or the panel allows as many again", async () => {
+  let asked = 0; const server = createServer(async (q, r) => {
+    if (q.method === "GET") { r.writeHead(404); return r.end(); }
+    for await (const _ of q); asked++;
+    r.writeHead(200, { "content-type": "text/event-stream" }); r.end(`data: ${JSON.stringify({ model: "fake", choices: [{ index: 0, delta: { content: JSON.stringify(asked < 3 ? { step: "wait", id: 0, text: "", note: "", more: [] } : { step: "done", id: 0, text: "", note: "All read", more: [] }) }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
+  });
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok)); const url = `http://127.0.0.1:${(server.address() as any).port}/v1`, s = await openSettings();
+  await s.evaluate(async (url) => { const w = (window as any).settings, r = { provider: "local", model: "fake" }; await w.save({ id: "local", name: "Local", style: "chat", url, models: ["fake"] }, ""); await w.role("acts", r); await w.role("checks", r); }, url);
+  await s.click("[data-tab=models]"); assert.equal(await s.inputValue("#calls"), "500"); await s.fill("#calls", "0"); await s.press("#calls", "Tab"); await s.waitForFunction(() => /whole number/.test(document.getElementById("notice")!.textContent!)); assert.equal(await s.inputValue("#calls"), "500");
+  await s.fill("#calls", "1"); await s.press("#calls", "Tab"); await s.waitForFunction(async () => (await (window as any).settings.get()).ok.calls === 1); await s.close();
+  await app.evaluate(({ Menu }) => { const g = globalThis as any, real = Menu.buildFromTemplate; Menu.buildFromTemplate = ((t: any) => { g.menu = t; return real.call(Menu, t); }) as typeof real; });
+  await win.click("#fresh"); await win.fill("#what", "Read the page"); await win.waitForFunction(() => !(document.getElementById("go") as HTMLButtonElement).disabled); await win.click("#go");
+  const paused = (limit: number) => win.waitForFunction((t) => document.getElementById("paused-why")!.textContent === t && !document.getElementById("paused")!.hidden, `This job reached its limit of ${limit} model call${limit === 1 ? "" : "s"}. Continue allows 1 more.`, { timeout: 40000 });
+  await paused(1); assert.match((await win.textContent("#used"))!, /^Agent: 1 call, about [\d.]+k? tokens, cost unknown$/); await shot("limit");
+  await app.evaluate(({ powerMonitor }) => { for (const e of ["suspend", "resume", "lock-screen", "unlock-screen"]) powerMonitor.emit(e as "resume"); }); await win.waitForTimeout(1000);
+  await paused(1); assert.equal(asked, 1);
+  // The menu does not go on blind: at a limit it opens the window, which says what Continue allows.
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).menu.map((m: any) => m.label).filter((l: string) => /Continue|Limit/.test(l ?? ""))), ["Review Limit…"]);
+  // A Continue that names another job or another pause does nothing.
+  const stale = () => win.evaluate("Promise.all([window.hangardive.resume('other', cur.pause), window.hangardive.resume(cur.id, cur.pause - 1), window.hangardive.resume()])");
+  await stale(); await win.waitForTimeout(500); await paused(1); assert.equal(asked, 1);
+  await win.click("#resume"); await paused(2); assert.equal(asked, 2);
+  await stale(); await win.waitForTimeout(500); await paused(2); assert.equal(asked, 2);
+  await press("#yes"); await status(/^Done/); assert.equal(asked, 3); assert.match((await win.textContent("#used"))!, /^Agent: 3 calls, about [\d.]+k? tokens, cost unknown$/); assert.deepEqual(copies(), []);
+  const last = await openSettings(); await last.evaluate(async () => { const w = (window as any).settings; await w.calls(500); await w.remove("local"); }); await last.close(); server.closeAllConnections(); server.close();
+});
+test("the limit in money: without a price nothing is sent until the person entered one or goes on without, and at the limit the job pauses", async () => {
+  let asked = 0; const server = createServer(async (q, r) => {
+    if (q.method === "GET") { r.writeHead(404); return r.end(); }
+    for await (const _ of q); asked++;
+    r.writeHead(200, { "content-type": "text/event-stream" }); r.end(`data: ${JSON.stringify({ model: "fake", choices: [{ index: 0, delta: { content: JSON.stringify(asked < 2 ? { step: "wait", id: 0, text: "", note: "", more: [] } : { step: "done", id: 0, text: "", note: "All read", more: [] }) }, finish_reason: "stop" }] })}\n\ndata: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 20000, completion_tokens: 0 } })}\n\ndata: [DONE]\n\n`);
+  });
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok)); const url = `http://127.0.0.1:${(server.address() as any).port}/v1`, s = await openSettings();
+  await s.evaluate(async (url) => { const w = (window as any).settings, r = { provider: "local", model: "fake" }; await w.save({ id: "local", name: "Local", style: "chat", url, models: ["fake"] }, ""); await w.role("acts", r); await w.role("checks", r); }, url);
+  await s.click("[data-tab=models]"); assert.equal(await s.inputValue("#money"), ""); await s.fill("#money", "0.01"); await s.press("#money", "Tab"); await s.waitForFunction(async () => (await (window as any).settings.get()).ok.money === 0.01);
+  await win.click("#fresh"); await win.fill("#what", "Read the page"); await win.waitForFunction(() => !(document.getElementById("go") as HTMLButtonElement).disabled); await win.click("#go");
+  const why = (of: RegExp) => win.waitForFunction((t) => new RegExp(t).test(document.getElementById("paused-why")!.textContent!) && !document.getElementById("paused")!.hidden, of.source, { timeout: 40000 });
+  await why(/^No price is known for fake/); assert.equal(asked, 0);
+  // A dollar per million tokens in, entered while the job waits: 20 000 tokens are two cents.
+  await s.fill('[aria-label="In price of fake"]', "1"); await s.fill('[aria-label="Out price of fake"]', "5"); await s.press('[aria-label="Out price of fake"]', "Tab");
+  await s.waitForFunction(async () => (await (window as any).settings.get()).ok.prices[0].own?.[1] === 5); if (pictures) await s.screenshot({ path: `${pictures}/prices.png` }); await s.close();
+  await win.click("#resume"); await why(/^This job reached its limit of \$0\.01: about \$0\.02 by estimate\. Continue allows \$0\.01 more\.$/); assert.equal(asked, 1);
+  assert.equal(await win.textContent("#used"), "Agent: 1 call, 20.0k tokens, about $0.02"); await shot("money");
+  await win.click("#resume"); await why(/limit of \$0\.02/); await win.click("#resume"); await status(/^Done/); assert.equal(asked, 2);
+  const last = await openSettings(); await last.evaluate(async () => { const w = (window as any).settings; await w.money(null); await w.price("local", "fake", null); await w.remove("local"); }); await last.close(); server.closeAllConnections(); server.close();
+});
 test("after the answer the page stays open: ask more in the same thread, start another job, or finish", async () => {
   const server = createServer(async (q, r) => {
     if (q.method === "GET") { r.writeHead(404); return r.end(); }
@@ -577,6 +623,30 @@ test("an ended job can be archived: it leaves the list, is found by search, outl
   await win.click("#archive-box summary"); await away.first().locator("button").first().click(); await status(/^Stopped/); assert.ok(await win.isHidden("#put-away"));
   await away.first().hover(); await away.first().locator(".remove").click(); await win.waitForFunction(() => document.getElementById("archive-box")!.hidden); assert.equal(existsSync(join(data, "jobs")), false);
 });
+test("a job that has ended normally is still in the list after a restart", async () => {
+  const server = createServer(async (q, r) => {
+    if (q.method === "GET") { r.writeHead(404); return r.end(); }
+    for await (const _ of q);
+    r.writeHead(200, { "content-type": "text/event-stream" }); r.end(`data: ${JSON.stringify({ model: "fake", choices: [{ index: 0, delta: { content: JSON.stringify({ step: "done", id: 0, text: "", note: "Hello", more: [] }) }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
+  });
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok)); const url = `http://127.0.0.1:${(server.address() as any).port}/v1`, s = await openSettings();
+  await s.evaluate(async (url) => { const w = (window as any).settings, r = { provider: "local", model: "fake" }; await w.save({ id: "local", name: "Local", style: "chat", url, models: ["fake"] }, ""); await w.role("acts", r); await w.role("checks", r); }, url); await s.close();
+  await win.click("#fresh"); await win.fill("#what", "Say hello"); await win.waitForFunction(() => !(document.getElementById("go") as HTMLButtonElement).disabled); await win.click("#go"); await status(/^Done/);
+  await app.close(); await launch(); await win.waitForFunction(() => document.querySelectorAll("#jobs > div").length, null, { timeout: 5000 });
+  const kept = await win.evaluate(async () => (await (window as any).hangardive.past()).map((p: any) => p.title)); assert.equal(kept[0], "Say hello");
+  const last = await openSettings(); await last.evaluate(async () => { await (window as any).settings.remove("local"); }); await last.close(); server.closeAllConnections(); server.close();
+});
+test("a job killed while it was paused is kept with the calls it made, also those that no step came after, and is not paused any more", async () => {
+  const server = createServer(async (q, r) => { for await (const _ of q); r.writeHead(q.method === "GET" ? 404 : 401, { "content-type": "application/json" }); r.end("{}"); });
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok)); const url = `http://127.0.0.1:${(server.address() as any).port}/v1`, s = await openSettings();
+  await s.evaluate(async (url) => { const w = (window as any).settings, r = { provider: "local", model: "fake" }; await w.save({ id: "local", name: "Local", style: "chat", url, models: ["fake"] }, ""); await w.role("acts", r); await w.role("checks", r); }, url); await s.close();
+  await win.click("#fresh"); await win.fill("#what", "Count my calls"); await win.waitForFunction(() => !(document.getElementById("go") as HTMLButtonElement).disabled); await win.click("#go"); await status(/^Paused/);
+  const used = (await win.textContent("#used"))!; assert.match(used, /^Agent: 1 call, /);
+  await win.waitForTimeout(1500); const gone = new Promise((ok) => app.process().once("exit", ok)); app.process().kill("SIGKILL"); await gone; await launch();
+  await win.locator("#jobs > div", { hasText: "Count my calls" }).locator("button").first().click(); await status(/^Failed: HangarDive was closed/);
+  assert.equal(await win.textContent("#used"), used); assert.ok(await win.isHidden("#paused"));
+  const last = await openSettings(); await last.evaluate(async () => { await (window as any).settings.remove("local"); }); await last.close(); server.closeAllConnections(); server.close();
+});
 
 test("voice: a question before the first recording goes to a provider, both ways put text into the field, cancel does not, and no page gets the microphone", async () => {
   // Asked, not opened: this never touches the microphone.
@@ -618,8 +688,8 @@ test("voice: a question before the first recording goes to a provider, both ways
   await app.evaluate(({ dialog }) => { (dialog as any).showMessageBox = (globalThis as any).show; });
 });
 test("voice: a change, a lock, a new question or quitting throws the recording away, and words for a job that ended start nothing", async () => {
-  let sent = 0;
-  const server = createServer((q, r) => { q.resume().on("end", () => { if (q.method === "POST") sent++; r.setHeader("content-type", "application/json"); r.end(JSON.stringify(q.url!.includes("/models") ? { data: [{ id: "gpt-6-luna" }, { id: "whisper-1" }] } : { text: "words for that job" })); }); });
+  let sent = 0, refuse: (() => void) | null = null;
+  const server = createServer((q, r) => { q.resume().on("end", () => { if (q.url!.includes("/chat/")) { refuse = () => { r.writeHead(401); r.end("{}"); }; return; } if (q.method === "POST") sent++; r.setHeader("content-type", "application/json"); r.end(JSON.stringify(q.url!.includes("/models") ? { data: [{ id: "gpt-6-luna" }, { id: "whisper-1" }] } : { text: "words for that job" })); }); });
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok)); server.unref();
   await app.evaluate(({ dialog }) => { const g = globalThis as any; g.show = dialog.showMessageBox; (dialog as any).showMessageBox = async () => ({ response: 0 }); });
   await win.click("#fresh"); await win.fill("#what", "");
@@ -650,6 +720,11 @@ test("voice: a change, a lock, a new question or quitting throws the recording a
   await win.waitForFunction(() => (document.getElementById("what") as HTMLTextAreaElement).value === "words for that job");
   await win.waitForFunction(() => !(document.getElementById("go") as HTMLButtonElement).disabled); await win.press("#what", "Enter"); await win.waitForFunction(() => /That job has ended/.test(document.getElementById("models")!.textContent!));
   assert.equal(await win.inputValue("#what"), "words for that job"); await win.fill("#what", "");
+  // A job pauses, as at its limit of calls or money: there is a button to press then.
+  await win.click("#fresh"); await win.fill("#what", "Wait here"); await win.waitForFunction(() => !(document.getElementById("go") as HTMLButtonElement).disabled); await win.click("#go");
+  while (!refuse) await win.waitForTimeout(100);
+  sent = 0; await record(); (refuse as () => void)(); await win.waitForSelector("#resume", { state: "visible", timeout: 60000 }); await gone("a paused job");
+  await win.click("#stop"); await win.waitForFunction(() => document.getElementById("stop")!.offsetParent === null); await win.fill("#what", "");
   sent = 0; await record(); await app.evaluate(({ app }) => { app.emit("before-quit", { preventDefault() {} }); }); await gone("quitting");
   await win.click("#mic"); await win.waitForTimeout(500); assert.equal(await win.textContent("#mic-to"), "Voice two"); assert.equal(sent, 0);
   await s.close(); await app.evaluate(({ dialog }) => { (dialog as any).showMessageBox = (globalThis as any).show; });
