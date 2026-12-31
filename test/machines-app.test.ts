@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { chmodSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -83,6 +83,10 @@ before(async () => {
   writeFileSync(join(work, "desktop.raw"), disk); writeFileSync(join(work, "desktop.raw.efi"), "efi"); mkdirSync(shared);
   // As make-desktop.sh notes it: the desktop is from the version of the script that this app has.
   writeFileSync(join(work, "desktop.version"), createHash("sha256").update(readFileSync("scripts/make-desktop.sh")).digest("hex"));
+  // Two copies for browser jobs that were left: one of a process that is gone, one without a note, as an earlier version made them.
+  for (const [name, note] of [["job-dead00", "999999 Thu Jan  1 00:00:00 2026"], ["job-nonote", ""]]) {
+    const dir = join(work, name); mkdirSync(dir); writeFileSync(join(dir, "disk.raw"), disk); if (note) writeFileSync(join(dir, "owner"), note); utimesSync(dir, new Date(0), new Date(0));
+  }
   await launch();
 });
 after(async () => { await app.close(); for (const d of [data, work, files]) rmSync(d, { recursive: true, force: true }); });
@@ -211,6 +215,9 @@ test("set up: its own window, network only if switched on, and afterwards what i
   await until(async () => (await asked()).includes("Is the system on “Office” installed?")); await says("Office", /Keeps changes/);
   // Not shut down cleanly: the app says so and offers the way back.
   await o.locator("[name=during]").selectOption("off"); await dialogs({ answers: [0, 1] }); await starts(o.locator("[name=setup]")); await says("Office", /Being set up/); assert.equal((await fake())!.o.net, false);
+  // Its restore points are the way back now, so the list of what takes space offers no way to them.
+  const points = settings.locator(`#storage .row[data-id="points:${spec("Office").id}"]`);
+  await until(async () => /in use, leave them/.test((await points.textContent())!)); assert.equal(await points.locator("button").count(), 0);
   await types("half"); await finish("The machine stopped");
   await until(async () => (await asked()).includes("“Office” was not shut down cleanly"));
   await says("Office", /not shut down cleanly\. Review the restore points, the newest is from \d/); await shot(settings, "machines-unclean");
@@ -225,6 +232,27 @@ test("delete goes to the Trash, after a question", async () => {
   await dialogs({ answers: [1] }); await card("desktop").locator("[name=remove]").click(); await until(async () => (await asked()).length === 1); assert.ok(existsSync(join(machines, id)));
   await dialogs({ answers: [0] }); await card("desktop").locator("[name=remove]").click(); await until(async () => (await card("desktop").count()) === 0);
   assert.ok(existsSync(join(trash, id, state, "disk.raw"))); assert.equal(existsSync(join(machines, id)), false);
+});
+
+test("at the start a left-over copy of the browser's machine goes; the page says what takes space and what stays", async () => {
+  assert.equal(existsSync(join(work, "job-dead00")), false);
+  assert.equal(existsSync(join(work, "job-nonote", "disk.raw")), true);
+  const row = (id: string) => settings.locator(`#storage .row[data-id="${id}"]`), office = spec("Office").id;
+  await settings.click("[data-tab=machines]");
+  await row("copy:job-nonote").waitFor();
+  assert.match((await row("copy:job-nonote").textContent())!, /cannot tell whether something still uses it.*\d MB/);
+  assert.match((await row("desktop").textContent())!, /Safe to delete/);
+  assert.match((await row(`machine:${office}`).textContent())!, /Machine “Office”/);
+  assert.equal(await row(`machine:${office}`).locator("button").count(), 0, "a machine is deleted in its card");
+  assert.match((await settings.textContent("#storage-total"))!, /^Up to .* altogether/);
+  await app.evaluate(({ shell }) => { shell.showItemInFolder = (p: string) => { (globalThis as any).shown = p; }; });
+  const shows = async (id: string, path: string) => { await row(id).locator("button").click(); await until(async () => (await app.evaluate(() => (globalThis as any).shown)) === path); };
+  await shows("copy:job-nonote", join(work, "job-nonote")); await shows("desktop", join(work, "desktop.raw")); await shows(`points:${office}`, join(machines, office, "restore"));
+  // A folder that happens to be called like a row does not take its place.
+  mkdirSync(join(machines, "desktop")); writeFileSync(join(machines, "desktop", "machine.json"), "{}");
+  await shows("copy:job-nonote", join(work, "job-nonote")); await shows("desktop", join(work, "desktop.raw")); rmSync(join(machines, "desktop"), { recursive: true });
+  await shot(settings, "machines-space");
+  await row("copy:job-nonote").scrollIntoViewIfNeeded(); await shot(settings, "machines-space-end");
 });
 
 test("a job on a machine: from the window on a copy, from another program by name", async () => {

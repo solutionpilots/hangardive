@@ -209,8 +209,9 @@ test("a request that is called back while it waits is never sent", async () => {
 test("a list at the side scrolls by one of its elements, and loads more", async () => {
   script = `if(!window.side){side=1;document.body.insertAdjacentHTML('afterbegin','<div id="side" style="position:fixed;left:0;top:0;width:150px;height:200px;overflow:auto;background:white"></div>');const more=()=>{for(let i=0;i<20;i++)document.getElementById('side').insertAdjacentHTML('beforeend','<div style="height:30px"><button>Task '+(++window.side-1)+'</button></div>')};more();document.getElementById('side').onscroll=e=>{if(side<60&&e.target.scrollTop+e.target.clientHeight>e.target.scrollHeight-60)more()}}`;
   start(); const t = await find("Task 1"); let v = await guest.view(); assert.equal(v.elements.find((e) => e.label === "Task 1")!.more, true); assert.ok(!v.elements.find((e) => e.label === "Pay invoice")!.more); assert.equal(v.cut, false);
-  let n = 0; while ((await guest.scroll(t.doc, true, undefined, t.id)).result === "done" && v.elements.find((e) => e.label === "Task 1")!.more) { await wait(50); v = await guest.view(); assert.ok(++n < 40); }
-  assert.ok(v.elements.some((e) => e.label === "Task 60")); assert.equal(v.above, false);      // the page itself has not moved
+  // The page adds more only after it has scrolled, so the end may be reached for a moment.
+  const last = () => v.elements.some((e) => e.label === "Task 60"); for (let n = 0; n < 100 && !last(); n++) { await guest.scroll(t.doc, true, undefined, t.id); await wait(50); v = await guest.view(); }
+  assert.ok(last()); assert.equal(v.above, false);      // the page itself has not moved
 });
 test("of a long page the text in the window is told, also in a list without buttons", async () => {
   script = `if(!window.long){long=1;document.body.insertAdjacentHTML('beforeend','<div id="l" style="position:fixed;inset:0;overflow:auto;background:white">'+Array.from({length:900},(_,i)=>'<p>Row number '+i+' of the list</p>').join('')+'<button>Last</button></div>')}`;

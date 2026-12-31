@@ -1,5 +1,6 @@
 // Rules for one action. A rule can only add a question or make it stricter. Nothing is forbidden here.
 import type { Action, Facts } from "./guest.ts";
+import type { Opinion } from "./job.ts";
 
 /** How much the person wants to be asked, for the browser and for each machine: about every step that does more than look or scroll, by the rules below, or never. Only the person chooses it. */
 export type Mode = "ask" | "usual" | "all";
@@ -117,6 +118,19 @@ function check(f: Facts, act: Action): Verdict {
   // "OK" can mean anything the next time, unless it sends the same form.
   if (act.do === "confirm" && !reasons.length) reasons.push("Answering a question of the page with OK");
   return { reasons, heavy, repeat: !heavy && act.do === "click" && (!vague || !!f.submits_to), ...(no && !reasons.length ? { quiet: true } : {}) };
+}
+
+const REGISTERS = /(?<!\p{L})(sign up|register|create|join)|registrier|konto|erstell/u;
+/** Whether what came of this step matters to the person afterwards, as with sending or paying, or whether it was only on the way. `reasons`: of the rules, before anything about this job was added. `level`: what the second model said, if it was asked. */
+export function matters(f: Facts, act: Action, reasons: string[], level: Opinion["level"] | null): boolean {
+  const label = plain(act.do === "enter" ? f.choice || f.label : f.label);
+  if (act.do === "type" || act.do === "login" || f.signin && !REGISTERS.test(label)) return false;      // a form for a new account can look like one for signing in
+  const kinds = KINDS.filter(([name]) => reasons.includes(name));
+  if (kinds.some(([, heavy]) => heavy)) return true;
+  if (kinds.every(([name]) => name === "Accepting") && /cookie/.test([label, f.dialog, f.near].map(plain).join(" \n "))) return false;
+  if ((kinds.length || reasons.includes("Using a password")) && kinds.every(([name]) => name === "Signing in")) return REGISTERS.test(label);
+  if (act.do === "open" || act.do === "choose") return kinds.length > 0 && level !== "harmless";
+  return level ? level !== "harmless" : kinds.length > 0 || act.do === "confirm";
 }
 
 /** "Skip", when a website offers to remember this device or the sign-in. Saying no to that changes nothing. */

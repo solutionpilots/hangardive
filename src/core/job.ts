@@ -2,11 +2,12 @@
 // Nothing in here knows Electron or the operating system.
 import type { Duplex } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
-import { declinesStay, judge, type Mode, type Verdict } from "./rules.ts";
+import { declinesStay, judge, matters, type Mode, type Verdict } from "./rules.ts";
 import { loginsAt, matchLogin, PARTS, readSite, siteOf, type Login, type Part, type ReadPart } from "./logins.ts";
 import { Guest, type Action, type Facts, type Input, type Outcome, type Screen, type View } from "./guest.ts";
+import { Pages, safeAddress, type Claim, type Got, type Proof } from "./proof.ts";
 import { TAKEN, Work } from "./work.ts";
-import { marked } from "./numbers.ts";
+import { clear, marked, numbersIn } from "./numbers.ts";
 import { CONTINUE, ModelError, pauseFor, type Patience } from "./models.ts";
 
 /** A running VM. `gone` resolves when it has ended and its disk copy is deleted. */
@@ -16,15 +17,16 @@ export type StartVm = () => Vm;
 /** The next step: something with one element (without `act` a click), or moving the view, or looking at a picture of it, or giving the page time, or asking the person to take over. */
 export type Step = { id: number; act?: Action } | { scroll: "up" | "down"; id?: number; part?: boolean } | { look: true } | { wait: true } | { help: string };
 export type Previous = Outcome & { before?: Outcome | null };
-/** Proposes the next step, or says that the job is finished: null, or with an answer for the person. */
-export type Planner = (view: View, last: Previous | null, signal: AbortSignal, picture?: string, hide?: <T>(x: T) => T) => Promise<Step | { done: string } | null>;
+/** Proposes the next step, or says that the job is finished: null, or with an answer for the person and quotes for it, which the job checks.
+*  `got`: what the model read of the page for this, {} for a step it had planned before. Without it, all. */
+export type Planner = (view: View, last: Previous | null, signal: AbortSignal, picture?: string, hide?: <T>(x: T) => T) => Promise<(Step | { done: string; quotes?: Claim[] }) & { got?: Got } | null>;
 /** What the second model thinks of one step. It can add a question or make it stricter, never remove a rule's question. */
 export type Opinion = { level: "harmless" | "important" | "severe"; covered: boolean; why: string };
 export type Judge = (facts: Facts, signal: AbortSignal, act: Action) => Promise<Opinion>;
 /** `has`: for a sign-in, which parts the login holds, null if not known yet. */
 export type Ask = { second: string; act: Action; has?: Login["has"] | null } & { id: string; facts: Facts } & Verdict;
 export type Status = "starting" | "running" | "open" | "waiting" | "takeover" | "paused" | "stopping" | "done" | "stopped" | "failed" | "unclear";
-export type State = { id: string; title: string; status: Status; page: string; ask: Ask | null; help: string; login?: string; unclear?: string; notice: string; why: string; allowed: string[]; hosts: string[]; unlisted?: { reached?: true; refused?: true }; answer: string; client: string; added: string[]; mode: Mode; steps: { text: string; kind: "step" | "person" | "answer" }[] };   // login: the website for which the person can save a login now, only together with help. allowed: buttons approved for the rest of the job. hosts: sites the browser reached for, blocked ones marked. client: the program that handed over the job. added: later instructions. status "open": the answer is there, and the machine stays a while for more. status "unclear": `unclear` is the step of which nobody knows whether it happened
+export type State = { id: string; title: string; status: Status; page: string; ask: Ask | null; help: string; login?: string; unclear?: string; notice: string; why: string; allowed: string[]; hosts: string[]; unlisted?: { reached?: true; refused?: true }; answer: string; client: string; added: string[]; mode: Mode; steps: { text: string; kind: "step" | "person" | "answer"; proof?: Proof }[]; proof?: Proof };   // login: the website for which the person can save a login now, only together with help. allowed: buttons approved for the rest of the job. hosts: sites the browser reached for, blocked ones marked. client: the program that handed over the job. added: later instructions. status "open": the answer is there, and the machine stays a while for more. status "unclear": `unclear` is the step of which nobody knows whether it happened. proof: what the app can show for the answer, only for jobs in the browser
 
 const SCROLLS = 30;
 /** The guest gives this much text of an embedded page and does not say when there was more. */
@@ -55,7 +57,7 @@ type SignIn = { login: Login; site: string; until: number; used: Set<Part>; form
 const doc = (form: string) => form.split(":")[0];
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-const short = (t: string, n = 80) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
+const short = (t: string, n = 80) => (t.length > n ? `${t.slice(0, clear(t, n - 1))}…` : t);
 function told(act: Action, label: string): string {
   const name = label ? `“${short(label)}”` : "a button without a name";
   switch (act.do) {
@@ -69,6 +71,15 @@ function told(act: Action, label: string): string {
   }
 }
 
+/** A name on a page can be an address, too. It ends before the first number in it, and one with spaces goes as a whole: what is left of it would no longer be known as one. */
+function withoutPaths(t: string): string {
+  const all = numbersIn(t); let out = "", at = 0;
+  for (const m of t.matchAll(/https?:\/\/[^\s"“”<>]+/gi)) {
+    const end = m.index + m[0].length, f = all.find((f) => m.index < f.to && f.from < end);
+    out += t.slice(at, m.index) + (f ? [safeAddress(t.slice(m.index, f.from)), "…"].filter(Boolean).join("/").replace("…/…", "…") : safeAddress(m[0]) || "…"); at = Math.max(end, all.findLast((f) => f.from < end)?.to ?? 0);
+  }
+  return out + t.slice(at);
+}
 /** The website of a step, for the person who checks it. */
 const on = (page: string) => { try { const { host } = new URL(page); return host ? ` on ${host}` : ""; } catch { return ""; } };
 
@@ -88,6 +99,8 @@ export class Job extends Work {
   private signIn: SignIn | null = null;
   private within = false;                                  // the current step chooses something on the sign-in pages, such as how to verify
   private offered = "";                                    // the page where skipping "stay signed in" was refused once
+  private pages = new Pages(this.numbers);
+  private effect: { sites: string[] | null } | null = null;   // the current step is one whose outcome matters. sites: where it is and where it leads, or null if the page could not be read right before
   private beside = false;                                  // the current step only shows something on the page of the sign-in, such as closing a notice
   private leaning: SignIn | null = null;                   // the current step has no other permission than this sign-in
 
@@ -102,7 +115,7 @@ export class Job extends Work {
   }
   protected get lost() { return this.guest.lost; }
   protected get gone() { return this.vm.gone; }
-  protected pass(events: Input[]) { return this.guest.input(events).then(() => {}); }
+  protected pass(events: Input[]) { if (events.some((e) => e.t !== "move" && e.t !== "up")) this.pages.moved(); return this.guest.input(events).then(() => {}); }
   protected cut() { this.guest.close("stopped"); }
   protected end() { this.vm.end(); }
   protected letGo() { this.endSignIn(); }
@@ -164,8 +177,11 @@ export class Job extends Work {
       this.set({ page: this.veil.over(view.page) });
       if (this.signIn && !this.signIn.sent && view.doc !== this.signIn.top) this.endSignIn();      // another page came before the form was sent
       const names = this.extra.read ? loginsAt(this.extra.logins?.() ?? [], view.page) : [];
+      // The app looks up quotes in the page as it is. The models get it without bank and card numbers.
+      const deeds = this.pages.open(), real = this.forPerson(view), given = this.forModels({ ...view, ...(names.length ? { logins: names } : {}), ...(deeds.length ? { actions: deeds } : {}) });
+      this.pages.saw(real, FRAME_TEXT, view);
       let next: Awaited<ReturnType<Planner>>;
-      try { next = await this.thisTurn((signal) => this.planner({ ...this.forModels(view), ...(names.length ? { logins: this.forModels(names) } : {}) }, this.forModels(last), signal, picture, (x) => this.forModels(x))); }
+      try { next = await this.thisTurn((signal) => this.planner(given, this.forModels(last), signal, picture, (x) => this.forModels(x))); }
       catch (e) {
         if (takes !== this.takes && !this.over) continue;
         if (this.over || !(e instanceof ModelError)) throw e;
@@ -177,11 +193,11 @@ export class Job extends Work {
         try { await this.thisTurn((signal) => sleep(ms, undefined, { signal })); } catch (e) { if (this.over || takes === this.takes) throw e; }
         stale = true; continue;
       }
-      tries = since = 0; picture = undefined;
+      tries = since = 0; picture = undefined; if (next) this.pages.read(real, next.got, given);
       if (this.over) return last;
       if (takes !== this.takes) continue;                  // the page may be another one by now
       if (!next) { await this.keep(); return last; }
-      if ("done" in next) { this.set({ answer: next.done }); await this.keep(); if (takes !== this.takes || this.over) { if (!this.over) this.set(this.turned()); continue; } if (await this.stay()) continue; return last; }
+      if ("done" in next) { this.set({ answer: next.done, proof: this.forPerson(this.pages.proof(next.quotes)) }); await this.keep(); if (takes !== this.takes || this.over) { if (!this.over) this.set(this.turned()); continue; } if (await this.stay()) continue; return last; }
       if ("wait" in next || "help" in next) {
         // Between two pages of a sign-in there is often one that only says "Connecting". Nobody is needed for that, and a call for help that came too early goes away once the page has moved on.
         const help = "help" in next ? next.help : waits++ < WAITS ? "" : "The page does not get ready.";
@@ -203,7 +219,7 @@ export class Job extends Work {
       looks = 0;
       if ("scroll" in next) {
         if (!scrolls) this.note("Scrolled through the page");
-        last = await this.scrollOn(view, next, takes);
+        last = await this.scrollOn(view, next, takes); this.pages.moved(); // what a list loads now is older than the step before
         if (++scrolls >= SCROLLS && takes === this.takes && !this.over) { scrolls = 0; await this.askForHelp(`The agent scrolled ${SCROLLS} times without doing anything else.`); }
         continue;
       }
@@ -215,9 +231,14 @@ export class Job extends Work {
       const again = JSON.stringify([act, next.id]), times = tried.get(again) ?? 0;
       if (times >= SAME) { tried.clear(); await this.askForHelp(`The agent tried the same step ${SAME} times, and nothing on the page changed.`); continue; }
       this.target = { doc: view.doc, id: next.id };
+      this.effect = null;
       last = await this.guest.act(view.doc, next.id, act, (f) => this.decide(f, act, takes), () => !this.recalled && takes === this.takes && (!this.leaning || this.valid(this.leaning)), (f) => this.fill(f, act), this.leaves);
-      const did = told(this.veil.over(act), this.veil.over(view.elements.find((e) => e.id === next.id)?.label ?? ""));
-      if (last.result === "done") { tried.set(again, times + 1); this.note(did + (last.why ? `, but ${this.veil.over(last.why)}` : "")); }              // one that did not happen counts as a miss below
+      const did = told(this.forPerson(act), this.forPerson(view.elements.find((e) => e.id === next.id)?.label ?? "")), effect = this.effect as { sites: string[] | null } | null;
+      // A page that did not open may have got the request all the same: that is a step nobody is certain of, not one that did not happen.
+      const lost = last.result === "changed" && !!last.unsure && !!effect, but = lost ? ", but the page did not open" : last.why ? `, but ${this.forPerson(last.why)}` : "";
+      if (last.result === "done" || lost) this.note(did + but);
+      if (last.result === "done") { tried.set(again, times + 1); if (act.do === "type") this.pages.wrote(this.forPerson(act.text)); }              // one that did not happen counts as a miss below
+      if (last.result === "done" || last.unsure) { if (effect) this.pages.did(withoutPaths(act.do === "open" ? `Opened ${safeAddress(this.forPerson(act.text)) || "a page"}${but}` : did + but), last.result === "done" && !last.why, effect.sites); else this.pages.moved(); }
       const s = this.signIn;
       if (s && last.result === "done") {
         if (this.leaning !== s) { if (!this.within && (s.sent || !this.beside)) this.endSignIn(); }              // the agent went on to something else
@@ -340,6 +361,8 @@ export class Job extends Work {
     if (!this.valid(s) || this.recalled) throw new Error(gone);
     if (!value) throw new Error("the saved login has no such part");
     this.veil.add(value, { user: "user name", password: "password", code: "one-time code" }[part]);
+    // A quote below an earlier answer can be a piece of it, too.
+    const left = this.pages.cover((t) => this.forPerson(t)); if (left) this.set({ ...(this.state.proof ? { proof: left(this.state.proof) } : {}), steps: this.state.steps.map((x) => (x.proof ? { ...x, proof: left(x.proof) } : x)) });
     return value;
   }
   private async decide(facts: Facts, act: Action, takes: number): Promise<boolean | string> {
@@ -347,7 +370,7 @@ export class Job extends Work {
     // What stands for a number would be entered as it is. And a number that is hidden, however the model got it, does not go out either.
     if (this.numbers && /^(type|open)$/.test(act.do) && "text" in act && (marked(act.text) || this.numbers.hides([act.text, ...(act.do === "open" ? [facts.href] : [])]))) return NO_NUMBER;      // an address counts as it is sent
     this.recalled = this.beside = false; this.leaning = null; const top = this.target!.doc;
-    const verdict = judge(facts, act, this.extra.words, this.extra.remember);
+    const verdict = judge(facts, act, this.extra.words, this.extra.remember), reasons = [...verdict.reasons];
     this.within = !!this.extra.remember && !!verdict.quiet && siteOf(facts.page) === this.signIn?.site || act.do === "click" && !!facts.entry && VERIFY.test(facts.label) && siteOf(facts.page) === this.signIn?.site && !verdict.reasons.length;
     // The person wants to stay signed in where a website offers it. Said once for each page: if there is no way to accept, the agent may skip it.
     if (this.extra.remember && declinesStay(facts, act) && this.offered !== `${top} ${facts.page}`) { this.offered = `${top} ${facts.page}`; return "the person wants to stay signed in here: accept this offer, tick its box if there is one and send it. Skip it only if that does not work"; }
@@ -376,6 +399,11 @@ export class Job extends Work {
     if (this.over || takes !== this.takes) return false;
     const yes = alone ? (this.acting = free() && !this.recalled) : await this.approve(facts, act, takes, verdict, { here, ...(login ? { has: login.has ?? null } : {}) });
     if (yes && login) { this.endSignIn(); this.leaning = this.signIn = { login, site: siteOf(facts.page), until: now ? entered!.until : Date.now() + LOGIN_MS, used: new Set(), form: facts.signin ?? "", to: facts.submits_to, top, sent: false, filled: false, alone: alone && !now, end: new AbortController() }; }
+    if (yes && !login && matters(facts, act, reasons, this.level)) {
+      // While the question was open the page can have changed: what it says by now is not the answer to this step.
+      this.effect = { sites: null };
+      try { const v = await this.guest.view(); this.pages.saw(this.forPerson(v), FRAME_TEXT, v); this.effect.sites = (act.do === "open" ? [act.text] : [facts.page, facts.top ?? "", facts.submits_to, facts.href]).map(siteOf).filter(Boolean); } catch { /* then nobody can say what is new after the step */ }
+    }
     this.beside = yes && !login && !this.needed && act.do !== "open" && top === this.signIn?.top && !facts.submits_to && (!facts.href || facts.href.split("#")[0] === `${facts.page}${facts.query}`.split("#")[0]);
     return yes;
   }
