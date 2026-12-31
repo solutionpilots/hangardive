@@ -386,11 +386,12 @@ test("an ordinary click does not ask because of what stands around it", async ()
     <a href="#d"><img alt="Pay later" style="display:none"><button type="button">Weigh</button></a><div role="button"><img alt="Pay later" width="9" height="9" style="visibility:hidden"><button type="button">Turn over</button></div>
     <button type="button" style="display:contents"><span style="visibility:hidden">Pay later</span><span role="button">Spin</span></button><a href="#e"><img alt="Pay later" width="9" height="9" style="opacity:0"><button type="button">Lift</button></a>
     <div onclick="void 0"><span id="far">Payment method</span><select name="b" aria-labelledby="far"></select><button type="button">Bend</button></div><x-pay></x-pay><script>customElements.define('x-pay', class extends HTMLElement { constructor() { super(); this.setAttribute('onclick', 'void 0'); this.attachShadow({mode: 'open'}).innerHTML = '<span id=how>Payment method</span><select name=c aria-labelledby=how></select><button type=button>Sort</button>'; } })</script>
+    <x-slot><select name="d" aria-labelledby="s"></select></x-slot><script>customElements.define('x-slot', class extends HTMLElement { constructor() { super(); this.attachShadow({mode: 'open'}).innerHTML = '<div onclick="void 0"><span id=s>Payment method</span><slot></slot><button type=button>Sift</button></div>'; } })</script>
     <form onclick="void 0"><span id="how">Payment method</span><select name="way" aria-labelledby="how"><option>Any</option></select><label>Pay with <input name="w"></label><button type="button">Fold</button></form>
     <a href="#c"><h3>Pay in installments</h3><button type="button">Zoom</button></a>
     <form onclick="void 0"><input name="title"><button type="button">Resize</button></form>
     <div role="button">Invoice 8 <button type="button">Show more</button></div><a href="#b"><button type="button">Overview</button></a><p>Delete, pay, send</p>`;
-  const labels = ["Details", "Compare", "conditions of use", "Hide panel", "Preview", "View model", "Show dates", "Weigh", "Turn over", "Spin", "Lift", "Bend", "Sort", "Fold", "Zoom", "Resize", "Show more", "Overview"]; let n = 0;
+  const labels = ["Details", "Compare", "conditions of use", "Hide panel", "Preview", "View model", "Show dates", "Weigh", "Turn over", "Spin", "Lift", "Bend", "Sort", "Sift", "Fold", "Zoom", "Resize", "Show more", "Overview"]; let n = 0;
   const r = await run("/ordinary", async (v) => (n < labels.length ? { id: id(v, labels[n++]) } : null), undefined, true, fine);
   assert.deepEqual([r.asked, r.job.state.status, n], [[], "done", labels.length], r.job.state.why);
 });

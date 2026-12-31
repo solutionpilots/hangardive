@@ -102,15 +102,17 @@ JS = r"""
         if (q.matches('a[href],button,input,select,textarea,label')) free = false; } }; go(e); return out; };
   // The button that sends a form by a click on this element: itself, or the first one the click reaches.
   const submits = x => !!x.form && (x.type === 'submit' || x.type === 'image'), sentBy = e => submits(e) ? e : reached(e).find(x => submits(x) && method(x.form, x) !== 'dialog');
+  // What is in it as it is shown, also what is put into a component from outside.
+  const kids = e => [...(e.shadowRoot || (e instanceof HTMLSlotElement && e.assignedNodes().length ? { childNodes: e.assignedNodes() } : e)).childNodes], hasField = e => kids(e).some(c => c.nodeType === 1 && (c.matches(inputs) || hasField(c)));
   // Its words as they are seen. Where a button or link in it begins or ends, so does a word. Left out is what `skip` fits.
   const solo = (e, skip) => { const css = getComputedStyle(e); if (css.display === 'none') return '';
-    const t = [...(e.shadowRoot || (e instanceof HTMLSlotElement && e.assignedNodes().length ? { childNodes: e.assignedNodes() } : e)).childNodes].map(c => c.nodeType === 3 ? css.visibility === 'visible' ? c.data : '' : c.nodeType !== 1 || c.matches('style,script,template') ? '' : c.matches('br') || skip && c.matches(skip) ? ' ' : solo(c, skip)).join('');
+    const t = kids(e).map(c => c.nodeType === 3 ? css.visibility === 'visible' ? c.data : '' : c.nodeType !== 1 || c.matches('style,script,template') ? '' : c.matches('br') || skip && c.matches(skip) ? ' ' : solo(c, skip)).join('');
     return /^(inline|contents)/.test(css.display) && !e.matches(sel) ? t : ` ${t} `; };
   // Kind and words of each. A real button counts with all it says, also a hidden one that has a label. Anything else around it can be a row or a card with buttons of its own in it: those are left out,
   // and of a link or a place with a click of its own also headings, paragraphs and longer texts. With fields in it, such a place counts only by its name. If nothing is left, its title or its picture says what it is.
   const also = (e, all) => all.flatMap(q => { if (q.matches('button,input')) return [[q.type === 'file' ? 'file' : 'button', label(q, LABEL, !q.matches('button') ? undefined : solo(q).trim() || seen(q) || getComputedStyle(q).display === 'contents' ? solo(q) : q.textContent)]];
-    const b = q.matches(press), holds = !b && [q, q.shadowRoot].some(r => r && every(inputs, r).length);
-    const own = holds ? '' : solo(q, b ? sel : sel + ',label,p,h1,h2,h3,h4,h5,h6,ul,ol,dl,table,blockquote,figcaption'), pic = !holds && every('img[alt]', q).find(i => closest(i, sel) === q && seen(i));
+    const b = q.matches(press), field = !b && hasField(q);
+    const own = field ? '' : solo(q, b ? sel : sel + ',label,p,h1,h2,h3,h4,h5,h6,ul,ol,dl,table,blockquote,figcaption'), pic = !field && every('img[alt]', q).find(i => closest(i, sel) === q && seen(i));
     const says = !told(q, own)[0] ? [clean(q.getAttribute('title') || pic && pic.alt)] : b ? [label(q, LABEL, own)] : told(q, own);
     return says.filter(t => b || t.length <= 80).map(t => [b ? 'button' : 'link', t]); }).filter(([kind, t]) => t && (kind === 'file' || t !== label(e)));
   const filledIn = (e, f) => fields(e, f).map(x => [named(x), secret(x) ? (!x.value ? '' : x.type === 'hidden' ? '<hidden>' : '<secret>') : clean(x.type === 'checkbox' || x.type === 'radio' ? String(x.checked) : val(x))]);
