@@ -140,12 +140,12 @@ test("the list of models: Ollama says what each can do, others only send names; 
   s.closeAllConnections(); s.close();
 });
 test("Ollama's cloud models are told apart, by its list or by their name", async (c) => {
-  const s = createServer((_, r) => r.end(JSON.stringify({ models: [{ name: "here:4b", capabilities: ["completion"] }, { name: "gemma4:cloud", capabilities: ["completion"] }, { name: "mine:latest", remote_host: "https://ollama.com:443", remote_model: "gpt-oss:120b", capabilities: ["completion"] }, { name: "jev:cloud", remote_host: "https://ollama.com", capabilities: ["decision"] }, { name: "big:latest", remote_host: "http://gpu.example:11434", capabilities: ["completion"] }, { name: "old", remote_model: "x" }] })));
+  const s = createServer((_, r) => r.end(JSON.stringify({ models: [{ name: "here:4b", capabilities: ["completion"] }, { name: "gemma4:cloud", capabilities: ["completion"] }, { name: "mine:latest", remote_host: "https://ollama.com:443", remote_model: "gpt-oss:120b", capabilities: ["completion"] }, { name: "jev:cloud", remote_host: "https://ollama.com", capabilities: ["decision"] }, { name: "big:latest", remote_host: "http://gpu.example:11434", capabilities: ["completion"] }, { name: "old", remote_model: "x" }, { name: "plain", remote_host: "http://gpu.example" }, { name: "safe", remote_host: "https://gpu.example" }] })));
   await new Promise<void>((ok) => s.listen(0, "127.0.0.1", ok)); c.after(() => { s.closeAllConnections(); s.close(); }); const url = `http://127.0.0.1:${(s.address() as any).port}/v1`;
-  const got = await listModels({ id: "o", name: "O", style: "chat", url, models: [] }, ""); assert.deepEqual(got.cloud, { "gemma4:cloud": "ollama.com", "mine:latest": "ollama.com", "jev:cloud": "ollama.com", "big:latest": "gpu.example", old: "ollama.com" });
-  const p = readProvider({ id: "o", name: "O", url, ...got, models: [...got.models, "old"] }); assert.deepEqual(p.cloud, got.cloud);      // it is still known after a restart
+  const got = await listModels({ id: "o", name: "O", style: "chat", url, models: [] }, ""); assert.deepEqual(got.cloud, { "gemma4:cloud": "ollama.com", "mine:latest": "ollama.com", "jev:cloud": "ollama.com", "big:latest": "gpu.example:11434", old: "ollama.com", plain: "gpu.example:80", safe: "gpu.example" });
+  const p = readProvider({ id: "o", name: "O", url, ...got, models: [...got.models, "old", "plain", "safe"] }); assert.deepEqual(p.cloud, got.cloud);      // it is still known after a restart
   assert.equal(readProvider({ ...p, models: ["here:4b"] }).cloud, undefined); for (const bad of [["old"], "old", { old: 1 }, { old: "a b" }]) assert.equal(readProvider({ ...p, cloud: bad }).cloud, undefined);
-  assert.deepEqual(got.models.map((m) => passedTo(p, m)), ["", "ollama.com", "ollama.com", "gpu.example", "ollama.com"]);
+  assert.deepEqual(got.models.map((m) => passedTo(p, m)), ["", "ollama.com", "ollama.com", "gpu.example:11434", "ollama.com"]);
   // Without the list the name says it, but only as Ollama itself reads names, and only at Ollama.
   const bare = { ...p, cloud: undefined }; for (const [m, is] of [["gpt-oss:120b-cloud", true], ["x/gemma4:Cloud", true], ["gemma-cloud", false], ["cloud", false], ["cloud:7b", false], ["mine:latest", false]] as const) assert.equal(!!passedTo(bare, m), is, m);
   assert.equal(passedTo({ ...bare, style: "chat" }, "a:cloud"), ""); assert.equal(passedTo({ ...bare, style: "chat", url: "https://far.example/v1" }, "a:cloud"), "");
@@ -160,7 +160,7 @@ test("who gets what the agent sees: nothing is promised about an address on this
   assert.equal(sees(cloud, cloud), "What the agent sees goes to Ollama’s cloud."); assert.equal(sees(cloud, far), "What the agent sees goes to Ollama’s cloud and Far (far.example)."); assert.match(sees(here, cloud), /goes to Ollama’s cloud\. The other model/);
   assert.equal(sees(gpu, far), "What the agent sees goes to gpu.example through Ollama and Far (far.example)."); assert.deepEqual([here, cloud, gpu].map(reaches), ["Ollama on this Mac", "Ollama’s cloud", "gpu.example through Ollama"]);
   assert.equal(isNew(gate, [far, here]), true); assert.equal(isNew(far, [here, gate]), true); assert.equal(isNew(gate, [far, gate]), false); assert.equal(isNew(far, [far, gate]), false);
-  assert.equal(isNew(cloud, [here, far]), true); assert.equal(isNew(cloud, [here, cloud]), false); assert.equal(isNew(gpu, [cloud, here]), true); assert.equal(isNew(here, [cloud, far]), false);      // this Ollama saw everything already
+  assert.equal(isNew(cloud, [here, far]), true); assert.equal(isNew(cloud, [here, cloud]), false); assert.equal(isNew(gpu, [cloud, here]), true); assert.equal(isNew(gpu, [{ ...gpu, provider: { ...gpu.provider, cloud: { big: "gpu.example:8080" } } }]), true); assert.equal(isNew(here, [cloud, far]), false);      // this Ollama saw everything already
 });
 test("Ollama itself: small memory, nothing cut, no key; a broken, endless or refused answer is an error", async () => {
   let sent: any, head: any, lines: unknown[] = [], status = 200;

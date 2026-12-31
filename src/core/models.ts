@@ -110,7 +110,7 @@ export async function listModels(p: Provider, key: string, timeout = 10000): Pro
     if (Array.isArray(own?.models)) {
       const can = (what: string) => names(own.models.filter((m: any) => m?.capabilities?.includes(what)).map((m: any) => ({ id: m.name })));
       // Also of those whose use it does not tell: older versions do so for all, and the person may have entered one by hand.
-      const host = (m: any) => { try { return new URL(m.remote_host).hostname; } catch { return ""; } }, cloud = own.models.filter((m: any) => typeof m?.name === "string" && (m.remote_host || m.remote_model || CLOUD.test(m.name))).map((m: any) => [m.name, host(m) || MAKER]);
+      const host = (m: any) => { try { const u = new URL(m.remote_host); return u.protocol === "http:" && !u.port ? `${u.host}:80` : u.host; } catch { return ""; } }, cloud = own.models.filter((m: any) => typeof m?.name === "string" && (m.remote_host || m.remote_model || CLOUD.test(m.name))).map((m: any) => [m.name, host(m) || MAKER]);
       const decides = can("decision"); return { models: [...can("completion"), ...decides].slice(0, MOST), decides, ...(cloud.length ? { cloud: Object.fromEntries(cloud) } : {}), style: "ollama" };
     }
   }
