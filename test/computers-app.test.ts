@@ -43,14 +43,19 @@ test("a job on it is marked as one on a real computer, offers no other mode, and
   await settings.waitForFunction(() => (document.querySelector(".computer .test") as HTMLButtonElement).disabled && /A job is using it/.test(document.querySelector(".computer summary small")!.textContent!));
   await win.click("#stop"); await until(() => vnc.open() === 0); await win.waitForFunction(() => /keeps running/.test(document.body.innerText)); await shot(win, "computer-stopped"); assert.ok(await win.locator("#real").isHidden());
 });
-test("a job that waits does not start at another address than the one it was written for", async () => {
+test("a job that waits does not start at another address than the one it was written for, and does not end the job before it", async () => {
+  type Shown = { id: string; status: string }; type Waits = { jobs: { id: string; title: string; on: string; problem: string }[] };
+  const call = <T>(name: string, ...a: unknown[]) => win.evaluate(([n, a]) => (window as any).hangardive[n as string](...(a as unknown[])), [name, a] as const) as Promise<T>, waits = async () => (await call<Waits>("queue")).jobs, job = () => call<Shown>("state");
+  const write = async (what: string) => { await win.click("#machine"); await win.locator(".places button", { hasText: "Lab" }).click(); await win.fill("#what", what); await win.click("#go"); await until(async () => (await waits()).some((j) => j.title === what)); };
   const other = await fakeVnc({ width: 640, height: 400 }); try {
-    await win.evaluate(() => (window as any).hangardive.pauseQueue(true)); await win.click("#machine"); await win.locator(".places button", { hasText: "Lab" }).click(); await win.fill("#what", "cd"); await win.click("#go");
-    const waits = () => win.evaluate(() => (window as any).hangardive.queue()) as Promise<{ jobs: { id: string; on: string; problem: string }[] }>; await until(async () => (await waits()).jobs.length === 1); assert.deepEqual((await waits()).jobs.map((j) => [j.on, j.problem]), [["Lab", ""]]);
+    await call("pauseQueue", true); await write("cd"); assert.deepEqual((await waits()).map((j) => [j.on, j.problem]), [["Lab", ""]]);
     const c = settings.locator(".computer"), e = (n: string) => c.locator(`[name=${n}]`); await boxes([0]); await c.locator("summary").click(); await e("port").fill(String(other.port)); await e("password").fill("secret12"); await c.locator(".test:enabled").click(); await says(/connection works/); await until(() => other.open() === 0); await c.locator(".save:enabled").click();
-    await until(() => JSON.parse(readFileSync(join(data, "computers.json"), "utf8")).computers[0].port === other.port); const before = [vnc.connections(), other.connections()]; other.heard.length = 0;
-    await win.evaluate(() => (window as any).hangardive.pauseQueue(false)); await until(async () => (await waits()).jobs[0]?.problem); assert.match((await waits()).jobs[0].problem, /The address of “Lab” was changed after you wrote this job/); assert.deepEqual([vnc.connections(), other.connections()], before); assert.equal(other.heard.length, 0);
-    await win.evaluate((id) => (window as any).hangardive.unqueue(id), (await waits()).jobs[0].id); await until(async () => !(await waits()).jobs.length); await c.locator("summary").click();
+    await until(() => JSON.parse(readFileSync(join(data, "computers.json"), "utf8")).computers[0].port === other.port); const first = vnc.connections();
+    // One written after the change goes first, gives its answer and stays open. The older one is then refused and leaves it alone.
+    await write("ef"); await call("moveQueued", (await waits())[1].id, true); await call("pauseQueue", false); await until(async () => (await job())?.status === "running" && (await waits()).length === 1);
+    const before = await job(), connections = other.connections(); assert.equal(other.open(), 1); other.heard.length = 0; await call("instruct", "answer", before.id); await until(async () => (await waits())[0]?.problem);
+    assert.match((await waits())[0].problem, /The address of “Lab” was changed after you wrote this job/); assert.deepEqual([vnc.connections(), other.connections(), other.open(), other.heard.length], [first, connections, 1, 0]); const still = await job(); assert.deepEqual([still.id, still.status], [before.id, "open"]);
+    await call("unqueue", (await waits())[0].id); await until(async () => !(await waits()).length); await call("stop", before.id); await until(() => other.open() === 0); await c.locator("summary").click();
   } finally { other.close(); }
 });
 test("it can be removed", async () => {
