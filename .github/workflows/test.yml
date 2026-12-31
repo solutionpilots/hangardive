@@ -9,9 +9,16 @@ concurrency:
   group: test-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  test:
+  # The slow tests are split among four computers, see test/part.ts. After a merge one is enough: nobody waits for it, and it leaves the others to the next pull request.
+  part:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(github.event_name == 'push' && '["1/1"]' || '["1/4", "2/4", "3/4", "4/4"]') }}
     runs-on: macos-26
     timeout-minutes: 30
+    env:
+      PART: ${{ matrix.part }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,3 +33,13 @@ jobs:
       - run: |
           export CHROMIUM="$(node -p 'require("playwright-core").chromium.executablePath()')"
           npm test
+  # main asks for this one: it is green only if all parts are.
+  test:
+    needs: part
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: test "$RESULT" = success
+        env:
+          RESULT: ${{ needs.part.result }}

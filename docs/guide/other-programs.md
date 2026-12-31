@@ -40,7 +40,8 @@ HangarDive has to be open. The first time a program hands over a job, the app as
 **No second start.** A program can lose the answer to `start_job` and ask again. If it gives a `request_id`, a text of its own choice with at most 200 characters and a new one for each new job, no second job starts:
 
 - The same id with the same job, login, machine and workspace returns the job that was started with it, however it is going.
-- The same id with other content is refused. So is one whose job you deleted from the list.
+- The same id with other content is refused. So is one whose job you deleted, or that is no longer among the jobs in the list.
+- A program's access to a job ends when you delete it, or when it is no longer among the last 30 jobs of the list. An archived job stays reachable.
 - Over MCP the last 20 jobs of all programs can be reached. For an older one `start_job` still says how it ended, but the other tools do not find it, and its answer can only be read in the app, as long as it is in the list there.
 - An id whose job never started, for example because another one was running, can be used again.
 - Each program has its own ids. Programs connected by hand that give the same name count as one.
@@ -57,7 +58,7 @@ A program can use a machine by its name only if you set **Other programs** to **
 | `needs_permission` | you have to allow it in the app, which asks you at `start_job` once models with their keys are chosen. A program you have not allowed yet learns only this |
 | `unknown_name` | there is no such machine or workspace, or this program may not use it. The answer is the same for both |
 | `no_model` | the models have to be chosen in the app, or a chosen one has no API key |
-| `busy` | another job runs or waits, the page of your last job is still open, or you are setting up the machine |
+| `busy` | another job runs or waits, you paused the list of jobs, the outcome of a job of this program is unclear and you have not checked it yet, the page of your last job is still open, or you are setting up the machine |
 | `not_ready` | the browser or the machine has to be set up first, or its shared folder is gone |
 
 It starts no machine, calls no model and does not open the saved keys. The answer can be out of date a moment later, and `start_job` checks everything again.

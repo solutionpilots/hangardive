@@ -73,6 +73,39 @@ test("a filled hidden field is named as such without blocking approval", async (
   await allows({ ask: ask({ form: [["empty", ""]] }) });
   assert.doesNotMatch((await page.textContent("#facts"))!, /hidden secret/);
 });
+test("the question about a new website names every receiver and shows the whole text, and the step itself is no part of it", async () => {
+  const text = "a".repeat(1500) + " end", to = ["https://shop.example"], field = { label: "Note", type: "text", goes: "https://forms.example/in?x=1", top: "https://www.example/" };
+  const one = { ...ask({ ...field, goes: "" }, { do: "type", text }), to }, two = { ...ask(field, { do: "type", text }), to: [...to, "https://forms.example"] }, shown = (a: object): Map<string, string> => new Map(say("entering(a)", a));
+  assert.equal(headline(one), "Let shop.example receive this text?"); assert.equal(headline(two), "Let shop.example and forms.example receive this text?"); assert.equal(headline({ ...one, to: ["http://old.example"] }), "Let http://old.example receive this text?");
+  assert.deepEqual([...shown(two)], [["Site", "shop.example, embedded in www.example"], ["Form sends to", "forms.example"], ["Text", text], ["Field", "Note"]]); assert.equal(shown(one).has("Form sends to"), false);
+  assert.equal(say("consent(a)", { ...one }), "Allow Once"); assert.match(say("because(a)", one), /the step itself is checked as usual/);
+  assert.equal(shown({ ...ask({ goes: "", choice: "b\u200b-1" }, { do: "choose", text: "Berlin" }), to }).get("Value"), "b‹U+200B›-1"); assert.equal(shown({ ...one, act: { do: "type", text: "a\u00adb\n c" } }).get("Text"), "a‹U+00AD›b\n c");
+  const send = { ...ask({ submits_to: "https://shop.example/x", form: [["note", "cut…"], ["key", "<hidden>"]], texts: [["note", text], ["to", "Bob"]] }), to };
+  assert.deepEqual([...shown(send)], [["Site", "shop.example"], ["note", text], ["to", "Bob"], ["Form", "1 hidden secret field"], ["Button", "Save"]]);
+  const open = { ...ask({ label: "evil.example", href: `https://evil.example/?q=${"b".repeat(300)}` }, { do: "open", text: "" }), to: ["https://evil.example"] };
+  assert.equal(headline(open), "Let evil.example receive this address?"); assert.deepEqual([...shown(open)], [["Address", (open.facts as any).href]]); assert.match(say("because(a)", open), /wrote this address itself/);
+  // In the small window: a short one can be allowed once, one that does not fit only in the big window.
+  assert.equal(await allows({ ask: { ...one, act: { do: "type", text: "Hello" } } }), true); assert.equal(await page.textContent("#yes"), "Allow Once"); assert.match((await page.textContent("#facts"))!, /TextHello/);
+  assert.equal(await allows({ ask: { ...one, act: { do: "type", text: text.repeat(3) } } }), false);
+});
+test("the big window: allowed for the job says what that covers, and with everything allowed it says that nothing asks about new websites", async () => {
+  const win = await browser.newPage();
+  try {
+    await win.addInitScript(() => {
+      const quiet = () => {}, w = window as any; w.replies = [];
+      w.hangardive = new Proxy({ onState: (f: unknown) => { w.sendState = f; }, image: async () => ({ state: "ready" }), machines: async () => ({ machines: [], spaces: [] }), models: async () => ({ providers: [], text: "Local.", mode: "all", newSites: true }), past: async () => [], queue: async () => ({ jobs: [], paused: false, keep: false, unclear: [] }), kept: async () => "", state: async () => null, update: async () => ({}), offer: async () => null, reply: async (...a: unknown[]) => { w.replies.push(a); return true; } } as any, { get: (t, k) => t[k] ?? quiet });
+    });
+    await win.goto(pathToFileURL(resolve("src/app/window.html")).href);
+    await win.waitForFunction(() => document.getElementById("models")!.textContent !== ""); assert.equal(await win.textContent("#models"), "Local. Everything is allowed, text to new websites too. Saved logins may still ask.");
+    const text = "x".repeat(3000) + "end", a = { ...ask({ label: "Note", goes: "" }, { do: "type", text }), to: ["https://shop.example"], repeat: true }, send = (x: object) => win.evaluate((s) => (window as any).sendState({ id: "1", title: "Pay", allowed: [], hosts: [], steps: [], why: "", answer: "", mode: "usual", status: "waiting", ...s }), x);
+    await send({ ask: a }); assert.equal(await win.textContent("#question"), "Let shop.example receive this text?"); assert.ok((await win.textContent("#facts"))!.includes(text));
+    assert.equal(await win.textContent("#yes"), "Allow Once"); assert.equal(await win.textContent("#counts"), "Counts for this one time only."); assert.match((await win.textContent("#repeat"))!, /Allow any text to shop\.example for the rest of the job/);
+    await win.check("#for-job"); assert.equal(await win.textContent("#yes"), "Allow for This Job"); assert.match((await win.textContent("#counts"))!, /from other websites is included\. The usual questions stay/);
+    await send({ ask: { ...a, id: "2", repeat: false, to: ["http://old.example"] } }); assert.equal(await win.isVisible("#repeat"), false); assert.equal(await win.textContent("#yes"), "Allow Once");
+    await send({ ask: { ...ask({}), id: "3", repeat: true } }); assert.equal(await win.textContent("#yes"), "Save"); await win.check("#for-job"); assert.equal(await win.textContent("#yes"), "Save"); assert.match((await win.textContent("#counts"))!, /The same step/);
+    for (const [mode, newSites, says] of [["all", true, /text to new websites too/], ["all", false, /Everything is allowed\. Saved/], ["usual", true, /^Local\.$/]] as const) { await send({ id: `${mode} ${newSites}`, status: "running", ask: null, mode, newSites }); assert.match((await win.textContent("#models"))!, says); }
+  } finally { await win.close(); }
+});
 test("the panel names the job’s workspace and the program", async () => {
   const main = readFileSync("src/app/main.ts", "utf8");
   const waiting = main.match(/function waiting\(\)[^]*?\n}/)![0];
@@ -121,7 +154,7 @@ test("the window: a refused address can be added quietly, and its button stays w
   try {
     await win.addInitScript(() => {
       const quiet = () => {}, w = window as any; w.added = []; w.say = "";
-      w.hangardive = new Proxy({ onState: (f: unknown) => { w.sendState = f; }, image: async () => ({ state: "ready" }), machines: async () => ({ machines: [], spaces: [] }), models: async () => ({ providers: [], text: "Local.", mode: "usual" }), past: async () => [], queue: async () => [], kept: async () => "", state: async () => null, update: async () => ({}), offer: async () => null,
+      w.hangardive = new Proxy({ onState: (f: unknown) => { w.sendState = f; }, image: async () => ({ state: "ready" }), machines: async () => ({ machines: [], spaces: [] }), models: async () => ({ providers: [], text: "Local.", mode: "usual" }), past: async () => [], queue: async () => ({ jobs: [], paused: false, keep: false, unclear: [] }), kept: async () => "", state: async () => null, update: async () => ({}), offer: async () => null,
         addRefused: async (...a: unknown[]) => { w.added.push(a); w.meanwhile?.(); return w.say; } } as any, { get: (t, k) => t[k] ?? quiet });
     });
     await win.goto(pathToFileURL(resolve("src/app/window.html")).href);

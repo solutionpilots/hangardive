@@ -29,9 +29,22 @@ A job sets no time limit for its VM. The VM ends when the line to the app closes
 
 `src/core/workspaces.ts` reads the workspaces and says which logins and which programs a job there may have. A job gets a copy of its workspace when it starts. `src/app/sessions.ts` keeps the cookies between jobs; they travel over the same signed channel as everything else (`cookies` and `bring` in `guest/executor.py`).
 
+## The queue
+
+One job runs at a time. `src/app/queue.ts` holds the jobs of the person that wait, their pause, and the jobs whose outcome is unclear and not checked yet. It knows no Electron, so its rules have tests of their own.
+
+- Every job in words goes through `startOn` in `main.ts`, and `starting` is set from its first moment on. What comes in meanwhile lines up or, from another program, is refused.
+- `next()` starts the job that `queue.first` names. Making room and preparing a machine take a moment, so `startOn` asks again before it closes the page of the last job, before it prepares a machine and right before the start. If the person paused, moved or removed the job by then, it does not start.
+- `full()` is the same question for other programs, for `start_job` and `check_job`.
+- A new source of jobs that belong to the person adds them to the queue and never calls `startOn` itself.
+
 ## Bank and card numbers
 
 `src/core/numbers.ts` finds IBANs and card numbers and gives each a name for the job, such as `<IBAN 1>`. What a page says goes to a model through `forModels` in `work.ts`: first `Veil` hides what a saved login filled in, then `Numbers` the rest. The agent's own notes, answers and the list of its steps pass it again before a model gets them back. The page, the questions and the live view keep the real text. If the agent chooses an entry of a list, answers a question of the page or names a login, `meant` in `job.ts` turns the name back into the own text, if exactly one fits. Neither a name nor a hidden number is typed or put into an address.
+
+## Text to new websites
+
+`src/core/receivers.ts` says who gets text by a step: the page of the field and where its form sends (`goes` and `texts`, which `guest/executor.py` adds only while the question is on, and `submits_to`), or the address that is opened. `mayGet` in `job.ts` asks before every other check, and `approve` in `work.ts` judges the step afterwards as if nobody had been asked. Right before the step, `still` looks again whether a website it relied on is still allowed. What the guest does not say counts as an unknown receiver.
 
 ## A model that does not answer
 

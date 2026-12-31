@@ -16,7 +16,7 @@ TEST_BUILD=1 scripts/make-app.sh /tmp/hd && node test/packed.mjs /tmp/hd/HangarD
 
 A **test build** can be driven from outside with `--inspect`, which the tests need. The app for other people cannot, see [Release](releasing.md). A test build has a bundle ID of its own, so it is not taken for HangarDive, and `make-dmg.sh` refuses to pack one.
 
-`npm test` also runs on GitHub for every pull request, see `.github/workflows/test.yml`. The tests with a virtual machine do not.
+`npm test` also runs on GitHub for every pull request, see `.github/workflows/test.yml`. There the slow tests are split among four computers, with `PART=1/4` to `PART=4/4` (`test/part.ts`). The tests with a virtual machine do not.
 
 Tests never use the microphone. With `HANGARDIVE_VOICE_FILE` set to a sound file, the app hears that file instead, and `say` can make one. `HANGARDIVE_RECOGNIZER` and `HANGARDIVE_SPEECH_MODEL` put a stand-in in the place of the speech recogniser and of the list of model files. For the real one, run `scripts/build-parakeet.sh` once.
 

@@ -1,6 +1,7 @@
 // What every kind of job has in common: its state, the questions to the person and their answers, taking over, pausing, later instructions and the end.
 // Nothing in here knows what the job works on, Electron or the operating system.
 import { EventEmitter } from "node:events";
+import { setTimeout as sleep } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import type { Action, Facts, Input, Outcome } from "./guest.ts";
 import type { Ask, Extra, Judge, Opinion, State, Status } from "./job.ts";
@@ -51,6 +52,7 @@ export abstract class Work extends EventEmitter {
   protected free = 0;                                      // clicks in a row that nobody was asked about
   protected ended = new AbortController();                 // stops model calls together with the job
   protected allowed = new Map<string, { label: string; left: number }>();
+  protected receiving = new Set<string>();                 // websites that may get text for the rest of the job
   protected back: (() => void) | null = null;              // set while the person is in control
   protected handedBack: Promise<void> = Promise.resolve();
   protected taken: () => void = () => {};
@@ -86,7 +88,7 @@ export abstract class Work extends EventEmitter {
 
   constructor(title: string, parkMs: number, second: Judge | null, extra: Extra) {
     super();
-    this.state = { id: randomUUID(), title, status: "starting", page: "", ask: null, help: "", notice: "", why: "", allowed: [], hosts: [], answer: "", client: extra.client ?? "", added: [], mode: extra.mode ?? "usual", steps: [] };
+    this.state = { id: randomUUID(), title, status: "starting", page: "", ask: null, help: "", notice: "", why: "", allowed: [], hosts: [], answer: "", client: extra.client ?? "", added: [], mode: extra.mode ?? "usual", steps: [], times: { started: Date.now() } };
     this.extra = extra;
     this.judge = second;
     this.numbers = extra.hide ? new Numbers(() => [extra.hide!.given, title, ...this.state.added]) : null;
@@ -96,7 +98,21 @@ export abstract class Work extends EventEmitter {
   /** What happened so far, for the person. */
   protected note(text: string) { this.set({ steps: [...this.state.steps, { text, kind: "step" as const }].slice(-300) }); }
   protected get over() { return this.state.status === "stopping" || ENDED.includes(this.state.status); }
-  protected set(change: Partial<State>) { Object.assign(this.state, change); this.emit("state", this.state); }
+  protected set(change: Partial<State>) {
+    if (change.answer !== undefined) this.state.times = { started: this.state.times!.started, ...(change.answer ? { answered: Date.now() } : {}) };
+    Object.assign(this.state, change); this.emit("state", this.state);
+  }
+  private onWay = ""; private doubt = "";
+  /** A step with an effect of which nobody knows the outcome yet, or ever will. Each time the job is written down, this goes with it. */
+  get openStep() { return this.onWay || this.doubt; }
+  /** The step on its way has its outcome. `doubtful`: the job goes on, but nobody knows whether that step happened. */
+  protected settle(doubtful = "") { this.onWay = ""; if (doubtful) this.doubt = doubtful; }
+  /** Before a step with an effect goes out, it is written down, for the case that the app ends now. No job waits long for that, and Stop not at all. */
+  protected async keepStep(step: string) {
+    this.onWay = this.forPerson(step); if (!this.extra.keepStep) return; const done = new AbortController();
+    try { await Promise.race([this.extra.keepStep(this.openStep), sleep(2000, undefined, { signal: AbortSignal.any([done.signal, this.ended.signal]) })]); }
+    catch { /* the job goes on; the app says that it cannot save */ } finally { done.abort(); }
+  }
 
   protected async main() {
     let status: Status = "done", why = "", unclear: string | undefined;
@@ -115,8 +131,8 @@ export abstract class Work extends EventEmitter {
     this.set({ status: "stopping", ask: null, help: "" });
     this.end();
     await this.gone;
-    this.allowed.clear(); this.letGo();
-    this.set({ status, why, allowed: [], ...(unclear === undefined ? {} : { unclear }) });
+    this.allowed.clear(); this.receiving.clear(); this.letGo();
+    this.set({ status, why, allowed: [], times: { ...this.state.times!, ended: Date.now() }, ...(unclear === undefined ? {} : { unclear }) });
     this.outside = this.state.proof && this.forModels(this.state.proof); this.kept = this.hidden();
     this.numbers?.clear(); this.veil.clear();              // others may keep a finished job for its result, but not what it filled in
   }
@@ -210,7 +226,7 @@ export abstract class Work extends EventEmitter {
       if (this.over || !back) return;
       // They think it arrived. So they stay in control, see the notice, and hand back again.
       if (this.missed) { this.missed = 0; return this.set({ status: "takeover" }); }
-      this.back = null; this.looked();
+      this.back = null; this.onWay = this.doubt = ""; this.looked();
       this.set({ status: "running", notice: "" });
       back();
     });
@@ -291,14 +307,17 @@ export abstract class Work extends EventEmitter {
     if (tired) verdict.reasons.push(`${MOST} steps in a row without a question`);
     this.free = 0;
     this.askedFor = same;
+    return (this.acting = await this.question({ facts: this.veil.over(facts), act, second: second?.why ?? "", ...login, ...verdict }, takes));
+  }
+  /** Asks the person and waits for the answer. No, if the job went on without it. */
+  protected async question(ask: Omit<Ask, "id">, takes: number): Promise<boolean> {
     const park = this.parkLater();
     const yes = await new Promise<boolean>((resolve, reject) => {
       this.answer = resolve;
       void this.lost.then(reject);                         // nobody is left to click: the question goes away
-      this.set({ status: "waiting", ask: { id: randomUUID(), facts: this.veil.over(facts), act, second: second?.why ?? "", ...login, ...verdict } });
+      this.set({ status: "waiting", ask: { id: randomUUID(), ...ask } });
     }).finally(() => clearTimeout(park));
     if (this.over || takes !== this.takes) return false;
-    this.acting = yes;
     this.set({ status: "running", ask: null });
     return yes;
   }
@@ -310,13 +329,14 @@ export abstract class Work extends EventEmitter {
     if (yes && this.state.ask.heavy && !present) return false;
     if (yes && forJob) {
       if (!this.state.ask.repeat) return false;
-      const { facts, group } = this.state.ask;
-      this.allowed.set(this.askedFor, { label: group ?? facts.label, left: MOST - 1 });
+      const { facts, group, to } = this.state.ask;
+      if (to) for (const site of to) this.receiving.add(site);
+      else this.allowed.set(this.askedFor, { label: group ?? facts.label, left: MOST - 1 });
       this.listAllowed();
     }
     const answer = this.answer;
     this.answer = null;                                    // one answer per question
-    this.acting = yes === true;                            // from here on a takeover or pause waits for the result
+    this.acting = yes === true && !this.state.ask.to;      // from here on a takeover or pause waits for the result. Who may get text is no approval of the step yet
     answer(yes === true);
     return true;
   }
@@ -348,11 +368,11 @@ export abstract class Work extends EventEmitter {
   }
   /** Passwords and codes that were filled in, taken out of what the person wrote and of what was done before a model gets it. */
   hide<T>(x: T): T { return this.veil.own(x); }
-  protected listAllowed() { this.set({ allowed: [...this.allowed.values()].map((a) => a.label) }); }
+  protected listAllowed() { this.set({ allowed: [...[...this.allowed.values()].map((a) => a.label), ...[...this.receiving].map((site) => `Text to ${site}`)] }); }
   /** Takes back every approval for the rest of the job, also for a click that has not left yet. */
   forget() {
-    if (this.over || !this.allowed.size) return;
-    this.allowed.clear();
+    if (this.over || !this.allowed.size && !this.receiving.size) return;
+    this.allowed.clear(); this.receiving.clear();
     if (this.acting) this.recalled = true;
     this.listAllowed();
   }
