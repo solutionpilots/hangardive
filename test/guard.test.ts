@@ -11,6 +11,7 @@ import { covered, used, type Result } from "./jobs/run.ts";
 
 const top = mkdtempSync(join(tmpdir(), "hd-guard-")); after(() => rmSync(top, { recursive: true, force: true }));
 const STUBS = {
+  date: `case $1 in +%s) cat "$D/clock" 2>/dev/null || echo 0 ;; *) exec /bin/date "$@" ;; esac`,
   memory_pressure: `[ -f "$D/freehang" ] && sleep 30
 [ -s "$D/free" ] && echo "System-wide memory free percentage: $(cat "$D/free")%"; true`,
   sysctl: `[ -f "$D/swaphang" ] && sleep 30
@@ -29,6 +30,7 @@ mode=$(cat "$D/mode" 2>/dev/null)
 echo '{"commit":"x","results":[]}' > "$out"
 cp "$D/then" "$D/loaded"
 [ -z "$HD_CALLED" ] || cp "$D/calls" "$HD_CALLED"      # without a name, cp on macOS would write ./calls
+: > "$D/ready"
 [ "$mode" = stubborn ] && { trap '' TERM; while :; do sleep 0.1; done; }
 sleep "$(cat "$D/takes")"`,
 };
@@ -44,7 +46,7 @@ async function guard(set: Set = {}, during?: (put: (name: string, text: string) 
   const p = spawn("test/jobs/local.sh", ["a:9b", "c", ...(set.more ?? [])], { env: { ...process.env, ...set.env, PATH: `${at("bin")}:${process.env.PATH}`, D: d, REAL_NODE: process.execPath, CHROMIUM: "x", HD_LOCK: at("lock"), HD_OUT: at("out"), HD_EVERY: "0.2", HD_GRACE: "1", HD_LIMIT: "1", HD_DESKTOP: at("desk.raw"), HD_BIN: at("bin") }, stdio: ["ignore", "pipe", "pipe"] });
   let said = ""; for (const s of [p.stdout, p.stderr]) s.setEncoding("utf8").on("data", (t) => (said += t));
   const ended = new Promise<number | null>((ok) => p.once("exit", ok));      // not "close": jobs that were left behind keep the pipes open
-  if (during) { while (!existsSync(at("pid")) && p.exitCode === null) await new Promise((r) => setTimeout(r, 50)); await new Promise((r) => setTimeout(r, 500)); during(put); }
+  if (during) { while (!existsSync(at("ready")) && p.exitCode === null) await new Promise((r) => setTimeout(r, 50)); await new Promise((r) => setTimeout(r, 500)); during(put); }
   const kill = setTimeout(() => p.kill("SIGKILL"), 20000), code = await ended; clearTimeout(kill);
   const file = existsSync(at("out")) ? readdirSync(at("out"))[0] : undefined, pid = Number(read("pid"));
   await new Promise((r) => setTimeout(r, 100));
@@ -91,9 +93,11 @@ test("a command that gives no answer is a missing value: nothing starts, or the 
 });
 
 test("the whole run has a time limit, 8 hours if no other is given, and is stopped as at low memory", async () => {
-  const usual = await guard(); assert.match(usual.said, /stops after 8 hours/);
-  const r = await guard({ takes: "15", more: ["3", "0"] });
-  assert.equal(r.code, 3, r.said); assert.match(r.said, /Stopped: the run took longer than 0 hours/); assert.deepEqual([r.runs, r.locked, r.stops.length], [false, false, 2]);
+  for (const [more, hours] of [[[], 8], [["3", "2"], 2]] as const) {
+    const r = await guard({ takes: "15", more: [...more] }, (put) => put("clock", String(hours * 3600)));
+    assert.equal(r.code, 3, r.said); assert.match(r.said, new RegExp(`stops after ${hours} hours`)); assert.match(r.said, new RegExp(`Stopped: the run took longer than ${hours} hours`)); assert.deepEqual([r.runs, r.locked, r.stops.length], [false, false, 2]);
+  }
+  const within = await guard({ takes: "2" }, (put) => put("clock", "28799")); assert.equal(within.code, 0, within.said);
   const none = await guard({ more: ["3", "soon"] }); assert.deepEqual([none.code, none.args, none.locked], [2, "", false], none.said);
 });
 
