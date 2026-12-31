@@ -266,7 +266,7 @@ function begin(make: () => Work): Work {
   const now = make();                                       // if this fails, the list stays as it is
   if (job) { past = [listed(job), ...past].slice(0, 30); }
   job = now; if (begins) fromQueue.add(now);
-  now.on("state", (s: State) => { if (s.status === "unclear") { const l = now.listed(); queue.ended({ id: l.id, title: l.title, step: l.unclear ?? "", by: from.get(now) ?? null }); tellQueue(); } changed(); });
+  now.on("state", () => { if (now.state.status === "unclear") { const l = now.listed(); queue.ended({ id: l.id, title: l.title, step: l.unclear ?? "", by: from.get(now) ?? null }); tellQueue(); } changed(); });
   last = null; now.on("screen", (s) => { if (job === now) { last = s; panel.picture(s); } send("screen", s); });
   // It runs from here on. If a window cannot be told, that must not look as if no job had started: a program would start it again.
   try { send("past", past); changed(); } catch (e) { console.error("a window was not told about the new job:", (e as Error).message); }
