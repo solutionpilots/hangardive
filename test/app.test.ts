@@ -1,6 +1,7 @@
 // The real app with the real VM. Needs scripts/build.sh and scripts/make-image.sh. Run: npm run test:app
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { createInterface } from "node:readline";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -21,14 +22,21 @@ const status = (t: RegExp) => win.waitForFunction((r) => new RegExp(r).test(docu
 const panel = async () => { for (;;) { const p = app.windows().find((w) => w.url().endsWith("/panel.html")); if (p) return p; await new Promise((ok) => setTimeout(ok, 50)); } };
 const press = async (button: string) => { const p = await panel(); await p.waitForSelector(`${button}:enabled`, { state: "visible" }); await p.click(button); };
 
+/** In place of the speech model: one small file from the fake server of the voice test. */
+const WEIGHTS = "w".repeat(3000);
+let modelAt = "";
 let feed: ReturnType<typeof createServer>; const feedAt = () => `http://127.0.0.1:${(feed.address() as any).port}/update.json`;
+/** What the app hears in place of the microphone. */
+const spoken = join(data, "spoken.wav");
 before(async () => {
-  feed = createServer((_, r) => { r.end(JSON.stringify({ currentRelease: "9.8.7", releases: [{ version: "9.8.7", updateTo: { version: "9.8.7", url: feedAt().replace("update.json", "v9/HangarDive.zip"), minimumSystemVersion: "15.0", sha256: "a".repeat(64) } }] })); });
+  execFileSync("say", ["-v", "Samantha", "-o", spoken, "--data-format=LEI16@16000", "Open the orders page."]);
+  feed = createServer((q, r) => { if (q.url === "/model/weights.bin") return r.end(WEIGHTS); r.end(JSON.stringify({ currentRelease: "9.8.7", releases: [{ version: "9.8.7", updateTo: { version: "9.8.7", url: feedAt().replace("update.json", "v9/HangarDive.zip"), minimumSystemVersion: "15.0", sha256: "a".repeat(64) } }] })); });
   await new Promise<void>((ok) => feed.listen(0, "127.0.0.1", ok)); feed.unref();
+  writeFileSync(join(data, "speech.json"), JSON.stringify({ id: "tiny", folder: "tiny", program: "tiny", words: true, name: "Tiny", license: "none", about: "", from: feedAt().replace("update.json", "model/"), files: [{ path: "weights.bin", size: WEIGHTS.length, sha256: createHash("sha256").update(WEIGHTS).digest("hex") }] }));
   await launch();
 });
 async function launch() {
-  app = await _electron.launch({ args: [".", "--background", "--use-mock-keychain", `--user-data-dir=${data}`], colorScheme: null, env: { ...process.env, HANGARDIVE_TEST_PAGE: "1", HANGARDIVE_TEST_FEED: feedAt(), HANGARDIVE_OP: resolve("test/bin/op"), OP_LOG: join(data, "op.log"), HANGARDIVE_PROGRAMS: resolve("test/bin/programs"), PROGRAMS_LOG: join(data, "claude.log") } as Record<string, string> });      // follows the system like the real app
+  app = await _electron.launch({ args: [".", "--background", "--use-mock-keychain", `--user-data-dir=${data}`], colorScheme: null, env: { ...process.env, HANGARDIVE_TEST_PAGE: "1", HANGARDIVE_VOICE_FILE: spoken, HANGARDIVE_RECOGNIZER: resolve("test/bin/fake-parakeet"), HANGARDIVE_SPEECH_MODEL: join(data, "speech.json"), HANGARDIVE_FAKE_LOG: join(data, "recognised.log"), HANGARDIVE_TEST_FEED: feedAt(), HANGARDIVE_OP: resolve("test/bin/op"), OP_LOG: join(data, "op.log"), HANGARDIVE_PROGRAMS: resolve("test/bin/programs"), PROGRAMS_LOG: join(data, "claude.log") } as Record<string, string> });      // follows the system like the real app
   app.context().setDefaultTimeout(20000); win = await app.firstWindow();
   // Whether the window is in front must not depend on what else happens on this Mac.
   await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0] as any; w.isFocused = () => false; w.emit("blur"); });
@@ -664,4 +672,87 @@ test("Activity: what happened in a job and what another program did, with who de
   // Deleted with the job. What stays says when and who had started it, not what it was.
   await win.evaluate((id) => (window as any).hangardive.remove(id), id); await a.waitForFunction(() => !/invoice/.test(document.getElementById("rows")!.textContent!)); assert.ok((await words(a)).includes("A job was deleted, with its log. You had started it")); await a.close();
   await app.close(); await launch(); a = await open("#open-activity"); await a.waitForFunction(() => /A job was deleted/.test(document.getElementById("rows")!.textContent!)); assert.doesNotMatch((await a.textContent("#rows"))!, /invoice/); await a.close();
+});
+
+
+test("voice: a question before the first recording goes to a provider, both ways put text into the field, cancel does not, and no page gets the microphone", async () => {
+  // Asked, not opened: this never touches the microphone.
+  assert.deepEqual(await win.evaluate(async () => Promise.all(["microphone", "camera"].map(async (name) => (await navigator.permissions.query({ name: name as PermissionName })).state))), ["denied", "denied"]);
+  let sent = 0, got = "";
+  const server = createServer((q, r) => { q.on("data", (d) => { got += d.toString("latin1"); }).on("end", () => { if (q.method === "POST") sent++; r.setHeader("content-type", "application/json"); r.end(JSON.stringify(q.url!.endsWith("/models") ? { data: [{ id: "whisper-1" }] } : { text: "words from the provider" })); }); });
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok)); server.unref();
+  await app.evaluate(({ dialog }) => { const g = globalThis as any; g.shown = []; g.show = dialog.showMessageBox; (dialog as any).showMessageBox = async (_: unknown, o: any) => { g.shown.push(o.message); return { response: 0 }; }; });
+  assert.equal(await win.isVisible("#mic"), false);      // off until the person has chosen
+  const opened = app.waitForEvent("window"); await win.evaluate(() => (window as any).hangardive.settings("voice")); const s = await opened;
+  await s.waitForSelector("#voice-kind");
+  await s.evaluate((url) => (window as any).settings.save({ id: "voicefake", name: "Voice fake", style: "chat", url, models: [] }, ""), `http://127.0.0.1:${(server.address() as any).port}/v1`);
+  await s.reload(); await s.click("[data-tab=voice]"); await s.selectOption("#voice-kind", "provider");
+  await s.waitForSelector("#voice-to option[value=voicefake]", { state: "attached" }); await s.selectOption("#voice-to", "voicefake");
+  await s.waitForFunction(() => (document.getElementById("voice-model") as HTMLSelectElement).value === "whisper-1");
+  await s.fill("#voice-words", "Zynqora, Quiring"); await s.press("#voice-words", "Tab");
+  const label = (t: string) => win.waitForFunction((t) => document.getElementById("mic-to")!.textContent!.includes(t), t);
+  const speak = async () => { await win.click("#mic"); await label("Stop"); await win.click("#mic"); };
+  const holds = (t: RegExp) => win.waitForFunction((r) => new RegExp(r, "i").test((document.getElementById("what") as HTMLTextAreaElement).value), t.source);
+  await win.fill("#what", "Typed."); await label("Voice fake");
+  await speak(); await holds(/^Typed\. words from the provider$/);
+  assert.deepEqual([await app.evaluate(() => (globalThis as any).shown), sent, /Zynqora, Quiring/.test(got)], [["Send your recordings to Voice fake?"], 1, true]);
+  await win.click("#mic"); await label("Stop · 0:01"); await win.press("#what", "Escape"); await label("Voice fake"); assert.equal(sent, 1);
+  await win.click("#mic"); await label("Stop"); await win.click("#mic-cancel"); await label("Voice fake"); assert.equal(sent, 1);
+  await s.selectOption("#voice-kind", "apple"); await label("This Mac"); await s.waitForFunction(() => /cannot use/.test(document.getElementById("voice-note")!.textContent!));
+  await s.selectOption("#voice-lang", "en_US"); await win.fill("#what", ""); await speak(); await holds(/open the orders page/);
+  // A model on this Mac: without it nothing is recorded. It is downloaded with its size on show, and can be deleted there.
+  await s.selectOption("#voice-kind", "model"); await s.waitForSelector("#voice-get", { state: "visible" });
+  await win.click("#mic"); await win.waitForFunction(() => /Download the speech model/.test(document.getElementById("models")!.textContent!));
+  assert.match((await s.textContent("#voice-load-about"))!, /0 MB to download/); await s.click("#voice-get"); await s.waitForFunction(() => document.getElementById("voice-get")!.textContent === "Delete");
+  // The new model is made ready right away, not on the first words.
+  const runs = () => { try { return readFileSync(join(data, "recognised.log"), "utf8").length / 4; } catch { return 0; } };
+  for (let i = 0; i < 100 && !runs(); i++) await win.waitForTimeout(100);
+  assert.equal(runs(), 1);
+  await win.fill("#what", ""); await speak(); await holds(/words heard on this Mac, with Zynqora, with Quiring/);
+  await s.click("#voice-get"); await s.waitForFunction(() => document.getElementById("voice-get")!.textContent === "Download"); assert.ok(!existsSync(join(data, "speech", "tiny")));
+  await s.selectOption("#voice-kind", ""); await win.waitForSelector("#mic", { state: "hidden" });
+  await win.fill("#what", ""); await s.evaluate(() => (window as any).settings.remove("voicefake")); await s.close();
+  await app.evaluate(({ dialog }) => { (dialog as any).showMessageBox = (globalThis as any).show; });
+});
+test("voice: a change, a lock, a new question or quitting throws the recording away, and words for a job that ended start nothing", async () => {
+  let sent = 0, refuse: (() => void) | null = null;
+  const server = createServer((q, r) => { q.resume().on("end", () => { if (q.url!.includes("/chat/")) { refuse = () => { r.writeHead(401); r.end("{}"); }; return; } if (q.method === "POST") sent++; r.setHeader("content-type", "application/json"); r.end(JSON.stringify(q.url!.includes("/models") ? { data: [{ id: "gpt-6-luna" }, { id: "whisper-1" }] } : { text: "words for that job" })); }); });
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok)); server.unref();
+  await app.evaluate(({ dialog }) => { const g = globalThis as any; g.show = dialog.showMessageBox; (dialog as any).showMessageBox = async () => ({ response: 0 }); });
+  await win.click("#fresh"); await win.fill("#what", "");
+  const opened = app.waitForEvent("window"); await win.evaluate(() => (window as any).hangardive.settings("voice")); const s = await opened;
+  await s.waitForSelector("#voice-kind");
+  await s.evaluate((url) => (window as any).settings.save({ id: "voicetwo", name: "Voice two", style: "chat", url, models: [] }, ""), `http://127.0.0.1:${(server.address() as any).port}/v1`);
+  const choose = async () => { await s.evaluate(() => (window as any).settings.voiceSet({ kind: "provider", to: "voicetwo", model: "whisper-1" })); };
+  // With both models chosen a job could start: so the last part shows that it is the ended job that stops Enter.
+  await win.evaluate(async () => { for (const which of ["acts", "checks"]) await (window as any).hangardive.role(which, { provider: "voicetwo", model: "gpt-6-luna" }, true, ""); });
+  await choose();
+  const label = (t: string) => win.waitForFunction((t) => document.getElementById("mic-to")!.textContent!.includes(t), t);
+  const record = async () => { await win.click("#mic"); await label("Stop"); };
+  const gone = async (what: string) => { await label("Voice two").catch(() => assert.fail(`${what}: still recording`)); assert.equal(sent, 0, what); };
+  await label("Voice two");
+  await record(); await s.evaluate(() => (window as any).settings.voiceSet({ words: ["Zynqora"] })); await gone("another list of words");
+  await record(); await app.evaluate(({ powerMonitor }) => { (powerMonitor as any).emit("lock-screen"); }); await gone("a locked Mac");
+  await app.evaluate(({ powerMonitor }) => { (powerMonitor as any).emit("unlock-screen"); });
+  // A dialog of the app, opened the usual way and closed again at once: `show` is the app's own, from before the stand-in.
+  await record(); await app.evaluate(async ({ BrowserWindow }) => { const c = new AbortController(), box = (globalThis as any).show(BrowserWindow.getAllWindows()[0], { message: "A test", signal: c.signal }); setTimeout(() => c.abort(), 300); await box; }); await gone("a dialog");
+  // Restart Now for an update.
+  await app.evaluate(({ autoUpdater }) => { autoUpdater.quitAndInstall = () => {}; autoUpdater.emit("update-downloaded"); });
+  await record(); await win.evaluate(() => (window as any).hangardive.restart()); await gone("a restart for an update");
+  await win.click("#mic"); await win.waitForTimeout(500); assert.equal(await win.textContent("#mic-to"), "Voice two");      // nothing is recorded while the app is closing
+  await app.evaluate(({ autoUpdater }) => { autoUpdater.emit("error", new Error("disk full")); });
+  await record(); await start("pay"); await win.waitForSelector("#yes", { state: "visible", timeout: 60000 }); await gone("a new question");
+  // Speaking while the question is already open is fine. The job then ends during the recording.
+  await record(); await win.click("#stop"); await win.waitForFunction(() => document.getElementById("stop")!.offsetParent === null); await win.click("#mic");
+  await win.waitForFunction(() => (document.getElementById("what") as HTMLTextAreaElement).value === "words for that job");
+  await win.waitForFunction(() => !(document.getElementById("go") as HTMLButtonElement).disabled); await win.press("#what", "Enter"); await win.waitForFunction(() => /That job has ended/.test(document.getElementById("models")!.textContent!));
+  assert.equal(await win.inputValue("#what"), "words for that job"); await win.fill("#what", "");
+  // A job pauses, as at its limit of calls or money: there is a button to press then.
+  await win.click("#fresh"); await win.fill("#what", "Wait here"); await win.waitForFunction(() => !(document.getElementById("go") as HTMLButtonElement).disabled); await win.click("#go");
+  while (!refuse) await win.waitForTimeout(100);
+  sent = 0; await record(); (refuse as () => void)(); await win.waitForSelector("#resume", { state: "visible", timeout: 60000 }); await gone("a paused job");
+  await win.click("#stop"); await win.waitForFunction(() => document.getElementById("stop")!.offsetParent === null); await win.fill("#what", "");
+  sent = 0; await record(); await app.evaluate(({ app }) => { app.emit("before-quit", { preventDefault() {} }); }); await gone("quitting");
+  await win.click("#mic"); await win.waitForTimeout(500); assert.equal(await win.textContent("#mic-to"), "Voice two"); assert.equal(sent, 0);
+  await s.close(); await app.evaluate(({ dialog }) => { (dialog as any).showMessageBox = (globalThis as any).show; });
 });

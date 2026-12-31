@@ -157,7 +157,7 @@ function playElectron() {
   const handlers = new Map<string, any>(), events = new Map<string, any>(), quiet = () => {};
   /** Takes every call and answers with itself. */
   const anything: any = new Proxy(function () {}, { get: (_, k) => (k === Symbol.toPrimitive ? () => "" : k === "then" || typeof k === "symbol" ? undefined : anything), apply: () => anything, construct: () => anything }), only = (own: object) => new Proxy(own as any, { get: (t, k) => t[k] ?? anything });
-  g.electron = { handlers, ...Object.fromEntries(["autoUpdater", "clipboard", "Menu", "nativeImage", "net", "Notification", "powerMonitor", "powerSaveBlocker", "screen", "Tray"].map((n) => [n, anything])),
+  g.electron = { handlers, ...Object.fromEntries(["autoUpdater", "clipboard", "Menu", "nativeImage", "net", "Notification", "powerMonitor", "powerSaveBlocker", "screen", "session", "Tray"].map((n) => [n, anything])),
     app: only({ getPath: () => files, getVersion: () => "0", isPackaged: false, requestSingleInstanceLock: () => true, whenReady: async () => {}, on: (n: string, f: any) => events.set(n, f) }), events, shell: {}, ipcMain: { handle: (n: string, f: any) => handlers.set(n, f) },
     safeStorage: { isAsyncEncryptionAvailable: async () => true, encryptStringAsync: async (s: string) => Buffer.from(s), decryptStringAsync: async (b: Buffer) => ({ result: b.toString() }) },
     dialog: { showMessageBox: (...a: any[]) => new Promise((ok) => dialogs.push({ ...a.at(-1), press: (response) => ok({ response }) })), showMessageBoxSync: (q: any) => blocked(q) },
