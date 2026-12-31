@@ -19,7 +19,7 @@ for i in $(seq 1 30); do out && break; sleep 2; done
 rm -f "$2"; hdiutil convert -quiet "$T/new.dmg" -format ULFO -o "$2"
 # What is in the DMG is what went in: content, rights, where links lead, and the signature if there was one.
 hdiutil attach -quiet -nobrowse -readonly -mountpoint "$T/volume" "$2"; on=1; IN="$T/volume/HangarDive.app"
-list() { (cd "$1" && find . -exec stat -f '%N %Sp %Y' {} + | sort) > "$2"; }
+list() { (cd "$1" && { find . -exec stat -f '%N %Sp %Y' {} +; find . -type f -exec shasum -a 256 {} +; } | sort) > "$2"; }
 list "$1" "$T/before"; list "$IN" "$T/after"
-{ cmp "$T/before" "$T/after" && diff -r "$1" "$IN" && { ! codesign --verify --deep --strict "$1" 2>/dev/null || codesign --verify --deep --strict "$IN"; }; } >&2 || { rm -f "$2"; echo "the app in the DMG is not the one that went in" >&2; exit 1; }
+{ cmp "$T/before" "$T/after" && [ -s "$T/after" ] && { ! codesign --verify --deep --strict "$1" 2>/dev/null || codesign --verify --deep --strict "$IN"; }; } >&2 || { rm -f "$2"; echo "the app in the DMG is not the one that went in" >&2; exit 1; }
 for i in $(seq 1 30); do out && break; sleep 2; done; [ -z "$on" ] || out -force
