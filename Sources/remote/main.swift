@@ -67,6 +67,7 @@ private final class Remote {
     // A new size waits until the message on its way is out, and no input meant for the old one follows it. `aim`: the layout of the input on its way, nil for letting go, which always may. Only `inputs` changes it.
     private let gate = NSLock()
     private var aim: UInt32?
+    private var sent = false                                 // something of the input on its way has gone out
     private let drawing = NSLock()
     private var jpeg: (seq: UInt32, data: Data, width: Int, height: Int)?, told = (0, 0)
     private let inputs = DispatchQueue(label: "inputs"), pictures = DispatchQueue(label: "pictures", attributes: .concurrent)
@@ -79,14 +80,18 @@ private final class Remote {
         try rfb.greet(password)
         repeat { _ = try rfb.update() } while rfb.owed      // the first whole picture
         var out: ([UInt8]) throws -> Void = { _ in }
-        hand = Hand { try out($0) }
+        var now: () -> (Int, Int) = { (1, 1) }
+        hand = Hand({ now() }) { try out($0) }
         shown = rfb.canvas; seq = 1; size = (shown.width, shown.height)
         out = { [unowned self] bytes in
             gate.lock(); defer { gate.unlock() }
             state.lock(); let now = layout; state.unlock()
             if let aim, aim != now { throw Resized() }
+            sent = true
             try rfb.line.write(bytes)
         }
+        now = { [unowned self] in state.lock(); defer { state.unlock() }; return size }
+        line.ending = { [unowned self] in isEnding() }
         rfb.resized = { [unowned self] w, h in gate.lock(); defer { gate.unlock() }; state.lock(); size = (w, h); layout = nil; state.broadcast(); state.unlock() }
     }
 
@@ -211,7 +216,7 @@ private final class Remote {
     private struct Cancelled: Error, CustomStringConvertible { let description = "Input was cancelled." }
 
     private func input(_ r: Request, _ mine: Int) {
-        var sent = false
+        sent = false
         func now() throws -> (Int, Int) { state.lock(); defer { state.unlock() }; if lost { throw Fail("lost", "The connection to the computer was lost.") }; if ending || stop != mine { throw Cancelled() }; return size }
         do {
             guard let events = r.events, let w = r.width, let h = r.height else { throw Fail("input", "Missing input.") }
@@ -230,16 +235,15 @@ private final class Remote {
                 switch e.t {
                 case "text":
                     let shift = hand.isDown("shift")
-                    for c in e.text! { _ = try full(); sent = true; try hand.type(c); usleep(2000) }
+                    for c in e.text! { _ = try full(); try hand.type(c); usleep(2000) }
                     try hand.key("shift", shift)
-                case "key": _ = try full(); sent = true; try hand.key(e.key!.lowercased(), e.down!); usleep(2000)
+                case "key": _ = try full(); try hand.key(e.key!.lowercased(), e.down!); usleep(2000)
                 case "pause":
                     let end = Date(timeIntervalSinceNow: Double(e.ms!) / 1000)
                     state.lock(); while !lost, !ending, stop == mine, Date() < end { state.wait(until: end) }; state.unlock()
                     _ = try now()
                 default:
                     let s = try full(), x = Int((Double(e.x!) + 0.5) * Double(s.0) / Double(w)), y = Int((Double(e.y!) + 0.5) * Double(s.1) / Double(h))
-                    sent = true
                     if e.t == "down" || e.t == "up" { try hand.button(e.button!, e.t == "down", x, y); continue }
                     try hand.move(x, y)
                     if e.t == "wheel" { try hand.wheel(e.dx!, e.dy!) { _ = try full(); usleep(5000) } }
@@ -248,8 +252,9 @@ private final class Remote {
             try land()
             Wire.json(["id": r.id, "ok": true])
         } catch {
+            let part = sent
             if error is Resized { try? hand.release() }
-            if error is Resized && sent { Wire.no(r.id, Fail("partial", "The screen size changed after part of the input was sent."), partial: true) } else { Wire.no(r.id, error) }
+            if error is Resized && part { Wire.no(r.id, Fail("partial", "The screen size changed after part of the input was sent."), partial: true) } else { Wire.no(r.id, error) }
             if let f = error as? Fail, f.code == "lost" { drop(error) }
         }
     }
@@ -259,7 +264,7 @@ private final class Remote {
         state.lock(); ending = true; state.broadcast(); state.unlock()
         let done = DispatchSemaphore(value: 0)
         inputs.async { try? self.hand.release(); _ = self.rfb.line.arrived(within: 1000); done.signal() }
-        _ = done.wait(timeout: .now() + 7)                   // a write that is stuck gives up after 5
+        _ = done.wait(timeout: .now() + 7)                   // also a write that is stuck may still come through
         rfb.line.close()
         exit(0)
     }

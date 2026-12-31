@@ -11,7 +11,9 @@ final class Line {
     let fd: Int32
     private let writing = NSLock()
     private var until: ContinuousClock.Instant?, late = ""
-    private init(_ fd: Int32) { self.fd = fd }
+    /// True once Stop was pressed: a write that is stuck then goes on trying, as the keys are let go behind it. The process ends soon anyway.
+    var ending: () -> Bool = { false }
+    init(_ fd: Int32) { self.fd = fd }
 
     /// Tries every address of the name, IPv4 and IPv6.
     static func open(_ host: String, _ port: Int, seconds: Int32 = 8) throws -> Line {
@@ -55,10 +57,9 @@ final class Line {
         setsockopt(fd, IPPROTO_TCP, TCP_KEEPALIVE, &idle, four)
         setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &every, four)
         setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &times, four)
-        var limit = timeval(tv_sec: 5, tv_usec: 0)
+        // A read or write wakes up this often, to look whether its time is over.
+        var limit = timeval(tv_sec: 1, tv_usec: 0)
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
-        // A read wakes up this often, to look whether its time is over.
-        limit = timeval(tv_sec: 1, tv_usec: 0)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
     }
 
@@ -91,11 +92,11 @@ final class Line {
     func write(_ bytes: [UInt8]) throws {
         writing.lock()
         defer { writing.unlock() }
-        var at = 0
+        var at = 0, end = ContinuousClock.now + .seconds(5)
         while at < bytes.count {
             let n = bytes.withUnsafeBytes { send(fd, $0.baseAddress! + at, bytes.count - at, 0) }
-            if n > 0 { at += n; continue }
-            if n < 0 && errno == EINTR { continue }
+            if n > 0 { at += n; end = ContinuousClock.now + .seconds(5); continue }
+            if n < 0 && errno == EINTR || n < 0 && errno == EAGAIN && (ContinuousClock.now < end || ending()) { continue }
             throw Fail("lost", "The connection to the computer was lost.")
         }
     }

@@ -1,7 +1,7 @@
 // The helper for connected computers against a VNC server played by the test. Needs swift.
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -120,6 +120,16 @@ test("Stop lets go of what is pressed and disconnects, also in the middle of a l
   await until(() => server.heard.some((h) => "mask" in h && h.mask === 1)); const t = Date.now(); c.end(); await assert.rejects(going); await c.gone; assert.ok(Date.now() - t < 1500);
   await until(() => !server.open()); assert.deepEqual(server.heard.slice(-2), [{ down: false, key: 0xffe1 }, { mask: 0, x: 1, y: 1 }]);
 });
+test("a write that is stuck is given up after five seconds, but not after Stop", async () => {
+  const main = join(bin, "stuck", "main.swift"), run = promisify(execFile); mkdirSync(join(bin, "stuck"));
+  writeFileSync(main, `import Darwin\nimport Foundation\nfunc stuck(_ stop: Bool) -> String {
+    var s: [Int32] = [0, 0]; socketpair(AF_UNIX, SOCK_STREAM, 0, &s); var t = timeval(tv_sec: 1, tv_usec: 0); setsockopt(s[0], SOL_SOCKET, SO_SNDTIMEO, &t, socklen_t(MemoryLayout<timeval>.size))
+    let other = s[1], all = 1 << 20, line = Line(s[0]); line.ending = { stop }
+    Thread.detachNewThread { usleep(6_200_000); var b = [UInt8](repeating: 0, count: all), n = 0; while n < all { let k = Darwin.read(other, &b, all); if k <= 0 { break }; n += k } }
+    do { try line.write([UInt8](repeating: 1, count: all)); return "out" } catch { return "lost" }
+}\nlet done = DispatchGroup(); var said = ["", ""]\nfor i in 0..<2 { DispatchQueue.global().async(group: done) { said[i] = stuck(i == 1) } }\ndone.wait(); print(said.joined(separator: " "))\n`);
+  await run("swiftc", ["-swift-version", "5", "Sources/remote/Line.swift", main, "-o", join(bin, "stuck", "run")]); assert.equal((await run(join(bin, "stuck", "run"))).stdout.trim(), "lost out");
+});
 test("Stop also lets go while the other side has not taken everything yet", async () => {
   const { server, c } = await meet(), size = { width: 320, height: 200 }; await c.frame(); await c.input([{ t: "key", down: true, key: "shift" }], size); server.deaf(true);
   let done = 0; const many = Array.from({ length: 20000 }, (_, i) => ({ t: "move" as const, x: i % 320, y: 1 })), going: Promise<unknown>[] = []; for (let i = 0; i < 40 && done === i; i++) { going.push(c.input(many, size).then(() => { done++; }, () => {})); await new Promise((r) => setTimeout(r, 150)); }
@@ -127,8 +137,8 @@ test("Stop also lets go while the other side has not taken everything yet", asyn
 });
 test("a wheel that was turning when the connection broke is let go by the next one, and a much larger screen is no reason to leave", async () => {
   const { server, c } = await meet({ width: 800, height: 600 }), p = await c.frame(); await c.link.checked; let lost = false; c.link.dropped(() => { lost = true; });
-  const going = c.input([{ t: "wheel", x: 5, y: 6, dx: 0, dy: 900 }], p); going.catch(() => {}); await until(() => server.heard.length > 6); server.drop(); await until(() => lost); await assert.rejects(going); server.heard.length = 0;
-  await c.link.again(); await until(() => server.heard.length === 1); assert.deepEqual(server.heard, [{ mask: 0, x: 5, y: 6 }]);
+  const going = c.input([{ t: "wheel", x: 799, y: 599, dx: 0, dy: 900 }], p); going.catch(() => {}); await until(() => server.heard.length > 6); server.drop(); await until(() => lost); await assert.rejects(going); server.heard.length = 0; server.resize(320, 200);
+  await c.link.again(); await until(() => server.heard.length === 1); assert.deepEqual(server.heard, [{ mask: 0, x: 319, y: 199 }], "inside the screen as it is now");
   const before = await c.frame(); server.resize(4096, 2160); const q = await c.frame({ after: before.seq, waitMs: 5000 }); assert.deepEqual([q.width, q.height], [1920, 1013]); c.end(); await c.gone;
 });
 test("a new size in the middle of a long turn of the wheel ends it, with the wheel let go", async () => {
