@@ -168,7 +168,7 @@ test("a template is saved, filled in and started with its own models, asks as us
   heard.length = 0; await win.evaluate(() => (window as any).hangardive.stop()); await until(() => heard.some((h) => h.job.startsWith("Pay the invoice of Waiting"))); assert.equal(heard.find((h) => h.job.startsWith("Pay the invoice of Waiting"))!.model, "two");
   await until(async () => (await win.evaluate(async () => (await (window as any).hangardive.state()).title)).startsWith("Pay the invoice of Waiting")); await status(/Waiting for approval/); await win.evaluate(() => (window as any).hangardive.stop()); await status(/^Stopped/);
   // How much it asks is part of what was seen: changed before the start, it does not start.
-  const mode = async (m: string) => { await answers(0); assert.equal(await s.evaluate(async (m) => (await (window as any).settings.spaceUpdate("", { mode: m })).error ?? "", m), ""); };
+  const mode = async (m: string) => { await answers(0); assert.equal(await s.evaluate(async (m) => (await (window as any).settings.mode(m)).error ?? "", m), ""); };
   const look = () => win.evaluate(async () => { const h = (window as any).hangardive, id = (await h.templates()).list.find((x: any) => x.name === "Pay a bill").id; return { id, shown: (await h.templatePreview(id, { provider: "Waiting" })).shown }; });
   const start = (p: { id: string; shown: string }) => win.evaluate(async (p) => { try { return await (window as any).hangardive.templateStart(p.id, { provider: "Waiting" }, p.shown); } catch (e) { return (e as Error).message; } }, p);
   const old = await look(); await mode("ask"); assert.match(String(await start(old)), /changed meanwhile/);
@@ -184,7 +184,7 @@ test("a template is saved, filled in and started with its own models, asks as us
   assert.equal(await win.evaluate(async () => (await (window as any).hangardive.state()).mode), "ask"); await status(/Waiting for approval/); await win.evaluate(() => (window as any).hangardive.stop()); await status(/^Stopped/);
   // A job is found again by the id of its workspace, not by its name. One whose workspace is gone leaves the choice to the person.
   await s.evaluate(() => (window as any).settings.spaceAdd("Twin")); const twin = `space:${space("Twin").id}`;
-  await win.evaluate(async (place) => { const h = (window as any).hangardive, m = await h.models(true, place); return h.start("Pay the invoice", m.agreed, undefined, place.slice(6)); }, twin); await status(/Waiting for approval/);
+  await win.evaluate(async (place) => { const h = (window as any).hangardive, m = await h.models(true, place); return h.job("Pay the invoice", m.agreed, place); }, twin); await status(/Waiting for approval/);
   const from = () => win.evaluate(async () => { const h = (window as any).hangardive; return (await h.templateFrom((await h.state()).id)).place; });
   await s.evaluate(async (id) => (window as any).settings.spaceUpdate(id, { name: "Renamed" }), twin.slice(6)); assert.equal(await from(), twin);
   await s.evaluate(async (id) => (window as any).settings.spaceRemove(id), twin.slice(6)); await s.evaluate(() => (window as any).settings.spaceAdd("Twin")); assert.equal(await from(), null);
