@@ -1,6 +1,6 @@
 // The jobs of the person that wait for the one before them, and the one place that says whether a job may start.
 // Every start asks here right before it happens, whoever it comes from. Nothing in here knows Electron or the job itself, so that every case can be tried.
-import type { From } from "../core/templates.ts";
+import { jobFor, type From } from "../core/templates.ts";
 import type { Caller } from "./bridge.ts";
 
 /** They start one after the other, in this order. `problem`: this one could not start and lets the others pass. `to`: the address of a connected computer, as it was when the person wrote the job. */
@@ -11,6 +11,9 @@ export type Unclear = { id: string; title: string; step: string; by: Caller | nu
 const MOST = 30;
 /** Programs without a key are told apart by their name only, as everywhere else. */
 const same = (a: Caller, b: Caller) => a.id === b.id && (!!a.id || a.name === b.name);
+
+/** The words of a waiting job as it starts. The date of a template is that of the start; a scheduled run keeps the day it was planned for. */
+export const wordsOf = (w: Waiting): string => (w.tpl && !w.tpl.schedule ? jobFor(w.tpl.t, w.tpl.values, w.tpl.day) : w.what);
 
 export class Queue {
   list: Waiting[] = [];

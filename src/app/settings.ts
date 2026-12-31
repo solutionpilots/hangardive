@@ -181,6 +181,12 @@ export const extra = (space = "", at = spaceOf(space)!, given = releasedIn(space
   if (signal.aborted || !may()) return false;
   keep(l.id, secret); return true;
 } }; };
+/** For a schedule, which the person confirms once: the logins a job there uses without asking, and the words that always ask.
+ *  `version` changes with what the app holds of a login. What is changed in 1Password itself is not seen here. */
+export const unasked = (space: string) => {
+  const at = spaceOf(space)!, released = releasedIn(space);
+  return { logins: more.logins.flatMap(({ id, name, sites, source, ref }) => { const r = released.find((r) => r.id === id); return r && at.logins[id] === "alone" ? [{ id, name, sites, version: hashed(JSON.stringify([source, ref, r.data])) }] : []; }), words: [...more.words, ...at.words] };
+};
 const isClient = (who: Caller) => (c: More["clients"][number]) => c.name === who.name && (c.id ?? "") === who.id;
 /** Whether this program may use "Everything allowed", in this workspace. */
 export const mayAll = (who: Caller, agreed: string, space?: Workspace) => more.clients.some((c) => isClient(who)(c) && c.all === true && (space?.id ? granted(space, who.id, agreed) : c.agreed === agreed));
@@ -370,6 +376,9 @@ export function rolesChosen(space = ""): { acts: Omit<Model, "key">; checks: Omi
   return { acts, checks };
 }
 
+/** A provider as it is stored at this moment: where it is, and its key, still encrypted. "": there is none. */
+export const accountOf = (id: string) => { const p = settings.providers.find((o) => o.id === id); return p ? JSON.stringify([p.url, p.style, keys[id]?.data]) : ""; };
+
 /** For voice input: what was chosen, and the provider it names. Never another one in its place. */
 async function speechProvider(id: string) {
   const provider = settings.providers.find((p) => p.id === id); if (!provider || !speaks(provider)) throw new Error("Choose where speech becomes text under Settings, Models.");
@@ -377,7 +386,7 @@ async function speechProvider(id: string) {
   return { provider, key };
 }
 export const voiceDeps = () => ({ choice: () => more.voice, agree: async (agreed: string) => { await inTurn(() => save(settings, keys, { ...more, voice: { ...more.voice, agreed } }))(); }, provider: speechProvider,
-  account: (id: string) => { const p = settings.providers.find((o) => o.id === id); return p ? JSON.stringify([p.url, p.style, keys[id]?.data]) : ""; } });
+  account: accountOf });
 /** Where a recording would go, as the button says it. "": voice is off. */
 export const voiceWhere = () => { const v = more.voice; return !v.kind ? "" : v.kind !== "provider" ? "This Mac" : settings.providers.find((p) => p.id === v.to && speaks(p))?.name ?? "Choose in Settings"; };
 /** The "Voice" page. `stores`: the models the app knows for this Mac. `there`: whether this build can run one. */
