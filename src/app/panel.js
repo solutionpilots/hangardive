@@ -44,6 +44,11 @@ async function answer(what) {
   if (now?.id !== id) return; busy = false; ready(); $("said").textContent = r || what !== "yes" ? "" : "Not confirmed. The question is still open."; void fit();
 }
 // Never the keyboard: whoever is typing somewhere must never say yes by accident.
-for (const [id, what] of [["yes", "yes"], ["no", "no"], ["review", "open"], ["close", "close"]]) $(id).addEventListener("click", (e) => { if (e.isTrusted) void answer(what); });
+// A click counts only for the question that was there when the button went down: another one may have come up under the pointer.
+for (const [id, what] of [["yes", "yes"], ["no", "no"], ["review", "open"], ["close", "close"]]) {
+  let pressed = 0;
+  $(id).addEventListener("pointerdown", (e) => { if (e.isTrusted) pressed = turn; });
+  $(id).addEventListener("click", (e) => { const mine = pressed; pressed = 0; if (e.isTrusted && mine === turn) void answer(what); });
+}
 addEventListener("keydown", (e) => e.preventDefault());
 window.panel.onAsk(ask); window.panel.onPicture(picture); void window.panel.get().then((r) => { if (r && !now) ask(r); });
