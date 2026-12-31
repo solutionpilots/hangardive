@@ -20,7 +20,7 @@ test("IBANs and cards are found in every usual way to write them", () => {
 });
 test("numbers in an address are found with every usual sign between the groups", () => {
   for (const gap of [" ", "\u00a0", "\u202f", "\u2009", "\u2011", "\t", "-", "\u00ad"]) for (const [n, name] of [[IBANS[0], "<IBAN 1>"], [CARDS[0], "<card number 1>"]]) {
-    const t = n.replaceAll(" ", gap); assert.equal(over(`?a=${encodeURIComponent(t)}&b=1`), `?a=${name}&b=1`, escape(gap)); if (gap === "-") assert.equal(over(`?a=${n.replaceAll(" ", "%2D")}&b=1`), `?a=${name}&b=1`);
+    const t = n.replaceAll(" ", gap); assert.equal(over(`?a=${encodeURIComponent(t)}&b=1`), `?a=${name}&b=1`, escape(gap)); if (gap === "-") for (const code of ["%2D", "%2B", "+"]) assert.equal(over(`?a=${n.replaceAll(" ", code)}&b=1`), `?a=${name}&b=1`);
   }
 });
 test("what stands right beside a number does not hide it from us", () => {
@@ -46,7 +46,7 @@ test("a text with something hidden is recognised, also in an address", () => {
   for (const t of ["IBAN 1", "<b>IBAN</b>", "a card number"]) assert.ok(!marked(t), t);
 });
 test("a long page takes no time", () => {
-  const start = performance.now(); over("DE12 3456 7890 1234 4111 2222 3333 4444 be 20 ".repeat(3000)); over("1".repeat(100000)); over("DE1 ".repeat(20000)); 
+  const start = performance.now(); over("DE12 3456 7890 1234 4111 2222 3333 4444 be 20 ".repeat(3000)); over("1".repeat(100000)); over("DE1 ".repeat(20000));
   const iban = (n: number) => { const b = String(n).padStart(18, "0"); return `DE${String(98n - BigInt(`${b}131400`) % 97n).padStart(2, "0")}${b}`; };
   const many = over(`${"DE89370400440532013000&".repeat(15000)}${"1234567890&".repeat(15000)}${Array.from({ length: 15000 }, (_, i) => iban(i + 1)).join("&")}`); assert.match(many, /<IBAN 15001>$/); assert.ok(performance.now() - start < 1500, `${performance.now() - start}`);
 });

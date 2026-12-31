@@ -70,9 +70,9 @@ function told(act: Action, label: string): string {
 }
 
 const KEEP_MS = 10000;
-const NO_NUMBER = "the app hides this bank or card number from you, so you cannot enter it. If the job needs the number itself, answer help";
-const NO_PICTURE = "there are no pictures of a page that shows bank or card numbers or asks for them, because the app hides them from you";
-const NO_ENTRY = "several entries of the page look the same to you, because the app hides their bank or card numbers. If one of them is needed, answer help";
+const NO_NUMBER = "the app hides bank and card numbers from you, so you cannot enter one that is not in the job. If the job needs the number itself, answer help";
+const NO_PICTURE = "there are no pictures of a page with bank or card numbers, or with a field that could show one, because the app hides them from you";
+const NO_ENTRY = "the app hides a bank or card number in this text, and it does not stand for exactly one entry or question that is there now. Look at the page again. If several look the same and one of them is needed, answer help";
 /** The whole address, also what stands after ? and #. */
 const address = (at: { page: string; query?: string }) => at.page + (at.query ?? "");
 export class Job extends Work {
@@ -160,7 +160,7 @@ export class Job extends Work {
       this.set({ page: this.veil.over(view.page) });
       const names = this.extra.read ? loginsAt(this.extra.logins?.() ?? [], view.page) : [];
       let next: Awaited<ReturnType<Planner>>;
-      try { next = await this.thisTurn((signal) => this.planner({ ...this.forModels(view), ...(names.length ? { logins: this.veil.over(names) } : {}) }, this.forModels(last), signal, picture, (x) => this.forModels(x))); }
+      try { next = await this.thisTurn((signal) => this.planner({ ...this.forModels(view), ...(names.length ? { logins: this.forModels(names) } : {}) }, this.forModels(last), signal, picture, (x) => this.forModels(x))); }
       catch (e) {
         if (takes !== this.takes && !this.over) continue;
         if (this.over || !(e instanceof ModelError)) throw e;
@@ -203,7 +203,7 @@ export class Job extends Work {
         continue;
       }
       scrolls = 0;
-      const meant = this.meant(next.act ?? { do: "click" }, next.id, view); if (!meant) { last = { result: "changed", why: NO_ENTRY }; if (++misses >= 5) { misses = 0; await this.askForHelp("The agent cannot tell some entries of the page apart, because their bank or card numbers are hidden from it."); } continue; }
+      const meant = this.meant(next.act ?? { do: "click" }, next.id, view, names.map((l) => l.name)); if (!meant) { last = { result: "changed", why: NO_ENTRY }; if (++misses >= 5) { misses = 0; await this.askForHelp("The agent does not find the right entry or question of the page, because its bank or card number is hidden from it."); } continue; }
       const act: Action = Object.freeze(meant);              // one copy: what is shown is what is sent
       const shown = JSON.stringify([view.doc, view.page, view.query, view.text, view.frames, view.elements.map((e) => [e.label, e.value, e.checked])]);
       if (shown !== seen) { seen = shown; tried.clear(); }
@@ -232,13 +232,13 @@ export class Job extends Work {
     return last;
   }
 
-  /** Whether a picture of this page would show what is hidden: a number, or a field for one. The text never has what stands in such a field. */
-  private shows(view: View): boolean { return !!this.numbers && (this.numbers.hides(view) || view.elements.some((e) => e.secret && /card|kart|iban/i.test(e.label))); }
-  /** An entry of a list, or a question of the page, that the model knows only with a hidden number in it: here as the page has it. Null if several look the same to the model. */
-  private meant(act: Action, id: number, view: View): Action | null {
-    if (!this.numbers || !(act.do === "choose" || act.do === "confirm") || !marked(act.text)) return { ...act };
-    const all = act.do === "choose" ? view.elements.find((e) => e.id === id)?.options : view.asked?.filter((a) => a.kind === "confirm" && !a.cut).map((a) => a.text), same = [...new Set(all?.filter((t) => this.forModels(t) === act.text))];
-    return same.length > 1 ? null : { ...act, text: same[0] ?? act.text };
+  /** Whether a picture of this page could show what is hidden: a number, or what stands legibly in a field for cards or codes. The text never has that, only that there is such a field. */
+  private shows(view: View): boolean { return !!this.numbers && (this.numbers.hides(view) || view.elements.some((e) => e.secret && e.type !== "password")); }
+  /** An entry of a list, or a question of the page, that the model knows only with a hidden number in it: here as the page has it. Also the name of a login, which may come from an address. Null unless it stands for exactly one. */
+  private meant(act: Action, id: number, view: View, logins: string[]): Action | null {
+    if (!this.numbers || !(act.do === "choose" || act.do === "confirm" || act.do === "login") || !marked(act.text)) return { ...act };
+    const all = act.do === "choose" ? view.elements.find((e) => e.id === id)?.options : act.do === "login" ? logins : view.asked?.filter((a) => a.kind === "confirm" && !a.cut).map((a) => a.text), same = [...new Set(all?.filter((t) => this.forModels(t) === act.text))];
+    return same.length === 1 ? { ...act, text: same[0] } : null;
   }
 
   /** Scrolls on until something shows up that the planner does not know yet, or the end. It has the whole text of the page, also below the window, and each call of a model takes seconds. */
@@ -337,8 +337,8 @@ export class Job extends Work {
   }
   private async decide(facts: Facts, act: Action, takes: number): Promise<boolean | string> {
     if (this.over || takes !== this.takes) return false;
-    // What stands for a number would be entered as it is.
-    if (this.numbers && /^(type|open)$/.test(act.do) && "text" in act && marked(act.text)) return NO_NUMBER;
+    // What stands for a number would be entered as it is. And a number that is hidden, however the model got it, does not go out either.
+    if (this.numbers && /^(type|open)$/.test(act.do) && "text" in act && (marked(act.text) || this.numbers.hides(act.text))) return NO_NUMBER;
     this.recalled = false; this.leaning = null; const top = this.target!.doc;
     const verdict = judge(facts, act, this.extra.words, this.extra.remember);
     this.within = !!this.extra.remember && !!verdict.quiet && siteOf(facts.page) === this.signIn?.site || act.do === "click" && !!facts.entry && VERIFY.test(facts.label) && siteOf(facts.page) === this.signIn?.site && !verdict.reasons.length;

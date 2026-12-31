@@ -8,7 +8,7 @@ const LENGTHS = new Map(Object.entries({
   29: "BR EG PS QA UA", 30: "JO KW MU YE", 31: "MT SC", 32: "LC", 33: "RU",
 }).flatMap(([n, all]) => all.split(" ").map((c) => [c, Number(n)] as const)));
 /** What may stand between the groups of a number, also in an address. */
-const CODED = String.raw`%(?:20|09|0A|0D|2D|C2%A0|C2%AD|E2%80%(?:8[0-F]|9[0-5]|AF))`, GAP = String.raw`[\s\p{Cf}]|\p{Pd}|${CODED}|\+`, CODES = new RegExp(CODED, "gi");
+const CODED = String.raw`%(?:20|09|0A|0D|2B|2D|C2%A0|C2%AD|E2%80%(?:8[0-F]|9[0-5]|AF))`, GAP = String.raw`[\s\p{Cf}]|\p{Pd}|${CODED}|\+`, CODES = new RegExp(CODED, "gi");
 /** The kinds of cards by how their numbers begin, each with its lengths. Without that every tenth order number would count, as one check digit says little. */
 const CARDS: [begins: RegExp, lengths: number[]][] = [
   [/^4/, [16, 19]], [/^(5[1-5]|222[1-9]|22[3-9]|2[3-6]|27[01]|2720)/, [16]], [/^3[47]/, [15]], [/^3(0|6|8|9)/, [14, 15, 16, 17, 18, 19]],

@@ -263,7 +263,7 @@ export abstract class Work extends EventEmitter {
     if (this.state.mode === "ask" && !verdict.reasons.length) verdict.reasons.push("You want to be asked about every step");
     if (verdict.quiet && this.state.mode === "usual" && !("has" in login)) { this.needed = false; return (this.acting = true); }
     const same = verdict.group ?? sameAction(facts, act), known = verdict.repeat ? this.allowed.get(same) : undefined;
-    const second = this.judge && !("has" in login) ? await this.thisTurn((signal) => this.judge!(this.forModels(facts), signal, this.numbers ? this.numbers.over(act) : act)).catch((e) => { if (takes !== this.takes) return null; throw e; }) : null;
+    const second = this.judge && !("has" in login) ? await this.thisTurn((signal) => this.judge!(this.forModels(facts), signal, this.numbers ? this.forModels(act) : act)).catch((e) => { if (takes !== this.takes) return null; throw e; }) : null;
     if (this.over || takes !== this.takes) return false;
     // A click that only shows something on the same website sends nothing away. There it is enough that it is harmless, whether or not the job needs it.
     const shows = (act.do === "click" || facts.screen !== undefined) && second?.level === "harmless" && !verdict.reasons.length && here;

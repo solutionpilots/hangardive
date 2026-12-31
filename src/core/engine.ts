@@ -44,8 +44,9 @@ const words = (job: Words) => (typeof job === "string" ? job : job());
 
 /** `model` may be a way to get it: the person can choose another one while the job runs. */
 export function planWith(model: Model | (() => Model), job: Words, log: Log, send: Ask = real): Planner {
-  let did = "", by: Model | null = null, doc = "", form = "", queue: { step: string; id: number; text: string }[] = []; const found: string[] = [], answered: string[] = [];              // what it wrote down. Comes from pages, so the second model never gets it
+  let did = "", clean = (x: string) => x, by: Model | null = null, doc = "", form = "", queue: { step: string; id: number; text: string }[] = []; const found: string[] = [], answered: string[] = [];              // what it wrote down. Comes from pages, so the second model never gets it
   return async (view: View, last, signal, picture, hide = (x) => x) => {
+    clean = hide;
     const m = typeof model === "function" ? model() : model;
     if (last) log.push(hide(`${did ? `${did}: ` : ""}${says(last)}`));
     did = "";
@@ -85,14 +86,14 @@ If "text_goes_on" is true, "text" stops early and does not change when you scrol
     signal.throwIfAborted();                               // a late answer must not leave a note either
     const { more = [], ...first } = v && typeof v === "object" ? v : {};
     if (!hasForm(first, "step", "id", "text", "note") || !Array.isArray(more) || !STEPS.includes(v.step) || typeof v.text !== "string" || !Number.isInteger(v.id) || typeof v.note !== "string") return { help: "The model did not answer in the requested form." };
-    if (v.step === "done") { const t = v.note.trim().slice(0, 12000); if (t) { answered.push(hide(t)); if (answered.length > 3) answered.shift(); } return { done: t || "The agent says it is finished, but gave no answer." }; }
+    if (v.step === "done") { const t = v.note.trim().slice(0, 12000); if (t) { answered.push(hide(v.note.trim()).slice(0, 12000)); if (answered.length > 3) answered.shift(); } return { done: t || "The agent says it is finished, but gave no answer." }; }
     if (v?.step === "help") return { help: String(v.note || "The agent cannot go on by itself.").slice(0, 300) };
     const note = hide(v.note.trim()).slice(0, 3000);          // it may have read a number in a picture
     if (note && !found.includes(note)) { found.push(note); while (found.length > 40 || found.length > 1 && found.join("").length > 30000) found.shift(); }
     if (v.step === "look") return { look: true };
     if (v.step === "wait") { did = "Wait"; return { wait: true }; }
     if (v.step === "scroll_down" || v.step === "scroll_up") { did = v.step === "scroll_down" ? "Scroll down" : "Scroll up"; return { scroll: v.step === "scroll_down" ? "down" : "up", ...(v.id && view.elements.some((e) => e.id === v.id) ? { id: v.id } : {}), ...(view.cut || isLocal(m.provider.url) && view.text.length > 6000 ? { part: true } : {}) }; }
-    if (v.step === "open") { did = `Open ${quoted(v.text.slice(0, 300))}`; return { id: 0, act: { do: "open", text: v.text } }; }
+    if (v.step === "open") { did = `Open ${quoted(hide(v.text).slice(0, 300))}`; return { id: 0, act: { do: "open", text: v.text } }; }
     if (more.length && more.length < 40 && more.every((x: any) => hasForm(x, "step", "id", "text") && MORE.includes(x.step) && Number.isInteger(x.id) && typeof x.text === "string")) { queue = [...more]; doc = view.doc; form = shape(view); }
     return step(view, v);
   };
@@ -100,8 +101,8 @@ If "text_goes_on" is true, "text" stops early and does not change when you scrol
     const e = view.elements.find((x) => x.id === v.id);
     if (!e) return { help: "The model named a step that is not possible on this page." };
     if (v.step === "enter") { did = `Press Enter in ${quoted(e.label)}`; return { id: e.id, act: { do: "enter" } }; }
-    if (v.step === "sign_in" || v.step === "confirm") { const n = v.step === "confirm" ? v.text : v.text.slice(0, 1000); did = v.step === "confirm" ? `Click on ${quoted(e.label)} and answer ${quoted(n.slice(0, 300))} with OK` : `Fill the saved login ${quoted(n)} into ${quoted(e.label)}`; return { id: e.id, act: { do: v.step === "confirm" ? "confirm" : "login", text: n } }; }
-    did = v.step === "click" ? `Click on ${quoted(e.label)}` : `${v.step === "type" ? "Type" : "Choose"} ${quoted(v.text.slice(0, 300))} in ${quoted(e.label)}`;
+    if (v.step === "sign_in" || v.step === "confirm") { const n = v.step === "confirm" ? v.text : v.text.slice(0, 1000); did = v.step === "confirm" ? `Click on ${quoted(e.label)} and answer ${quoted(clean(n).slice(0, 300))} with OK` : `Fill the saved login ${quoted(n)} into ${quoted(e.label)}`; return { id: e.id, act: { do: v.step === "confirm" ? "confirm" : "login", text: n } }; }
+    did = v.step === "click" ? `Click on ${quoted(e.label)}` : `${v.step === "type" ? "Type" : "Choose"} ${quoted(clean(v.text).slice(0, 300))} in ${quoted(e.label)}`;
     return v.step === "click" ? { id: e.id } : { id: e.id, act: { do: v.step as "type" | "choose", text: v.text } };
   }
 }

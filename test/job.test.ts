@@ -575,7 +575,7 @@ test("switched off, or written into the job or its workspace by the person, the 
 test("what stands for a number is never entered, and there is no picture of a page that shows one", async () => {
   const why: unknown[] = [], steps = [{ id: 1, act: { do: "type", text: "<IBAN 1>" } }, { id: 0, act: { do: "open", text: "https://a.example/?q=%3CIBAN%201%3E" } }, { look: true }] as any[];
   const t = setup(bank(), async (_, last, __, picture) => { assert.equal(picture, undefined); why.push(last?.why); return steps.shift() ?? { done: "x" }; }, undefined, undefined, 0, { hide: { given: "" }, mode: "all" });
-  await t.job.finished; assert.equal(t.job.state.answer, "x"); assert.ok(!t.seen.includes("commit") && !t.seen.includes("open")); assert.match(String(why[1]), /hides this bank or card number/); assert.match(String(why[3]), /no pictures of a page/);
+  await t.job.finished; assert.equal(t.job.state.answer, "x"); assert.ok(!t.seen.includes("commit") && !t.seen.includes("open")); assert.match(String(why[1]), /hides bank and card numbers/); assert.match(String(why[3]), /no pictures of a page/);
   // The number came while the picture was taken.
   const late = bank(), plain = { ...late.view, title: "", query: "", text: "Loading", frames: [], elements: [] }, answers: any = { view: plain }, got: unknown[] = [];
   const u = setup(answers, async (_, last, __, picture) => { got.push([picture, last?.why]); if (got.length > 1) return { done: "x" }; answers.view = late.view; return { look: true }; }, undefined, undefined, 0, { hide: { given: "" } });
@@ -591,8 +591,26 @@ test("entries that look the same once their numbers are hidden are never mixed u
   const u = setup(bank({ asked }), async (_, last) => (last ? null : { id: 1, act: { do: "confirm", text: "Pay from <IBAN 1>?" } }), undefined, undefined, 0, { hide: { given: "" }, mode: "all" }); await u.job.finished; assert.deepEqual(u.acts[0], { do: "confirm", text: ask });
 });
 test("there is no picture of a page with a field for a card, whose number the text never has", async () => {
-  for (const [label, got] of [["Card number", undefined], ["Kreditkarte", undefined], ["Password", "AAAA"]] as const) {
-    let picture: unknown, n = 0; const view = { title: "", query: "", text: "Pay", frames: [], elements: [{ id: 1, label, secret: true }] };
+  for (const [label, type, got] of [["Numéro de carte", "text", undefined], ["", "tel", undefined], ["Password", "password", "AAAA"]] as const) {
+    let picture: unknown, n = 0; const view = { title: "", query: "", text: "Pay", frames: [], elements: [{ id: 1, label, type, secret: true }] };
     const t = setup({ view }, async (_, __, ___, p) => { picture = p; return n++ ? { done: "x" } : { look: true }; }, undefined, undefined, 0, { hide: { given: "" } }); await t.job.finished; assert.equal(picture, got, label);
   }
+});
+test("a text with a hidden number that stands for nothing on the page does nothing, and a number the job does not have is never entered", async () => {
+  const alert = [{ kind: "alert", text: `Paid from ${IBAN}`, answer: "OK" }], cut = [{ kind: "confirm", text: `Pay from ${IBAN}`, answer: "Cancel", cut: true }];
+  for (const act of [{ do: "confirm", text: "Paid from <IBAN 1>" }, { do: "confirm", text: "Pay from <IBAN 1>" }, { do: "choose", text: "Other <IBAN 1>" }, { do: "type", text: IBAN }, { do: "open", text: `https://a.example/?to=${encodeURIComponent(IBAN)}` }] as any[]) {
+    const why: unknown[] = [], t = setup(bank({ asked: act.text.startsWith("Paid") ? alert : cut }), async (_, last) => { why.push(last?.why); return last ? { done: "x" } : { id: act.do === "open" ? 0 : 1, act }; }, undefined, undefined, 0, { hide: { given: "" }, mode: "all" });
+    await t.job.finished; assert.ok(!t.seen.includes("commit") && !t.seen.includes("open"), JSON.stringify(act)); assert.match(String(why[1]), /the app hides/);
+  }
+});
+test("the name of a login may hold a number, and what a login filled in stays hidden beside one", async () => {
+  const name = `${IBAN.replaceAll(" ", "").toLowerCase()}.example`, login = { id: "n", name, sites: ["https://shop.example"], source: "keychain" as const, ref: "n", has: ["user" as const, "password" as const] }, entry = `max.muster@shop.example ${IBAN}`;
+  const field = { ...facts, label: "E-mail", role: "input", type: "email", page: signsIn.page, submits_to: "https://shop.example/in", choice: "user", signin: "f1", alone: true }, answers: Record<string, any> = { view: { ...signsIn, elements: [{ id: 1, label: "E-mail", options: [entry] }] }, prepare: { nonce: "n", facts: field } }, seen: unknown[] = []; let n = 0, option = "";
+  const t = setup(answers, async (v, last) => {
+    seen.push([v, last]); if (!n++) { assert.equal(v.logins![0].name, "<IBAN 1>.example"); return { id: 1, act: { do: "login", text: v.logins![0].name } }; }
+    if (n > 2) return null; answers.prepare = { nonce: "n", facts: { ...facts, label: "Account" } }; option = v.elements[0].options![0]; return { id: 1, act: { do: "choose", text: option } };
+  }, undefined, async (f, _, act) => { seen.push([f, act]); return { level: "important", covered: true, why: "" }; }, 0, { hide: { given: "" }, logins: () => [login], read: async () => "max.muster@shop.example" });
+  await t.until("waiting"); t.job.reply(t.job.state.ask!.id, true, true); while (t.job.state.ask?.act.do !== "choose") await once(t.job, "state");
+  assert.equal(option, "<user name> <IBAN 1>"); assert.equal((t.job.state.ask.act as any).text, entry); t.job.reply(t.job.state.ask.id, true, true); await t.job.finished;
+  assert.deepEqual(t.acts.at(-1), { do: "choose", text: entry }); assert.equal(seen.length, 4); for (const x of seen.slice(1)) assert.ok(!hidden(x).includes("max.muster"), JSON.stringify(x));
 });
