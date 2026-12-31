@@ -1434,6 +1434,11 @@ describe("a connected computer", { concurrency: true }, () => {
     assert.match(await step('expect "Cancel" 100', 400, LOSE, SAVED), /did not appear/, "also a short one");
     assert.equal(await step('expect "Saved" 1000', 500, LOSE, SAVED), ""); assert.match(await step('gone "Saved"', 500, EDITOR, SAVED), /still on the screen/); t.job.stop(); await t.job.finished;
   });
+  test("a screen that stood still long enough does not count either, if a newer picture was on its way at the last look", async () => {
+    const t = real([["ask help"]]), job = t.job as any; await t.until("waiting"); const { frame } = job.machine; let n = 0;
+    job.machine.frame = async () => { const asked = performance.now(); if (++n === 2) await sleep(200); if (n === 4) t.show(LOSE); return { ...await frame(), at: n === 3 ? asked - 50 : asked }; };
+    const p = await job.rest(1000, () => false, 60, async () => true); job.machine.frame = frame; assert.match((await job.text(p)).words.map((w: any) => w[0]).join(" "), /Cancel/); t.job.stop(); await t.job.finished;
+  });
   test("Continue counts only once the new picture is there, and a connection lost again meanwhile does not look like one", async () => {
     let come = () => {}; const t = real([['click "File"'], ['done "ok"']], { link: { again: () => new Promise<void>((r) => (come = r)) } }); await t.until("waiting"); t.drop(); t.job.resume(); await sleep(20); t.job.resume(); t.job.take(); await sleep(20); assert.equal(t.job.state.status, "paused");
     t.hold(true); come(); await sleep(20); t.job.resume(); await sleep(20); assert.equal(t.job.state.status, "paused", "the picture is still missing"); t.drop("Lost again."); t.hold(false); await sleep(50);

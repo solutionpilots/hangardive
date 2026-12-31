@@ -181,7 +181,7 @@ final class Rfb {
     var resized: (Int, Int) -> Void = { _, _ in }
     /// True: a message has begun to come, and nothing of it was read yet. False: it was none with a picture, and it is over. After a picture whoever called `update` knows that.
     var receiving: (Bool) -> Void = { _ in }
-    /// When the last picture that has come was asked for: it shows the screen as it was after that. One request gets one answer at most, so the first answer that comes belongs to the first request, or to a later one.
+    /// When the last picture that has come was asked for: it shows the screen as it was after that. One request gets one answer at most, so the first answer that comes belongs to the first request, or to a later one. A server that answers several with one leaves this a little too old, never too new.
     private(set) var asked = ContinuousClock.now
     private var requests: [ContinuousClock.Instant] = []     // those without an answer, under `wishes`
     private var cover = Cover(), wish = 0, serving = 0
@@ -246,7 +246,6 @@ final class Rfb {
     func update() throws -> Bool {
         while true {
             if !owed { line.within(nil) }
-            let since = ContinuousClock.now
             _ = try line.read(1, MSG_PEEK); receiving(true)
             let kind = try line.u8()
             if !owed { line.within(30, "The computer stopped in the middle of a picture.") }
@@ -254,8 +253,6 @@ final class Rfb {
                 others = (0, 0); work = 0; room = canvas.width * canvas.height
                 wishes.lock()
                 let wanted = wish
-                // Many servers answer several requests with one picture. After a second without anything only the last of those from before can still be open.
-                if since.duration(to: .now) > .seconds(1) { while requests.count > 1, requests[1] <= since { requests.removeFirst() } }
                 if !requests.isEmpty { asked = requests.removeFirst() }
                 wishes.unlock()
                 if wanted != serving { serving = wanted; cover.begin(canvas.width, canvas.height) }

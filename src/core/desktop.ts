@@ -441,11 +441,13 @@ export class DesktopJob extends Work {
     const until = performance.now() + ms; let asked = performance.now(), last = await this.machine.frame(), known = last.at ?? asked, still = performance.now(), moved = !!there || last.seq !== this.sent;
     // While a newer picture of a connected computer is on its way, nobody knows how its screen looks. So that one is waited for, also after the time is over.
     const behind = () => last.at !== undefined && last.at < until;
-    while (!gone() && (performance.now() < until || behind()) && !(there && known - still > (last.seq === this.sent ? 3000 : 2000)) && !(moved && known - still >= quiet && (!there || await there(last)))) {
+    // The rest is over, but at the last look a newer picture was on its way: first the screen of that moment, or a later one, has to be known.
+    let need = 0; const caught = () => { const ok = known >= (need || asked); need = ok ? 0 : need || asked; return ok; };
+    while (!gone() && (performance.now() < until || behind()) && !(there && known - still > (last.seq === this.sent ? 3000 : 2000) && caught()) && !(moved && known - still >= quiet && caught() && (!there || await there(last)))) {
       const pending = known < asked, left = moved && known - still < quiet ? Math.max(pending ? 30 : 0, still + quiet - performance.now()) : 100;      // the last look is asked for when the quiet time is over
       asked = performance.now();
       const waitMs = Math.max(0, Math.ceil(Math.min(100, left, asked < until ? until - asked : pending ? 100 : 0))); const p = await this.machine.frame({ after: last.seq, waitMs });
-      if (p.seq !== last.seq && (await this.reader.changed(last.jpeg, p.jpeg, { x: 0, y: 0, w: 1, h: 1 })).all > 0.003) { still = performance.now(); moved = true; }
+      if (p.seq !== last.seq && (await this.reader.changed(last.jpeg, p.jpeg, { x: 0, y: 0, w: 1, h: 1 })).all > 0.003) { still = performance.now(); moved = true; need = 0; }
       last = p; known = p.at ?? asked; if (asked - known > ANSWER) throw new Silent("The new screen of this computer did not arrive within half a minute.");
       await wait(10);
     }

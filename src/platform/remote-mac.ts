@@ -19,7 +19,7 @@ const SLOW = 30000;
 type Sent = Picture & { old: number };
 
 /** One connection. `lost`: it was there and is gone. Never called after `end`, and not when it never came about: then `ready` fails. */
-function connection(place: Place, to: Address, lost: (why: string) => void) {
+function connection(place: Place, to: Address, lost: (why: string) => void, limit: number) {
   const child = spawn(join(place.bin, "hangardive-remote"), [], { stdio: ["ignore", "ignore", "ignore", "pipe"] });
   const line = child.stdio[3] as Duplex, pending = new Map<number, PromiseWithResolvers<Sent | undefined>>(), gone = Promise.withResolvers<void>();
   let id = 0, width = 0, height = 0, why = "", up = false, ended = false, bytes: Buffer = Buffer.alloc(0), left: Held | null = null;
@@ -59,16 +59,24 @@ function connection(place: Place, to: Address, lost: (why: string) => void) {
   }
   const slow = setTimeout(() => { if (!up) { why = "This computer takes too long to answer."; child.kill("SIGKILL"); } }, SLOW);
   const ready = ask("connect", to).then(() => { up = true; }).finally(() => clearTimeout(slow));
-  /** Ends a helper that hangs. It cannot say what is pressed, so whatever it was sent and did not let go of for sure counts. */
-  let sent: HostInput[] = [], unsure: HostInput[] = [];
-  const quit = (text: string) => { unsure = [...sent]; child.kill("SIGKILL"); drop(text); };
+  /** Ends a helper that hangs. It cannot say what is pressed. So this counts: what was pressed for sure and not let go of for sure, where the pointer was last, and all that has no answer yet. */
+  const pressed = new Map<string, HostInput>(), open = new Set<HostInput[]>(); let at: HostInput[] = [], unsure: HostInput[] = [];
+  const quit = (text: string) => { if (pressed.size || open.size) unsure = [...pressed.values(), ...at, ...[...open].flat()]; child.kill("SIGKILL"); drop(text); };
   const input = async (events: HostInput[], data: object) => {
-    sent = [...sent, ...events];
-    const up = (e: HostInput, i: number) => sent.slice(i + 1).some((l) => (e.t === "key" ? l.t === "key" && !l.down && l.key === e.key : e.t === "down" && l.t === "up" && l.button === e.button));
-    try { await ask("input", { events, ...data }); } finally { sent = sent.filter((e, i) => !events.includes(e) && e.t !== "key" && e.t !== "down" || (e.t === "key" ? e.down : e.t === "down") && !up(e, i)); }
+    const name = (e: HostInput) => (e.t === "key" ? `key ${e.key.toLowerCase()}` : e.t === "down" || e.t === "up" ? `button ${e.button}` : ""), down = (e: HostInput) => e.t === "down" || e.t === "key" && e.down;
+    open.add(events);
+    try {
+      await ask("input", { events, ...data });
+      for (const e of events) { if (name(e)) { if (down(e)) pressed.set(name(e), e); else pressed.delete(name(e)); } if ("x" in e) at = [{ t: "move", x: e.x, y: e.y }]; }
+    } catch (e) { for (const x of events) if (down(x)) pressed.set(name(x), x); throw e; }      // a part of it may be out
+    finally { open.delete(events); }
   };
-  const release = async (data?: object) => { const before = sent; await ask("release", data); sent = sent.filter((e) => !before.includes(e)); };
-  return { input, release, unsure: () => unsure, ask, end, fail, quit, ready, gone: gone.promise, held: () => left, size: () => ({ width, height }) };
+  const SILENT = "The program on this Mac that shows this computer gave no answer for half a minute.";
+  /** After its time the helper is ended, and Continue starts a new one. */
+  const soon = <T>(answer: Promise<T>, ms = 0) => answered(answer, SILENT, limit + ms).catch((e) => { if (e instanceof Silent) quit(SILENT); throw e; });
+  const frame = (data: { waitMs?: number }) => soon(ask("frame", data), data.waitMs);
+  const release = async (data?: object) => { const before = [...pressed]; await soon(ask("release", data)); for (const [k, e] of before) if (pressed.get(k) === e) pressed.delete(k); };
+  return { input, release, unsure: () => unsure, frame, end, fail, ready, gone: gone.promise, held: () => left, size: () => ({ width, height }) };
 }
 
 /** `to` is asked anew for every connection, so the password is nowhere in between. */
@@ -78,15 +86,15 @@ export function connectTo(place: Place, to: () => Promise<Address>, guard: () =>
   function end(why = "") { if (over) return; over = true; if (!line) return gone.resolve(why); line.end(); void line.gone.then(() => gone.resolve(why)); }
   async function open() {
     own = guard(); const address = await to(); if (over) throw new Error("stopped");
-    const made = connection(place, address, (why) => { if (line !== made || over) return; cut = why; if (!safe) return end(why); for (const f of heard) f(why); });
+    const made = connection(place, address, (why) => { if (line !== made || over) return; cut = why; if (!safe) return end(why); for (const f of heard) f(why); }, limit);
     line = made; base = seq;
     try { await made.ready; } catch (e) { made.end(); throw e; }
     if (over) throw new Error("stopped");
   }
   async function frame(o: { after?: number; waitMs?: number; fresh?: boolean } = {}): Promise<Picture> {
     await first; if (cut || over || !line) throw new NotConnected(cut || "The connection is closed.", "lost");
-    const from = base, asked = performance.now(), used = line, why = "The program on this Mac that shows this computer sent no picture for half a minute.";
-    const { old, ...p } = (await answered(used.ask("frame", { ...(o.after !== undefined && o.after > from ? { after: o.after - from } : {}), waitMs: o.waitMs, ...(o.fresh ? { fresh: true } : {}) }), why, limit + (o.waitMs ?? 0)).catch((e) => { if (e instanceof Silent) used.quit(why); throw e; }))!;      // then it is ended, and Continue starts a new one
+    const from = base, asked = performance.now();
+    const { old, ...p } = (await line.frame({ ...(o.after !== undefined && o.after > from ? { after: o.after - from } : {}), waitMs: o.waitMs, ...(o.fresh ? { fresh: true } : {}) }))!;
     seq = Math.max(seq, p.seq + from); return { ...p, seq: p.seq + from, at: asked - old };      // a new connection counts on, so that no picture of it looks like an old one
   }
   /** The connection stands once it is there and leads to another computer. */

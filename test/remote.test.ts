@@ -197,8 +197,10 @@ test("the password is in no argument of the helper", async () => {
 test("a helper that no longer answers counts as a lost connection, and the next one works", async () => {
   const { server, c } = await meet({ limit: 300 }), p = await c.frame(); await c.link.checked; const said: string[] = []; c.link.dropped((w) => said.push(w));
   const pid = execFileSync("ps", ["-axww", "-o", "pid,ppid,args"]).toString().split("\n").map((l) => l.trim().split(/\s+/)).filter((l) => Number(l[1]) === process.pid && l[2].startsWith(bin)).map((l) => Number(l[0])).at(-1)!;
-  await c.input([{ t: "key", down: true, key: "shift" }, { t: "key", down: true, key: "x" }, { t: "key", down: true, key: "alt" }, { t: "key", down: false, key: "alt" }, { t: "down", x: 9, y: 8, button: "left" }], p); await until(() => server.heard.length === 5); server.heard.length = 0;
-  process.kill(pid, "SIGSTOP"); await assert.rejects(c.frame({ after: p.seq, waitMs: 100 })); assert.equal(said.length, 1); assert.match(said[0], /no picture/); await until(() => !server.open());
-  await c.link.again(); assert.deepEqual([0xffe1, 0x78, 0x58].map((key) => server.heard.some((h) => "key" in h && !h.down && h.key === key)), [true, true, true], "Shift and the key are let go, with either sign"); assert.deepEqual(server.heard.at(-1), { mask: 0, x: 9, y: 8 });
+  await c.input([{ t: "key", down: true, key: "shift" }, { t: "key", down: true, key: "x" }, { t: "key", down: true, key: "alt" }, { t: "down", x: 9, y: 8, button: "left" }], p);
+  // What moves with the button down counts for the place. A batch that is refused lets go of nothing, and nobody knows how far one without an answer got.
+  await c.input([{ t: "move", x: 130, y: 80 }], p); await assert.rejects(c.input([{ t: "key", down: false, key: "alt" }, { t: "text", text: "ü" }], p), /US keyboard/); const going = c.input([{ t: "pause", ms: 20000 }, { t: "key", down: false, key: "shift" }], p); going.catch(() => {}); await until(() => server.heard.length === 5); server.heard.length = 0;
+  process.kill(pid, "SIGSTOP"); await assert.rejects(c.frame({ after: p.seq, waitMs: 100 })); assert.equal(said.length, 1); assert.match(said[0], /no answer/); await until(() => !server.open());
+  await c.link.again(); assert.deepEqual([0xffe1, 0xffe9, 0x78, 0x58].map((key) => server.heard.some((h) => "key" in h && !h.down && h.key === key)), [true, true, true, true], "Shift, Alt and the key are let go, with either sign"); assert.deepEqual(server.heard.at(-1), { mask: 0, x: 130, y: 80 });
   assert.ok((await c.frame()).seq > p.seq); c.end(); await c.gone;
 });
