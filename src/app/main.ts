@@ -317,13 +317,18 @@ let preparing = false;      // the one job slot is taken while the machine of a 
 const free = () => { if (closing) throw new Error("HangarDive is closing."); if (busy() || preparing) throw new Error("Another job is still running."); };
 /** The program that started a job. */
 const from = new WeakMap<Work, Caller>();
+/** A request that was broken off may say what it took when the next job has already begun. It counts in the entry of its own job, unless that one was deleted. */
+function tookLate(j: Work) {
+  const { id, used } = j.state; if (!past.some((p) => p.id === id && p.used !== used)) return;
+  past = past.map((p) => (p.id === id ? { ...p, used } : p)); send("past", pastShown()); keepList();
+}
 /** The one job of the moment takes its place; `make` creates it. */
 function begin(make: () => Work): Work {
   free();
   const now = make();                                       // if this fails, the list stays as it is
   past = trim(job ? [listed(job), ...past] : past, 1);      // the new job takes a place
   job = now; if (begins) fromQueue.add(now);
-  now.on("state", () => { if (now.state.status === "unclear") { const l = now.listed(); queue.ended({ id: l.id, title: l.title, step: l.unclear ?? "", by: from.get(now) ?? null }); tellQueue(); } changed(); });
+  now.on("state", () => { if (now.state.status === "unclear") { const l = now.listed(); queue.ended({ id: l.id, title: l.title, step: l.unclear ?? "", by: from.get(now) ?? null }); tellQueue(); } if (job !== now) tookLate(now); changed(); });
   last = null; now.on("screen", (s) => { if (job === now) { last = s; panel.picture(s); } send("screen", s); });
   // It runs from here on. If a window cannot be told, that must not look as if no job had started: a program would start it again.
   try { send("past", pastShown()); changed(); } catch (e) { console.error("a window was not told about the new job:", (e as Error).message); }

@@ -26,7 +26,7 @@ before(async () => {
   // Pays the invoice of the test page. The person is asked for that, except where everything is allowed.
   server = createServer(async (q, r) => {
     if (q.method === "GET") { r.writeHead(404); return r.end(); }
-    let raw = ""; for await (const c of q) raw += c; const b = JSON.parse(raw), x = JSON.parse(b.messages[1].content[0].text), judge = b.response_format.json_schema.name === "judgement"; heard.push({ model: b.model, job: x.job });
+    let raw = ""; for await (const c of q) raw += c; const b = JSON.parse(raw), x = JSON.parse(b.messages[1].content[0].text), judge = b.response_format.json_schema.name === "judgement"; heard.push({ model: b.model, job: x.job }); if (x.job === "Slow job") return;      // no answer: the request is open until it is broken off
     const out = judge ? { level: "important", covered: true, why: "Pays." } : x.page.elements.some((o: any) => /^Paid [1-9]/.test(o.label)) ? { step: "done", id: 0, text: "", note: "Paid." } : { step: "click", id: x.page.elements.find((o: any) => o.label === "Pay invoice").id, text: "", note: "" };
     r.writeHead(200, { "content-type": "text/event-stream" }); r.end(`data: ${JSON.stringify({ model: "fake", choices: [{ index: 0, delta: { content: JSON.stringify(out) }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
   });
@@ -205,4 +205,14 @@ test("a template is saved, filled in and started with its own models, asks as us
     steps: [{ kind: "answer", text: "| Name | Amount |\n|---|---|\n| A \\| B | 3 | more |" }, { kind: "person", text: "Sure?" }] }));
   assert.deepEqual(await win.locator("#earlier td").allTextContents(), ["A | B", "3", "more"]); assert.equal(await win.locator("#earlier td.extra").textContent(), "more");
   assert.equal(await win.locator("#earlier .turn .missing").textContent(), "Missing column: Date."); assert.equal(await win.locator("#missing").textContent(), "");
+});
+test("what a broken-off request reports after the next job began is counted for its own job", async () => {
+  // The report of the request that Stop breaks off is held back until the next job runs.
+  await app.evaluate(() => { const g = globalThis as any, f = g.fetch; g.fetch = async (...a: any[]) => { try { return await f(...a); } catch (e) { await new Promise((r) => setTimeout(r, 8000)); throw e; } }; });
+  const first = () => win.evaluate(async () => (await (window as any).hangardive.past()).find((j: any) => j.title === "Slow job")?.used.acts.tokens);
+  heard.length = 0; await win.click("#fresh"); await win.click("#machine"); await win.locator(".places button", { hasText: "Browser" }).first().click(); await win.fill("#what", "Slow job"); await win.click("#go"); await until(() => heard.some((h) => h.job === "Slow job"));
+  await win.evaluate(() => (window as any).hangardive.stop()); await status(/^Stopped/);
+  await win.click("#fresh"); await win.fill("#what", "Pay the invoice"); await win.click("#go"); await status(/Waiting for approval/); assert.equal(await first(), 0);
+  await until(async () => (await first())! > 0);
+  await win.evaluate(() => (window as any).hangardive.stop()); await status(/^Stopped/);
 });
