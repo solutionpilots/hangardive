@@ -522,7 +522,7 @@ test("the settings window: the button first looks, and loads only the offer on t
   try {
     const page = await browser.newPage(), errors: string[] = []; page.setDefaultTimeout(5000); page.on("pageerror", (e) => errors.push(e.message));
     await page.addInitScript(() => {
-      const s = { op: false, logins: [], mode: "usual", panel: true, words: [], clients: [], base: { instructions: "", stay: false, remember: false, kept: false }, spaces: [], token: false, mcp: "", providers: [], acts: null, checks: null, styles: {}, warnings: [], notice: "", keys: [] };
+      const s = { op: false, logins: [], mode: "usual", panel: true, words: [], clients: [], base: { instructions: "", stay: false, remember: false, newSites: false, receivers: [], kept: false }, spaces: [], token: false, mcp: "", providers: [], acts: null, checks: null, styles: {}, warnings: [], notice: "", keys: [] };
       const ok = async () => ({ ok: structuredClone(s) }), quiet = () => {}, said: unknown[][] = (window as any).said = [], idle = { state: "idle", text: "No key needed.", button: "Set Up" };
       const offer = { state: "offer", text: "act:9b as Agent. Download: 1 GB.", button: "Download and Use", key: "exactly this" };
       (window as any).settings = new Proxy({ programs: async () => ({ ok: [] }), updates: async () => ({ ok: { phase: "off", text: "", current: "0", auto: true } }), machines: () => new Promise(quiet), onUpdates: quiet, onMachines: quiet, onTab: quiet, onLocal: (f: unknown) => { (window as any).hear = f; },

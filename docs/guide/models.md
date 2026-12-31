@@ -13,7 +13,7 @@ HangarDive fills in Claude Haiku 5.5 as the agent and Jev as the checker if one 
 
 ## Models on this Mac
 
-Under **Settings, Models**, **Set Up** beside **Local models** checks the memory and the free space of your Mac and suggests a pair of models that runs in [Ollama](https://ollama.com), without a key and without an account. HangarDive only suggests a pair that did every one of the [fixed jobs](../development/testing.md#whole-jobs) right in our tests. **So far no pair has, so HangarDive says that and suggests none.** You can still load models with Ollama yourself and choose them above.
+Under **Settings, Models**, **Set Up** beside **Local models** checks the memory and the free space of your Mac and suggests a pair of models that runs in [Ollama](https://ollama.com), without a key and without an account. HangarDive only suggests a pair that did every one of the [fixed jobs](../development/testing.md#whole-jobs) right in our tests. **No pair is suggested yet, and HangarDive says so.** You can still load models with Ollama yourself and choose them above.
 
 Once there is a tested pair, the button does the rest:
 

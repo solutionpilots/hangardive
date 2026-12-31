@@ -59,6 +59,14 @@ The keys are taken out of everything that is shown or kept, but the answers of t
 
 **Which local models the app suggests** stands in `PAIRS` in `src/core/local.ts`. A pair goes in only if it did every job right in three runs on a Mac, with the memory measured while the jobs ran (`ollama ps`, and the memory of the machine). Each entry names the exact version by its digest, so a model that Ollama has renewed meanwhile is not set.
 
+To measure a pair, run it at night with nothing else on the Mac, after `scripts/build.sh` and `scripts/make-desktop.sh`:
+
+```sh
+test/jobs/local.sh qwen3.8:latest d3.1-nano:latest 3
+```
+
+It starts only with 70 % of the memory free and no model loaded, stops below 25 % free or with 4 GB more swap, and unloads both models at the end. It holds `/tmp/hd-uitest.lock` all the time, so no app or machine tests run beside it. The results stay in `.work/`.
+
 **A failure that somebody reports becomes a new case**: rebuild the page that caused it as simply as possible in `cases.ts`, without anything private, say in code what the right result is, and write the two courses.
 
 ## The documentation
