@@ -1362,6 +1362,9 @@ describe("a connected computer", { concurrency: true }, () => {
     const press = (t: ReturnType<typeof setup>, pause = t.job.state.pause) => t.job.goOn(Number(pause)), back = async (t: ReturnType<typeof setup>) => { while (!/connection is back/.test(t.job.state.notice)) await once(t.job, "state"); await sleep(1050); };
     const a = real([['click "File"'], ['done "ok"']]); await a.until("waiting"); a.job.take(); await a.until("takeover"); a.drop(); const seen = a.job.state.pause; assert.equal(a.job.state.status, "paused");
     press(a); await back(a); press(a, seen); assert.equal(a.job.state.status, "paused", "a press from before the screen was back"); press(a); await a.job.finished; assert.equal(a.job.state.status, "done");
+    // The second after the new picture is only for that picture: a limit right after it is another pause.
+    const b = real([['click "File"'], ['done "ok"']], { calls: 1 }); b.job.spend("acts"); await b.until("waiting"); b.drop(); b.job.take(); await b.until("takeover"); const since = performance.now(); b.job.give(); await b.until("running");
+    assert.throws(() => b.job.spend("acts")); assert.ok(b.job.atLimit); press(b); assert.equal(b.job.state.status, "running"); assert.ok(performance.now() - since < 1000); b.job.spend("acts"); await b.job.finished; assert.equal(b.job.state.status, "done");
     // The check of a step waits at a limit. After the loss that step is planned anew, and the limit still holds.
     let t!: ReturnType<typeof setup>; const judge: Judge = async () => { t.job.spend("checks"); return { level: "harmless", covered: true, why: "" }; };
     t = real([['click "File"'], ['click "Edit"'], ['done "ok"']], { judge, calls: 1 }); t.job.spend("acts"); await t.until("paused"); assert.ok(t.job.atLimit); const limit = t.job.state.pause;

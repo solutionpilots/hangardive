@@ -143,7 +143,7 @@ export class DesktopJob extends Work {
   /** Until the screen is back, Continue only connects. A second click right after the first one is not meant for what is seen by then. */
   resume() {
     if (this.offline) { if (!this.over && this.state.status === "paused") void this.reconnect(); return; }
-    if (performance.now() - this.backAt > 1000) super.resume();
+    if (this.state.notice !== LOOK || performance.now() - this.backAt > 1000) super.resume();
   }
   take() { if (!this.offline) return super.take(); if (!this.over && this.state.status === "paused") void this.reconnect().then((ok) => { if (ok && this.state.status === "paused") super.take(); }); }
   protected async letUp() { if (this.real) await this.machine.release().catch(() => {}); }      // what fails here has also lost the connection
