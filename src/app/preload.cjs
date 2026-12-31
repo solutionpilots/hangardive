@@ -37,7 +37,7 @@ contextBridge.exposeInMainWorld("hangardive", {
   forget: () => ipcRenderer.invoke("forget"),
   stop: (id) => ipcRenderer.invoke("stop", id),
   remove: (id) => ipcRenderer.invoke("remove", id),
-  resume: () => ipcRenderer.invoke("resume"),
+  resume: (id, pause) => ipcRenderer.invoke("resume", id, pause),
   take: () => ipcRenderer.invoke("take"),
   give: () => ipcRenderer.invoke("give"),
   paste: () => ipcRenderer.invoke("paste"),

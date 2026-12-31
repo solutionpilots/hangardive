@@ -258,12 +258,19 @@ test("the limit of model calls: the job pauses at it, sleeping and unlocking do 
   await s.evaluate(async (url) => { const w = (window as any).settings, r = { provider: "local", model: "fake" }; await w.save({ id: "local", name: "Local", style: "chat", url, models: ["fake"] }, ""); await w.role("acts", r); await w.role("checks", r); }, url);
   await s.click("[data-tab=models]"); assert.equal(await s.inputValue("#calls"), "500"); await s.fill("#calls", "0"); await s.press("#calls", "Tab"); await s.waitForFunction(() => /whole number/.test(document.getElementById("notice")!.textContent!)); assert.equal(await s.inputValue("#calls"), "500");
   await s.fill("#calls", "1"); await s.press("#calls", "Tab"); await s.waitForFunction(async () => (await (window as any).settings.get()).ok.calls === 1); await s.close();
+  await app.evaluate(({ Menu }) => { const g = globalThis as any, real = Menu.buildFromTemplate; Menu.buildFromTemplate = ((t: any) => { g.menu = t; return real.call(Menu, t); }) as typeof real; });
   await win.click("#fresh"); await win.fill("#what", "Read the page"); await win.waitForFunction(() => !(document.getElementById("go") as HTMLButtonElement).disabled); await win.click("#go");
   const paused = (limit: number) => win.waitForFunction((t) => document.getElementById("paused-why")!.textContent === t && !document.getElementById("paused")!.hidden, `This job reached its limit of ${limit} model call${limit === 1 ? "" : "s"}. Continue allows 1 more.`, { timeout: 40000 });
   await paused(1); assert.match((await win.textContent("#used"))!, /^Agent: 1 call, about [\d.]+k? tokens, cost unknown$/); await shot("limit");
   await app.evaluate(({ powerMonitor }) => { for (const e of ["suspend", "resume", "lock-screen", "unlock-screen"]) powerMonitor.emit(e as "resume"); }); await win.waitForTimeout(1000);
   await paused(1); assert.equal(asked, 1);
+  // The menu does not go on blind: at a limit it opens the window, which says what Continue allows.
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).menu.map((m: any) => m.label).filter((l: string) => /Continue|Limit/.test(l ?? ""))), ["Review Limit…"]);
+  // A Continue that names another job or another pause does nothing.
+  const stale = () => win.evaluate("Promise.all([window.hangardive.resume('other', cur.pause), window.hangardive.resume(cur.id, cur.pause - 1), window.hangardive.resume()])");
+  await stale(); await win.waitForTimeout(500); await paused(1); assert.equal(asked, 1);
   await win.click("#resume"); await paused(2); assert.equal(asked, 2);
+  await stale(); await win.waitForTimeout(500); await paused(2); assert.equal(asked, 2);
   await press("#yes"); await status(/^Done/); assert.equal(asked, 3); assert.match((await win.textContent("#used"))!, /^Agent: 3 calls, about [\d.]+k? tokens, cost unknown$/); assert.deepEqual(copies(), []);
   const last = await openSettings(); await last.evaluate(async () => { const w = (window as any).settings; await w.calls(500); await w.remove("local"); }); await last.close(); server.closeAllConnections(); server.close();
 });
@@ -554,4 +561,17 @@ test("the list of jobs is there again after a restart, encrypted, and what is de
   await win.waitForTimeout(800); await list.first().hover(); await list.first().locator(".remove").click(); await win.waitForFunction((n) => document.querySelectorAll("#jobs > div").length === n, n - 1);
   await app.close(); await launch(); await win.waitForFunction(() => document.querySelectorAll("#jobs > div").length); assert.deepEqual(await past(), rest); assert.ok(!rest.includes(gone));
   await win.evaluate(async (all) => { for (const id of all) await (window as any).hangardive.remove(id); }, rest); await app.close(); assert.equal(existsSync(kept), false); await launch();
+});
+test("a job that has ended normally is still in the list after a restart", async () => {
+  const server = createServer(async (q, r) => {
+    if (q.method === "GET") { r.writeHead(404); return r.end(); }
+    for await (const _ of q);
+    r.writeHead(200, { "content-type": "text/event-stream" }); r.end(`data: ${JSON.stringify({ model: "fake", choices: [{ index: 0, delta: { content: JSON.stringify({ step: "done", id: 0, text: "", note: "Hello", more: [] }) }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
+  });
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok)); const url = `http://127.0.0.1:${(server.address() as any).port}/v1`, s = await openSettings();
+  await s.evaluate(async (url) => { const w = (window as any).settings, r = { provider: "local", model: "fake" }; await w.save({ id: "local", name: "Local", style: "chat", url, models: ["fake"] }, ""); await w.role("acts", r); await w.role("checks", r); }, url); await s.close();
+  await win.click("#fresh"); await win.fill("#what", "Say hello"); await win.waitForFunction(() => !(document.getElementById("go") as HTMLButtonElement).disabled); await win.click("#go"); await status(/^Done/);
+  await app.close(); await launch(); await win.waitForFunction(() => document.querySelectorAll("#jobs > div").length, null, { timeout: 5000 });
+  const kept = await win.evaluate(async () => (await (window as any).hangardive.past()).map((p: any) => p.title)); assert.deepEqual(kept, ["Say hello"]);
+  const last = await openSettings(); await last.evaluate(async () => { await (window as any).settings.remove("local"); }); await last.close(); server.closeAllConnections(); server.close();
 });

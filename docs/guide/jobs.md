@@ -45,9 +45,13 @@ Below the steps you see for each of the two models how often the job asked it, h
 
 **The limit in money.** Under **Settings, Models** you can also set what one job may cost, in US dollars. It is off until you enter an amount. It brakes, it does not guarantee: the request that goes over the limit is finished and counted, and where a provider says nothing about a request, its tokens are guessed from the length of the text. Only your provider can set a hard cap.
 
-At a limit nothing more is sent and the job pauses. The machine stays. Press **Continue** to allow as much again as the job began with. Only you can do that, in the app: waking up or unlocking the Mac does not, and no other program can. A changed limit counts from the next job on.
+At a limit nothing more is sent and the job pauses. The machine stays. Press **Continue** to allow as much again as the job began with. A step that was waiting to be checked goes on to its check, unless the page or screen has changed meanwhile. Only you can do that, in the app: waking up or unlocking the Mac does not, and no other program can. A changed limit counts from the next job on.
 
-**Where prices come from.** OpenRouter says with every answer what it cost. For other providers HangarDive takes the price from their list of models, if the list has one. You can enter a price yourself under **Settings, Models, Prices**, and yours counts before the list. A model that Ollama runs on this Mac costs nothing. For every other model without a price the job shows tokens only. If you set a limit in money, it pauses before it asks such a model: enter the price and press **Continue**, or press **Continue** without one. Then only the limit of model calls holds for this job.
+**Where prices come from.** OpenRouter says with every answer what it cost, and its list of models has prices. No other provider is taken at its word on amounts, as HangarDive cannot know in which unit they are. Enter a price yourself under **Settings, Models, Prices** in US dollars; yours counts before the list. A model at an address on this Mac is not free by itself, as it may pass calls on: if it costs nothing, enter 0. For every model without a price the job shows tokens only and "cost unknown".
+
+**Caches.** With Anthropic, a read from its cache counts as a tenth of the input price and a write as one and a quarter. Where the price of a cache is not known, the amount says "at most".
+
+A request that ends without an answer, for example with an error of a gateway, may have cost money all the same. It is counted as an estimate. If you set a limit in money, it pauses before it asks such a model: enter the price and press **Continue**, or press **Continue** without one. Then only the limit of model calls holds for this job.
 
 A limit holds for one job. Another program that may hand over jobs can start a new one, which begins at zero.
 

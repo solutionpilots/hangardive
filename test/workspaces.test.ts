@@ -466,8 +466,8 @@ test("a provider of one's own and the models chosen from it are there after ever
 test("the prices in a provider's list are kept with it, also when the provider is saved again, and go when the list has none", async (t) => {
   plant({}, {}); rmSync(file()); const real = globalThis.fetch; t.after(() => { globalThis.fetch = real; });
   const model = (pricing?: object) => ({ data: [{ id: "a/one", architecture: { output_modalities: ["text"] }, supported_parameters: ["structured_outputs"], pricing }] });
-  let list = model({ prompt: "0.000001", completion: "0.000005" }); globalThis.fetch = (async (u: any) => { if (!String(u).startsWith("https://gate.example/")) throw new Error("offline"); return new Response(JSON.stringify(list)); }) as typeof fetch;
-  const prices = () => JSON.parse(readFileSync(file(), "utf8")).settings.providers.find((p: any) => p.id === "mine").prices, mine = { id: "mine", name: "Mine", style: "chat", url: "https://gate.example/openrouter/v1" };
+  let list = model({ prompt: "0.000001", completion: "0.000005" }); globalThis.fetch = (async (u: any) => { if (!String(u).startsWith("https://openrouter.ai/")) throw new Error("offline"); return new Response(JSON.stringify(list)); }) as typeof fetch;
+  const prices = () => JSON.parse(readFileSync(file(), "utf8")).settings.providers.find((p: any) => p.id === "mine").prices, mine = { id: "mine", name: "Mine", style: "chat", url: "https://openrouter.ai/api/v1" };
   const s = await launch(); s.loadSettings(); s.open(); await s.call("save", { ...mine, models: ["a/one"] }, "k-12345678"); await s.call("look");
   assert.deepEqual(prices(), { "a/one": [1, 5] });
   await s.call("save", { ...mine, name: "Still mine", models: [] }, ""); assert.deepEqual(prices(), { "a/one": [1, 5] });

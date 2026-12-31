@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { randomUUID } from "node:crypto";
 import { isLocal, isNew, passedTo, reaches, sees } from "../core/models.ts";
-import { judgeWith, planWith, type Log } from "../core/engine.ts";
+import { counted, judgeWith, planWith, type Log } from "../core/engine.ts";
 import { DesktopJob } from "../core/desktop.ts";
 import { Job, type Judge, type Planner, type State } from "../core/job.ts";
 import { loopWith } from "../core/loop.ts";
@@ -152,20 +152,23 @@ const store = () => (stored ??= jobList(app.getPath("userData"), { ready: () => 
 const saveList = async (without?: unknown) => { await store().save(toKeep(without), without !== undefined); if (unsaved) { unsaved = ""; send("kept", unread); } };
 const keepList = () => { void inLine(() => saveList()).catch((e: Error) => { unsaved = `The jobs could not be saved: ${e.message}`; send("kept", unsaved); }); };
 function changed() {
-  const s = job?.state, at = s && (!busy() || s.status === "open") ? `${s.id} ${s.status} ${s.steps.length} ${(s.used?.acts.tokens ?? 0) + (s.used?.checks.tokens ?? 0)}` : "";      // the last request may say late what it took if (at && at !== written) { written = at; keepList(); }
+  const s = job?.state, at = s && (!busy() || s.status === "open") ? `${s.id} ${s.status} ${s.steps.length} ${(s.used?.acts.tokens ?? 0) + (s.used?.checks.tokens ?? 0)}` : "";      // the last request may say late what it took
+  if (at && at !== written) { written = at; keepList(); }
   if (checking && job?.state.ask?.id !== checking.ask) checking.end.abort();              // the question is gone
   if (!busy() || job?.state.status === "open") lock();
   keepAwake();
   send("state", shown()); send("update", update());
   tray.setTitle(program || job?.state.ask || job?.state.help ? " 1" : "");
   void next();
-  const mine = job;                                        // an open menu stays with the job it was made for
+  const mine = job, pause = job?.state.pause;                // an open menu stays with the job and the pause it was made for
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: "Open HangarDive", click: show },
     { label: "Settings…", click: openSettings },
     ...(update().phase === "ready" && !update().waits ? [{ label: `Restart for Version ${update().version}`, click: () => { try { restart(); } catch { /* a job began meanwhile */ } } }] : []),
     { label: "Take Over", enabled: ["running", "waiting", "paused", "open"].includes(job?.state.status ?? ""), click: () => { if (job === mine) mine?.take(); show(); } },
-    { label: "Continue", enabled: job?.state.status === "paused", click: () => { if (job === mine) mine?.goOn(); } },
+    // At a limit the window says what Continue allows, so the menu leads there.
+    job?.atLimit ? { label: "Review Limit…", click: show }
+      : { label: "Continue", enabled: job?.state.status === "paused", click: () => { if (job === mine) mine?.goOn(pause); } },
     { label: job?.state.status === "open" ? "Finish Job" : "Stop Job", enabled: busy(), click: () => { if (job === mine) mine?.stop(); } },
     { type: "separator" },
     { label: "Quit HangarDive", role: "quit" },
@@ -183,7 +186,7 @@ function waiting(): Shown | null {
   const s = job.state, about = { job: s.title, client: s.client, machine: on.get(job)?.name, space: spaceName(job) };
   if (s.ask) return { id: s.ask.id, kind: "step", ask: s.ask, picture: last, ...about };
   if (s.help) return { id: `help ${s.id} ${s.help}`, kind: "help", title: "The agent needs you", text: s.help, ...about };
-  return s.status === "paused" && !away && s.notice ? { id: `paused ${s.id} ${s.notice}`, kind: "paused", title: "The job is paused", text: s.notice, ...about } : null;
+  return s.status === "paused" && !away && s.notice ? { id: `paused ${s.id} ${s.pause} ${s.notice}`, kind: "paused", title: "The job is paused", text: s.notice, ...about } : null;
 }
 let panel: Panel, reviewed = "";                             // `reviewed`: the question the person wanted to see in the main window
 const attention = new Attention({
@@ -215,7 +218,7 @@ async function clicked(id: string, what: Click): Promise<boolean> {
   if (open.kind === "program") { program!.answer(yes); return true; }
   if (open.kind === "step") return reply(id, yes, false, "panel");
   if (!yes) return false;
-  if (open.kind === "help") { job!.take(); show(); } else job!.goOn();
+  if (open.kind === "help") { job!.take(); show(); } else job!.goOn();      // the question’s id names the pause, and was compared above
   return true;
 }
 
@@ -411,13 +414,13 @@ function startWords(what: string, roles: Roles, by: Caller | null, space: Worksp
   const log: Log = []; let now: Work | null = null; const using = { roles };
   const words = () => jobText(what, desktop ? null : space, now?.state.added ?? []), hide = <T>(x: T): T => (now ? now.hide(x) : x);
   // Every request to either model counts for the job's limit.
-  const counted = (which: "acts" | "checks") => ({ ...using.roles[which], spend: () => now!.spend(which, priced(using.roles[which])) });
-  const plan = planWith(() => counted("acts"), words, log, undefined, hide), second: Judge = (f, signal, act) => judgeWith(counted("checks"), words, desktop ? () => now?.state.steps.filter((s) => s.kind !== "answer").map((s) => s.text) ?? [] : log, undefined, hide)(f, signal, act);
+  const counts = (which: "acts" | "checks") => counted(() => using.roles[which], priced, (of) => now!.spend(which, of));
+  const plan = planWith(() => counts("acts"), words, log, undefined, hide), second: Judge = (f, signal, act) => judgeWith(counts("checks"), words, desktop ? () => now?.state.steps.filter((s) => s.kind !== "answer").map((s) => s.text) ?? [] : log, undefined, hide)(f, signal, act);
   if (desktop) {
     const { lease, parts, spec, stop } = desktop;
     let machine: Machine | undefined, refused = false, got: Lease | undefined; void lease.then((l) => { got = l; }, () => {});
     const run: Start = (o) => desktop.start({ ...o, seen: (target, ok) => { refused ||= !ok; now?.contacted(target, ok); } });
-    try { now = begin(() => { const made = new parts.DesktopJob(what, () => (machine = later(lease.then((l) => { if (stop.signal.aborted) { l.drop(); throw new Error("stopped"); } return l.start(run); }), () => stop.abort())), parts.loopWith(() => counted("acts"), () => limits(spec.network, refused)), undefined, undefined, second, () => parts.startReader(place), { words: extra().words, calls: extra().calls, money: extra().money, client, mode, linger: linger() }); on.set(made, { spec, name: spec.name, keep: spec.after === "keep", trouble: () => got?.trouble() ?? "" }); return made; }); }
+    try { now = begin(() => { const made = new parts.DesktopJob(what, () => (machine = later(lease.then((l) => { if (stop.signal.aborted) { l.drop(); throw new Error("stopped"); } return l.start(run); }), () => stop.abort())), parts.loopWith(() => counts("acts"), () => limits(spec.network, refused)), undefined, undefined, second, () => parts.startReader(place), { words: extra().words, calls: extra().calls, money: extra().money, client, mode, linger: linger() }); on.set(made, { spec, name: spec.name, keep: spec.after === "keep", trouble: () => got?.trouble() ?? "" }); return made; }); }
     catch (e) { machine?.end(); stop.abort(); void lease.then((l) => l.drop(), () => {}); throw e; }
     dropped = now.finished.then(() => lease.then((l) => l.drop(), () => {}));                // a job that never started its machine
   } else now = start(what, plan, second, !process.env.HANGARDIVE_TEST_PAGE, client, mode, space);
@@ -634,7 +637,7 @@ else {
     powerMonitor.on("shutdown", () => { leaving = loggingOut = true; job?.stop(); setTimeout(stayed, 60000); });      // logging out: a machine that keeps its disk is shut down by its own program, macOS waits for that
     powerMonitor.on("lock-screen", () => { locked = true; checking?.end.abort(); if (program?.box) { program.box.abort(); program.box = null; } look(); });
     powerMonitor.on("unlock-screen", () => { locked = false; attention.again(); unlocked(); look(); });
-    handle("resume", () => job?.goOn());
+    handle("resume", (id: unknown, pause: unknown) => { if (job && job.state.id === id) job.goOn(Number(pause)); });
     handle("take", () => job?.take());
     handle("give", () => job?.give());
     handle("add-login", async (id: unknown, site: unknown, x: any) => {

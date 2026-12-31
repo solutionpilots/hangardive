@@ -125,7 +125,7 @@ function earlier(t) {
 }
 /** What the two models of a job took so far, a line each. All requests count, also those in vain. Every amount is an estimate. */
 const many = (n) => (n < 1000 ? `${n}` : n < 1e6 ? `${(n / 1000).toFixed(1)}k` : `${(n / 1e6).toFixed(1)}M`);
-const cost = (t) => (t.unpriced >= t.calls ? "cost unknown" : `${t.cost > 0 && t.cost < 0.005 ? "under $0.01" : `about $${t.cost.toFixed(2)}`}${t.unpriced ? `, cost unknown for ${t.unpriced} ${t.unpriced === 1 ? "call" : "calls"}` : ""}`);
+const cost = (t) => (t.unpriced >= t.calls ? "cost unknown" : `${t.cost > 0 && t.cost < 0.005 ? "under $0.01" : `${t.most ? "at most" : "about"} $${t.cost.toFixed(2)}`}${t.unpriced ? `, cost unknown for ${t.unpriced} ${t.unpriced === 1 ? "call" : "calls"}` : ""}`);
 const took = (who, t) => (t.calls ? `${who}: ${t.calls} ${t.calls === 1 ? "call" : "calls"}${t.tokens ? `, ${t.guessed ? "about " : ""}${many(t.tokens)} tokens` : ""}, ${cost(t)}` : "");
 const used = (u) => (u ? [took("Agent", u.acts), took("Checker", u.checks)].filter(Boolean).join("\n") : "");
 const word = (s) => (s.help ? "Needs you" : WORDS[s.status]);
@@ -281,7 +281,7 @@ const key = (down) => (e) => {
 $("stage").addEventListener("keydown", key(true));
 $("stage").addEventListener("keyup", key(false));
 $("take").onclick = $("help-take").onclick = () => window.hangardive.take();
-$("resume").onclick = () => window.hangardive.resume();
+$("resume").onclick = () => window.hangardive.resume(cur?.id, cur?.pause);      // only for the pause that is on show
 $("give").onclick = give;
 $("paste").onclick = async () => { flush(); $("stage").focus(); $("paste").disabled = true; await window.hangardive.paste().catch(() => {}); $("paste").disabled = false; };      // keys typed meanwhile still count
 $("login").onsubmit = async (e) => {
