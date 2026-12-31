@@ -673,6 +673,13 @@ test("a user name that is a few digits of a bank number breaks it up neither in 
   await t.job.finished; const p = t.job.state.proof!; assert.deepEqual(p.quotes.map((q) => q.text), [`pay to ${IBAN} by Friday`]); assert.equal(p.deeds[0].step, `Clicked “Pay <user name> to ${IBAN}”`); assert.equal(p.deeds[0].confirmed!.text, `Paid to ${IBAN}`);
   for (const x of [...seen, t.job.forPrograms()]) assert.doesNotMatch(JSON.stringify(x), /DE89|3704|0044|0532/); assert.match(JSON.stringify(seen.at(-1)), /"step":"Clicked “Pay <user name> to <IBAN 1>”"/); assert.equal(t.job.forPrograms()!.quotes[0].text, "pay to <IBAN 1> by Friday");
 });
+test("a number with spaces behind an address in a name goes with the address, and nothing of it stays in the step", async () => {
+  for (const [name, is] of [[`https://a.example/users/${IBAN} now`, "a.example/users/… now"], [`https://a.example/4111 1111 1111 1111`, "a.example/…"], [`https://${IBAN}`, "…"], [`https://a.example/orders?to=${IBAN}, https://b.ex/help`, "a.example/orders/…, b.ex/help"], [`${IBAN} https://a.example/help`, `${IBAN} a.example/help`]]) {
+    const label = `Pay ${name}`, answers: any = bank({ page: "https://a.example/pay", text: "Pay", frames: [], elements: [{ id: 1, label }] }), seen: unknown[] = []; answers.prepare.facts = { ...facts, page: "https://a.example/pay", label };
+    const t = setup(answers, async (v, last) => { seen.push([v, last]); return last ? { done: "Paid." } : { id: 1 }; }, undefined, undefined, 0, { hide: { given: "" }, mode: "all" }); await t.job.finished;
+    assert.equal(t.job.state.proof!.deeds[0].step, `Clicked “Pay ${is}”`); assert.equal(seen.length, 2); for (const x of [...seen, t.job.forPrograms()]) assert.doesNotMatch(JSON.stringify(x), /3704|0044|1111/);
+  }
+});
 test("a page that did not open after a step with an effect is open, not carried out, and confirms nothing", async () => {
   const run = async (open: object, url: string) => { let n = 0; const view: any = { page: "https://shop.example/", text: "Shop" }, t = setup({ view, open }, async () => (n++ ? { done: "Deleted.", quotes: [{ text: "Entry deleted", action: 1 }] } : { id: 0, act: { do: "open", text: url } }), undefined, undefined, 0, { mode: "all" }); t.job.on("state", () => { if (t.seen.includes("open")) view.text = "Entry deleted"; }); await t.job.finished; return t.job.state; };
   const lost = await run({ ok: false, why: "the page did not open: net::ERR_ABORTED" }, "https://shop.example/delete/entry"); assert.equal(lost.status, "done", lost.why);

@@ -7,7 +7,7 @@ import { loginsAt, matchLogin, PARTS, readSite, siteOf, type Login, type Part, t
 import { Guest, type Action, type Facts, type Input, type Outcome, type Screen, type View } from "./guest.ts";
 import { Pages, safeAddress, type Claim, type Got, type Proof } from "./proof.ts";
 import { TAKEN, Work } from "./work.ts";
-import { clear, marked } from "./numbers.ts";
+import { clear, marked, numbersIn } from "./numbers.ts";
 import { CONTINUE, ModelError, pauseFor, type Patience } from "./models.ts";
 
 /** A running VM. `gone` resolves when it has ended and its disk copy is deleted. */
@@ -71,8 +71,15 @@ function told(act: Action, label: string): string {
   }
 }
 
-/** A name on a page can be an address, too. */
-const withoutPaths = (t: string) => t.replace(/https?:\/\/[^\s"“”<>]+/gi, (a) => safeAddress(a) || "…");
+/** A name on a page can be an address, too. A number with spaces that begins in one goes with it: what is left of it would no longer be known as one. */
+function withoutPaths(t: string): string {
+  const all = numbersIn(t); let out = "", at = 0;
+  for (const m of t.matchAll(/https?:\/\/[^\s"“”<>]+/gi)) {
+    const end = m.index + m[0].length, f = all.find((f) => f.from < end && end < f.to);
+    out += t.slice(at, m.index) + (f ? [safeAddress(t.slice(m.index, f.from)), "…"].filter(Boolean).join("/").replace("…/…", "…") : safeAddress(m[0]) || "…"); at = f?.to ?? end;
+  }
+  return out + t.slice(at);
+}
 /** The website of a step, for the person who checks it. */
 const on = (page: string) => { try { const { host } = new URL(page); return host ? ` on ${host}` : ""; } catch { return ""; } };
 

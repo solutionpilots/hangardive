@@ -319,9 +319,11 @@ test("another window in front is noticed in a full bar of windows, too", async (
   const names = ["a - Mousepad", "b - Mousepad", "c - Mousepad", "d - Mousepad", "e - Mousepad"], full = seen(BAR(...names)), looks: number[] = [];
   assert.equal(await switched(full, full, async (box) => { looks.push(box.x + box.w); return true; }), true); assert.ok(looks[0] >= 1170 && looks[0] < 1175);
 });
+/** Does something at the moment the screen stands still and the next key would go out. */
+const onceStill = (t: ReturnType<typeof setup>, then: () => void) => { const job = t.job as any, still = job.still.bind(job); let n = 0; job.still = async (...a: unknown[]) => { const p = await still(...a); if (!n++) then(); return p; }; };
 test("in control: after Stop nothing goes out, not even the first letter that waits for the screen", async () => {
   const t = setup([["ask help"]], { screen: WRITER }); await t.until("waiting"); t.job.take(); t.sent.length = 0;
-  t.job.input([{ ...letter(""), key: "Enter" }, letter("a")]); await sleep(60); t.job.stop(); await t.job.finished; await sleep(400); assert.equal(t.keys(), "enter");
+  onceStill(t, () => t.job.stop()); t.job.input([{ ...letter(""), key: "Enter" }, letter("a")]); await t.job.finished; await sleep(400); assert.equal(t.keys(), "enter");
 });
 test("the number behind the marked u is found, also as the text recognition misreads it, and not where the u is missing", async () => {
   const on = (t: string) => seen({ ...WRITER, [t]: [400, 300] });
@@ -359,6 +361,15 @@ test("a letter that is out only in part: no key follows a takeover, and with an 
     p.job.stop(); await p.job.finished; assert.equal(p.job.state.status, "unclear", how); assert.match(p.job.state.unclear!, /^Typed “ü”/);
   }
 });
+test("a takeover or a pause while the size is looked at once more: neither the number nor Space goes out", async () => {
+  // Every picture the job gets after the u, or after the number, is a moment at which the person can come in.
+  await Promise.all(["u", "fc"].flatMap((at) => (["take", "pause"] as const).flatMap((how) => [1, 2, 3, 4, 5, 6].map(async (nth) => {
+    let on = false, n = 0; const show1 = marks(WRITER), t: ReturnType<typeof setup> = setup([['type "ü"'], ["done ok"]], { screen: WRITER, mode: "all", onInput: (e, show) => { show1(e, show); if (e.some((x) => (x.t === "text" ? x.text : x.t === "key" ? x.key : "") === at)) on = true; } });
+    await t.until("running"); const m = (t.job as any).machine, frame = m.frame.bind(m); let came = "";
+    m.frame = async (...a: unknown[]) => { const p = await frame(...a); if (on && ++n === nth && !came) { came = t.keys(); if (how === "take") t.job.take(); else t.job.pause("locked"); } return p; };
+    await Promise.race([t.job.finished, t.until("takeover", "paused").catch(() => {})]); await sleep(60); if (came) assert.equal(t.keys(), came, `${at} ${how} ${nth}`); t.job.stop(); await t.job.finished;
+  }))));
+});
 test("the screen gets another size in the middle of a text with a letter to compose: nothing more of it is typed", async () => {
   for (const [at, keys] of [["A", '"A"'], ["fc", '"A" ctrl shift u "fc"']]) {
     const on = marks(WRITER), t: ReturnType<typeof setup> = setup([['type "Aü"'], ["ask help"]], { screen: WRITER, mode: "all", onInput: (e, show) => { on(e, show); if (e[0].t === "text" && e[0].text === at) t.resize(1024); } });
@@ -387,7 +398,7 @@ test("in control: giving back right after Paste still pastes", async () => {
 test("a takeover or a stop before the first key of such a letter: none goes out", async () => {
   for (const how of ["take", "stop"] as const) {
     const t = setup([['type "über"', "done ok"]], { screen: WRITER, onInput: marks(WRITER) });
-    await t.until("running"); await sleep(20); t.job[how](); await sleep(700); assert.equal(t.keys(), "", how); t.job.stop(); await t.job.finished;
+    await new Promise<void>((done) => onceStill(t, () => { t.job[how](); done(); })); await sleep(700); assert.equal(t.keys(), "", how); t.job.stop(); await t.job.finished;
   }
 });
 test("in control: in a terminal or a field for a password nothing of it goes out", async () => {

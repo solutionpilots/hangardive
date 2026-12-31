@@ -81,6 +81,7 @@ test("the planner says how much of the page the model got", async () => {
   let q!: Question; const answer = { step: "done", id: 0, text: "", note: "ok" }, ask = async (_: any, x: Question) => { q = x; return answer; }, near = { ...m, provider: { ...m.provider, url: "http://127.0.0.1:11434" } }, long = { ...view, text: "word ".repeat(2000) } as View;
   assert.deepEqual(await planWith(near, "Do it", [], ask)(long, null, none), { done: "ok", got: { text: long.text.slice(0, 6000) } }); assert.equal(JSON.parse(q.text).page.text.length, 6000); assert.equal(JSON.parse(q.text).page.text_goes_on, true);
   assert.deepEqual(await planWith(m, "Do it", [], ask)(long, null, none), { done: "ok" }); assert.equal(JSON.parse(q.text).page.text.length, 10000);
+  for (const say of [{ step: "help", id: 0, text: "", note: "Please go on" }, { step: "nonsense" }]) assert.equal((await planWith(near, "Do it", [], async () => say)(long, null, none) as any).got.text.length, 6000, "also with a call for help");
   const sight = { ...long, sight: "On the screen" } as View; assert.deepEqual(await planWith(m, "Do it", [], ask)(sight, null, none), { done: "ok", got: { text: long.text } }); assert.equal(JSON.parse(q.text).page.on_screen, undefined);
   assert.deepEqual((await planWith(m, "Do it", [], ask)({ ...sight, cut: true }, null, none) as any).got.sight, "On the screen");
 });

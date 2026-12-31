@@ -81,6 +81,7 @@ test("a user name or code that is a part of a bank number leaves nothing of the 
   // The other way round: of a password with such a number in it nothing stays either.
   v.add("abc4111111111111111xyz", "password"); assert.equal(all("abc4111111111111111xyz 4111111111111111"), "<password> <card number 1>");
   // Nor of a password that ends or begins inside of one.
+  const u = new Veil(); u.add("longPrivateX", "password"); u.add("X 4111", "user name"); assert.equal(u.over("longPrivateX 4111 1111 1111 1111", "", new Numbers(() => [])), "<password><user name><card number 1>");
   const w = new Veil(); w.add("mySecret 4111", "password"); w.add("1111 zY", "one-time code"); assert.equal(w.over("mySecret 4111 1111 1111 1111 and mySecret 4111", "", new Numbers(() => [])), "<password><card number 1> and <password>");
   assert.equal(w.over("4111 1111 1111 1111 zY", "", new Numbers(() => [])), "<card number 1><one-time code>"); assert.equal(w.over("mySecret 4111 1111 1111 1111", "", new Numbers(() => ["4111111111111111"])), "<password> 1111 1111 1111");
 });
@@ -89,4 +90,6 @@ test("what the app keeps for the person has whole numbers, and gives the models 
   assert.deepEqual(kept({ a: [iban] }), { a: [iban] }, "before any login is used"); v.add("3704", "user name"); v.add("mySecret 4111", "password"); v.add("1111 zY", "one-time code"); v.add("x5555555555554444x", "password"); v.add("5698", "user name");
   assert.equal(kept(`3704 to ${iban}`), `<user name> to ${iban}`); assert.equal(kept(`mySecret ${card} zY`), `<password>${card}<one-time code>`); assert.equal(kept("x5555555555554444x"), "<password>"); assert.equal(kept(own), "GB82 WEST 1234 <user name> 7654 32", "one the person wrote themself is not hidden, so nothing has to be left whole");
   for (const t of [`3704 to ${iban}`, `mySecret ${card} zY`, `${card} zY`, "x5555555555554444x", own, `https://a.example/${iban.replaceAll(" ", "%20")}?u=3704`]) { assert.equal(all(kept(t)), all(t), t); assert.equal(kept(kept(t)), kept(t), t); }
+  // A page can have the very sign that stands for a number meanwhile.
+  const sign = "\u{100000}"; for (const t of [`Pay 0${sign} / ${iban}`, `Pay a7${sign}7 ${iban}`]) { assert.equal(kept(t), t.replace(sign, "\ufffd")); assert.equal(all(kept(t)), all(t)); assert.equal(all(t), t.replace(sign, "\ufffd").replace(iban, "<IBAN 1>")); }
 });

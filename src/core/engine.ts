@@ -98,9 +98,9 @@ If "text_goes_on" is true, "text" stops early and does not change when you scrol
     if (blank()) v = await send(m, { ...q, text: `${q.text}\nYou answered "done" with an empty "note". Answer again; with "done", "note" says what the person wanted to know or what was done.` }, ANSWER_MS, signal) as any;
     signal.throwIfAborted();                               // a late answer must not leave a note either
     const { more = [], quotes, ...first } = v && typeof v === "object" ? v : {};
-    if (!hasForm(first, "step", "id", "text", "note") || !Array.isArray(more) || !STEPS.includes(v.step) || typeof v.text !== "string" || !Number.isInteger(v.id) || typeof v.note !== "string") return { help: "The model did not answer in the requested form." };
+    if (!hasForm(first, "step", "id", "text", "note") || !Array.isArray(more) || !STEPS.includes(v.step) || typeof v.text !== "string" || !Number.isInteger(v.id) || typeof v.note !== "string") return { help: "The model did not answer in the requested form.", ...got };
     if (v.step === "done") { const t = v.note.trim().slice(0, 12000); if (t) { answered.push(hide(v.note.trim()).slice(0, 12000)); if (answered.length > 3) answered.shift(); } const said = claims(quotes); return { done: t || "The agent says it is finished, but gave no answer.", ...(said.length ? { quotes: said } : {}), ...got }; }
-    if (v?.step === "help") return { help: String(v.note || "The agent cannot go on by itself.").slice(0, 300) };
+    if (v?.step === "help") return { help: String(v.note || "The agent cannot go on by itself.").slice(0, 300), ...got };
     const note = hide(v.note.trim()).slice(0, 3000);          // it may have read a number in a picture
     if (note && !found.includes(note)) { found.push(note); while (found.length > 40 || found.length > 1 && found.join("").length > 30000) found.shift(); }
     if (v.step === "look") return { look: true, ...got };
