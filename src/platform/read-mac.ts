@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { latin, type Box, type Reader, type Seen } from "../core/screen.ts";
+import { answered, Silent } from "../core/machine.ts";
 import type { Place } from "./place.ts";
 
 /** One running program. */
@@ -20,22 +21,29 @@ function open(bin: string) {
       numbers.forEach((n, i) => head.writeInt32BE(Math.round(n), 5 + i * 4));
       waiting.push({ resolve, reject }); p.stdin.write(Buffer.concat([head, ...parts]));
     }),
-    end: () => { over = true; p.stdin.end(); p.kill(); },
+    end: () => { over = true; p.stdin.end(); p.kill("SIGKILL"); },
   };
 }
+/** So long one answer may take, in ms, with everything that waits before it. The first one after an update can take half a minute, and be tried again. */
+const READING = 90000;
 /** The first picture after an update of macOS can take half a minute, so start it together with the machine. A program that failed is replaced: it can stay broken while a new one reads the same picture. */
-export function startReader(place: Pick<Place, "bin">): Reader {
+export function startReader(place: Pick<Place, "bin">, limit = READING): Reader {
   let now = open(place.bin), over = false;
   const ask = async <T>(kind: string, numbers: number[], ...parts: Buffer[]): Promise<T> => {
-    for (let attempt = 1; ; attempt++) {
-      const used = now;
-      try { return await used.ask<T>(kind, numbers, parts); }
-      catch (e) {
-        if (over) throw e;
-        if (used === now) { now = open(place.bin); used.end(); }       // others that waited for it come here too and use the new one
-        if (attempt === 3) { console.error((e as Error).message, (e as Error).cause ?? ""); throw e; }
+    let used = now, late = false;
+    const renew = () => { if (used === now) { now = open(place.bin); used.end(); } };       // others that waited for it come here too and use the new one
+    const tries = async () => {
+      for (let attempt = 1; ; attempt++) {
+        used = now;
+        try { return await used.ask<T>(kind, numbers, parts); }
+        catch (e) {
+          if (over || late) throw e;
+          renew(); if (attempt === 3) { console.error((e as Error).message, (e as Error).cause ?? ""); throw e; }
+        }
       }
-    }
+    };
+    try { return await answered(tries(), "The text recognition on this Mac gave no answer for more than a minute.", limit); }
+    catch (e) { if (e instanceof Silent && !over) { late = true; renew(); } throw e; }
   };
   const place4 = (b: Box) => [b.x, b.y, b.w, b.h];
   return {

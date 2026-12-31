@@ -219,14 +219,14 @@ const saveList = async (without?: unknown, away?: unknown) => {
   return all;
 };
 const notKept = (e: Error) => { unsaved = `New jobs are only in memory for now, as they could not be saved: ${e.message}`; tellKept(); };
-/** True once the list is on disk. */
-const onDisk = () => owed(() => saveList()).then(() => { tidy(); return true; }, (e: Error) => { notKept(e); return false; });
+/** What the list on disk has now, or null if it could not be written. */
+const onDisk = () => owed(() => saveList()).then((all) => { tidy(); return all; }, (e: Error) => { notKept(e); return null; });
 const keepList = () => { void onDisk(); };
-/** The job that runs is written down too, for the case that the app ends before it does, with the step that has no outcome yet. The job does not wait long for that, so the person is told when it takes long. */
+/** True if it was written: false also for a job that is not running, as the list has that one. The job that runs is written down too, for the case that the app ends before it does, with the step that has no outcome yet. The job does not wait long for that, so the person is told when it takes long. */
 function keepRunning(j: Work) {
   if (unbegun?.job === j) return unbegun.done;               // that one has not begun and takes the job as it is by then
   const done = owed(async () => { if (unbegun?.job === j) unbegun = null; if (j !== job || !busy() || j.state.status === "open") return false; await store().running(listed(j), j.openStep); return true; })
-    .then((done) => { if (done && missing === j.state.id) { unsaved = missing = ""; tellKept(); } }, (e) => { missing = j.state.id; notKept(e); });
+    .then((done) => { if (done && missing === j.state.id) { unsaved = missing = ""; tellKept(); } return done; }, (e) => { missing = j.state.id; notKept(e); return false; });
   unbegun = { job: j, done }; return done;
 }
 /** A write in line with the others. While one takes long the person is told, and until all that was asked for is written: also the end of a job whose VM is still going. */
@@ -234,7 +234,7 @@ function owed<T>(write: () => Promise<T>): Promise<T> {
   behind++; const late = setTimeout(() => { slow = "Saving takes long. If HangarDive closes now, the latest step may be missing from the list."; tellKept(); }, 2000);
   return inLine(write).finally(() => { clearTimeout(late); if (!--behind && slow && job?.state.status !== "stopping") { slow = ""; tellKept(); } });
 }
-let unbegun: { job: Work; done: Promise<void> } | null = null;
+let unbegun: { job: Work; done: Promise<boolean> } | null = null;
 function changed() {
   expire();
   // A scheduled run that waits behind another job may start late.
@@ -376,11 +376,11 @@ async function remove(id: unknown) {
   tellActivity(true); tidy(); tellPast(); changed();
 }
 async function savedFile(id: unknown, file: string) {
-  let running: Promise<unknown> | undefined;
+  let running: Promise<boolean> | undefined;
   if (job?.state.id === id) { job!.savedFile(file); running = keepRunning(job!); } else past = past.map((p) => (p.id === id ? { ...p, files: p.files?.map((f) => (f.id === file ? { ...f, saved: true } : f)), ...(p.log ? { log: [...p.log, savedLine(p.files?.find((f) => f.id === file)?.name)] } : {}) } : p));
   tellPast();
   // First the entry, then the file: if the app ends in between, the list still says what is true.
-  await running; if (await onDisk()) void files().drop(file);
+  const kept = await running, list = await onDisk(); if (list && (kept || list.some((j) => j.id === id))) void files().drop(file);
 }
 let handing = false;                                        // one question about files at a time
 /** Saves files of a job into a folder the person chooses: nothing there is replaced, and nothing is opened. Returns what to tell them, or "". */
@@ -694,12 +694,12 @@ function scheduleChannels() {
     catch (e) { return { list: [], problem: (e as Error).message }; }
   });
   handle("schedule-preview", async (x: unknown) => { const { job, text, shown } = await preview(x); return { job, text, shown }; });
-  handle("schedule-save", async (x: unknown, shown: unknown) => {
+  handle("schedule-save", (x: unknown, shown: unknown) => schedules.track((async () => {
     const p = await preview(x);
     if (p.shown !== shown) throw new Error("The template, the models or what the job may do changed meanwhile. Look at it again.");
     if (p.unasked && !(await present(place, "confirm what a schedule does without asking", AbortSignal.timeout(120000)))) throw new Error("Not confirmed, so nothing was saved.");
     await schedules.save(p.entry, p.agreed);
-  });
+  })()));
   handle("schedule-pause", (id: unknown, on: unknown) => schedules.pause(String(id), on === true));
   handle("schedule-remove", (id: unknown) => schedules.remove(String(id)));
   handle("schedule-run", (id: unknown) => schedules.runNow(String(id)));
@@ -866,17 +866,19 @@ else {
   const stayed = () => { leaving = false; if (loggingOut) { loggingOut = false; void next(); } };
   app.on("browser-window-focus", stayed);
   app.on("will-quit", () => { void stopBuilding(); bridge?.close(); });
+  /** Also what is asked for while it waits. The lines about other programs are not tried again and again if they cannot be written. */
+  const written = async () => { do await Promise.all([saving, schedules.idle(), others().flush()]); while (saving || schedules.writing() || others().open() && !others().view().trouble); };
   app.on("before-quit", (e) => {
     voice?.cancel();      // nothing is sent once the app is on its way out
     if (!leaving && !closing && queue.list.length) { e.preventDefault(); void sureToQuit(); return; }
     if (!leaving) shut();
-    if (leaving || done || (!quitting && !busy() && !desk?.pending() && !isBuilding() && !saving && !others().open())) return;
+    if (leaving || done || (!quitting && !busy() && !desk?.pending() && !isBuilding() && !saving && !schedules.writing() && !others().open())) return;
     e.preventDefault();
     if (quitting) return;                                    // asked again: it still waits
     quitting = true;
     const running = busy() ? job : null;
     running?.stop("", "HangarDive, which was quit"); computers?.close();
-    void Promise.all([running?.finished, desk.close(), stopBuilding()]).then(() => Promise.race([Promise.all([saving, schedules.idle(), others().flush()]), new Promise((r) => setTimeout(r, 3000))])).finally(() => { done = true; app.quit(); });
+    void Promise.all([running?.finished, desk.close(), stopBuilding()]).then(() => Promise.race([written(), new Promise((r) => setTimeout(r, 3000))])).finally(() => { done = true; app.quit(); });
   });
   void app.whenReady().then(() => {
     const drawn = nativeImage.createFromPath(join(root, "assets/menuTemplate.png")); drawn.setTemplateImage(true);     // black on clear, macOS colours it

@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { jobList } from "../src/app/history.ts";
+import { jobList, type Crypt } from "../src/app/history.ts";
 
 const job = (id: string): any => ({ id, title: `Job ${id}`, status: "done", steps: [{ text: "x", kind: "step" }], answer: "a" });
 function place() {
@@ -238,6 +238,13 @@ test("a job that could not be deleted is not lost: its entry goes only once the 
     const two = p.start(); await two.running(job("u"), "Pay invoice"); const left = readFileSync(entry);
     await two.save([job("a")], "u"); assert.ok(!existsSync(entry)); writeFileSync(entry, left);
     assert.deepEqual(ids(await p.start().load()), ["a"]);
+  } finally { p.end(); }
+});
+test("a list that could not be written settles no entry: the job that is only there is found again", async () => {
+  const p = place(); try {
+    let full = false; const crypt: Crypt = { ready: async () => true, seal: async (s) => { if (full) throw new Error("the disk is full"); return Buffer.from(s); }, open: async (b) => b.toString() }, on = jobList(p.dir, crypt);
+    await on.running(job("u"), "Pay invoice"); full = true; await assert.rejects(on.save([job("u"), job("a")])); full = false;      // open for a moment, then it goes on
+    await on.save([job("a")]); assert.deepEqual(ids(await jobList(p.dir, crypt).load()).sort(), ["a", "u"]);
   } finally { p.end(); }
 });
 test("an entry that is left over takes its place by its own time, and drops out of the last 30 like any other", async () => {

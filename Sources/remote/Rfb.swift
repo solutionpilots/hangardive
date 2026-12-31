@@ -10,7 +10,7 @@ struct Canvas {
     private(set) var changed = false
     static let most = 16384, area = 24_000_000      // a 6K display has 20 million
 
-    static func fits(_ w: Int, _ h: Int) throws { guard w > 0, h > 0, w <= most, h <= most, w * h <= area else { throw Fail("server", "The screen of this computer has a size that HangarDive cannot use: \(w) by \(h).") } }
+    static func fits(_ w: Int, _ h: Int) throws { guard w > 0, h > 0, w <= most, h <= most, w * h <= area else { throw Fail("server", "The screen of this computer has a size that HangarDive cannot use.") } }
     mutating func resize(_ w: Int, _ h: Int) throws {
         try Self.fits(w, h)
         if w == width && h == height { return }
@@ -157,7 +157,8 @@ enum Zrle {
 
 enum Secret {
     static let kinds: [Int: String] = [1: "no password at all", 2: "VNC password", 5: "RA2", 6: "RA2ne", 13: "RealVNC RSA-AES", 16: "Tight", 17: "UltraVNC", 18: "TLS", 19: "VeNCrypt", 20: "SASL", 22: "xvp", 30: "a Mac account", 33: "a Mac account", 35: "a Mac account", 36: "a Mac account", 113: "MS-Logon", 129: "RSA-AES-256"]
-    static func name(_ kind: Int) -> String { kinds[kind].map { "\($0) (\(kind))" } ?? "number \(kind)" }
+    /// Each name once and in a fixed order, and no number: whatever the other computer chooses could be its password.
+    static func names(_ offered: [Int]) -> String { Set(offered.map { kinds[$0] ?? "one that HangarDive does not know" }).sorted().joined(separator: ", ") }
     /// The 16 bytes of the computer, encrypted with the password. VNC turns the bits of each byte of the key round and uses 8 characters at most.
     static func answer(_ challenge: [UInt8], _ password: String) -> [UInt8] {
         var key = Array(password.utf8.prefix(8)); key += [UInt8](repeating: 0, count: 8 - key.count)
@@ -179,6 +180,11 @@ final class Rfb {
     private let unpacker: Unpacker
     /// Told at once when the size of the screen changes, before anything else is read.
     var resized: (Int, Int) -> Void = { _, _ in }
+    /// True: a message has begun to come, and nothing of it was read yet. False: it was none with a picture, and it is over. After a picture whoever called `update` knows that.
+    var receiving: (Bool) -> Void = { _ in }
+    /// When the last picture that has come was asked for: it shows the screen as it was after that. One request gets one answer at most, so the first answer that comes belongs to the first request, or to a later one. A server that answers several with one leaves this a little too old, never too new.
+    private(set) var asked = ContinuousClock.now
+    private var requests: [ContinuousClock.Instant] = []     // those without an answer, under `wishes`
     private var cover = Cover(), wish = 0, serving = 0
     private let wishes = NSLock()
     /// Every wish up to this number has got its whole new screen.
@@ -191,13 +197,11 @@ final class Rfb {
     private var others = (count: 0, bytes: 0)                // messages without a picture, since the last one with it
     init(_ line: Line) throws { self.line = line; unpacker = try Unpacker(line) }
 
-    /// Words of the other computer, for the person: short and without control characters.
-    private func reason() -> String {
-        guard let n = try? line.u32(), n > 0, n <= 65536, let b = try? line.read(n) else { return "" }
-        let t = String(decoding: b, as: UTF8.self).unicodeScalars.filter { $0.value >= 32 && !(127...159).contains($0.value) && $0.properties.generalCategory != .format }
-        return String(String.UnicodeScalarView(t)).trimmingCharacters(in: .whitespaces).prefix(160).description
+    /// The reason the other computer gives is only looked at and never passed on, and no number of it either: it may hold a password, also one that nobody here knows, and what the app says about a lost connection stays with the job.
+    private func tooMany() -> Bool {
+        guard let n = try? line.u32(), n > 0, n <= 65536, let b = try? line.read(n) else { return false }
+        return String(decoding: b.prefix(500), as: UTF8.self).contains(#/too many .*(fail|tries|attempt|login|auth|error)/#.ignoresCase())
     }
-    private func says(_ r: String) -> String { r.isEmpty ? "" : " It says: “\(r)”" }
 
     func greet(_ password: String) throws {
         line.within(20, "What answers there does not go on as a VNC server does.")
@@ -208,16 +212,15 @@ final class Rfb {
         var kinds: [Int]
         if v == 3 { let k = try line.u32(); kinds = k == 0 ? [] : [k] }
         else { kinds = try line.read(try line.u8()).map(Int.init) }
-        if kinds.isEmpty { throw Fail("refused", "The computer refused the connection.\(says(reason()))") }
+        if kinds.isEmpty { throw Fail("refused", tooMany() ? "The computer refused the connection, because there were too many tries. Wait a little." : "The computer refused the connection. Its VNC settings or its log may say why.") }
         guard kinds.contains(2) else {
             throw Fail("security", kinds == [1] ? "This computer lets everybody in without a password. HangarDive does not connect to it. Set a VNC password there."
-                : "This computer does not offer the classic VNC password, the only way HangarDive can sign in. It offers: \(kinds.prefix(12).map(Secret.name).joined(separator: ", ")).")
+                : "This computer does not offer the classic VNC password, the only way HangarDive can sign in. It offers: \(Secret.names(kinds)).")
         }
         if v > 3 { try line.write([2]) }
         try line.write(Secret.answer(try line.read(16), password))
         if try line.u32() != 0 {
-            let r = v == 8 ? reason() : ""
-            throw Fail("password", r.range(of: "too many", options: .caseInsensitive) != nil ? "The computer refused, because there were too many tries. Wait a little.\(says(r))" : "The password is wrong. A VNC password often counts only up to its 8th character.")
+            throw Fail("password", v == 8 && tooMany() ? "The computer refused, because there were too many tries. Wait a little." : "The password is wrong. A VNC password often counts only up to its 8th character.")
         }
         try line.write([1])                                 // others may be connected, too
         let w = try line.u16(), h = try line.u16()
@@ -232,7 +235,7 @@ final class Rfb {
         try line.write([2, 0] + big16(ways.count) + ways.flatMap { big32($0 & 0xffff_ffff) })
         try demand()
     }
-    func ask(all: Bool, _ w: Int, _ h: Int) throws { try line.write([3, all ? 0 : 1, 0, 0, 0, 0] + big16(w) + big16(h)) }
+    private func ask(all: Bool, _ w: Int, _ h: Int) throws { wishes.lock(); requests.append(.now); wishes.unlock(); try line.write([3, all ? 0 : 1, 0, 0, 0, 0] + big16(w) + big16(h)) }
     private func demand() throws { owed = true; coming = false; cover.begin(canvas.width, canvas.height); line.within(20, "The computer does not send its screen."); try ask(all: true, canvas.width, canvas.height) }
     /// From another thread: the whole screen once more. Counts only what comes in updates that begin after this. The number goes into `granted` once all of it is there.
     func again(_ w: Int, _ h: Int) throws -> Int { wishes.lock(); wish += 1; let mine = wish; wishes.unlock(); try ask(all: true, w, h); return mine }
@@ -241,12 +244,16 @@ final class Rfb {
     func update() throws -> Bool {
         while true {
             if !owed { line.within(nil) }
+            _ = try line.read(1, MSG_PEEK); receiving(true)
             let kind = try line.u8()
             if !owed { line.within(30, "The computer stopped in the middle of a picture.") }
             if kind == 0 {
                 others = (0, 0); work = 0; room = canvas.width * canvas.height
-                wishes.lock(); let asked = wish; wishes.unlock()
-                if asked != serving { serving = asked; cover.begin(canvas.width, canvas.height) }
+                wishes.lock()
+                let wanted = wish
+                if !requests.isEmpty { asked = requests.removeFirst() }
+                wishes.unlock()
+                if wanted != serving { serving = wanted; cover.begin(canvas.width, canvas.height) }
                 _ = try line.u8()
                 let n = try line.u16(); resizedNow = false
                 // Time for the whole screen, once. An answer without anything in it, or many small ones, win no more.
@@ -267,7 +274,7 @@ final class Rfb {
             }
             others.count += 1; others.bytes += size
             guard others.bytes <= 64 << 20, others.count <= 100_000 else { throw Fail("server", "The computer sent something that HangarDive does not know.") }
-            try line.skip(size)
+            try line.skip(size); receiving(false)
         }
     }
 
@@ -307,7 +314,7 @@ final class Rfb {
             unpacker.begin(n)
             try Zrle.draw(unpacker, x, y, w, h, &canvas)
             try costs(unpacker.made / 4); cover.add(x, y, w, h)
-        default: throw Fail("server", "The computer sends its picture in a way that HangarDive does not know (\(kind)).")
+        default: throw Fail("server", "The computer sends its picture in a way that HangarDive does not know.")
         }
     }
 }

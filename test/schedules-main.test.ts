@@ -41,12 +41,12 @@ test("a schedule in the app: what holds it back, what is said first, the last lo
   const handlers = new Map<string, any>(), events = new Map<string, any>(), power = new Map<string, any>(), dialogs: any[] = [], quiet = () => {}, g = globalThis as any;
   const anything: any = new Proxy(function () {}, { get: (_, k) => (k === Symbol.toPrimitive ? () => "" : k === "then" || typeof k === "symbol" ? undefined : anything), apply: () => anything, construct: () => anything }), only = (own: object) => new Proxy(own as any, { get: (o, k) => o[k] ?? anything });
   // A key can be held back: the app is then in the middle of preparing a run.
-  let gate = (_: string) => false, queued = 0, onQueue = () => {}, onVm = () => {}, menu: any[] = []; const held: (() => void)[] = [];
+  let seal = async (_: string) => {}, quits = 0, gate = (_: string) => false, queued = 0, onQueue = () => {}, onVm = () => {}, menu: any[] = []; const held: (() => void)[] = [];
   g.electron = { ...Object.fromEntries(["autoUpdater", "clipboard", "nativeImage", "net", "Notification", "powerSaveBlocker", "screen", "session", "Tray"].map((n) => [n, anything])),
     Menu: only({ buildFromTemplate: (x: any[]) => { if (x.some((i) => i.label === "Take Over")) menu = x; return anything; } }),
     powerMonitor: { on: (n: string, f: any) => power.set(n, f), getSystemIdleState: () => "active" },
-    app: only({ getPath: () => data, getVersion: () => "0", isPackaged: false, requestSingleInstanceLock: () => true, whenReady: async () => {}, on: (n: string, f: any) => events.set(n, f) }), shell: {}, ipcMain: { handle: (n: string, f: any) => handlers.set(n, f) },
-    safeStorage: { isAsyncEncryptionAvailable: async () => true, encryptStringAsync: async (s: string) => Buffer.from(s), decryptStringAsync: async (b: Buffer) => { if (gate(b.toString())) await new Promise<void>((r) => held.push(r)); return { result: b.toString() }; } },
+    app: only({ getPath: () => data, getVersion: () => "0", isPackaged: false, requestSingleInstanceLock: () => true, whenReady: async () => {}, quit: () => { quits++; }, on: (n: string, f: any) => events.set(n, f) }), shell: {}, ipcMain: { handle: (n: string, f: any) => handlers.set(n, f) },
+    safeStorage: { isAsyncEncryptionAvailable: async () => true, encryptStringAsync: async (s: string) => { await seal(s); return Buffer.from(s); }, decryptStringAsync: async (b: Buffer) => { if (gate(b.toString())) await new Promise<void>((r) => held.push(r)); return { result: b.toString() }; } },
     dialog: { showMessageBox: async (...a: any[]) => { dialogs.push(a.at(-1)); return { response: 1 }; }, showMessageBoxSync: () => 1 },
     BrowserWindow: class { webContents = { setWindowOpenHandler: quiet, on: quiet, once: quiet, send: (channel: string, x: any) => { if (channel === "queue") { queued = x.jobs.length; if (queued) onQueue(); } }, isDestroyed: () => false }; on = quiet; once = quiet; loadFile = quiet; show = quiet; focus = quiet; showInactive = quiet; isFocused = () => false; isVisible = () => true; isMinimized = () => false; hide = quiet; destroy = quiet; setAlwaysOnTop = quiet; setVisibleOnAllWorkspaces = quiet; setOpacity = quiet; setIgnoreMouseEvents = quiet; setBounds = quiet; getBounds = () => ({ x: 0, y: 0, width: 0, height: 0 }); constructor(o: any) { if (o?.title === "HangarDive needs you") g.panel = this; else g.electron.window = this; } } };
   const code = `const e = globalThis.electron; ${Object.keys(g.electron).map((n) => `export const ${n} = e.${n};`).join(" ")}`;
@@ -143,4 +143,16 @@ test("a schedule in the app: what holds it back, what is said first, the last lo
   let n = 0; await prepared((k) => k === "other-key" && ++n === reads);
   await call("settings"); const settings = from(g.electron.window, "src/app/settings.html"); assert.equal((await settings("settings:remove", "local")).error, undefined);
   goOn(); await nothing(last); assert.match((await schedule()).stopped, /model provider or its key changed/);
+
+  // Quit while a new schedule is still being checked, with nothing else to wait for: the app stays until it is on disk, and also until all that is asked for meanwhile is.
+  gate = () => false; const other = { provider: "other", model: "two" }; await call("template-save", { id: "", name: "Other bill", text: "Pay the other invoice", place: "", acts: other, checks: other, want: "", columns: [] });
+  const next = { ...entry, template: (await call("templates")).list.find((x: any) => x.name === "Other bill").id, values: {} }, agreed = (await call("schedule-preview", next)).shown;
+  const kept = () => JSON.parse(readFileSync(at("schedules"), "utf8")) as any[], quit = () => { let stays = false; events.get("before-quit")({ preventDefault: () => { stays = true; } }); return stays; }, soon = () => new Promise((r) => setTimeout(r, 100));
+  await soon(); gate = (k) => k === "other-key"; const saved = call("schedule-save", next, agreed); await until(() => held.length);
+  assert.equal(quit(), true, "it waits"); assert.equal(kept().length, 1);
+  const sealing: { text: string; go: () => void }[] = [], one = async () => { await until(() => sealing.length); return sealing.pop()!; }; let refused = 0; seal = (text) => (text.startsWith('{"lines"') ? (refused++, Promise.reject(new Error("the disk is full"))) : new Promise((go) => { sealing.push({ text, go }); }));      // the lines about deleted jobs cannot be written at all, and that holds up nothing
+  goOn(); const first = await one(); assert.match(first.text, /"agreed"/); const removed = call("remove", "old"), list = await one(); assert.match(list.text, /"jobs"|"status"/);
+  first.go(); await saved; await soon(); assert.deepEqual([quits, kept().length], [0, 2], "the list of jobs is still being written");
+  const paused = call("schedule-pause", id, true), last2 = await one(); list.go(); await removed; await soon(); assert.deepEqual([quits, kept()[0].paused], [0, false], "asked for while it waited");
+  const let_go = performance.now(); last2.go(); await paused; await until(() => quits === 1); assert.ok(performance.now() - let_go < 1500, "it does not wait for what cannot be written"); assert.ok(refused > 0 && refused < 10, `tried ${refused} times`); assert.equal(kept()[0].paused, true); assert.equal(quit(), false, "now it goes");
 });

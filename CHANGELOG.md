@@ -3,6 +3,11 @@
 ## Unreleased
 
 - **Activity** shows what happened, with times: for one job or for all jobs that are kept. The steps with who or what let each one run, your approvals and refusals, saved logins by name, contacted sites, models, takeovers and how a job ended. It also shows which other program called which tool, and whether that was allowed. It can be filtered and searched, and the log of one job can be saved as text. What you type while you are in control is not recorded, though the agent can repeat what a page shows. The log is encrypted like the jobs and goes with its job; of a deleted job only when and why it went and who had started it stay, for 90 days. Contacted sites are now kept with a job
+- On a connected computer the agent no longer takes a text for still being there while the next picture is on its way
+- If a machine sends no picture any more, or the text recognition gives no answer, the job pauses after a while and says so. Before, it waited until you pressed Stop
+- If a connected computer refuses the connection, HangarDive says so in its own words. What the computer wrote as the reason, which can hold its VNC password, went into the outcome of the job before
+- If you pause, change or delete a schedule right before you quit, HangarDive waits up to three seconds until that is saved. Before, it could close at once and the change was lost
+- If a file is saved while its job runs and that cannot be noted in the list, the app keeps its own copy. Before, a file could be listed as not saved after a crash and be gone
 
 ## 0.5.0 (2026-12-31)
 

@@ -95,11 +95,11 @@ export function jobList(dir: string, crypt: Crypt, pause = 2000) {
       else if (await crypt.ready()) {
         // A list is written before the entries it settles are removed. It names them, so that one left over does not count.
         try { if (!readdirSync(dir).some((n) => n.startsWith("jobs.running-") || ASIDE.test(n))) named.clear(); } catch { /* then all stay named */ }
-        for (const j of all) { const nr = wrote.get(j.id); if (nr && nr !== j.cut) named.add(nr); }
+        const ended = all.flatMap((j) => { const nr = wrote.get(j.id); return nr && nr !== j.cut ? [nr] : []; });
         // The entry of a deleted job goes after the list is written. The list names it, so that it does not count if it is left over.
-        const gone = typeof deleted === "string" ? wrote.get(deleted) : undefined, settled = [...named, ...(gone ? [gone] : [])];
+        const gone = typeof deleted === "string" ? wrote.get(deleted) : undefined, settled = [...new Set([...named, ...ended, ...(gone ? [gone] : [])])];
         await write(file, back.length || settled.length ? { jobs: all, holds: back.map((f) => basename(f)), settled } : all);
-        if (gone) named.add(gone);
+        for (const nr of settled) named.add(nr);             // only now: a list that was not written has settled nothing
         for (const j of all) if (!unread.has(entry(j.id))) try { drop(j.id); } catch { /* the list names it, so it does not count */ }
       }
       else if (!deleted || existsSync(file) || back.length) throw new Error("the Keychain is not available.");
