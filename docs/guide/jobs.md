@@ -28,15 +28,15 @@ A job has no time limit: while it is paused or waits for you, the machine stays 
 
 Below an answer from the browser stand up to three short quotes, each with its address. The agent names them, and the app looks each one up in the text it got from the pages. What it does not find there is left out. If nothing is left, the answer says so: then check it yourself. A quote shows where something stood, not that it is true or that the agent understood it.
 
-Of an address you see the website and the parts of the path that read like words. A number of a customer, a key or an e-mail address in it becomes “…”, and what follows a question mark is left out.
+Of an address you see the website and the parts of the path that read like words. What looks like a number of a customer, a key or an e-mail address becomes “…”, and what follows a question mark is left out. The app cannot recognise everything: a name that stands in an address like an ordinary word is still there. If the same words stood on several pages of a website, you see the part their addresses share.
 
 If the agent did something with an effect, such as sending, ordering or deleting, these steps are listed, too. For each one the app keeps three things apart:
 
 - **Carried out:** the browser did the step. That does not say that it worked.
-- **Confirmed by the website:** after the step, a page said something new that the agent names as the confirmation. You see these words, with their address.
+- **Confirmed by the website:** the website said something new right after the step, and the agent names it as the confirmation. You see these words, with their address.
 - **Open:** no such words, or it is not certain that the step was carried out. Look at the website before you do it again.
 
-The app is strict here, so a step can be open although it worked: words that stood on a page before the step do not count, nor do words that came after a further step or after you clicked or typed yourself, or that the agent typed. On a very long page the app cannot tell what is new.
+The app is strict here, so a step can be open although it worked: words that stood on a page before the step do not count, nor do words that came after any further step or after you clicked or typed yourself, words with something the agent typed, or those of an embedded page of another website. On a very long page the app cannot tell what is new.
 
 Signing in and refusing or accepting cookies are not listed. Jobs on a machine have no quotes, because there is only a picture.
 

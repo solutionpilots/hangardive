@@ -6,35 +6,37 @@ import { matters } from "../src/core/rules.ts";
 import type { Facts, View } from "../src/core/guest.ts";
 
 const page = (text: string, address = "https://shop.example/help", more: Partial<View> = {}) => ({ title: "", page: address, query: "?key=secret", doc: "d", text, elements: [], above: false, below: false, ...more }) as View;
+/** The app got the page, and the model read it. */
+const see = (p: Pages, v: View, most?: number) => { p.saw(v); p.read(v, most); }, SHOP = "https://shop.example";
 const quotes = (p: Pages, ...texts: string[]) => p.proof(texts.map((text) => ({ text, action: 0 }))).quotes;
 
 test("a quote counts only if it stood on a page, and is shown as the page has it", () => {
-  const p = new Pages(); p.saw(page("Opening hours. Open on Sunday from 10 am – 6 pm, “last entry” at 5 pm.")); p.saw(page("Tickets cost 15 € for adults", "https://shop.example/tickets"));
+  const p = new Pages(); see(p, page("Opening hours. Open on Sunday from 10 am – 6 pm, “last entry” at 5 pm.")); see(p, page("Tickets cost 15 € for adults", "https://shop.example/tickets"));
   assert.deepEqual(quotes(p, 'Open on Sunday  from 10 am - 6 pm, "last entry"', "Closed on Monday", "Tickets cost 15 €"), [{ text: "Open on Sunday from 10 am – 6 pm, “last entry”", at: "shop.example/help" }, { text: "Tickets cost 15 €", at: "shop.example/tickets" }]);
   assert.deepEqual(quotes(p, "Open on Sunday … at 5 pm", "", "at", "...."), []);
   assert.deepEqual(quotes(p, '"Tickets cost 15 € for adults."').map((q) => q.text), ["Tickets cost 15 € for adults"]);
 });
 test("a part of a word or of a number is no quote", () => {
-  const p = new Pages(); p.saw(page("Total 1,250.75 € unavailable at -15 degrees 東京都庁の営業時間は九時から"));
-  for (const no of ["250.75 €", "available at", "Total 1,250", "15 degrees"]) assert.deepEqual(quotes(p, no), [], no);
-  for (const yes of ["Total 1,250.75 €", "-15 degrees", "営業時間は九時"]) assert.equal(quotes(p, yes)[0]?.text, yes);
+  const p = new Pages(); see(p, page("Total 1,250.75 € unavailable at -15 degrees, 1 250 € for two, 3\u00a0100\u00a0000 people 東京都庁の営業時間は九時から"));
+  for (const no of ["250.75 €", "available at", "Total 1,250", "15 degrees", "250 € for two", "for two, 3", "100 000 people"]) assert.deepEqual(quotes(p, no), [], no);
+  for (const yes of ["Total 1,250.75 €", "-15 degrees", "1 250 € for two", "3 100 000 people", "営業時間は九時"]) assert.equal(quotes(p, yes)[0]?.text, yes);
 });
 test("at most three quotes, none inside another one, and a long one is cut", () => {
-  const p = new Pages(); p.saw(page(`One two three. Four five six. Seven eight nine. Ten eleven twelve. ${"word ".repeat(80)}`));
+  const p = new Pages(); see(p, page(`One two three. Four five six. Seven eight nine. Ten eleven twelve. ${"word ".repeat(80)}`));
   assert.deepEqual(quotes(p, "Not there at all", "One two three", "two three", "Four five six", "Seven eight nine", "Ten eleven").map((q) => q.text), ["One two three", "Four five six", "Seven eight nine"]);
   const [q] = quotes(p, "word ".repeat(60)); assert.ok(q.text.length <= 200 && q.text.endsWith("word…"));
 });
 test("a quote from an embedded page has its address, and signs nobody sees are gone", () => {
-  const p = new Pages(); p.saw(page("Around", "https://shop.example/", { frames: [{ page: "https://pay.example/terms", text: "Re\u00adturns within\u202e 30 days" }] }));
+  const p = new Pages(); see(p, page("Around", "https://shop.example/", { frames: [{ page: "https://pay.example/terms", text: "Re\u00adturns within\u202e 30 days" }] }));
   assert.deepEqual(quotes(p, "Returns within 30 days"), [{ text: "Returns within 30 days", at: "pay.example/terms" }]);
 });
 test("what the agent typed is not the word of the website", () => {
-  const p = new Pages(); p.wrote("Your order was placed"); p.did("Clicked “Send”", true); p.saw(page("You wrote: Your order was placed"));
+  const p = new Pages(); p.wrote("Your order was placed"); p.did("Clicked “Send”", true, SHOP); see(p, page("You wrote: Your order was placed"));
   assert.deepEqual(p.proof([{ text: "your order was placed", action: 0 }, { text: "order was placed", action: 1 }, { text: "Your order was placed", action: 0 }]), { quotes: [], deeds: [{ step: "Clicked “Send”", sure: true, confirmed: null }], more: 0 });
 });
 test("carried out, confirmed and open are three things", () => {
-  const p = new Pages(); p.saw(page("Contact us")); assert.deepEqual(p.open(), []); p.did("Clicked “Send”", true); p.saw(page("Your message was sent"));
-  p.did("Clicked “Save”", true); p.saw(page("Settings")); p.did("Pressed Enter in “Name”, but the form was not sent", false); p.saw(page("Settings of the shop"));
+  const p = new Pages(); see(p, page("Contact us")); assert.deepEqual(p.open(), []); p.did("Clicked “Send”", true, SHOP); see(p, page("Your message was sent"));
+  p.did("Clicked “Save”", true, SHOP); see(p, page("Settings")); p.did("Pressed Enter in “Name”, but the form was not sent", false, SHOP); see(p, page("Settings of the shop"));
   assert.deepEqual(p.open().map((a) => a.n), [1, 2, 3]);
   const all = p.proof([{ text: "Your message was sent.", action: 1 }, { text: "Your settings were saved", action: 2 }]);
   assert.deepEqual(all.deeds.map((d) => [d.sure, d.confirmed?.text ?? null]), [[true, "Your message was sent"], [true, null], [false, null]]); assert.equal(unproven(all), false);
@@ -42,7 +44,7 @@ test("carried out, confirmed and open are three things", () => {
 });
 test("words confirm a step only if they are new after it and belong to no later one", () => {
   const says = (text: string, ...course: ((p: Pages) => void)[]) => { const p = new Pages(); for (const f of course) f(p); return p.proof([{ text, action: 1 }]).deeds[0].confirmed?.text ?? null; };
-  const saw = (t: string, address?: string, more?: Partial<View>) => (p: Pages) => p.saw(page(t, address, more)), did = (p: Pages) => p.did("Clicked “Order”", true), handed = (p: Pages) => p.handed();
+  const saw = (t: string, address?: string, more?: Partial<View>) => (p: Pages) => see(p, page(t, address, more)), did = (p: Pages) => p.did("Clicked “Order”", true, SHOP), handed = (p: Pages) => p.moved();
   assert.equal(says("Order placed", saw("Cart"), did, saw("Cart"), saw("Order placed")), "Order placed");
   assert.equal(says("Order placed", saw("Order placed", "https://shop.example/old"), did, saw("Order placed")), null);
   assert.equal(says("Order placed", saw("ORDER PLACED"), did, saw("Order placed")), null);
@@ -50,24 +52,58 @@ test("words confirm a step only if they are new after it and belong to no later 
   assert.equal(says("Order placed", saw("Cart"), did, handed, handed, saw("Order placed")), null);
   assert.equal(says("Order placed", handed, saw("Cart"), did, saw("Order placed"), handed), "Order placed");
   assert.equal(says("Order placed", saw("Cart", undefined, { cut: true }), did, saw("Order placed")), null);            // it may have stood further down
-  assert.equal(says("Order placed", saw("Cart", undefined, { cut: true }), did, saw("Order placed", "https://shop.example/done")), "Order placed");
+  assert.equal(says("Order placed", saw("Cart", undefined, { cut: true }), did, saw("Order placed", "https://shop.example/done", { doc: "e" })), "Order placed");
+  assert.equal(says("Order placed", saw("Cart", undefined, { cut: true }), did, saw("Order placed", "https://shop.example/done")), null);      // the same document under another address
+  assert.equal(says("Order placed", saw("Cart"), (p) => p.did("Clicked “Order”, but the form was not sent", false, SHOP), saw("Order placed")), null);
+  assert.equal(says("Order placed", saw("Cart"), (p) => p.did("Clicked “Order”", true, null), saw("Order placed")), null);      // nobody knows what the page said right before
+  assert.equal(says("Order placed", saw("Cart"), did, (p) => p.saw(page("Order placed")), handed, saw("Order placed")), "Order placed");      // it was there before the next step, the model read it later
+  assert.equal(says("Order placed", saw("Cart"), did, (p) => p.saw(page("Order placed"))), null);      // the model never read it
+});
+test("an embedded page of another website confirms nothing, one of the same website does", () => {
+  const run = (frame: string) => { const p = new Pages(); see(p, page("Cart")); p.did("Clicked “Pay”", true, SHOP); see(p, page("Payment failed", undefined, { frames: [{ page: frame, text: "Order placed" }] })); return p.proof([{ text: "Order placed", action: 1 }]).deeds[0].confirmed; };
+  assert.equal(run("https://forum.example/demo"), null); assert.deepEqual(run("https://shop.example/status"), { text: "Order placed", at: "shop.example/status" });
+});
+test("words with something the agent typed do not confirm a step", () => {
+  const p = new Pages(); p.wrote("Order placed"); p.wrote("Anna"); p.did("Clicked “Send”", true, SHOP); see(p, page("You entered: Order placed. Message sent to Anna"));
+  const says = (text: string) => { const q = Object.assign(Object.create(Pages.prototype), structuredClone({ ...p })) as Pages; return q.proof([{ text, action: 1 }]).deeds[0].confirmed?.text ?? null; };
+  assert.equal(says("You entered: Order placed"), null); assert.equal(says("Order placed"), null); assert.equal(says("Message sent to Anna"), null); assert.equal(says("Message sent"), "Message sent");
+});
+test("only what the model read is a quote", () => {
+  const p = new Pages(); see(p, page("The first part. The second part"), 16); assert.deepEqual(quotes(p, "The second part", "The first part").map((q) => q.text), ["The first part"]);
+  const o = new Pages(); o.saw(page("Tickets cost 15 €")); assert.deepEqual(quotes(o, "Tickets cost 15 €"), []); o.read(page("Tickets cost 15 €")); assert.equal(quotes(o, "Tickets cost 15 €").length, 1);
+});
+test("the same words on several pages have the address they share, and none on several websites", () => {
+  const p = new Pages(); for (const a of ["https://shop.example/tickets/day", "https://shop.example/tickets/week"]) see(p, page(`Refunds within 30 days ${a}`, a));
+  assert.deepEqual(quotes(p, "Refunds within 30 days"), [{ text: "Refunds within 30 days", at: "shop.example/tickets" }]);
+  see(p, page("Hotel. Refunds within 30 days", "https://hotel.example/terms")); assert.deepEqual(quotes(p, "Refunds within 30 days"), []); assert.equal(quotes(p, "Hotel. Refunds within 30 days")[0].at, "hotel.example/terms");
+});
+test("a login that comes in later is gone from the pages before it, also a piece of it", () => {
+  const p = new Pages(); see(p, page("The password is s3cret-Abcd1234-xyz for now")); p.cover((t) => t.replaceAll("s3cret-Abcd1234-xyz", "<password>"));
+  assert.deepEqual(quotes(p, "Abcd1234", "s3cret-Abcd1234-xyz"), []); assert.equal(quotes(p, "The password is <password>").length, 1);
+});
+test("a page with endless places for a quote does not hold up the app", () => {
+  const p = new Pages(); for (let i = 0; i < 400; i++) see(p, page(`${i} ${"xabcdx abcdx ".repeat(900)}`, `https://shop.example/${i}`));
+  const start = performance.now(); assert.deepEqual(quotes(p, ...Array.from({ length: 25 }, (_, i) => ["abcd", "bcdx a", "abcdx x", "cdx ab", "bcdx"][i % 5] + (i > 4 ? `${i}` : ""))), []); assert.ok(performance.now() - start < 2500, `${performance.now() - start} ms`);
 });
 test("a claim for a step that is not there is an ordinary quote, and long lists are cut", () => {
-  const p = new Pages(); p.saw(page("Open on Sunday")); assert.equal(p.proof([{ text: "Open on Sunday", action: 4 }]).quotes.length, 1);
-  for (let i = 0; i < 25; i++) p.did(`Step ${i}`, true); const { deeds, more } = p.proof(); assert.deepEqual([deeds.length, more, deeds.at(-1)!.step], [20, 5, "Step 24"]);
+  const p = new Pages(); see(p, page("Open on Sunday")); assert.equal(p.proof([{ text: "Open on Sunday", action: 4 }]).quotes.length, 1);
+  for (let i = 0; i < 25; i++) p.did(`Step ${i}`, true, SHOP); const { deeds, more } = p.proof(); assert.deepEqual([deeds.length, more, deeds.at(-1)!.step], [20, 5, "Step 24"]);
 });
 test("of an address only the safe parts are shown", () => {
   for (const [a, b] of [
     ["https://www.example.com/opening-hours/2026/index.html?token=abc#x", "www.example.com/opening-hours/2026/index.html"], ["https://example.com/", "example.com"], ["http://example.com:8080/a", "example.com:8080/a"],
-    ["https://example.com/reset/550e8400-e29b-41d4-a716-446655440000/form", "example.com/reset/…/form"], ["https://example.com/orders/1234567890", "example.com/orders/…"], ["https://example.com/call/0176-1234-5678", "example.com/call/…"],
+    ["https://example.com/reset/550e8400-e29b-41d4-a716-446655440000/form", "example.com/reset/…"], ["https://example.com/token/abcdefghijklmnop", "example.com/token/…"], ["https://example.com/en/invite/correct-horse-battery-staple/open", "example.com/en/invite/…"], ["https://example.com/share", "example.com/share"], ["https://example.com/orders/1234567890", "example.com/orders/…"], ["https://example.com/call/0176-1234-5678", "example.com/call/…"],
     ["https://example.com/user/jane-doe/posts", "example.com/user/…/posts"], ["https://example.com/m/jane%40doe.example", "example.com/m/…"], ["https://example.com/s/dQwWgXcQ/aXbYcZdQ", "example.com/s/…"], ["https://example.com/x/%E0%A4%A", "example.com/x/…"],
-    ["https://a1b2c3d4e5f6.files.example.com/x", "….files.example.com/x"], ["https://jane:pw@example.com/b", "example.com/b"], ["https://de.wikipedia.org/wiki/K%C3%B6ln", "de.wikipedia.org/wiki/Köln"], ["https://example.com/a/b/c/d/e/f/g", "example.com/a/b/c/d/e/f/…"],
+    ["https://a1b2c3d4e5f6.files.example.com/x", "….files.example.com/x"], ["https://jane:pw@example.com/b", "example.com/b"], ["https://de.wikipedia.org/wiki/K%C3%B6ln", "de.wikipedia.org/wiki/Köln"], ["https://example.com/a/b/c/e/f/g/h", "example.com/a/b/c/e/f/g/…"],
     ["file:///work/fixture.html", ""], ["data:text/html,secret", ""], ["nonsense", ""]]) assert.equal(safeAddress(a), b);
 });
 test("a saved list gives back only what has the right form", () => {
   const good = { quotes: [{ text: "a", at: "b" }], deeds: [{ step: "s", sure: true, confirmed: { text: "c", at: "" } }, { step: "t", sure: false, confirmed: null }], more: 2 };
   assert.deepEqual(readProof(JSON.parse(JSON.stringify(good))), good);
   assert.deepEqual(readProof({ quotes: [{ text: 5, at: "" }, null], deeds: [{ step: "s", sure: "yes", confirmed: { text: "x" } }, {}], more: "9" }), { quotes: [], deeds: [{ step: "s", sure: false, confirmed: null }], more: 0 });
+  const q = (text: string, at: string) => readProof({ quotes: [{ text, at }], deeds: [{ step: "s", sure: false, confirmed: { text: "Sent", at: "a.example" } }] })!;
+  for (const [t, a] of [["", "a.example"], [" ", "a.example"], ["x".repeat(201), "a.example"], ["Sent", "https://a.example/x?token=secret"], ["Sent", "a.example/x?token=secret"], ["Sent", "jane@a.example"]]) assert.deepEqual(q(t, a).quotes, [], a);
+  assert.deepEqual(q("Sent", "a.example/…/Köln"), { quotes: [{ text: "Sent", at: "a.example/…/Köln" }], deeds: [{ step: "s", sure: false, confirmed: null }], more: 0 });
   for (const no of [undefined, null, "x", {}, { quotes: [] }]) assert.equal(readProof(no), undefined);
 });
 test("which steps have an effect", () => {
