@@ -148,7 +148,7 @@ A real computer over VNC is a `Machine` with a `link` (`src/core/machine.ts`): `
 
 Why not a library: RoyalVNCKit did not build as a fixed version with the Swift package manager, prefers a connection without a password if the server offers one, and does not say whether an input has left.
 
-**Speed**, measured with TigerVNC and x11vnc in a Linux VM on the same Mac, without models: about 20 and 300 ms from the start to the first picture, 40 ms for a new whole picture, 3 to 5 ms for an input, 40 ms until a typed letter is in a picture, 0.1 ms for a picture that is there already.
+**Speed**, measured with TigerVNC and x11vnc in a Linux VM on the same Mac, without models: about 20 and 300 ms from the start to the first picture, 40 ms for a new whole picture, 3 to 5 ms for an input, 40 ms until a typed letter is in a picture, 0.1 ms for a picture that is there already. With the check for this Mac a connection in the app takes about 650 ms, 400 of them for the number to come up; x11vnc took 2 to 4 seconds after some minutes without a connection.
 
 ## Signing in
 
