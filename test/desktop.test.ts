@@ -445,18 +445,30 @@ test("in control: a picture that comes late does not make the screen stand still
   await t.job.paste("\na", async () => "keep"); await (t.job as any).sending; t.job.input([letter("ü")]); await (t.job as any).sending;
   assert.equal(t.keys(), 'enter "a"'); assert.match(t.job.state.notice, /password field/); t.job.stop(); await t.job.finished;
 });
+/** Every picture is taken when it is asked for and arrives `ms` later. Right after picture number `nth` was taken, the screen becomes `then`: it is on no picture before the next. */
+const changesAfter = (t: ReturnType<typeof setup>, nth: number, ms: number, then: Words) => { const m = (t.job as any).machine, frame = m.frame.bind(m); let n = 0; m.frame = async (...a: unknown[]) => { const p = await frame(...a); if (++n === nth) t.show(then); await sleep(ms); return p; }; };
+const OPENED = { ...WRITER, "A new window": [600, 300] } as Words;
 test("one look that arrives late is not half a second of a still screen", async () => {
-  const t = setup([["ask help"]], { screen: WRITER }); await t.until("waiting"); const job = t.job as any; job.sent = -1; comesLate(t, 600);
-  setTimeout(() => t.show({ ...WRITER, "A new window": [600, 300] }), 900);      // while the second picture is on its way
-  const p = await job.rest(2000, () => false, 500);
+  const t = setup([["ask help"]], { screen: WRITER }); await t.until("waiting"); const job = t.job as any; job.sent = -1; changesAfter(t, 2, 600, OPENED);
+  const p = await job.rest(20000, () => false, 500, async () => true);
   assert.match((await job.text(p)).words.map((w: any) => w[0]).join(" "), /window/); t.job.stop(); await t.job.finished;
 });
 test("a desktop is not ready after one look that arrives late", async () => {
-  const t = setup([["ask help"]], { screen: WRITER }); await t.until("waiting"); const job = t.job as any; let shown = 0; t.job.on("screen", () => shown++); comesLate(t, 1300);
-  setTimeout(() => t.show({ ...WRITER, "A new window": [600, 300] }), 3200);     // while the picture after the first one is on its way
+  const t = setup([["ask help"]], { screen: WRITER }); await t.until("waiting"); const job = t.job as any; let shown = 0; t.job.on("screen", () => shown++); changesAfter(t, 3, 1300, OPENED);      // the first only waits for the machine
+  const m = job.machine, frame = m.frame.bind(m), asked: number[] = []; let first = 0;
+  m.frame = async (o: any) => { if (o?.waitMs) asked.push(performance.now()); const p = await frame(o); if (o?.waitMs) first ||= performance.now(); return p; };
   let ready = false; const done = job.ready().then(() => (ready = true), () => {});
   while (!ready && shown < 2) await sleep(20);
-  assert.equal(shown, 2, "ready before the second picture was seen"); t.job.stop(); await done; await t.job.finished;
+  // Without the second picture it may only be ready if its last look was asked for long enough after the first one.
+  assert.ok(shown === 2 || asked.at(-1)! - first > 1200, `ready ${Math.round(asked.at(-1)! - first)} ms after the first picture, and the screen has changed since`); t.job.stop(); await done; await t.job.finished;
+});
+test("an unchanged picture counts only up to when it was asked for: the screen that is taken as still was asked for late enough", async () => {
+  // The helper may take it early in its wait, so nobody has seen the screen for the rest of that time.
+  const t = setup([["ask help"]], { screen: WRITER }); await t.until("waiting"); const job = t.job as any, m = job.machine, frame = m.frame.bind(m), asked = new Map<unknown, number>(); let first = 0;
+  m.frame = async (...a: unknown[]) => { const at = performance.now(), p = await frame(...a); asked.set(p, at); await sleep(80); first ||= performance.now(); return p; };
+  job.tapped = performance.now(); const typed = asked.get(await job.still(1500, 120))! - job.tapped;
+  job.sent = -1; first = 0; const last = await job.rest(20000, () => false, 60, async () => true), stepped = asked.get(last)! - first;
+  assert.deepEqual([typed >= 120, stepped >= 60], [true, true], `asked ${Math.round(typed)} ms after the key and ${Math.round(stepped)} ms after the first look`); t.job.stop(); await t.job.finished;
 });
 test("in control: a text that cannot be pasted takes nothing with it that came before", async () => {
   const screen = { ...WRITER, ...BAR("Terminal - user@deskto...") }, t = setup([["ask help"]], { screen, onInput: async () => { await sleep(60); } }); await t.until("waiting"); t.job.take(); t.sent.length = 0;

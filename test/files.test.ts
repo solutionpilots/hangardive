@@ -281,7 +281,7 @@ test("nothing is written while the disk is at its reserve, and a write that fail
 
 test("what is not a list of downloads is an error, not an empty one, and half a piece of data is not the end", async () => {
   const one = download("g1", "a.txt", 3);
-  for (const [at, bad] of [["view", { downloads: "none" }], ["view", { downloads: [{ ...one, size: -1 }] }], ["files", { downloads: undefined }], ["files", { downloads: {} }], ["files", { downloads: [null] }], ["view", { downloads: [], more: "3" }], ["files", { downloads: [], more: -1 }], ["files", { downloads: [], more: undefined }]] as const) {
+  for (const [at, bad] of [["view", { downloads: "none" }], ["view", { downloads: [{ ...one, size: -1 }] }], ["files", { downloads: undefined }], ["files", { downloads: {} }], ["files", { downloads: [null] }], ["view", { downloads: [], more: "3" }], ["view", { more: "3" }], ["files", { downloads: [], more: -1 }], ["files", { downloads: [], more: undefined }]] as const) {
     const give = later(bad), t = job((b) => (b.do !== at ? {} : at === "view" ? give() : bad), answer, { files: memory().keep });
     await t.job.finished;
     assert.equal(t.job.state.status, "failed", JSON.stringify(bad)); assert.match(t.job.state.why, /cannot be read/);

@@ -60,9 +60,11 @@ export function jobList(dir: string, crypt: Crypt, pause = 2000) {
     const texts = (v: unknown): string[] => (Array.isArray(v) ? v.filter((n) => typeof n === "string") : []);
     try { const x = JSON.parse(await crypt.open(readFileSync(path))), all = Array.isArray(x) ? x : x?.jobs; return Array.isArray(all) ? { jobs: all.flatMap(read), holds: texts(x?.holds).filter((n) => ASIDE.test(n)), settled: texts(x?.settled), nr: typeof x?.nr === "string" ? x.nr : "" } : null; } catch { return null; }
   }
-  /** What the written list holds goes, and then the marks of deleted jobs, except where an entry is still there. What cannot be removed is tried again. */
-  const clean = () => {
+  /** What the written list holds goes, and then the marks of deleted jobs, except where an entry is still there. What cannot be removed is tried again.
+   *  `list`: an empty list is removed first, as a mark goes only once no list holds its job. */
+  const clean = (list = () => {}) => {
     back = back.filter((p) => { try { rmSync(p, { force: true }); return false; } catch { return true; } });
+    list();
     if (!older()) for (const n of readdirSync(dir)) if (n.startsWith(MARK) && !existsSync(entry(n.slice(MARK.length)))) try { rmSync(join(dir, n), { force: true }); } catch { /* next time */ }
   };
   /** The entry of a job that runs. Only an id as the app makes them becomes a part of a file name. */
@@ -84,7 +86,7 @@ export function jobList(dir: string, crypt: Crypt, pause = 2000) {
     const path = typeof deleted === "string" && (older() || existsSync(entry(deleted))) ? mark(deleted) : "", made = !!path && !existsSync(path);
     if (made) writeFileSync(path, "", { mode: 0o600 });
     try {
-      if (!all.length) { clean(); rmSync(file, { force: true }); }
+      if (!all.length) clean(() => rmSync(file, { force: true }));
       else if (await crypt.ready()) {
         // A list is written before the entries it settles are removed. It names them, so that one left over does not count.
         try { if (!readdirSync(dir).some((n) => n.startsWith("jobs.running-") || ASIDE.test(n))) named.clear(); } catch { /* then all stay named */ }
@@ -122,13 +124,13 @@ export function jobList(dir: string, crypt: Crypt, pause = 2000) {
       cuts.push(l.jobs.map((j) => ({ ...j, cut: l.nr || n }))); entries.push(path); if (l.nr) l.jobs.forEach((j) => wrote.set(j.id, l.nr));
     }
     back = [...[...held].map((n) => join(dir, n)), ...entries];
-    const found = merge([...cuts, ...lists].flat(), named, new Set(names.filter((n) => n.startsWith(MARK)).map((n) => n.slice(MARK.length))));
+    const marked = new Set(names.filter((n) => n.startsWith(MARK)).map((n) => n.slice(MARK.length))), found = merge([...cuts, ...lists].flat(), named, marked);
     // What an entry says takes its place by when the job started: it can be left from long ago, and then it drops out like any other.
     const late = new Set(cuts.flat().map((j) => j.id)), from = found.filter((j) => late.has(j.id) && j.times?.started), order = found.filter((j) => !from.includes(j));
     for (const j of from) { const at = order.findIndex((o) => (o.times?.started ?? 0) < j.times!.started!); order.splice(at < 0 ? order.length : at, 0, j); }
     const jobs = newest(order);
-    // With nothing left to take over there may still be the mark of a job whose entry is gone by now.
-    try { if (back.length) await save(jobs); else clean(); } catch { /* they stay until a save works */ }
+    // With nothing left to take over there may still be the mark of a job whose entry is gone by now. A list that still holds such a job is written anew first.
+    try { if (back.length || lists.some((l) => l.some((j) => marked.has(j.id)))) await save(jobs); else clean(); } catch { /* they stay until a save works */ }
     return { jobs, lost };
   }
   return { load, save, running };

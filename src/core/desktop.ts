@@ -15,9 +15,6 @@ export const SIGN_IN = "The agent cannot sign in on a machine, so please take ov
 const RESIZED = "The screen size changed.";      // also the words of the helper program
 const OUTSIDE = "The agent's step is outside the screen.";
 const wait = (ms: number, signal?: AbortSignal) => new Promise<void>((r) => { const done = () => { clearTimeout(t); signal?.removeEventListener("abort", done); r(); }, t = setTimeout(done, ms); signal?.addEventListener("abort", done); });
-/** Up to when a picture, asked for at `asked`, is known to show the screen. An unchanged one was held back for the wait, so it counts until that was over and the capture done. However late it arrives, it counts no longer: the clock is read up to here at most. */
-const CAPTURE = 30;
-const shownUntil = (unchanged: boolean, asked: number, waitMs: number) => unchanged ? asked + waitMs + CAPTURE : asked;
 const short = (t: string, n = 80) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
 /** How long each part of a step took, for whoever measures it: event "time". */
 export type Times = { step: string; read: number; check: number; again: number; input: number };
@@ -91,14 +88,14 @@ export class DesktopJob extends Work {
     await this.orLost(this.machine.frame());               // its disk may still be copied, which takes as long as it takes
     let last: Picture | null = null, still = Date.now();
     for (const until = Date.now() + 120000; Date.now() < until && !this.over;) {
-      const asked = Date.now(), p: Picture = await this.orLost(this.machine.frame({ after: last?.seq, waitMs: 300 })), unchanged = p.seq === last?.seq;
-      if (!unchanged) {
+      const asked = Date.now(), p: Picture = await this.orLost(this.machine.frame({ after: last?.seq, waitMs: 300 }));
+      if (p.seq !== last?.seq) {
         this.show(p, null);
         const all = last ? (await this.reader.changed(last.jpeg, p.jpeg, { x: 0, y: 0, w: 1, h: 1 })).all : 1;
         if (all > 0.003) still = Date.now();               // a clock or a blinking caret does not count
       }
       last = p;
-      const quiet = Math.min(Date.now(), shownUntil(unchanged, asked, 300)) - still;
+      const quiet = asked - still;                      // only up to then is it known how the screen was, however late the picture comes
       if (quiet > 1200 && quiet > settles((await this.text(p)).words.map((w) => w[0]).join(" "))) return;
       await wait(60, this.ended.signal);
     }
@@ -282,11 +279,11 @@ export class DesktopJob extends Work {
   }
   /** The screen once it stands still, with all in it that was typed just before, or null if it does not within `ms`. `quiet`: without any input for so long nothing is waited for. */
   private async still(ms = 1500, quiet = 60): Promise<Picture | null> {
-    let asked = performance.now(), p = await this.machine.frame(), since = Math.max(this.tapped, asked - quiet), till = asked;
-    for (const until = performance.now() + ms; Math.min(performance.now(), till) - since < 120;) {
+    let asked = performance.now(), p = await this.machine.frame(), since = Math.max(this.tapped, asked - quiet);      // a picture shows the screen for sure only as it was when it was asked for
+    for (const until = performance.now() + ms; asked - since < 120;) {
       if (performance.now() > until || this.over) return null;
       asked = performance.now();
-      const next = await this.machine.frame({ after: p.seq, waitMs: 40 }); till = shownUntil(next.seq === p.seq, asked, 40); if (await this.moved(p, next)) since = performance.now();
+      const next = await this.machine.frame({ after: p.seq, waitMs: 40 }); if (await this.moved(p, next)) since = performance.now();
       p = next; await wait(10);
     }
     return p;
@@ -349,10 +346,10 @@ export class DesktopJob extends Work {
    *  Otherwise the model guesses how long something takes. Up to two seconds end early, once the screen has reacted to the last step and stood still for half a second. */
   private async rest(ms: number, gone: () => boolean, quiet = 500, there?: (p: Picture) => Promise<boolean>): Promise<Picture> {
     if (ms > 2000 && !there) { await wait(ms, AbortSignal.any([this.ended.signal, this.turn.signal])); return this.machine.frame(); }
-    const until = performance.now() + ms; let till = performance.now(), last = await this.machine.frame(), still = performance.now(), moved = !!there || last.seq !== this.sent; const quietFor = () => Math.min(performance.now(), till) - still;
-    while (!gone() && performance.now() < until && !(there && quietFor() > (last.seq === this.sent ? 3000 : 2000)) && !(moved && quietFor() >= quiet && (!there || await there(last)))) {
-      const waitMs = Math.max(0, Math.ceil(Math.min(100, until - performance.now()))), asked = performance.now(), p = await this.machine.frame({ after: last.seq, waitMs });
-      till = shownUntil(p.seq === last.seq, asked, waitMs);
+    const until = performance.now() + ms; let asked = performance.now(), last = await this.machine.frame(), still = performance.now(), moved = !!there || last.seq !== this.sent;
+    while (!gone() && performance.now() < until && !(there && asked - still > (last.seq === this.sent ? 3000 : 2000)) && !(moved && asked - still >= quiet && (!there || await there(last)))) {
+      const waitMs = Math.max(0, Math.ceil(Math.min(100, until - performance.now())));
+      asked = performance.now(); const p = await this.machine.frame({ after: last.seq, waitMs });
       if (p.seq !== last.seq && (await this.reader.changed(last.jpeg, p.jpeg, { x: 0, y: 0, w: 1, h: 1 })).all > 0.003) { still = performance.now(); moved = true; }
       last = p;
       await wait(10);

@@ -270,6 +270,27 @@ test("deleting a job ends with all of it gone, or all of it there as before and 
     } finally { for (const f of [entry, list]) if (existsSync(f)) lock(f, false); p.end(); }
   }
 });
+test("the mark of a deleted job goes only once a list without it is written: it stays away at every later start", async () => {
+  for (const rest of [[], [job("a")]]) {
+    // As after a deletion that got no further than its mark, while the entry of the job was still there.
+    const p = place(), entry = join(p.dir, "jobs.running-u"); try {
+      const on = p.start(); await on.running(job("u"), "Pay invoice"); const left = readFileSync(entry);
+      await on.save([job("u"), ...rest]); writeFileSync(entry, left); writeFileSync(join(p.dir, "jobs.deleted-u"), "");
+      for (let start = 0; start < 2; start++) assert.deepEqual(ids(await p.start().load()), ids({ jobs: rest }), `start ${start}, ${rest.length} left`);
+      assert.deepEqual(p.files(), rest.length ? ["jobs"] : []);
+    } finally { p.end(); }
+  }
+});
+test("the mark of a deleted job stays while the list that holds the job cannot be changed", { skip: process.platform !== "darwin" }, async () => {
+  const lock = (f: string, on = true) => execFileSync("chflags", [on ? "uchg" : "nouchg", f]);
+  for (const rest of [[], [job("a")]]) {
+    const p = place(), list = join(p.dir, "jobs"); try {
+      await p.start().save([job("u"), ...rest]); writeFileSync(join(p.dir, "jobs.deleted-u"), ""); lock(list);
+      assert.deepEqual(ids(await p.start().load()), ids({ jobs: rest })); lock(list, false);
+      assert.deepEqual(ids(await p.start().load()), ids({ jobs: rest }), `${rest.length} left`);
+    } finally { if (existsSync(list)) lock(list, false); p.end(); }
+  }
+});
 test("the files of a job stay with it in the list, each part with the type it must have", async () => {
   const p = place(); try {
     const held = { id: "f1", name: "a.pdf", size: 3, site: "shop.example", until: 5 }, saved = { id: "f2", name: "b", size: 0, site: "", saved: true }, gone = { id: "f3", name: "c", size: 9, site: "", why: "the download failed" };

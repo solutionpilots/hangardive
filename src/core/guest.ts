@@ -144,7 +144,7 @@ export class Guest {
     if (!v.ok) throw new Error(v.why);
     this.at = { doc: String(v.doc), page: String(v.page), query: String(v.query ?? "") };
     const { downloads, more, files, ...page } = v;          // `files` is for the models, and only the job says it
-    return downloads === undefined ? page : { ...page, ...this.read(downloads, more) };
+    return downloads === undefined && more === undefined ? page : { ...page, ...this.read(downloads, more) };
   }
   /** `more`: how many there are beyond the list. */
   private read(downloads: unknown, more: unknown): { downloads: Download[]; more: number } {
