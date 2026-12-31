@@ -27,7 +27,7 @@ body:
     id: versions
     attributes:
       label: Versions
-      placeholder: HangarDive 0.3.1, macOS 26.1, Mac mini M4
+      placeholder: HangarDive 0.4.0, macOS 26.1, Mac mini M4
     validations:
       required: true
   - type: textarea
