@@ -106,6 +106,24 @@ function earlier(t) {
 const word = (s) => (s.help ? "Needs you" : WORDS[s.status]);
 /** What is left of a job that has ended: the browser's machine, a copy, or the machine itself. */
 const after = (m) => (!m ? "The VM and its data are deleted." : m.trouble === "unclean" ? `“${m.name}” was not shut down cleanly. Review its restore points.` : m.keep ? `Everything stays on “${m.name}”.` : m.trouble ? `The copy of “${m.name}” could not be deleted yet. HangarDive tries again.` : `The copy of “${m.name}” and its data are deleted.`);
+/** What the job contacted and what it was refused. A row stays the same element while the list grows: a button that is moved or replaced while it is pressed would not hear the click. */
+const rowsOf = new Map(); let rowsFor = "";
+function sites(s) {
+  const hosts = s?.hosts ?? [], no = hosts.filter((h) => h.endsWith(" (blocked)")).length, yes = hosts.length - no, cut = s?.unlisted ?? {}, plus = (on) => (on ? "+" : ""), box = $("sites").querySelector("ul");
+  $("sites").querySelector("summary").textContent = [`${yes}${plus(cut.reached)} ${s?.machine ? "" : yes === 1 ? "site " : "sites "}contacted`, no && `${no}${plus(cut.refused)} refused`].filter(Boolean).join(", ");
+  if (rowsFor !== (s?.id ?? "")) { rowsFor = s?.id ?? ""; rowsOf.clear(); box.replaceChildren(); }
+  const row = (text) => { let li = rowsOf.get(text); if (!li) rowsOf.set(text, (li = item(text))); return li; }, offers = new Map((s?.offers ?? []).map((o) => [`${o.what} (blocked)`, o]));
+  [...hosts, ...(cut.reached ? ["and more that were contacted"] : []), ...(cut.refused ? ["and more that were refused"] : [])].forEach((text, i) => { const li = row(text); add(li, s.id, offers.get(text)); if (box.children[i] !== li) box.insertBefore(li, box.children[i] ?? null); });
+}
+/** Beside a refused address: a quiet way to add it, never a suggestion. The question comes from the app itself. */
+function add(li, job, o) {
+  let b = li.querySelector("button"), t = li.querySelector("small"); if (!o) { b?.remove(); t?.remove(); return; }
+  if (!b) {
+    b = document.createElement("button"); t = document.createElement("small"); t.role = "status"; b.textContent = "Add to this workspace…"; b.setAttribute("aria-label", `Add ${o.what} to this workspace…`); li.append(b, t);
+    b.onclick = async () => { b.disabled = true; t.textContent = ""; const bad = await window.hangardive.addRefused(job, o.what).catch(() => "This did not work. Nothing was added."); b.disabled = false; if (bad && !b.hidden) t.textContent = bad; };      // if it worked, the new state has said so already
+  }
+  if (b.hidden !== o.added) { b.hidden = o.added; t.textContent = o.added ? "Added, counts from the next job on" : ""; }
+}
 /** For which job and website a login can be entered right now. What was typed goes away with that. */
 let loginFor = "";
 const LOGIN = ["user", "password", "code"], clearLogin = () => { for (const f of LOGIN) $(`login-${f}`).value = ""; $("login-problem").textContent = ""; };
@@ -118,9 +136,7 @@ function show(s) {
   $("what").placeholder = open ? "Ask more about this" : live ? "Add an instruction" : s ? "Describe another job" : chosenMachine === null ? "Describe a job" : `Describe a job for ${machine()?.name ?? space()?.name ?? "the browser"}`;
   $("take").hidden = !["running", "waiting", "paused", "open"].includes(s?.status); $("give").hidden = $("paste").hidden = s?.status !== "takeover";
   $("allowed").hidden = !live || !s.allowed.length; $("sites").hidden = !live || !s.hosts.length;
-  const no = s?.hosts.filter((h) => h.endsWith(" (blocked)")).length ?? 0, cut = s?.unlisted ?? {}, plus = (on) => (on ? "+" : "");
-  $("sites").querySelector("summary").textContent = !s ? "" : s.machine ? [`${s.hosts.length - no}${plus(cut.reached)} contacted`, no && `${no}${plus(cut.refused)} refused`].filter(Boolean).join(", ") : `${s.hosts.length}${plus(cut.reached || cut.refused)} ${s.hosts.length === 1 ? "site" : "sites"} contacted`;
-  $("sites").querySelector("ul").replaceChildren(...(s?.hosts ?? []).map((h) => item(h)), ...(cut.reached ? [item("and more that were contacted")] : []), ...(cut.refused ? [item("and more that were refused")] : []));
+  sites(s);
   $("allowed").querySelector("ul").replaceChildren(...(s?.allowed ?? []).map((t) => item(t || "Button without a name")));
   $("title").textContent = s?.title ?? "HangarDive"; const { before, turn } = turns(s);
   const text = s ? word(s) + (s.why ? `: ${s.why}` : "") : "No job yet";

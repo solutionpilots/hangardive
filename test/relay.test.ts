@@ -35,6 +35,12 @@ test("plain web pages pass, with body and headers, but nothing meant for the rel
   assert.equal((await ask("http://update.googleapis.com/x")).code, 403);
   assert.deepEqual(seen, ["site.example true", "router.example false", "gone.example true"]);
 });
+test("the port belongs to what was refused, the usual one too", async () => {
+  const told: string[] = [], r = new Relay((h, ok, port) => told.push(`${h} ${port} ${ok}`), async () => { throw new Blocked("no"); }); await r.ready;
+  for (const to of ["login.example.com:443", "login.example.com:8443", "[2606:4700::1111]:443"]) { const c = connect(r.path); c.write(`CONNECT ${to} HTTP/1.1\r\nHost: x\r\n\r\n`); await new Promise((ok) => c.once("data", ok)); c.destroy(); }
+  for (const path of ["http://login.example.com/", "http://login.example.com:8080/"]) await new Promise((ok, no) => request({ socketPath: r.path, path }, (a) => { a.resume(); a.on("end", ok); }).on("error", no).end());
+  assert.deepEqual(told, ["login.example.com 443 false", "login.example.com 8443 false", "2606:4700::1111 443 false", "login.example.com 80 false", "login.example.com 8080 false"]); r.close();
+});
 test("a tunnel passes bytes both ways; closing the relay cuts it and removes the socket", async () => {
   const no = connect(relay.path); no.write("CONNECT router.example:443 HTTP/1.1\r\nHost: x\r\n\r\n"); assert.match(String(await new Promise((r) => no.once("data", r))), /^HTTP\/1.1 403/);
   const c = connect(relay.path); c.on("error", () => {}); c.write("CONNECT site.example:443 HTTP/1.1\r\nHost: x\r\n\r\n"); assert.match(String(await new Promise((r) => c.once("data", r))), /^HTTP\/1.1 200/);

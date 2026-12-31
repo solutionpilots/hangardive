@@ -62,10 +62,10 @@ export class Relay {
   private dialing = 0;                                     // name lookups share few threads with the rest of the app
   private queue: (() => void)[] = [];
 
-  /** `seen` hears every host name and whether it was reached for. Nothing else of the traffic is looked at. */
-  constructor(seen: (host: string, allowed: boolean) => void, dial: Dial = dialPublic) {
+  /** `seen` hears every host name with its port, and whether it was reached for. Nothing else of the traffic is looked at. */
+  constructor(seen: (host: string, allowed: boolean, port: number) => void, dial: Dial = dialPublic) {
     const out = async (address: string, normal: number, secure = false) => {
-      const u = new URL(`${secure ? "https" : "http"}://${address}`), host = u.hostname.replace(/^\[|\]$/g, "");
+      const u = new URL(`${secure ? "https" : "http"}://${address}`), host = u.hostname.replace(/^\[|\]$/g, ""), port = +u.port || normal;
       if (HOME.has(host)) throw new Blocked("the browser itself, not a site");
       if (host.length > 253) throw new Blocked("not a name");
       if (this.open.size + this.dialing + this.queue.length > 512) throw new Error("too many connections");
@@ -73,10 +73,10 @@ export class Relay {
       if (this.closed) throw new Error("closed");
       this.dialing++;
       try {
-        const s = await dial(host, +u.port || normal, this.end.signal);
+        const s = await dial(host, port, this.end.signal);
         if (this.closed) { s.destroy(); throw new Error("closed"); }
-        this.keep(s); seen(host, true); return s;
-      } catch (e) { if (!this.closed) seen(host, !(e instanceof Blocked)); throw e; }
+        this.keep(s); seen(host, true, port); return s;
+      } catch (e) { if (!this.closed) seen(host, !(e instanceof Blocked), port); throw e; }
       finally { this.dialing--; this.queue.shift()?.(); }
     };
     const code = (e: unknown) => (e instanceof Blocked ? 403 : 502);

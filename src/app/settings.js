@@ -185,3 +185,5 @@ function updates(r, problem = "") {
 $("update-auto").onchange = async () => updates(await window.settings.updateAuto($("update-auto").value === "yes"));
 const seeUpdates = () => window.settings.updates().then((r) => updates(r));
 window.settings.onUpdates(seeUpdates); void seeUpdates();
+// The main window can add a target. Only that page is drawn: a button elsewhere may be pressed right now.
+window.settings.onSpaces(async () => { const r = await window.settings.get(); if (now && r.ok) drawSpaces((now = r.ok)); });

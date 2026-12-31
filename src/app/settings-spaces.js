@@ -1,6 +1,6 @@
 // The network list that machines and workspaces share, and the "Workspaces" page.
 const SAYS = { off: "The machine can reach nothing.", only: "The targets below and nothing else, with any program.", internet: "Everything public, but not your internal network.", all: "The internet and your internal network, not your Mac itself." };
-/** The network row and its list. `now`: what is set. `save` sends { network } or { targets }. `problem` tells what is wrong with a typed target. */
+/** The network row and its list. `now`: what is set. `save` sends { network }, or { targets } with the list that was `seen` before, as it may have changed elsewhere. `problem` tells what is wrong with a typed target. */
 const wire = (c, now, save, problem) => {
   const e = (name) => c.querySelector(`[name=${name}]`), add = async () => {
     const typed = e("target").value.trim(); if (!typed) return;
@@ -9,7 +9,7 @@ const wire = (c, now, save, problem) => {
     e("allow").disabled = false;
     if (r.error) return problem(r.error);
     e("target").value = "";
-    await save({ targets: [...now().targets, r.ok] });
+    await save({ targets: [...now().targets, r.ok], seen: now().targets });
   };
   e("network").onchange = () => save({ network: e("network").value });
   e("allow").onclick = add; e("target").onkeydown = (k) => { if (k.key === "Enter") { k.preventDefault(); void add(); } };
@@ -18,7 +18,7 @@ const reach = (c, { network, targets }, during, save, says = SAYS, warn = false)
   c.querySelector("[name=network]").value = network; c.querySelector("small.network").textContent = says[network]; c.querySelector("small.network").classList.toggle("warn", warn);
   c.querySelector(".targets").hidden = network !== "only" && during !== "only";
   c.querySelector(".targets ul").replaceChildren(...targets.map((t) => {
-    const li = $("target").content.firstElementChild.cloneNode(true), name = !/^[\d./]+$/.test(t.to), box = li.querySelector("input"), others = (f) => save({ targets: targets.flatMap((o) => (o === t ? f : [o])) });
+    const li = $("target").content.firstElementChild.cloneNode(true), name = !/^[\d./]+$/.test(t.to), box = li.querySelector("input"), others = (f) => save({ targets: targets.flatMap((o) => (o === t ? f : [o])), seen: targets });
     li.querySelector("b").textContent = t.to; li.querySelector("small").textContent = t.ports ? `${/[-,]/.test(t.ports) ? "Ports" : "Port"} ${t.ports.replaceAll(",", ", ")}` : "All ports";
     li.querySelector(".inside").hidden = !name; li.querySelector(".inside").title = "This name leads to a computer in your internal network. Without this, such an answer is refused."; box.checked = t.inside;
     box.onchange = () => others([{ ...t, inside: box.checked }]);

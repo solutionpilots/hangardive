@@ -10,7 +10,7 @@ Below the text you choose the two models and see who receives what the agent see
 
 ## While it runs
 
-While the job runs, its steps appear one below the other, with the live view of the browser beside them. Below the live view you find the contacted sites, folded up, and what you allowed. Write into the same field to add an instruction.
+While the job runs, its steps appear one below the other, with the live view of the browser beside them. Below the live view you find the contacted sites and what was refused, folded up, and what you allowed. With **Only these**, a refused address can be [added to the workspace](network.md#a-refused-address) from there. Write into the same field to add an instruction.
 
 You can also choose other models there: they count from the next step on, and the app asks first if someone new would receive what the agent sees.
 
