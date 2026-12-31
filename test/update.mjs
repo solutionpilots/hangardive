@@ -14,9 +14,9 @@ const old = plist("CFBundleShortVersionString", join(from, "release/HangarDive.a
 assert.notEqual(plist("CFBundleIdentifier", join(from, "release/HangarDive.app")), "com.solutionpilots.hangardive");
 // An old version from before the progress is only tried with what it can do.
 const shows = readFileSync(join(from, "release/HangarDive.app/Contents/Resources/app/src/app/settings.html"), "utf8").includes("update-bar");
-let zip = join(to, "HangarDive.zip"), info = join(to, "update.json"), app, hold = false;
+let zip = join(to, "HangarDive.zip"), info = join(to, "update.json"), app, hold = false, asked = 0;
 const server = createServer((q, r) => {
-  if (q.url.startsWith("/file/")) { const f = q.url.endsWith(".zip") ? zip : info, size = statSync(f).size, half = hold && f === zip; r.writeHead(200, { "content-type": "application/octet-stream", "content-length": size }); createReadStream(f, half ? { end: Math.floor(size / 2) - 1 } : {}).pipe(r, { end: !half }); }
+  if (q.url.startsWith("/file/")) { const f = q.url.endsWith(".zip") ? zip : info; if (f === zip) asked++; const size = statSync(f).size, half = hold && f === zip; r.writeHead(200, { "content-type": "application/octet-stream", "content-length": size }); createReadStream(f, half ? { end: Math.floor(size / 2) - 1 } : {}).pipe(r, { end: !half }); }
   else if (q.url.startsWith("/old/")) { r.writeHead(404); r.end(); }
   else { r.writeHead(302, { location: `/file/${q.url.split("/").pop()}` }); r.end(); }
 });
@@ -24,7 +24,8 @@ const until = async (f, ms, what) => { for (const end = Date.now() + ms; Date.no
 const running = () => spawnSync("pgrep", ["-f", join(at, "Contents/MacOS/HangarDive")]).stdout.toString().split("\n").filter(Boolean).map(Number);
 const fresh = async () => { rmSync(at, { recursive: true, force: true }); execFileSync("ditto", [join(from, "release/HangarDive.app"), at]); assert.equal(version(), old);
   app = await _electron.launch({ executablePath: join(at, "Contents/MacOS/HangarDive"), args: ["--background", "--use-mock-keychain"], cwd: "/", env: { HOME: process.env.HOME, PATH: "/usr/bin:/bin", TMPDIR: process.env.TMPDIR } }); const win = await app.firstWindow();
-  const opened = app.waitForEvent("window"); await app.evaluate(({ Menu }) => { Menu.getApplicationMenu().items[0].submenu.items.find((i) => i.label === "Check for Updates…").click(); }); const settings = await opened; await text(settings, "is available"); await settings.click("#update-go"); return { win, settings }; };
+  const opened = app.waitForEvent("window"); await app.evaluate(({ Menu }) => { Menu.getApplicationMenu().items[0].submenu.items.find((i) => i.label === "Check for Updates…").click(); }); const settings = await opened; await text(settings, "is available");
+  const before = asked; await settings.waitForTimeout(1500); assert.equal(asked, before, "loaded without being told to"); await settings.click("#update-go"); return { win, settings }; };
 const kept = async () => { const at = join(await app.evaluate(({ app }) => app.getPath("userData")), "update"); return existsSync(at) ? readdirSync(at) : []; };
 const text = (s, r) => s.waitForFunction((x) => new RegExp(x).test(document.getElementById("update-text").textContent), r, { timeout: 90000 });
 try {
