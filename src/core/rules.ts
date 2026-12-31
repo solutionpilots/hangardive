@@ -30,11 +30,18 @@ const PERSONAL = /mail|passw|kennw|iban|phone|telefon|\(tel\)|mobil|konto|accoun
 const SMALL = /(?<!\p{L})(my|your|our|the|this|mein|dein|ihr|unser|dies)(e|en|er|es|em)?(?!\p{L})|(?<!\p{L})(der|die|das|den)(?!\p{L})/gu;
 /** Without signs nobody sees, such as soft hyphens: they would hide a word. The guest does the same in `clean`. */
 export const visible = (s: string) => s.replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]|[^\P{Cc}\s]/gu, "");
+const CYRILLIC = "АВЕКМНОРСТУХаеорсухіІЈѕЅ", GREEK = "ΑΒΕΖΗΙΚΜΝΟΡΤΥΧο", ALIKE = new Map([...CYRILLIC + GREEK].map((c, i) => [c, "ABEKMHOPCTYXaeopcyxiIJsSABEZHIKMNOPTYXo"[i]]));
+/** Letters of other alphabets that look like ours, for words that have no others: nobody sees the difference in “Dеlete”, and Apple's text recognition returns OK with a Cyrillic O now and then. A real word in these alphabets has letters without a double. */
+export const latin = (t: string) => { const all = [...t.replace(/[^\p{L}]/gu, "")]; return all.some((c) => ALIKE.has(c)) && all.every((c) => ALIKE.has(c) || /\p{Script=Latin}/u.test(c)) ? [...t].map((c) => ALIKE.get(c) ?? c).join("") : t; };
+/** What an address escapes, piece by piece: one that is broken hides no other. */
+const unescaped = (s: string) => s.replace(/(?:%[\da-f]{2})+/gi, (p) => new TextDecoder().decode(Uint8Array.from(p.slice(1).split("%"), (h) => parseInt(h, 16))));
+/** Everything as it is written: an address only as a whole, letters as they are. */
+const whole = (s: string) => { try { return decodeURIComponent(s.replaceAll("+", " ")); } catch { return s; } };
+/** Whether text is read as a person would see it or as it is written, see `judge`. */
+let seen = true;
 /** One spelling for all: no little words such as "my", no camelCase, no address escapes. */
 function plain(s: string) {
-  let t = s;
-  try { t = decodeURIComponent(s.replaceAll("+", " ")); } catch { /* not an address */ }
-  return visible(t).normalize("NFKC").replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").toLowerCase().replace(SMALL, " ").replace(/\s+/g, " ").trim();
+  return visible(seen ? unescaped(s.replaceAll("+", " ")) : whole(s)).normalize("NFKC").replace(/\p{L}+/gu, (w) => (seen ? latin(w) : w)).replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").toLowerCase().replace(SMALL, " ").replace(/\s+/g, " ").trim();
 }
 const path = (address: string) => address.replace(/^[a-z]+:\/\/[^/]*/i, "");
 /** The address where every sign-in through OAuth begins says "authorize", and nobody agrees to anything by that. Only for the rule about accepting. */
@@ -48,7 +55,14 @@ export function promises(label: string): string[] {
 export const HEAVY = KINDS.filter(([, heavy]) => heavy).map(([name]) => name);
 
 /** `own`: words the person added. A step whose texts contain one of them always asks. `stay`: the person wants to stay signed in where a website offers it. */
+/** Reads everything twice, as a person sees it (letters that look like ours as ours, a broken address piece by piece) and as it is written. What either finds counts: reading “ΝΑΙ” as “NAI” must not lose an own word in Greek, nor “Nο thanks” become a refusal that nobody checks. */
 export function judge(f: Facts, act: Action = { do: "click" }, own: string[] = [], stay = false): Verdict {
+  const a = once(f, act, own, stay); let b: Verdict;
+  seen = false; try { b = once(f, act, own, stay); } finally { seen = true; }
+  if (JSON.stringify(a) === JSON.stringify(b)) return a;
+  return { reasons: [...new Set([...a.reasons, ...b.reasons])], heavy: a.heavy || b.heavy, repeat: a.repeat && b.repeat, ...(a.quiet && b.quiet ? { quiet: true } : {}) };
+}
+function once(f: Facts, act: Action, own: string[], stay: boolean): Verdict {
   // A link to "#" goes nowhere, so the address of the page in it says nothing.
   const v = check(act.do === "click" && f.href === `${f.page}${f.query.split("#")[0]}#` ? { ...f, href: "#" } : f, act);
   if (stay && accepts(f, act)) {

@@ -137,6 +137,8 @@ const token = async () => (more.token ? (await safeStorage.decryptStringAsync(Bu
 const releasedIn = (space: string) => (space ? more.opened : more.released);
 /** What a job in this workspace gets: its logins, as far as they are still on at that moment, the person's own words, and sign-ins that were kept. */
 export const extra = (space = "", at = spaceOf(space)!, given = releasedIn(space)): Extra => {
+  // The permission from the start of the job. Taken away and given again, it counts from the next job on.
+  const free = (id: string) => releasedIn(space).some((o) => o.id === id && given.includes(o)) && at.logins[id] === "alone" && spaceOf(space)?.logins[id] === "alone";
   /** Logins the person saved while this job waited for them. */
   const added = new Set<string>();
   return { logins: () => { const now = spaceOf(space); return more.logins.filter((l) => added.has(l.id) && !!now && Object.hasOwn(now.logins, l.id)).concat(loginsIn(more.logins, at, now)); }, add: {
@@ -158,9 +160,8 @@ export const extra = (space = "", at = spaceOf(space)!, given = releasedIn(space
   if (l.source === "1password" && (!mine || part === "code" && !opened!.secret.code)) return readOnePassword(l, part, await token(), signal);
   if (!opened || opened.id !== l.id || Date.now() > opened.until) throw new Error("the login has to be confirmed again");
   return partOf(opened.secret, part);
-}, words: [...more.words, ...at.words], release: async (l, signal) => {
-  // The one from the start of the job. Taken away and given again, it counts from the next job on.
-  const r = given.find((o) => o.id === l.id), may = () => !!r && releasedIn(space).includes(r) && at.logins[l.id] === "alone" && spaceOf(space)?.logins[l.id] === "alone"; if (!r || !may()) return false;
+}, words: [...more.words, ...at.words], released: (l) => free(l.id), release: async (l, signal) => {
+  const r = given.find((o) => o.id === l.id), may = () => free(l.id); if (!r || !may()) return false;
   const secret: Secret = l.source === "1password" ? (await openOnePassword(l, await token(), signal)).secret : JSON.parse((await safeStorage.decryptStringAsync(Buffer.from(r.data, "base64"))).result);
   if (signal.aborted || !may()) return false;
   keep(l.id, secret); return true;

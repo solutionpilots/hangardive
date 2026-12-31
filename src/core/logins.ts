@@ -75,26 +75,28 @@ export class Veil {
   /** A short one counts only as a whole word, or half of a page would go. */
   private find(v: string, flags: string) { const q = v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); return new RegExp(v.length > 4 ? q : `(?<![\\p{L}\\p{N}])${q}(?![\\p{L}\\p{N}])`, flags); }
   /** One piece of an address, decoded up to three times. */
-  private piece(p: string): string {
+  private piece(p: string, but: string): string {
     let v = p;
     for (let n = 0; n < 4; n++) {
-      for (const t of [v, Buffer.from(v, "base64").toString()]) for (const [s, name] of this.raw) if (this.find(s, "iu").test(t)) return name;
+      for (const t of [v, Buffer.from(v, "base64").toString()]) for (const [s, name] of this.raw) if (name !== but && this.find(s, "iu").test(t)) return name;
       let next = v; try { next = decodeURIComponent(v.replaceAll("+", " ")); } catch { /* not encoded */ }
       if (next === v) break;
       v = next;
     }
     return p;
   }
-  private address(a: string) { return a.split(/([/?#&;=]+)/).map((p, n) => (n % 2 || !p ? p : this.piece(p))).join(""); }
-  over<T>(x: T): T {
+  private address(a: string, but: string) { return a.split(/([/?#&;=]+)/).map((p, n) => (n % 2 || !p ? p : this.piece(p, but))).join(""); }
+  /** The same for what the person wrote: a user name they mention themselves, often an e-mail address, is part of the job. */
+  own<T>(x: T): T { return this.over(x, `<${PART_NAMES.user}>`); }
+  over<T>(x: T, but = ""): T {
     if (!this.on) return x;
     if (typeof x === "string") {
-      let s = x.replace(/https?:\/\/[^\s"<>]+/g, (a) => this.address(a));
-      for (const [v, name] of [...this.known].sort((a, b) => b[0].length - a[0].length)) s = s.replace(this.find(v, name === "<user name>" ? "gu" : "giu"), () => name);      // a page may show a password in capitals. A user name can be an ordinary word
+      let s = x.replace(/https?:\/\/[^\s"<>]+/g, (a) => this.address(a, but));
+      for (const [v, name] of [...this.known].filter(([, n]) => n !== but).sort((a, b) => b[0].length - a[0].length)) s = s.replace(this.find(v, name === `<${PART_NAMES.user}>` ? "gu" : "giu"), () => name);      // a page may show a password in capitals. A user name can be an ordinary word
       return s as T;
     }
-    if (Array.isArray(x)) return x.map((y) => this.over(y)) as T;
-    if (x && typeof x === "object") return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, this.over(k === "query" && typeof v === "string" ? this.address(v) : v)])) as T;
+    if (Array.isArray(x)) return x.map((y) => this.over(y, but)) as T;
+    if (x && typeof x === "object") return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, this.over(k === "query" && typeof v === "string" ? this.address(v, but) : v, but)])) as T;
     return x;
   }
 }

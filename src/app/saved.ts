@@ -55,7 +55,7 @@ export function readSaved(text: string): { settings: Settings; keys: Record<stri
     logins: each(m.logins, "saved logins", readLogin), words: readWords(each(m.words, "your own words that always ask", (w) => { text1(w); return w; })),
     clients: each(m.clients, "programs that may hand over jobs", (c) => { text1(c?.name, c?.agreed); return c; }), token: typeof m.token === "string" ? m.token : "", mode: readMode(m.mode),
     released: each(m.released, "which logins are released", (r) => { text1(r?.id, r?.data); return r; }),
-    base: base(m.base), spaces: later(m.spaces, "workspaces", (w) => fitModels(readWorkspace(w, (what) => lost.add(what)), settings.providers)).filter((w, i, all) => all.findIndex((o) => o.id === w.id || o.name.toLowerCase() === w.name.toLowerCase()) === i),
+    base: base(m.base), spaces: later(m.spaces, "workspaces", (w) => fitModels(readWorkspace(w, (what) => lost.add(what)), settings.providers)).filter((w, i, all) => { const first = all.findIndex((o) => o.id === w.id || o.name.toLowerCase() === w.name.toLowerCase()) === i; if (!first) lost.add("workspaces"); return first; }),
     links: later(m.links, "connected programs", (l) => { text1(l?.id, l?.program, l?.hash); return { id: l.id, program: l.program, hash: l.hash }; }),
     opened: later(m.opened, "which logins are released", (r) => { text1(r?.id, r?.data); return { id: r.id, data: r.data }; }),
     updates: m.updates !== false, offer: m.offer !== false, panel: m.panel !== false,
@@ -64,6 +64,8 @@ export function readSaved(text: string): { settings: Settings; keys: Record<stri
   if (m.token === undefined ? cut : typeof m.token !== "string") lost.add("the access to 1Password");
   if (!forBrowser(m.browser?.mode)) lost.add("what the browser reaches");
   if (m.mode === undefined ? cut : m.mode !== more.mode) lost.add("how much jobs ask");
+  if (newer && m.mode === undefined) lost.add("how much jobs ask");
+  if (newer && m.words === undefined) lost.add("your own words that always ask");
   if (cut) lost.add("whatever stood at the end of the file");
   if (m.updates !== undefined && typeof m.updates !== "boolean") lost.add("whether the app updates itself");
   if (lost.size) { more.mode = "ask"; for (const w of more.spaces) w.mode = "ask"; }

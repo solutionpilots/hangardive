@@ -329,6 +329,8 @@ export abstract class Work extends EventEmitter {
     this.set({ mode, steps: [...this.state.steps, { text: MODES[mode] + (why && `: ${why}`), kind: why ? "step" as const : "person" as const }].slice(-300), ...(this.state.ask ? { ask: null, status: "running" as const } : {}) });
     answer?.(false);
   }
+  /** Passwords and codes that were filled in, taken out of what the person wrote and of what was done before a model gets it. */
+  hide<T>(x: T): T { return this.veil.own(x); }
   protected listAllowed() { this.set({ allowed: [...this.allowed.values()].map((a) => a.label) }); }
   /** Takes back every approval for the rest of the job, also for a click that has not left yet. */
   forget() {

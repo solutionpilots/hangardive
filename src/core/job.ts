@@ -38,9 +38,9 @@ const VERIFY = /authenticat|one.?time|(?<!\p{L})(code|otp|totp|verify|verificati
 /** The app or the code itself, not "another method" or a plain "Verify". */
 const APP = /authenticator|(one.?time|verification|security|6.?digit) (code|password)|(?<!\p{L})t?otp(?!\p{L})|einmal(code|passwort|kennwort)|(bestätigungs|prüf|sicherheits)code/iu;
 const LOGIN_MS = 180000;                                    // one approved sign-in has to be finished by then
-/** What a job may use besides the page: saved logins with a way to read them, the person's own words that always ask, who sent it, and how much it asks. `release` opens a login the person has released for use without them, else false. `remember`: accept when a website offers to stay signed in. `kept`: sign-ins from the last job go in, and those of this one are kept. `linger`: how long the machine stays after an answer, so that the person can ask more. */
+/** What a job may use besides the page: saved logins with a way to read them, the person's own words that always ask, who sent it, and how much it asks. `release` opens a login the person has released for use without them, else false. `released`: whether it still is. `remember`: accept when a website offers to stay signed in. `kept`: sign-ins from the last job go in, and those of this one are kept. `linger`: how long the machine stays after an answer, so that the person can ask more. */
 /** `patience`: how long to wait for a model that does not answer. */
-export type Extra = { patience?: Patience; logins?: () => Login[]; read?: ReadPart; words?: string[]; client?: string; mode?: Mode; release?: (l: Login, signal: AbortSignal) => Promise<boolean>; linger?: number; remember?: boolean; kept?: Kept; add?: { may: (site: string) => boolean; save: (site: string, x: NewLogin, still: () => boolean) => Promise<string> } };
+export type Extra = { patience?: Patience; logins?: () => Login[]; read?: ReadPart; words?: string[]; client?: string; mode?: Mode; release?: (l: Login, signal: AbortSignal) => Promise<boolean>; released?: (l: Login) => boolean; linger?: number; remember?: boolean; kept?: Kept; add?: { may: (site: string) => boolean; save: (site: string, x: NewLogin, still: () => boolean) => Promise<string> } };
 /** A login the person enters while a job waits for it. */
 export type NewLogin = { user: string; password: string; code: string };
 const SIGNS_IN = /log ?-?(in|on)\b|sign ?-?(in|on)\b|anmeld|einlogg|passw|kennwort|\baccount\b|\bkonto\b/i;
@@ -48,8 +48,8 @@ const SIGNS_IN = /log ?-?(in|on)\b|sign ?-?(in|on)\b|anmeld|einlogg|passw|kennwo
 export type Kept = { load: () => Promise<string>; save: (cookies: string) => Promise<void> };
 /** One approved sign-in on one website: each part of the login goes in once, and the form that was just filled in goes out once without another question.
  *  `form` and `to` are the form that was approved and where it sends. Only after its button was pressed (`sent`) and a new page has loaded, a next form on the same website that sends
- *  to the same one may take the remaining parts: password or code on a page of their own. `filled`: something went in and is not sent yet. */
-type SignIn = { login: Login; site: string; until: number; used: Set<Part>; form: string; to: string; top: string; sent: boolean; filled: boolean; end: AbortController };
+ *  to the same one may take the remaining parts: password or code on a page of their own. `filled`: something went in and is not sent yet. `alone`: nobody was asked because the login is released, so it lasts only as long as that. One the person has just entered needs no release. */
+type SignIn = { login: Login; site: string; until: number; used: Set<Part>; form: string; to: string; top: string; sent: boolean; filled: boolean; alone: boolean; end: AbortController };
 /** The page a sign-in form belongs to; the guest puts it before the colon. */
 const doc = (form: string) => form.split(":")[0];
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -84,6 +84,7 @@ export class Job extends Work {
   private signIn: SignIn | null = null;
   private within = false;                                  // the current step chooses something on the sign-in pages, such as how to verify
   private offered = "";                                    // the page where skipping "stay signed in" was refused once
+  private beside = false;                                  // the current step only shows something on the page of the sign-in, such as closing a notice
   private leaning: SignIn | null = null;                   // the current step has no other permission than this sign-in
 
   constructor(title: string, start: StartVm, planner: Planner, everyMs = 250, parkMs = 30 * 60000, second: Judge | null = null, blank = false, extra: Extra = {}) {
@@ -154,6 +155,7 @@ export class Job extends Work {
       if (stale && picture) { picture = await this.guest.screen().then((s) => s.jpeg, () => undefined); if (this.over) return last; if (takes !== this.takes) continue; }
       stale = false;
       this.set({ page: this.veil.over(view.page) });
+      if (this.signIn && !this.signIn.sent && view.doc !== this.signIn.top) this.endSignIn();      // another page came before the form was sent
       const names = this.extra.read ? loginsAt(this.extra.logins?.() ?? [], view.page) : [];
       let next: Awaited<ReturnType<Planner>>;
       try { next = await this.thisTurn((signal) => this.planner(this.veil.over(names.length ? { ...view, logins: names } : view), this.veil.over(last), signal, picture)); }
@@ -209,7 +211,7 @@ export class Job extends Work {
       if (last.result === "done") { tried.set(again, times + 1); this.note(did + (last.why ? `, but ${this.veil.over(last.why)}` : "")); }              // one that did not happen counts as a miss below
       const s = this.signIn;
       if (s && last.result === "done") {
-        if (this.leaning !== s) { if (s.sent && !this.within) this.endSignIn(); }              // the agent went on to something else
+        if (this.leaning !== s) { if (!this.within && (s.sent || !this.beside)) this.endSignIn(); }              // the agent went on to something else
         else if (act.do === "login") s.filled = true;
         else s.sent = true;
       }
@@ -305,7 +307,7 @@ export class Job extends Work {
 
   /** How long the guest may still act. */
   private leaves = () => (this.leaning ? this.leaning.until - Date.now() : 60000);
-  private valid(s: SignIn) { return this.signIn === s && Date.now() < s.until && (this.extra.logins?.() ?? []).some((l) => l.id === s.login.id && l.ref === s.login.ref && JSON.stringify(l.sites) === JSON.stringify(s.login.sites)); }
+  private valid(s: SignIn) { return this.signIn === s && Date.now() < s.until && (!s.alone || this.extra.released?.(s.login) !== false) && (this.extra.logins?.() ?? []).some((l) => l.id === s.login.id && l.ref === s.login.ref && JSON.stringify(l.sites) === JSON.stringify(s.login.sites)); }
   private endSignIn() { this.signIn?.end.abort(); this.signIn = null; }
   /** The approved sign-in, if this is its website and a form that only signs in, and it sends to a website of that login. */
   /** The next form may only take what comes later in a sign-in: after the password a code, never the name or password again. */
@@ -324,7 +326,7 @@ export class Job extends Work {
   }
   private async decide(facts: Facts, act: Action, takes: number): Promise<boolean | string> {
     if (this.over || takes !== this.takes) return false;
-    this.recalled = false; this.leaning = null; const top = this.target!.doc;
+    this.recalled = this.beside = false; this.leaning = null; const top = this.target!.doc;
     const verdict = judge(facts, act, this.extra.words, this.extra.remember);
     this.within = !!this.extra.remember && !!verdict.quiet && siteOf(facts.page) === this.signIn?.site || act.do === "click" && !!facts.entry && VERIFY.test(facts.label) && siteOf(facts.page) === this.signIn?.site && !verdict.reasons.length;
     // The person wants to stay signed in where a website offers it. Said once for each page: if there is no way to accept, the agent may skip it.
@@ -353,7 +355,8 @@ export class Job extends Work {
     const alone = now || !!login && free() && !!this.extra.release && await this.thisTurn((signal) => this.extra.release!(login, signal)).catch(() => false);
     if (this.over || takes !== this.takes) return false;
     const yes = alone ? (this.acting = free() && !this.recalled) : await this.approve(facts, act, takes, verdict, { here, ...(login ? { has: login.has ?? null } : {}) });
-    if (yes && login) { this.endSignIn(); this.leaning = this.signIn = { login, site: siteOf(facts.page), until: now ? entered!.until : Date.now() + LOGIN_MS, used: new Set(), form: facts.signin ?? "", to: facts.submits_to, top, sent: false, filled: false, end: new AbortController() }; }
+    if (yes && login) { this.endSignIn(); this.leaning = this.signIn = { login, site: siteOf(facts.page), until: now ? entered!.until : Date.now() + LOGIN_MS, used: new Set(), form: facts.signin ?? "", to: facts.submits_to, top, sent: false, filled: false, alone: alone && !now, end: new AbortController() }; }
+    this.beside = yes && !login && !this.needed && act.do !== "open" && top === this.signIn?.top && !facts.submits_to && (!facts.href || facts.href.split("#")[0] === `${facts.page}${facts.query}`.split("#")[0]);
     return yes;
   }
 
