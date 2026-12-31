@@ -1,5 +1,10 @@
 # Changes
 
+## Unreleased
+
+- A job that has ended can be moved to an archive below the list, which can be searched. Archived jobs stay until you delete them
+- A job that runs is written down, so it is still in the list if HangarDive ends before it does, with the step that was on its way. Keys and tokens of common forms are replaced in what is kept and in results for other programs. A program can no longer reach a job that is no longer among those kept
+
 ## 0.4.0 (2026-12-31)
 
 - A workspace can ask before text goes to a new website. The question shows the website and the whole text; allow it once, for the job, or for good in the list “May receive text”. It is off at first, under Settings, Workspaces. The app cannot see where scripts or redirects send a text

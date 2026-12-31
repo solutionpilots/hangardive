@@ -23,5 +23,6 @@ New here? Begin with [Getting started](getting-started.md).
 - [Architecture](development/architecture.md): the parts, and how a step is judged
 - [Machines](development/machines.md): on disk, the helper and its protocol, where a picture comes from
 - [Network of a machine](development/network.md): the network stack, its rules and its speed
+- [How jobs are stored](development/storage.md): the one list, its files, what is kept and for how long
 - [Run and test](development/testing.md)
 - [Release](development/releasing.md)
