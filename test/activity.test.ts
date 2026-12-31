@@ -63,10 +63,18 @@ test("a step says whether the second model, an earlier yes or no question at all
   assert.deepEqual(await by("usual", async () => ({ level: "important", covered: true, why: "it uploads" }), "Upload", true, true, 2), ["You allowed it", "You had allowed this for the rest of the job", "You allowed it for the rest of the job"]);
   assert.deepEqual(await by("usual", null, "Pay", false), ["You refused"]);
 });
+test("a job from a schedule says so, also when its time is over and once it is deleted", async () => {
+  const t = setup(click, null, { noAll: true }); await t.until("waiting"); t.job.stop("No answer for 24 hours."); await t.job.finished;
+  assert.equal(t.texts()[0], "Started by a schedule that you confirmed"); assert.deepEqual(t.texts("control").slice(-2), ["Told to stop by HangarDive", "Ended: stopped, No answer for 24 hours."]);
+  const p = place(); try {
+    const f = p.start(); await f.load(); f.gone(t.job.listed(), "deleted"); await f.flush(); const again = p.start(); await again.load();
+    assert.deepEqual(look([], again.view(), readQuery({ what: "gone" })).rows.map((r) => r.text), ["A job was deleted, with its log. A schedule had started it"]);
+  } finally { p.end(); }
+});
 test("taking over, giving back, instructions, other questions and Stop are in the log, and nothing the person typed", async () => {
   const t = setup(async () => ({ id: 1 })); await t.until("waiting"); t.job.take(); await t.until("takeover"); assert.equal(t.texts("approval").at(-1), "The question went away without an answer");
   t.job.input([{ t: "key", down: true, key: "h", code: "KeyH", vk: 72, text: "hunter2", repeat: false, mods: 0 }]); t.job.give(); await t.until("waiting");
-  const before = t.job.logged; t.job.instruct("Only the first one", "Claude Code"); assert.ok(t.job.logged > before); await t.until("waiting"); t.job.setMode("ask"); await t.until("waiting"); t.job.stop("you"); await t.job.finished;
+  const before = t.job.logged; t.job.instruct("Only the first one", "Claude Code"); assert.ok(t.job.logged > before); await t.until("waiting"); t.job.setMode("ask"); await t.until("waiting"); t.job.stop("", "you"); await t.job.finished;
   assert.equal(t.texts("approval").at(-1), "The question went away without an answer"); assert.equal(t.texts("approval").filter((x) => x.startsWith("Asked")).length, t.texts("approval").filter((x) => !x.startsWith("Asked")).length);      // each question with one end
   const all = JSON.stringify(t.job.listed().log); for (const x of ["You took over", "You gave back", "Questions: Ask about everything", "Told to stop by you", "Ended: stopped"]) assert.ok(all.includes(x), x); assert.ok(!all.includes("hunter2"));
   assert.deepEqual(t.job.listed().log!.filter((e) => e.what === "instruction").map((e) => [e.text, e.by]), [["Pay the bill", undefined], ["Only the first one", "From “Claude Code”"]]);

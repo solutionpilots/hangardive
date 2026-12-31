@@ -9,8 +9,8 @@ import { masked, type Crypt, type Listed } from "./history.ts";
 export type How = "done" | "denied" | "failed";
 /** A call of another program, never what it sent. `connected`: known by its key, else it only gives itself this name. `until`, `n`: the same call again and again, as a program does that waits for a job. */
 type Call = { kind: "program"; at: number; until?: number; n?: number; program: string; connected: boolean; tool: string; how: How };
-/** A job that is no longer kept, and who had started it: "" for the person. The id is there so that no job is noted twice. */
-type Gone = { kind: "gone"; at: number; id: string; why: "deleted" | "full"; by: string };
+/** A job that is no longer kept, and who had started it: "" for the person, or for a schedule of theirs. The id is there so that no job is noted twice. */
+type Gone = { kind: "gone"; at: number; id: string; why: "deleted" | "full"; by: string; scheduled?: true };
 export type Line = Call | Gone;
 
 const DAY = 24 * 3600000, DAYS = 90 * DAY, MOST = 5000, AGAIN = 10 * 60000;
@@ -21,7 +21,7 @@ const key = (l: Line) => (l.kind === "gone" ? l.id : JSON.stringify([l.at, l.pro
 
 function read(x: any): Line[] {
   if (!Number.isFinite(x?.at)) return [];
-  if (x.kind === "gone") return typeof x.id === "string" && typeof x.by === "string" && ["deleted", "full"].includes(x.why) ? [{ kind: "gone", at: x.at, id: x.id, why: x.why, by: x.by }] : [];
+  if (x.kind === "gone") return typeof x.id === "string" && typeof x.by === "string" && ["deleted", "full"].includes(x.why) ? [{ kind: "gone", at: x.at, id: x.id, why: x.why, by: x.by, ...(x.scheduled === true ? { scheduled: true as const } : {}) }] : [];
   if (x.kind !== "program" || typeof x.program !== "string" || typeof x.tool !== "string" || !["done", "denied", "failed"].includes(x.how)) return [];
   return [{ kind: "program", at: x.at, ...(Number.isFinite(x.until) && Number.isInteger(x.n) ? { until: x.until, n: x.n } : {}), program: x.program, connected: x.connected === true, tool: x.tool, how: x.how }];
 }
@@ -76,7 +76,7 @@ export function activityFile(dir: string, crypt: Crypt, tell: () => void = () =>
       if (same) { same.until = t; same.n = (same.n ?? 1) + 1; } else lines.push({ kind: "program", at, program, connected, tool, how });
       trim(); changed();
     },
-    gone(job: { id: string; client: string }, why: Gone["why"]) { const was = lines.findIndex((l) => l.kind === "gone" && l.id === job.id); if (was >= 0 && why === "full") return; if (was >= 0) lines.splice(was, 1); /* it had come back, and now the person deleted it */ lines.push({ kind: "gone", at: now(), id: job.id, why, by: job.client }); trim(); changed(); },
+    gone(job: { id: string; client: string; noAll?: boolean }, why: Gone["why"]) { const was = lines.findIndex((l) => l.kind === "gone" && l.id === job.id); if (was >= 0 && why === "full") return; if (was >= 0) lines.splice(was, 1); /* it had come back, and now the person deleted it */ lines.push({ kind: "gone", at: now(), id: job.id, why, by: job.client, ...(job.noAll ? { scheduled: true as const } : {}) }); trim(); changed(); },
     view: () => { if (fresh()) later(); return { lines, lost, lostAt, unread, trouble }; },
   };
 }
@@ -95,7 +95,7 @@ const HOW: Record<How, string> = { done: "carried out", denied: "not allowed", f
 function others({ lines, lost, lostAt, unread, trouble }: ReturnType<ActivityFile["view"]>, now: number): Row[] {
   const own = (at: number, what: Row["what"], text: string, until?: number): Row => ({ at, what, job: "", title: "", text, ...(until ? { until } : {}) });
   return [...(lost ? [own(lostAt, "gap", `${lost} earlier ${lost === 1 ? "line" : "lines"} about other programs and deleted jobs are missing: there were more than the app keeps`)] : []),
-    ...lines.map((l) => (l.kind === "gone" ? own(l.at, "gone", `${l.why === "deleted" ? "A job was deleted, with its log" : "A job and its log are gone, as only the last 30 jobs are kept"}. ${l.by ? `“${l.by}”` : "You"} had started it`)
+    ...lines.map((l) => (l.kind === "gone" ? own(l.at, "gone", `${l.why === "deleted" ? "A job was deleted, with its log" : "A job and its log are gone, as only the last 30 jobs are kept"}. ${l.by ? `“${l.by}”` : l.scheduled ? "A schedule" : "You"} had started it`)
       : own(l.at, "program", `“${l.program}”, ${l.connected ? "a connected program" : "which only gives itself this name"}: ${l.tool} ${HOW[l.how]}${l.n ? `, ${l.n} times` : ""}`, l.until))),
     ...(unread ? [own(now, "gap", "Some earlier lines about other programs could not be read. HangarDive tries again at the next start")] : []), ...(trouble ? [own(now, "gap", `The newest lines about other programs are only in memory for now, as they could not be saved: ${trouble}`)] : [])];
 }

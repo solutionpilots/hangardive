@@ -10,6 +10,7 @@
 <nav aria-label="Jobs">
   <button id="fresh" class="item"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>New job</button>
   <button id="open-templates" class="item"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 2.5h9v11h-9zM6 5.5h4M6 8h4M6 10.5h2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>Templates</button>
+  <button id="open-schedules" class="item"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11zM8 5v3l2 1.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>Schedules</button>
   <div id="next-head" hidden><h2 id="next-title">Next</h2><button id="pause" title="The running job goes on, but no other one starts by itself">Pause</button></div>
   <div id="checks-first" role="status"></div>
   <div id="next" role="list" aria-labelledby="next-title"></div>
@@ -144,9 +145,31 @@
     <div class="end"><p></p><button type="button" class="back">Back</button><button class="go" id="t-start">Start</button></div>
   </form>
 </dialog>
+<dialog id="schedules" aria-labelledby="s-title">
+  <div class="head"><h2 id="s-title">Schedules</h2><button type="button" id="s-close">Close</button></div>
+  <p id="s-problem" role="alert"></p>
+  <div id="s-list">
+    <p>A schedule starts a template once a week. It runs only while HangarDive is open and your Mac is awake; HangarDive does not open at login. A time that is missed is skipped, not made up for.</p>
+    <button type="button" id="s-new">New Schedule</button>
+    <div id="s-lost" role="alert" hidden><p>Some earlier jobs could not be read. One of them may have an unclear outcome, so no schedule starts. Look at your orders and sent messages, then press I Have Looked.</p><button type="button" id="s-seen">I Have Looked</button></div>
+    <p id="s-none" hidden>There is no schedule yet.</p>
+    <ul id="s-own"></ul>
+  </div>
+  <form id="s-edit" autocomplete="off" hidden>
+    <label>Template<select id="s-template" required></select></label>
+    <label>Day<select id="s-day"><option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option><option value="0">Sunday</option></select></label>
+    <label>Time<input id="s-time" type="time" required></label>
+    <div id="s-fields"></div>
+    <p>Passwords belong in the saved logins, not in these fields.</p>
+    <p id="s-job"></p>
+    <p id="s-sees"></p>
+    <div class="end"><p></p><button type="button" id="s-back">Back</button><button class="go" id="s-save">Save</button></div>
+  </form>
+</dialog>
 <script src="picker.js"></script>
 <script src="words.js"></script>
 <script src="window.js"></script>
 <script src="templates.js"></script>
+<script src="schedules.js"></script>
 </body>
 </html>

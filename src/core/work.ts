@@ -115,14 +115,14 @@ export abstract class Work extends EventEmitter {
 
   constructor(title: string, parkMs: number, second: Judge | null, extra: Extra) {
     super();
-    this.state = { id: randomUUID(), title, status: "starting", page: "", ask: null, help: "", notice: "", why: "", allowed: [], hosts: [], answer: "", client: extra.client ?? "", added: [], mode: extra.mode ?? "usual", steps: [], times: { started: Date.now() } };
+    this.state = { id: randomUUID(), title, status: "starting", page: "", ask: null, help: "", notice: "", why: "", allowed: [], hosts: [], answer: "", client: extra.client ?? "", added: [], mode: extra.mode ?? "usual", steps: [], times: { started: Date.now() }, ...(extra.noAll ? { noAll: true } : {}) };
     this.extra = extra;
     this.judge = second;
     this.numbers = extra.hide ? new Numbers(() => [extra.hide!.given, title, ...this.state.added]) : null;
     this.parkMs = parkMs;
     this.limit = extra.calls ?? CALLS;
     this.money = extra.money ?? null;
-    this.jot("control", extra.client ? `Handed over by “${extra.client}”, ${extra.connected ? "a connected program" : "which only gives itself this name"}` : "Started by you");
+    this.jot("control", extra.client ? `Handed over by “${extra.client}”, ${extra.connected ? "a connected program" : "which only gives itself this name"}` : extra.noAll ? "Started by a schedule that you confirmed" : "Started by you");
     this.jot("instruction", title); this.jot("control", `Questions: ${MODES[this.state.mode]}`);
   }
 
@@ -142,6 +142,8 @@ export abstract class Work extends EventEmitter {
   spend(which: "acts" | "checks", of: Priced = UNPRICED): (u: Usage) => void {
     const none: Tally = { calls: 0, tokens: 0, cost: 0, unpriced: 0, guessed: 0 }, used = this.state.used ?? { acts: none, checks: none };
     const step = this.extra.calls ?? CALLS;
+    // The app has its say first: a job whose time is over asks no model again.
+    if (this.extra.still) { this.extra.still(); if (this.over) throw new Error("stopped"); }
     if (used.acts.calls + used.checks.calls >= this.limit) this.stopAt(atLimit(this.limit, step), () => { this.limit += step; });
     if (this.money !== null) {
       const unknown = this.blind ?? (of.sends || of.price() ? null : of), cost = used.acts.cost + used.checks.cost, more = this.extra.money!;
@@ -209,7 +211,7 @@ export abstract class Work extends EventEmitter {
       if (last?.result === "unknown") { status = "unclear"; why = "it is unclear whether the last step happened"; unclear = last.step ?? ""; }
       if (last?.result === "refused") { status = "stopped"; why = "you refused the step"; }
     } catch (e) { status = "failed"; why = this.over ? "" : (e as Error).message; }
-    if (this.state.status === "stopping" && status !== "unclear") { status = "stopped"; why = ""; }
+    if (this.state.status === "stopping" && status !== "unclear") { status = "stopped"; why = this.ending; }
     this.answer = null;
     this.set({ status: "stopping", ask: null, help: "" });
     this.end();
@@ -488,7 +490,7 @@ export abstract class Work extends EventEmitter {
   }
   /** The person wants more or fewer questions from now on. `why`: it was not the person, but a rule of the app. What was planned, asked or allowed before belongs to the old mode; the agent looks again. */
   setMode(mode: Mode, why = "") {
-    if (this.over || mode === this.state.mode) return;
+    if (this.over || mode === this.state.mode || mode === "all" && this.extra.noAll) return;
     this.forget(); this.letGo();
     if (this.acting) this.recalled = true;
     if (!this.back || this.waits) this.newTurn("the person changed what they want to be asked");
@@ -520,11 +522,13 @@ export abstract class Work extends EventEmitter {
   }
   private met = { reached: new Set<string>(), refused: new Set<string>() }; private hosts: string[] = []; private unlisted: NonNullable<State["unlisted"]> = {}; private telling: ReturnType<typeof setTimeout> | null = null;
 
-  /** Works at any time and never waits for the guest. `who`: for the log. */
-  stop(who = "") {
+  protected ending = "";                                       // why a rule of the app stops it
+  /** Works at any time and never waits for the guest. `why`: a rule of the app does it, said to the person. `who`: for the log. */
+  stop(why = "", who = why && "HangarDive") {
     if (this.over) return;
     this.jot("control", `${this.state.status === "open" ? "Told to finish" : "Told to stop"}${who && ` by ${who}`}`);
     if (this.state.status === "open") return this.close?.();      // it has done what it should
+    this.ending = why;
     this.set({ status: "stopping", ask: null, help: "" });
     this.ended.abort();
     this.cut();
