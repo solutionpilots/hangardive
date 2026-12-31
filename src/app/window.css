@@ -73,7 +73,8 @@ main { flex: 1; min-height: 0; display: flex; }
 .proof h3 { margin: 4px 0 0; font-size: 12px; font-weight: 500; } .proof ul { list-style: none; display: grid; gap: 8px; } .proof q { color: var(--ink); quotes: "“" "”"; } .proof li > small { display: block; font-size: 12px; } .proof p small { margin-left: 6px; font-size: 12px; } .proof .unsure { color: var(--warn); }
 #after { display: flex; align-items: center; gap: 10px; } #ended { font-size: 12px; color: var(--soft); }
 #after button { flex: none; height: 26px; padding: 0 9px; border: 0; background: none; color: var(--soft); font-size: 12px; } #after button:hover { background: var(--hover); filter: none; }
-#asked:empty, #steps:empty, #ended:empty, #result:empty, #second:empty, #notice:empty { display: none; }
+#used { font-size: 12px; color: var(--soft); white-space: pre-line; }
+#asked:empty, #steps:empty, #used:empty, #ended:empty, #result:empty, #second:empty, #notice:empty { display: none; }
 
 .card { padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); box-shadow: 0 2px 14px light-dark(#0000000d, #0000002e); display: grid; gap: 10px; }
 .card h2 { font-size: 16px; line-height: 1.35; font-weight: 600; overflow-wrap: anywhere; }

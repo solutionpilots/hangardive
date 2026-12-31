@@ -5,7 +5,7 @@ import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isLocal, isNew, passedTo, reaches, sees } from "../core/models.ts";
-import { judgeWith, planWith, type Log } from "../core/engine.ts";
+import { counted, judgeWith, planWith, type Log } from "../core/engine.ts";
 import { DesktopJob } from "../core/desktop.ts";
 import { Job, type Judge, type Planner, type State } from "../core/job.ts";
 import { loopWith } from "../core/loop.ts";
@@ -19,7 +19,7 @@ import { BOTH, Bridge, Denied, mayAdd, type Caller } from "./bridge.ts";
 import { Queue, type Waiting } from "./queue.ts";
 import type { Check } from "../mcp/tools.ts";
 import { granted, jobText, type Workspace } from "../core/workspaces.ts";
-import { allOf, allowClient, allowIn, answerOffer, autoUpdate, choices, chooseRole, extra, isAllowed, keyless, known, lock, lookForModels, keepPage, keepsPage, machineChannels, mayAll, offer, openSettings, panelWanted, poses, spaceNamed, spaceOf, spacesShown, settingsWindow, tellSettings, unlock, modelFor, rolesChosen, rolesForJob, settingsChannels, startSettings, updateChannels, addRefused, offers } from "./settings.ts";
+import { allOf, allowClient, allowIn, answerOffer, autoUpdate, choices, chooseRole, extra, isAllowed, keyless, known, lock, lookForModels, keepPage, keepsPage, machineChannels, mayAll, offer, openSettings, panelWanted, poses, priced, spaceNamed, spaceOf, spacesShown, settingsWindow, tellSettings, unlock, modelFor, rolesChosen, rolesForJob, settingsChannels, startSettings, updateChannels, addRefused, offers } from "./settings.ts";
 import { Updates } from "./updates.ts";
 import { jobList, newest, type Crypt, type Listed } from "./history.ts";
 import { activityFile } from "./activity.ts";
@@ -142,7 +142,7 @@ async function reply(ask: string, yes: boolean, forJob: boolean, from: "window" 
 /** What the list needs of a job. The words of the person are in the title and the steps already. */
 const listed = (j: Work): Listed => { const r = chose.get(j)?.roles, named = (m: Roles["acts"]) => `${m.provider.name}: ${m.model}`; return { ...j.listed(), ask: null, added: [], hosts: [], page: "", machine: where(j), space: spaceName(j), ...(r ? { models: { acts: named(r.acts), checks: named(r.checks) } } : {}) }; };
 /** The list outlives the app: written when a job gives an answer or ends, and when one is deleted. One write after the other, each with the list as it is by then. */
-let disk: Promise<unknown> = Promise.resolve(), saving: Promise<unknown> | null = null, written = "", noted: unknown, marked: unknown;
+let disk: Promise<unknown> = Promise.resolve(), saving: Promise<unknown> | null = null, written = "", noted: unknown, spent: unknown, marked: unknown;
 function inLine<T>(f: () => Promise<T>): Promise<T> { const p = disk.then(f), now: Promise<unknown> = p.catch(() => {}).then(() => { if (saving === now) saving = null; }); disk = saving = now; return p; }
 /** Jobs that are being archived: they have no place among the 30 any more, also while that still waits to be written. */
 const putting: unknown[] = [];
@@ -185,22 +185,25 @@ function keepRunning(j: Work) {
 }
 let unbegun: { job: Work; done: Promise<void> } | null = null;
 function changed() {
+  // A request may say late what it took, also after the job has ended.
   const s = job?.state;
-  if (s && (!busy() || s.status === "open")) { const at = `${s.id} ${s.status} ${s.steps.length} ${job!.logged}`; if (at !== written) { written = at; keepList(); } }
-  else if (s && (s.steps !== noted || job!.logged !== marked)) { noted = s.steps; marked = job!.logged; written = ""; void keepRunning(job!); }      // at the start, after each step, when the person was asked or took over, and when it goes on after an answer
+  if (s && (!busy() || s.status === "open")) { const at = `${s.id} ${s.status} ${s.steps.length} ${(s.used?.acts.tokens ?? 0) + (s.used?.checks.tokens ?? 0)} ${job!.logged}`; if (at !== written) { written = at; keepList(); } }
+  else if (s && (s.steps !== noted || s.used !== spent || job!.logged !== marked)) { noted = s.steps; spent = s.used; marked = job!.logged; written = ""; void keepRunning(job!); }      // at the start, after each step and request to a model, when the person was asked or took over, and when it goes on after an answer
   if (checking && job?.state.ask?.id !== checking.ask) checking.end.abort();              // the question is gone
   if (!busy() || job?.state.status === "open") lock();
   keepAwake();
   send("state", shown()); send("update", update()); tellActivity();
   tray.setTitle(program || job?.state.ask || job?.state.help || queue.waits && queue.unclear.length ? " 1" : "");
   void next();
-  const mine = job;                                        // an open menu stays with the job it was made for
+  const mine = job, pause = job?.state.pause;                // an open menu stays with the job and the pause it was made for
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: "Open HangarDive", click: show },
     { label: "Settings…", click: openSettings },
     ...(update().phase === "ready" && !update().waits ? [{ label: `Restart for Version ${update().version}`, click: () => { try { restart(); } catch { /* a job began meanwhile */ } } }] : []),
     { label: "Take Over", enabled: ["running", "waiting", "paused", "open"].includes(job?.state.status ?? ""), click: () => { if (job === mine) mine?.take(); show(); } },
-    { label: "Continue", enabled: job?.state.status === "paused", click: () => { if (job === mine) mine?.resume(); } },
+    // At a limit the window says what Continue allows, so the menu leads there.
+    job?.atLimit ? { label: "Review Limit…", click: show }
+      : { label: "Continue", enabled: job?.state.status === "paused", click: () => { if (job === mine) mine?.goOn(pause); } },
     { label: job?.state.status === "open" ? "Finish Job" : "Stop Job", enabled: busy(), click: () => { if (job === mine) mine?.stop("you"); } },
     { type: "separator" },
     { label: "Quit HangarDive", role: "quit" },
@@ -218,7 +221,7 @@ function waiting(): Shown | null {
   const s = job.state, about = { job: s.title, client: s.client, machine: on.get(job)?.name, space: spaceName(job) };
   if (s.ask) return { id: s.ask.id, kind: "step", ask: s.ask, picture: last, ...about };
   if (s.help) return { id: `help ${s.id} ${s.help}`, kind: "help", title: "The agent needs you", text: s.help, ...about };
-  return s.status === "paused" && !away && s.notice ? { id: `paused ${s.id} ${s.notice}`, kind: "paused", title: "The job is paused", text: s.notice, ...about } : null;
+  return s.status === "paused" && !away && s.notice ? { id: `paused ${s.id} ${s.pause} ${s.notice}`, kind: "paused", title: "The job is paused", text: s.notice, ...about } : null;
 }
 let panel: Panel, reviewed = "";                             // `reviewed`: the question the person wanted to see in the main window
 const attention = new Attention({
@@ -250,7 +253,7 @@ async function clicked(id: string, what: Click): Promise<boolean> {
   if (open.kind === "program") { program!.answer(yes); return true; }
   if (open.kind === "step") return reply(id, yes, false, "panel");
   if (!yes) return false;
-  if (open.kind === "help") { job!.take(); show(); } else job!.resume();
+  if (open.kind === "help") { job!.take(); show(); } else job!.goOn();      // the question’s id names the pause, and was compared above
   return true;
 }
 
@@ -405,12 +408,14 @@ function startWords(what: string, roles: Roles, by: Caller | null, space: Worksp
   const chosen = desktop ? desktop.spec.mode : space.mode, mode = chosen === "all" && by && !mayAll(by, deal(roles, desktop ? spaceOf("")! : space), desktop ? undefined : space) ? "usual" : chosen;
   const log: Log = []; let now: Work | null = null; const using = { roles };
   const words = () => jobText(what, desktop ? null : space, now?.state.added ?? []), hide = <T>(x: T): T => (now ? now.hide(x) : x);
-  const plan = planWith(() => using.roles.acts, words, log, undefined, hide), second: Judge = (f, signal, act) => judgeWith(using.roles.checks, words, desktop ? () => now?.state.steps.filter((s) => s.kind !== "answer").map((s) => s.text) ?? [] : log, undefined, hide)(f, signal, act);
+  // Every request to either model counts for the job's limit.
+  const counts = (which: "acts" | "checks") => counted(() => using.roles[which], priced, (of) => now!.spend(which, of));
+  const plan = planWith(() => counts("acts"), words, log, undefined, hide), second: Judge = (f, signal, act) => judgeWith(counts("checks"), words, desktop ? () => now?.state.steps.filter((s) => s.kind !== "answer").map((s) => s.text) ?? [] : log, undefined, hide)(f, signal, act);
   if (desktop) {
     const { lease, parts, spec, stop } = desktop;
     let machine: Machine | undefined, refused = false, got: Lease | undefined; void lease.then((l) => { got = l; }, () => {});
     const run: Start = (o) => desktop.start({ ...o, seen: (target, ok) => { refused ||= !ok; now?.contacted(target, ok); } });
-    try { now = begin(() => { const made = new parts.DesktopJob(what, () => (machine = later(lease.then((l) => { if (stop.signal.aborted) { l.drop(); throw new Error("stopped"); } return l.start(run); }), () => stop.abort())), parts.loopWith(() => using.roles.acts, () => limits(spec.network, refused)), undefined, undefined, second, () => parts.startReader(place), { words: extra().words, client, connected: !!by?.id, mode, linger: linger(), keepStep: () => keepRunning(made) }); on.set(made, { spec, name: spec.name, keep: spec.after === "keep", trouble: () => got?.trouble() ?? "" }); return made; }); }
+    try { now = begin(() => { const made = new parts.DesktopJob(what, () => (machine = later(lease.then((l) => { if (stop.signal.aborted) { l.drop(); throw new Error("stopped"); } return l.start(run); }), () => stop.abort())), parts.loopWith(() => counts("acts"), () => limits(spec.network, refused)), undefined, undefined, second, () => parts.startReader(place), { words: extra().words, calls: extra().calls, money: extra().money, client, connected: !!by?.id, mode, linger: linger(), keepStep: () => keepRunning(made) }); on.set(made, { spec, name: spec.name, keep: spec.after === "keep", trouble: () => got?.trouble() ?? "" }); return made; }); }
     catch (e) { machine?.end(); stop.abort(); void lease.then((l) => l.drop(), () => {}); throw e; }
     dropped = now.finished.then(() => lease.then((l) => l.drop(), () => {})).then(keepList);                // a job that never started its machine. Then whether the copy is gone is written down
   } else now = start(what, plan, second, !process.env.HANGARDIVE_TEST_PAGE, client, mode, space, !!by?.id);
@@ -639,7 +644,7 @@ else {
     powerMonitor.on("shutdown", () => { leaving = loggingOut = true; quits?.abort(); job?.stop("the Mac, which shuts down"); setTimeout(stayed, 60000); });      // logging out: a machine that keeps its disk is shut down by its own program, macOS waits for that
     powerMonitor.on("lock-screen", () => { locked = true; checking?.end.abort(); if (program?.box) { program.box.abort(); program.box = null; } look(); });
     powerMonitor.on("unlock-screen", () => { locked = false; attention.again(); unlocked(); look(); });
-    handle("resume", () => job?.resume());
+    handle("resume", (id: unknown, pause: unknown) => { if (job && job.state.id === id) job.goOn(Number(pause)); });
     handle("take", () => job?.take());
     handle("give", () => job?.give());
     handle("add-login", async (id: unknown, site: unknown, x: any) => {
