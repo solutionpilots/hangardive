@@ -161,7 +161,11 @@ enum Secret {
     /// The 16 bytes of the computer, encrypted with the password. VNC turns the bits of each byte of the key round and uses 8 characters at most.
     static func answer(_ challenge: [UInt8], _ password: String) -> [UInt8] {
         var key = Array(password.utf8.prefix(8)); key += [UInt8](repeating: 0, count: 8 - key.count)
-        key = key.map { b in (0..<8).reduce(UInt8(0)) { $0 | (b >> UInt8($1) & 1) << UInt8(7 - $1) } }
+        for i in 0..<8 {                                     // in small parts: an older compiler gives up on one expression for it
+            var turned: UInt8 = 0, rest: UInt8 = key[i]
+            for _ in 0..<8 { turned = (turned << 1) | (rest & 1); rest >>= 1 }
+            key[i] = turned
+        }
         var out = [UInt8](repeating: 0, count: 16), n = 0
         CCCrypt(CCOperation(kCCEncrypt), CCAlgorithm(kCCAlgorithmDES), CCOptions(kCCOptionECBMode), key, 8, nil, challenge, 16, &out, 16, &n)
         return out

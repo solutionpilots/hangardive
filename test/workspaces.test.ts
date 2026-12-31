@@ -22,12 +22,12 @@ import { judge } from "../src/core/rules.ts";
 import { granted, jobText, loginsIn, readWorkspace } from "../src/core/workspaces.ts";
 import { test } from "./part.ts";
 
-const db = readTarget("db.example.com:443"), whole = { id: "a", name: "Accounting", browser: { mode: "only", only: [db] }, mode: "all", words: ["falcon"], instructions: "Begin at login.example.", logins: { "1": "ask", "2": "alone" }, stay: true, remember: true, hide: false, models: null, others: [{ id: "c", agreed: "x", reach: { mode: "only", only: [db] } }] };
+const db = readTarget("db.example.com:443"), whole = { id: "a", name: "Accounting", browser: { mode: "only", only: [db] }, mode: "all", words: ["falcon"], instructions: "Begin at login.example.", logins: { "1": "ask", "2": "alone" }, stay: true, remember: true, hide: false, newSites: true, receivers: ["https://shop.example"], models: null, others: [{ id: "c", agreed: "x", reach: { mode: "only", only: [db] } }] };
 
 test("a saved workspace: whole ones stay as they are, unclear parts get narrower", () => {
   assert.deepEqual(readWorkspace(JSON.parse(JSON.stringify(whole))), whole);
   const w = readWorkspace({ id: "a", name: "A", mode: "alll", browser: "all", words: [], models: null, logins: { "1": "always", "2": true }, stay: "yes", remember: 1, hide: 0, others: [{ id: "c" }, 7] });
-  assert.deepEqual(w, { id: "a", name: "A", mode: "ask", browser: { mode: "only", only: [] }, words: [], instructions: "", logins: {}, stay: false, remember: false, hide: true, models: null, others: [] });
+  assert.deepEqual(w, { id: "a", name: "A", mode: "ask", browser: { mode: "only", only: [] }, words: [], instructions: "", logins: {}, stay: false, remember: false, hide: true, newSites: false, receivers: [], models: null, others: [] });
   assert.equal(readWorkspace({ id: "a", name: "A", words: [], models: null }).mode, "ask");
   for (const x of [null, 7, {}, { ...whole, id: "../x" }, { ...whole, name: "" }, { ...whole, name: "Browser" }, { ...whole, words: undefined }, { ...whole, words: ["a", 7] }, { ...whole, id: "default" }, { ...whole, instructions: "x".repeat(2001) }]) assert.throws(() => readWorkspace(x));
 });
@@ -50,13 +50,22 @@ test("a browser choice that is missing or unreadable is damage; files of 0.1 and
 });
 test("the settings file: workspaces are read one by one, damage makes all of them ask, older files have none", () => {
   const read = (more: object, cut = 0) => { const t = JSON.stringify({ settings: DEFAULTS, keys: {}, more: { browser: { mode: "internet", only: [] }, logins: [], words: [], clients: [], token: "", mode: "usual", released: [], ...more } }); return readSaved(t.slice(0, t.length - cut)); };
-  const old = read({}); assert.deepEqual([old.lost, old.more.spaces, old.more.base, old.more.links], [[], [], { instructions: "", stay: false, remember: false, hide: true }, []]);
-  const good = read({ spaces: [whole], base: { instructions: "Hello", stay: true, remember: true, hide: false } }); assert.deepEqual([good.lost, good.more.spaces, good.more.base], [[], [whole], { instructions: "Hello", stay: true, remember: true, hide: false }]);
+  const old = read({}); assert.deepEqual([old.lost, old.more.spaces, old.more.base, old.more.links], [[], [], { instructions: "", stay: false, remember: false, hide: true, newSites: false, receivers: [] }, []]);
+  const good = read({ spaces: [whole], base: { instructions: "Hello", stay: true, remember: true, hide: false, newSites: true, receivers: ["https://a.example:8443"] } }); assert.deepEqual([good.lost, good.more.spaces, good.more.base], [[], [whole], { instructions: "Hello", stay: true, remember: true, hide: false, newSites: true, receivers: ["https://a.example:8443"] }]);
   // Version 0.3 knows nothing of hiding numbers. That is no damage, and they are hidden.
   const { hide: _, ...before } = whole, first = read({ spaces: [before], base: { instructions: "", stay: false, remember: false } }); assert.deepEqual([first.lost, first.more.spaces[0].hide, first.more.base.hide], [[], true, true]);
   const bad = read({ base: { instructions: "", stay: false, remember: false }, spaces: [{ id: 7 }, whole] }); assert.deepEqual([bad.lost, bad.more.spaces.map((w) => [w.name, w.mode]), bad.more.mode], [["workspaces"], [["Accounting", "ask"]], "ask"]);
   assert.deepEqual(read({ spaces: [whole, { ...whole, id: "b", name: "accounting" }] }).more.spaces.length, 1);
   for (let cut = 1; cut < 200; cut++) for (const w of read({ spaces: [whole] }, cut).more.spaces) { assert.equal(w.mode, "ask", String(cut)); assert.equal(w.browser.mode, "only"); }
+});
+test("the question before text goes to a new website: files from before have it off, and damage switches it on with a shorter list", () => {
+  const { newSites: _, receivers: __, ...before } = whole, lost: string[] = [], read = (x: object) => { lost.length = 0; const w = readWorkspace({ ...before, ...x }, (l) => lost.push(l)); return [w.newSites, w.receivers, lost.length > 0]; };
+  assert.deepEqual(read({}), [false, [], false]); assert.deepEqual(read({ newSites: false, receivers: ["https://a.example"] }), [false, ["https://a.example"], false]);
+  for (const newSites of ["no", 0, null, 1]) assert.deepEqual(read({ newSites }), [true, [], true], JSON.stringify(newSites));
+  assert.deepEqual(read({ newSites: true, receivers: ["https://a.example", 7, null, "http://b.example", "*.c.example", "https://a.example"] }), [true, ["https://a.example"], true]);
+  assert.deepEqual(read({ newSites: true, receivers: "https://a.example" }), [true, [], true]); assert.deepEqual(read({ receivers: ["https://a.example"] }), [true, ["https://a.example"], true], "written together, so one alone is damage"); assert.deepEqual(read({ newSites: false }), [true, [], true]);
+  const file = (base: object) => { const r = readSaved(JSON.stringify({ settings: DEFAULTS, keys: {}, more: { browser: { mode: "internet", only: [] }, logins: [], words: [], clients: [], token: "", mode: "usual", released: [], links: [], opened: [], spaces: [], base: { instructions: "", stay: false, remember: false, ...base } } })); return [r.more.base.newSites, r.more.base.receivers, r.lost]; };
+  assert.deepEqual(file({}), [false, [], []]); assert.deepEqual(file({ newSites: "x", receivers: ["y z"] }), [true, [], ["which websites may receive text"]]);
 });
 test("a workspace gives logins only while they are on, and programs only what the person agreed to", () => {
   const logins = ["1", "2", "3"].map((id) => ({ id, name: id, sites: ["https://a.example"], source: "keychain", ref: id }) as Login), w = readWorkspace(whole), ids = (l: Login[]) => l.map((x) => x.id);
@@ -399,6 +408,15 @@ test("a running job in Default gets no login that was added or released after it
   await s.call("release", "1", false); touch(true); await late; assert.deepEqual(onDisk().released, []);
   await s.call("logout", "1"); assert.deepEqual([names(), names(next)], [[], ["New"]]);
 });
+test("a website taken off the list is gone for a running job at once, also if it comes back; one that is added counts from the next job on", async (t) => {
+  for (const id of ["a", ""]) {
+    plant({ base: { instructions: "", stay: false, remember: false, hide: true, newSites: true, receivers: ["https://shop.example", "https://b.example"] } }, { newSites: true, receivers: ["https://shop.example", "https://b.example"] }); touch(true);
+    const s = await launch(); t.after(s.lock); s.loadSettings(); s.open(); const job = s.extra(id), set = (x: object) => s.call("space-update", id, x), known = (e = job) => e.receivers!.known();
+    assert.deepEqual(known(), ["https://shop.example", "https://b.example"]); await set({ receivers: ["b.example", "new.example"] }); assert.deepEqual(known(), ["https://b.example"]); assert.deepEqual(known(s.extra(id)), ["https://b.example", "https://new.example"]);
+    await set({ receivers: ["shop.example", "b.example"] }); assert.deepEqual(known(), ["https://b.example"]); assert.deepEqual(known(s.extra(id)), ["https://shop.example", "https://b.example"]);
+    await set({ newSites: false }); assert.equal(s.extra(id).receivers, undefined); assert.deepEqual(known(), ["https://b.example"]);
+  }
+});
 test("an open dialog holds up no other change; what changed meanwhile is asked again, and the newest choice counts", async () => {
   plant({ mode: "all", base: { instructions: "", stay: false, remember: false } }); const s = await launch(); s.loadSettings(); s.open(); touch(true);
   const wide = s.call("browser", { network: "all" }); await until(() => dialogs.length === 1); assert.match(dialogs[0].detail, /It is reset after each job/);
@@ -426,7 +444,7 @@ test("the settings window shows what changed elsewhere: a connected program, kep
   try {
     const page = await browser.newPage(); page.setDefaultTimeout(5000);
     await page.addInitScript((w) => {
-      const role = { provider: "local", model: "one" }, s = (window as any).state = { op: false, logins: [], mode: "usual", panel: true, words: [], clients: [], base: { instructions: "", stay: false, remember: false, kept: false }, spaces: [{ ...w, logins: {}, kept: false, others: [] as object[], models: { acts: role, checks: role } }], token: false, mcp: "", providers: [{ id: "local", name: "Local", style: "chat", url: "http://127.0.0.1:9/v1", models: ["one", "two"] }], acts: role, checks: role, styles: { chat: "Chat" }, warnings: [], notice: "", keys: [] };
+      const role = { provider: "local", model: "one" }, s = (window as any).state = { op: false, logins: [], mode: "usual", panel: true, words: [], clients: [], base: { instructions: "", stay: false, remember: false, newSites: false, receivers: [], kept: false }, spaces: [{ ...w, logins: {}, kept: false, others: [] as object[], models: { acts: role, checks: role } }], token: false, mcp: "", providers: [{ id: "local", name: "Local", style: "chat", url: "http://127.0.0.1:9/v1", models: ["one", "two"] }], acts: role, checks: role, styles: { chat: "Chat" }, warnings: [], notice: "", keys: [] };
       const ok = async () => ({ ok: structuredClone(s) }), list = (state: string) => ({ ok: [{ id: "claude", name: "Claude Code", state }] }), quiet = () => {};
       (window as any).settings = new Proxy({ programs: async () => list("none"), connect: async (_: string, on: boolean) => { s.spaces[0].others = on ? [{ id: "l", name: "Claude Code", on: false }] : []; return list(on ? "connected" : "none"); },
         role: async () => { s.providers[0].models = ["one"]; return { error: "This model is not available any more." }; }, updates: async () => ({ ok: { phase: "off", text: "", current: "0", auto: true } }), machines: () => new Promise(quiet), onUpdates: quiet, onMachines: quiet, onTab: quiet } as any, { get: (t, k) => t[k] ?? ok });

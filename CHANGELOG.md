@@ -3,6 +3,7 @@
 ## Unreleased
 
 - A computer that exists already can be connected over VNC, under Settings, Machines: a real one, or a virtual machine that another program runs. It is not isolated and cannot be reset, so HangarDive says so before the first connection, every step of the agent asks you, and nothing is allowed for the rest of a job. If the connection is lost before the answer is there, the job pauses. It repeats nothing by itself. Connections that are not encrypted are named as that. Other programs cannot use such a computer. See [Connected computers](docs/guide/computers.md)
+- A workspace can ask before text goes to a new website. The question shows the website and the whole text; allow it once, for the job, or for good in the list “May receive text”. It is off at first, under Settings, Workspaces. The app cannot see where scripts or redirects send a text
 
 ## 0.4.0 (2026-12-31)
 

@@ -15,8 +15,8 @@ export const reach = (m: Reach) => [
   m.share ? `It can ${m.share.write ? "read, change and delete" : "read"} the files in your folder “${basename(m.share.path)}”.` : "It sees no folder of your Mac.",
   m.after === "keep" ? "What a job changes stays on it." : "It is reset after each job.",
 ].join(" ");
-/** `stay`: sign-ins are kept there. */
-export const web = (b: Web, stay = false) => `The browser reaches ${b.mode === "only" ? some(b.only.length) : b.mode === "all" ? "every public website and those in your internal network. Any page it opens can then send requests to devices there" : "every public website"}. ${stay ? "Sign-ins from earlier jobs are kept, so a job can already be signed in." : "It is reset after each job."}`;
+/** `stay`: sign-ins are kept there. `asks`: they ask before text goes to a new website, which ends with this. */
+export const web = (b: Web, stay = false, asks = false) => `The browser reaches ${b.mode === "only" ? some(b.only.length) : b.mode === "all" ? "every public website and those in your internal network. Any page it opens can then send requests to devices there" : "every public website"}. ${stay ? "Sign-ins from earlier jobs are kept, so a job can already be signed in." : "It is reset after each job."}${asks ? " Text then also goes to new websites without a question." : ""}`;
 const further = (old: Net, next: Net) => widens({ mode: old.network, only: old.targets }, { mode: next.network, only: next.targets });
 /** Whether `next` lets a job do more to the outside than `old`. */
 export const wider = (old: Net & Partial<Reach>, next: Net & Partial<Reach>) => further(old, next) || (next.after === "keep" && old.after !== "keep") || (!!next.share && (next.share.path !== old.share?.path || next.share.write && !old.share.write));
