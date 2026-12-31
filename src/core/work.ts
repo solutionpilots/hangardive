@@ -96,6 +96,9 @@ export abstract class Work extends EventEmitter {
   protected waited() {}
   /** The person was in control and has given back: they have seen what was there. */
   protected looked() {}
+  /** The person gives back, and all they did is out: whatever they still hold down is let go before the agent goes on. */
+  protected letUp(): Promise<void> { return Promise.resolve(); }
+  protected round = 0;                                     // counts what ends a takeover from outside, so that an old Give Back does not end a new one
   /** The agent has stopped and the person can begin. */
   protected quiet() {}
 
@@ -117,7 +120,7 @@ export abstract class Work extends EventEmitter {
   private lift = () => {};                                 // what Continue does about it
   /** Paused at a limit, so only Continue goes on. */
   get atLimit() { return !!this.full && this.state.status === "paused" && this.state.notice === this.full; }
-  private pauses = 0;                                      // the number of the last pause: Continue counts only for that one
+  protected pauses = 0;                                     // the number of the last pause: Continue counts only for that one
   private checking = false;                                // a step is with the second model
   protected waits = false;                                 // and waits at a limit: what is planned stays, unless the person does something
   private stopAt(notice: string, lift: () => void): never { this.lift = lift; this.pause(this.full = notice); throw new Error(notice); }
@@ -286,14 +289,17 @@ export abstract class Work extends EventEmitter {
     // Whatever the person did before this moment still arrives, and no mouse button stays down. Then the agent goes on.
     if (this.held) this.typed.push({ ...this.held, t: "up", buttons: 0 } as Input);
     this.held = null;
-    void this.sendInput().then(() => {
+    const { round } = this;
+    void this.sendInput().then(() => (round === this.round ? this.letUp() : undefined)).then(() => {
       const back = this.back;
       this.giving = false;
-      if (this.over || !back) return;
+      if (round !== this.round || this.over || !back || this.state.status !== "takeover") return;      // a connection that was lost meanwhile has paused the job
       // They think it arrived. So they stay in control, see the notice, and hand back again.
       if (this.missed) { this.missed = 0; return this.set({ status: "takeover" }); }
-      this.back = null; this.onWay = this.doubt = ""; this.looked();
+      const { openStep } = this; this.back = null; this.onWay = this.doubt = ""; this.looked();
       this.set({ status: "running", notice: "" });
+      if (openStep) void this.keepStep("");                // they have looked at it: that is written down, too
+      if (this.wanted) this.hold(this.wanted, this.wantedWhy);      // a pause that came while they were handing back
       back();
     });
   }
@@ -351,15 +357,15 @@ export abstract class Work extends EventEmitter {
     })().finally(() => { this.sending = null; });
   }
 
-  /** The one place that lets a step happen: approved for the job, harmless, or the person says yes. `here`: it stays where it is and sends nothing. `has`: a saved login, which always asks. */
-  protected async approve(facts: Facts, act: Action, takes: number, verdict: Verdict, { here, ...login }: { here: boolean; has?: Ask["has"] }): Promise<boolean> {
+  /** The one place that lets a step happen: approved for the job, harmless, or the person says yes. `here`: it stays where it is and sends nothing. `has`: a saved login, which always asks. `plain`: nothing a second model could say more about. */
+  protected async approve(facts: Facts, act: Action, takes: number, verdict: Verdict, { here, plain, ...login }: { here: boolean; plain?: boolean; has?: Ask["has"] }): Promise<boolean> {
     this.needed = this.state.mode !== "all" || "has" in login; this.level = null;
     if (this.state.mode === "all" && !("has" in login)) return (this.acting = true);
     if (this.state.mode === "ask" && !verdict.reasons.length) verdict.reasons.push("You want to be asked about every step");
     if (verdict.quiet && this.state.mode === "usual" && !("has" in login)) { this.needed = false; return (this.acting = true); }
     const same = verdict.group ?? sameAction(facts, act), known = verdict.repeat ? this.allowed.get(same) : undefined;
     let second: Opinion | null = null;
-    if (this.judge && !("has" in login)) {
+    if (this.judge && !plain && !("has" in login)) {
       this.checking = true;
       try {
         for (;;) {

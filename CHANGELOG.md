@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A computer that exists already can be connected over VNC, under Settings, Machines: a real one, or a virtual machine that another program runs. It is not isolated and cannot be reset, so HangarDive says so before the first connection, every step of the agent asks you, and nothing is allowed for the rest of a job. If the connection is lost before the answer is there, the job pauses. It repeats nothing by itself. Connections that are not encrypted are named as that. Other programs cannot use such a computer. See [Connected computers](docs/guide/computers.md)
 - A job shows the tokens and the estimated cost of its two models, and pauses after 500 requests or at a limit in money that you set.
 - The jobs under Next can be moved up and down, and the list can be paused. You choose whether the next job starts right after an answer or the page stays open until you press Finish. If the outcome of a job is unclear, no other job starts by itself until you have checked it, and the program that handed it over cannot start another one either. HangarDive asks before you quit while jobs are waiting
 - A job that has ended can be moved to an archive below the list, which can be searched. Archived jobs stay until you delete them

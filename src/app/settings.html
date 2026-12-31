@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:">
 <title>Settings</title>
 <link rel="stylesheet" href="window.css"><link rel="stylesheet" href="picker.css"><link rel="stylesheet" href="settings.css">
 </head>
@@ -73,6 +73,11 @@
         <div class="row"><span>Another Linux desktop<small>A second ready one, for other programs or data.</small></span><button data-add="ready">Add</button></div>
       </section>
     </details>
+    <h3>Connected computers</h3>
+    <p class="soft">A real computer, or a machine that runs somewhere else, controlled over VNC. HangarDive cannot isolate or reset it, so every step of the agent asks you. <button type="button" class="link" id="computer-guide">How to set it up safely</button></p>
+    <p id="computers-problem" class="bad" role="alert"></p>
+    <div id="computers"></div>
+    <div class="add"><button type="button" id="computer-add">Connect a Computer</button></div>
     <div id="storage" hidden><h3>Space used</h3><p class="soft" id="storage-total"></p><section></section></div>
   </div>
   <div data-page="spaces" hidden>
@@ -149,6 +154,16 @@
   </details></form>
 </template>
 <template id="target"><li class="row"><span><b></b><small></small></span><label class="inside"><input type="checkbox"><span>Internal</span></label><button type="button">Remove</button></li></template>
+<template id="computer">
+  <form class="machine computer" autocomplete="off"><details><summary class="row"><span><b></b><small></small></span></summary>
+    <label class="row"><span>Name</span><input name="name" maxlength="50" spellcheck="false"></label>
+    <label class="row"><span>Address<small>Name or IP address. With an SSH tunnel: localhost</small></span><input name="host" maxlength="260" spellcheck="false" required></label>
+    <label class="row"><span>Port<small>Usually 5900</small></span><input name="port" inputmode="numeric" maxlength="5" placeholder="5900"></label>
+    <label class="row"><span>VNC password<small>Often only the first 8 characters count. HangarDive saves it encrypted and never gives it to a model</small></span><input name="password" type="password" autocomplete="off" maxlength="200"></label>
+    <div class="row seen" hidden><span><b>Is this the right computer?</b><small></small><img alt="Screen of the connected computer"></span></div>
+    <div class="row"><p class="result" role="status"></p><button type="button" class="remove stop">Remove…</button><button type="button" class="test">Test Connection…</button><button class="go save">Save</button></div>
+  </details></form>
+</template>
 <template id="space">
   <section class="machine space"><details><summary class="row"><span><b></b><small></small></span></summary>
     <label class="row more"><span>Name</span><input name="name" maxlength="60"></label>
@@ -193,5 +208,6 @@
 <script src="settings.js"></script>
 <script src="settings-spaces.js"></script>
 <script src="settings-machines.js"></script>
+<script src="settings-computers.js"></script>
 </body>
 </html>

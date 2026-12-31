@@ -1,0 +1,180 @@
+// The helper for connected computers against a VNC server played by the test. Needs swift.
+import assert from "node:assert/strict";
+import { execFile, execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, describe, test } from "node:test";
+import { promisify } from "node:util";
+import { constants, deflateRawSync } from "node:zlib";
+import { connectTo, type Guard } from "../src/platform/remote-mac.ts";
+import type { Place } from "../src/platform/place.ts";
+import { fakeVnc, type FakeOptions } from "./fake-vnc.ts";
+
+const bin = mkdtempSync(join(tmpdir(), "remote-")), place = { bin } as Place, open: { close: () => void }[] = [];
+const FILES = ["Line", "Here", "Rfb", "Hand", "main"].map((f) => `Sources/remote/${f}.swift`);
+before(() => { execFileSync("swiftc", ["-O", "-swift-version", "5", ...FILES, "-lz", "-o", join(bin, "hangardive-remote")]); });
+after(() => { for (const s of open) s.close(); rmSync(bin, { recursive: true, force: true }); });
+async function meet(o: FakeOptions & { with?: string; look?: Guard["check"]; patience?: number } = {}) {
+  const server = await fakeVnc(o); open.push(server); let asked = 0;
+  const c = connectTo(place, async () => { asked++; return { host: "127.0.0.1", port: server.port, password: o.with ?? "secret12" }; }, () => ({ check: o.look ?? (async () => ""), end: () => {} }), o.patience); open.push({ close: c.end });
+  return { server, c, asked: () => asked };
+}
+const until = async (f: () => boolean, ms = 3000) => { for (const end = Date.now() + ms; !f();) { if (Date.now() > end) throw new Error("it never came"); await new Promise((r) => setTimeout(r, 5)); } };
+const fails = async (o: FakeOptions & { with?: string }, why: RegExp) => { const { c } = await meet(o); await assert.rejects(c.frame(), why); assert.match(await c.gone, why); };
+
+describe("connected computers", { concurrency: 4 }, () => {
+test("signs in with the classic password in every version of the protocol, and shows the screen", async () => {
+  for (const version of ["RFB 003.003\n", "RFB 003.007\n", "RFB 003.008\n", "RFB 003.889\n"]) for (const zrle of [false, true]) {
+    const { server, c } = await meet({ version, zrle }), p = await c.frame(); await c.link.checked;
+    assert.deepEqual([p.width, p.height, p.seq, p.jpeg.subarray(0, 2).toString("hex")], [320, 200, 1, "ffd8"], version);
+    server.paint(0xff8800); const q = await c.frame({ after: p.seq, waitMs: 2000 }); assert.ok(q.seq > p.seq);
+    c.end(); await c.gone; await until(() => !server.open());
+  }
+});
+test("says what is wrong, and never sends the password to a computer that wants another kind", async () => {
+  await fails({ with: "wrong" }, /password is wrong.*8th character/);
+  await fails({ version: "RFB 003.003\n", with: "wrong" }, /password is wrong/);
+  await fails({ kinds: [1] }, /without a password/);
+  await fails({ kinds: [30, 33, 99] }, /classic VNC password.*a Mac account \(30\), a Mac account \(33\), number 99/);
+  await fails({ refuse: "Too many \u001b[31mtries\u202e" }, /refused the connection. It says: “Too many \[31mtries”/);
+  await fails({ greeting: Buffer.from("HTTP/1.1 400 Bad\r\n\r\n") }, /not a VNC server/);
+  const s = await fakeVnc({ kinds: [1, 19] }), c = connectTo(place, async () => ({ host: "127.0.0.1", port: s.port, password: "secret12" }), () => ({ check: async () => "", end: () => {} })); await assert.rejects(c.frame()); assert.deepEqual(s.said, ["version 8"]); s.close();
+  const { port } = s, d = connectTo(place, async () => ({ host: "127.0.0.1", port, password: "x" }), () => ({ check: async () => "", end: () => {} })); await assert.rejects(d.frame(), /Nothing answers on port/);
+  const e = connectTo(place, async () => ({ host: "no-such-computer.invalid", port: 5900, password: "x" }), () => ({ check: async () => "", end: () => {} })); await assert.rejects(e.frame(), /no computer with this name/);
+});
+test("the program that listens on this Mac is found by address, port and kind, so that a tunnel is not taken for the Mac's own screen", async () => {
+  // As netstat writes them, with a name that has a space in it.
+  const row = (kind: string, local: string, state: string, name: string) => `${kind}       0      0  ${local.padEnd(22)} *.*                    ${state.padEnd(11)}            0            0  131072  131072 ${name.padStart(18)}  00100 00000006 000000000b03e715 00000000 00000800      1      0 000000`;
+  const table = [row("tcp4", "127.0.0.1.5901", "LISTEN", "ssh:41"), row("tcp4", "*.5900", "LISTEN", "launchd:1"), row("tcp6", "*.5900", "LISTEN", "other:7"), row("tcp4", "127.0.0.1.5902", "LISTEN", "ssh:42"), row("tcp4", "*.5902", "LISTEN", "Vine Server:9"),
+    row("tcp46", "*.5903", "LISTEN", "screensharingd:12"), row("tcp6", "fe80::1%lo0.5904", "LISTEN", "ssh:43"), row("tcp4", "127.0.0.1.5905", "ESTABLISHED", "screensharingd:12"), row("tcp4", "127.0.0.1.15900", "LISTEN", "ssh:44")].join("\n");
+  const asks: [string, number, string][] = [["127.0.0.1", 5901, "ssh"], ["127.0.0.1", 5900, "launchd"], ["::1", 5900, "other"], ["127.0.0.1", 5902, "ssh"], ["192.168.1.5", 5902, "Vine Server"], ["::1", 5903, "screensharingd"], ["127.0.0.1", 5903, "screensharingd"], ["fe80::1", 5904, "ssh"], ["127.0.0.1", 5905, "nobody"], ["192.168.1.5", 5901, "nobody"]];
+  const main = join(bin, "main.swift"), run = promisify(execFile);
+  writeFileSync(main, `let table = CommandLine.arguments[1]\nfor a in CommandLine.arguments.dropFirst(2) { let p = a.split(separator: " "); print(Here.listener(String(p[0]), Int(p[1])!, table) ?? "nobody") }\n`);
+  await run("swiftc", ["-swift-version", "5", "Sources/remote/Line.swift", "Sources/remote/Here.swift", main, "-lz", "-o", join(bin, "listener")]);
+  const { stdout } = await run(join(bin, "listener"), [table, ...asks.map(([a, p]) => `${a} ${p}`)]);
+  assert.deepEqual(stdout.trim().split("\n"), asks.map((a) => a[2]));
+});
+test("a password with more than 8 characters counts as its first 8", async () => { const { c } = await meet({ with: "secret12 and more" }); await c.frame(); c.end(); });
+test("a computer that sends nonsense is left, without a crash", async () => {
+  await fails({ badRectangle: true }, /outside its screen/);
+  await fails({ width: 60000, height: 60000 }, /size that HangarDive cannot use/);
+  for (const [bytes, why] of [[[9], /does not know/], [[3, 0, 0, 0, 255, 255, 255, 255], /does not know/], [[0, 0, 0, 1, 0, 0, 0, 0, 0, 10, 0, 10, 0, 0, 0, 16, 0, 0, 0, 4, 1, 2, 3, 4], /cannot be read/], [[0, 0, 0, 1, 0, 0, 0, 0, 0, 10, 0, 10, 0, 0, 0, 7], /way that HangarDive does not know \(7\)/]] as [number[], RegExp][]) {
+    const { server, c } = await meet(); await c.link.checked; let said = ""; c.link.dropped((w) => { said = w; });
+    server.write(Buffer.from(bytes)); await until(() => !!said); assert.match(said, why); c.end(); await c.gone;
+  }
+});
+test("keys go out as on a US keyboard, with Shift where it needs it, and the wheel in notches", async () => {
+  const { server, c } = await meet(), size = { width: 320, height: 200 }; await c.frame();
+  await c.input([{ t: "text", text: "aB@\n" }, { t: "key", down: true, key: "ctrl" }, { t: "key", down: true, key: "s" }, { t: "key", down: false, key: "s" }, { t: "key", down: false, key: "ctrl" }], size);
+  await until(() => server.heard.length === 14);
+  assert.deepEqual(server.heard.map((h) => ("key" in h ? `${h.down ? "+" : "-"}${h.key.toString(16)}` : "")), ["+61", "-61", "+ffe1", "+42", "-42", "+40", "-40", "-ffe1", "+ff0d", "-ff0d", "+ffe3", "+73", "-73", "-ffe3"]);
+});
+test("mouse, drag and wheel", async () => {
+  const { server, c } = await meet(), size = { width: 320, height: 200 }; await c.frame();
+  await c.input([{ t: "down", x: 10, y: 20, button: "right" }, { t: "up", x: 10, y: 20, button: "right" }, { t: "wheel", x: 5, y: 6, dx: 0, dy: 2 }, { t: "wheel", x: 5, y: 6, dx: -1, dy: 0 }], size);
+  await until(() => server.heard.length === 10); assert.deepEqual(server.heard.map((h) => ("mask" in h ? h.mask : -1)), [4, 0, 0, 16, 0, 16, 0, 0, 32, 0]);
+  await assert.rejects(c.input([{ t: "move", x: 320, y: 0 }], size), /outside the screen/); await assert.rejects(c.input([{ t: "text", text: "ü" }], size), /US keyboard/); await assert.rejects(c.input([{ t: "move", x: 1, y: 1 }], { width: 300, height: 200 }), /screen size changed/);
+  assert.equal(server.heard.length, 10);
+});
+test("a large screen is made smaller, and a click lands on the place it was meant for", async () => {
+  const { server, c } = await meet({ width: 3840, height: 2160, zrle: true }), p = await c.frame(); assert.deepEqual([p.width, p.height], [1920, 1080]);
+  await c.input([{ t: "move", x: 1919, y: 1079 }], p); await until(() => server.heard.length === 1); assert.deepEqual(server.heard[0], { mask: 0, x: 3839, y: 2159 });
+});
+test("a new size of the screen comes with a new picture", async () => {
+  const { server, c } = await meet(), p = await c.frame(); server.resize(400, 300);
+  let q = p; for (let i = 0; i < 20 && q.width !== 400; i++) q = await c.frame({ after: q.seq, waitMs: 500 }); assert.deepEqual([q.width, q.height], [400, 300]);
+  await assert.rejects(c.input([{ t: "text", text: "a" }], p), /screen size changed/); assert.equal(server.heard.length, 0, "keys count for a picture, too"); await c.input([{ t: "text", text: "a" }], q);
+});
+test("nothing goes out for a picture of another layout, also if both look equally large here", async () => {
+  const { server, c } = await meet({ width: 3840, height: 2160, zrle: true }), p = await c.frame(); server.resize(2560, 1440); const q = await c.frame({ after: p.seq, waitMs: 3000 });
+  assert.deepEqual([p.width, p.height], [q.width, q.height]); assert.ok(q.seq > p.seq); await assert.rejects(c.input([{ t: "move", x: 1919, y: 1079 }], p), /screen size changed/); await c.input([{ t: "move", x: 1919, y: 1079 }], q);
+  await until(() => server.heard.length === 1); assert.deepEqual(server.heard, [{ mask: 0, x: 2559, y: 1439 }]);
+});
+test("a computer that has the screen drawn a thousand times over is left", async () => {
+  const { server, c } = await meet(); await c.link.checked; let said = ""; c.link.dropped((w) => { said = w; });
+  const one = Buffer.alloc(16); one.writeUInt16BE(320, 4); one.writeUInt16BE(200, 6); one.writeInt32BE(1, 8); server.write(Buffer.concat([Buffer.from([0, 0, 3, 232]), ...Array<Buffer>(1000).fill(one)])); await until(() => !!said); assert.match(said, /far too much/); c.end(); await c.gone;
+});
+test("what a small part of the picture unpacks to counts as work, also if nothing is drawn from it", async () => {
+  const { server, c } = await meet(); await c.link.checked; let said = ""; c.link.dropped((w) => { said = w; });
+  const much = deflateRawSync(Buffer.concat([Buffer.from([1, 1, 2, 3]), Buffer.alloc(65000)]), { finishFlush: constants.Z_SYNC_FLUSH }), parts = [Buffer.from([0, 0, 3, 232])];
+  for (let i = 0; i < 1000; i++) { const body = i ? much : Buffer.concat([Buffer.from([0x78, 1]), much]), head = Buffer.alloc(16); head.writeUInt16BE(1, 4); head.writeUInt16BE(1, 6); head.writeInt32BE(16, 8); head.writeUInt32BE(body.length, 12); parts.push(head, body); }
+  server.write(Buffer.concat(parts)); await until(() => !!said); assert.match(said, /far too much/); c.end(); await c.gone;
+});
+test("after a new size an answer without a picture in it does not count: nothing goes out until the screen is really there", async () => {
+  const { server, c } = await meet(), p = await c.frame(); await c.link.checked; server.empty(true); server.resize(400, 300); await new Promise((r) => setTimeout(r, 300));
+  const q = await c.frame({ after: p.seq, waitMs: 200 }); assert.deepEqual([q.seq, q.width], [p.seq, 320]); for (const on of [p, { width: 400, height: 300 }]) await assert.rejects(c.input([{ t: "text", text: "a" }], on), /screen size changed/); assert.equal(server.heard.length, 0);
+  server.empty(false); const n = await c.frame({ after: p.seq, waitMs: 3000 }); assert.deepEqual([n.width, n.height], [400, 300]); await c.input([{ t: "text", text: "a" }], n); await until(() => server.heard.length === 2);
+});
+test("the check for this Mac needs every part of the screen anew, and an end", async () => {
+  const a = await meet({ look: async (frame) => { a0.half(); await frame(); return ""; } }), a0 = a.server; await assert.rejects(a.c.link.checked, /does not send a new picture/); await until(() => !a0.open());
+  const b = await meet({ look: () => new Promise(() => {}), patience: 200 }); await assert.rejects(b.c.link.checked, /could not check in time/); await until(() => !b.server.open());
+});
+test("the check for this Mac gets a picture that was asked for anew", async () => {
+  let seqs: number[] = []; const { server, c } = await meet({ look: async (frame) => { const before = server.full(); server.quiet(0x123456); const p = await frame(); assert.ok(server.full() >= before + 2); seqs.push(p.seq); return ""; } });
+  await c.link.checked; assert.ok(seqs[0] > 1, "what the server had not told by itself is in it"); c.end(); await c.gone;
+});
+test("Stop lets go of what is pressed and disconnects, also in the middle of a long input", async () => {
+  const { server, c } = await meet(), size = { width: 320, height: 200 }; await c.frame();
+  const going = c.input([{ t: "key", down: true, key: "shift" }, { t: "down", x: 1, y: 1, button: "left" }, { t: "pause", ms: 20000 }, { t: "text", text: "never" }], size); going.catch(() => {});
+  await until(() => server.heard.some((h) => "mask" in h && h.mask === 1)); const t = Date.now(); c.end(); await assert.rejects(going); await c.gone; assert.ok(Date.now() - t < 1500);
+  await until(() => !server.open()); assert.deepEqual(server.heard.slice(-2), [{ down: false, key: 0xffe1 }, { mask: 0, x: 1, y: 1 }]);
+});
+test("a write that is stuck is given up after five seconds, but not after Stop", async () => {
+  const main = join(bin, "stuck", "main.swift"), run = promisify(execFile); mkdirSync(join(bin, "stuck"));
+  writeFileSync(main, `import Darwin\nimport Foundation\nfunc stuck(_ stop: Bool) -> String {
+    var s: [Int32] = [0, 0]; socketpair(AF_UNIX, SOCK_STREAM, 0, &s); var t = timeval(tv_sec: 1, tv_usec: 0); setsockopt(s[0], SOL_SOCKET, SO_SNDTIMEO, &t, socklen_t(MemoryLayout<timeval>.size))
+    let other = s[1], all = 1 << 20, line = Line(s[0]); line.ending = { stop }
+    Thread.detachNewThread { usleep(6_200_000); var b = [UInt8](repeating: 0, count: all), n = 0; while n < all { let k = Darwin.read(other, &b, all); if k <= 0 { break }; n += k } }
+    do { try line.write([UInt8](repeating: 1, count: all)); return "out" } catch { return "lost" }
+}\nlet done = DispatchGroup(); var one = "", two = ""\nDispatchQueue.global().async(group: done) { one = stuck(false) }\nDispatchQueue.global().async(group: done) { two = stuck(true) }\ndone.wait(); print(one, two)\n`);
+  await run("swiftc", ["-swift-version", "5", "Sources/remote/Line.swift", main, "-o", join(bin, "stuck", "run")]); assert.equal((await run(join(bin, "stuck", "run"))).stdout.trim(), "lost out");
+});
+test("Stop also lets go while the other side has not taken everything yet", async () => {
+  const { server, c } = await meet(), size = { width: 320, height: 200 }; await c.frame(); await c.input([{ t: "key", down: true, key: "shift" }], size); server.deaf(true);
+  let done = 0; const many = Array.from({ length: 20000 }, (_, i) => ({ t: "move" as const, x: i % 320, y: 1 })), going: Promise<unknown>[] = []; for (let i = 0; i < 40 && done === i; i++) { going.push(c.input(many, size).then(() => { done++; }, () => {})); await new Promise((r) => setTimeout(r, 150)); }
+  assert.ok(done < going.length, "it waits for the other side"); c.end(); await new Promise((r) => setTimeout(r, 200)); server.deaf(false); await c.gone; await until(() => !server.open()); assert.ok(server.heard.some((h) => "key" in h && !h.down && h.key === 0xffe1));
+});
+test("a wheel that was turning when the connection broke is let go by the next one, and a much larger screen is no reason to leave", async () => {
+  const { server, c } = await meet({ width: 800, height: 600 }), p = await c.frame(); await c.link.checked; let lost = false; c.link.dropped(() => { lost = true; });
+  const going = c.input([{ t: "wheel", x: 799, y: 599, dx: 0, dy: 900 }], p); going.catch(() => {}); await until(() => server.heard.length > 6); server.drop(); await until(() => lost); await assert.rejects(going); server.heard.length = 0; server.resize(320, 200);
+  await c.link.again(); await until(() => server.heard.length === 1); assert.deepEqual(server.heard, [{ mask: 0, x: 319, y: 199 }], "inside the screen as it is now");
+  const before = await c.frame(); server.resize(4096, 2160); const q = await c.frame({ after: before.seq, waitMs: 5000 }); assert.deepEqual([q.width, q.height], [1920, 1013]); c.end(); await c.gone;
+});
+test("a new size in the middle of a long turn of the wheel ends it, with the wheel let go", async () => {
+  const { server, c } = await meet(), p = await c.frame(); const going = c.input([{ t: "wheel", x: 300, y: 190, dx: 0, dy: 900 }], p); going.catch(() => {}); await until(() => server.heard.length > 6);
+  server.empty(true); server.resize(200, 100); await assert.rejects(going, /size changed/); const n = server.heard.length; await new Promise((r) => setTimeout(r, 100)); assert.ok(server.heard.length <= n + 2); assert.equal((server.heard.at(-1) as { mask: number }).mask, 0); c.end(); await c.gone;
+});
+test("release stops what is on its way", async () => {
+  const { server, c } = await meet(); await c.frame(); const going = c.input([{ t: "down", x: 1, y: 1, button: "left" }, { t: "pause", ms: 20000 }], { width: 320, height: 200 }); going.catch(() => {});
+  await until(() => server.heard.length === 1); await c.release(); await assert.rejects(going, /cancelled/); await until(() => server.heard.length === 2); assert.deepEqual(server.heard.at(-1), { mask: 0, x: 1, y: 1 });
+});
+test("a lost connection is told once, before what is on its way fails; the next one lets go of the keys and counts its pictures on", async () => {
+  const { server, c, asked } = await meet(), p = await c.frame(), order: string[] = []; await c.link.checked; c.link.dropped((w) => order.push(w));
+  const going = c.input([{ t: "key", down: true, key: "alt" }, { t: "pause", ms: 20000 }], p); going.catch(() => order.push("input"));
+  await until(() => server.heard.length === 1); server.drop(); await until(() => order.length === 2); assert.match(order[0], /connection/); assert.equal(order[1], "input");
+  await assert.rejects(c.frame(), /connection/); assert.equal(asked(), 1); assert.equal(server.heard.length, 1);
+  await c.link.again(); assert.equal(asked(), 2); await until(() => server.heard.length === 2); assert.deepEqual(server.heard[1], { down: false, key: 0xffe9 });
+  const q = await c.frame({ after: p.seq }); assert.ok(q.seq > p.seq); c.end(); await c.gone;
+});
+test("what was pressed is let go also after several lost connections, with the sign it was pressed with", async () => {
+  let checks = 0; const { server, c } = await meet({ look: async (frame) => { if (++checks === 2) { server.drop(); await new Promise((r) => setTimeout(r, 100)); } await frame(); return ""; } }), p = await c.frame(); await c.link.checked;
+  await c.input([{ t: "key", down: true, key: "shift" }, { t: "key", down: true, key: "b" }], p); await until(() => server.heard.length === 2); server.drop(); await until(() => !server.open()); for (let i = 0, lost = false; i < 500 && !lost; i++) { lost = await c.frame().then(() => false, () => true); await new Promise((r) => setTimeout(r, 5)); }
+  await assert.rejects(c.link.again()); assert.equal(server.heard.length, 2); await c.link.again(); await until(() => server.heard.length === 4); assert.deepEqual(server.heard.slice(2), [{ down: false, key: 0x42 }, { down: false, key: 0xffe1 }]); c.end(); await c.gone;
+});
+test("what was pressed is told even if the app asks for a picture before it has read that the connection is lost", async () => {
+  const { server, c } = await meet(), p = await c.frame(); await c.link.checked; await c.input([{ t: "key", down: true, key: "shift" }], p); await until(() => server.heard.length === 1);
+  server.drop(); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);      // the app is busy, and the helper is done meanwhile
+  await assert.rejects(c.frame()); await c.link.again(); await until(() => server.heard.length === 2); assert.deepEqual(server.heard[1], { down: false, key: 0xffe1 }); c.end(); await c.gone;
+});
+test("no way back: again says why, and can be tried once more", async () => {
+  const { server, c } = await meet(); await c.frame(); await c.link.checked; server.close(); await until(() => !server.open()); let lost = false; c.link.dropped(() => { lost = true; }); await until(() => lost).catch(() => {});
+  await assert.rejects(c.link.again(), /Nothing answers/); await assert.rejects(c.link.again(), /Nothing answers/); c.end(); await c.gone;
+});
+test("a computer that turns out to be this Mac is left before anything goes on", async () => {
+  const { server, c } = await meet({ look: async (frame) => { await frame(); return "This is your own Mac."; } }); await assert.rejects(c.link.checked, /own Mac/); assert.equal(await c.gone, "This is your own Mac."); await until(() => !server.open());
+});
+test("the password is in no argument of the helper", async () => {
+  const { c } = await meet({ password: "quite53c", with: "quite53c" }); await c.frame(); const mine = execFileSync("ps", ["-axww", "-o", "args"], { maxBuffer: 1 << 26 }).toString().split("\n").filter((l) => l.startsWith(bin)); assert.ok(mine.length); assert.ok(!mine.some((l) => l.includes("quite53c"))); c.end();
+});
+});
