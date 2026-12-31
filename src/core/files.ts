@@ -87,7 +87,7 @@ export class Downloads {
     const doing = step();
     let t: ReturnType<typeof setTimeout> | undefined, over = () => {};
     try {
-      const done = await Promise.race([doing.then((x) => ({ x })), new Promise<null>((r) => { over = () => r(null); t = setTimeout(over, until - Date.now()); this.stop.addEventListener("abort", over, { once: true }); })]);
+      const done = await Promise.race([doing.then((x) => ({ x })), new Promise<null>((r) => { over = () => r(null); t = setTimeout(over, until - Date.now() + 1); this.stop.addEventListener("abort", over, { once: true }); })]);      // + 1: a timer may ring a millisecond early, and the next step would still start
       if (done && !this.stop.aborted && Date.now() < until) return done.x;        // done, but after the time: that is too late as well
       doing.then(late, () => {}).catch(() => {});
       this.stop.throwIfAborted();
