@@ -24,6 +24,19 @@ A job has no time limit: while it is paused or waits for you, the machine stays 
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="../images/answer-dark.png"><img src="../images/answer.png" alt="A finished job with its answer"></picture>
 
+## Templates
+
+A template is a job you need again and again. Open **Templates** above the list of jobs. Write a new one with **New Template**, or press **Save as Template** below a job.
+
+A word in braces is a field: “Get the invoice from {provider} for {month}.” Press **Use**, fill in the fields, and you see the finished job and who receives what the agent sees. Then press **Start**. If another job runs, it waits under **Next**. Write `{{` and `}}` for real braces.
+
+- **Where and which models.** A template keeps one place, the browser, a workspace or a machine, and the two models. If one of them is gone, the app says so and does not take another. **Change** the template and choose again. A template from a job starts with the models that are chosen now, as a job does not keep their names.
+- **What the result should be.** You can say it in your own words. In the browser you can also name the columns of a table. Below the answer the app says which columns or cells are missing. It checks the form, not whether the values are right.
+- **The date.** A job from a template is told the date of the start, so that “last month” works.
+- **What is never in it.** A template holds no approvals, passwords or limits. Every job asks as usual. Passwords belong in the [saved logins](logins.md), not in a template or its fields. What you fill in is not saved in the template.
+
+**Change**, **Duplicate** and **Delete** are beside each of your templates. Three examples come with the app: look something up on a website, compare a price, list open invoices. They use the models that are chosen when you start them. Templates are kept encrypted on your Mac. Other programs cannot see or start them.
+
 ## What a job costs, and its limits
 
 Below the steps you see for each of the two models how often the job asked it, how many tokens that took and about what it cost. All amounts are estimates. What your provider bills can differ.

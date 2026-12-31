@@ -1,0 +1,77 @@
+// Templates: the list, the form to write one, and the fields to fill in before a start. Uses what window.js has.
+const dialog = $("templates"), PAGES = ["t-list", "t-edit", "t-use"];
+let held = { list: [], places: [], providers: [], chosen: {} }, editing = "", using = null, shownAs = "", looks = 0;
+const plain = (x) => x.message.replace(/^.*?Error: /, "");
+const problem = (x) => { $("t-problem").textContent = x ? plain(x) : ""; };
+function page(id, title) { for (const p of PAGES) $(p).hidden = p !== id; $("t-title").textContent = title; problem(); }
+const button = (words, click) => { const b = document.createElement("button"); b.type = "button"; b.textContent = words; b.onclick = click; return b; };
+
+function entry(t) {
+  const li = document.createElement("li"), name = document.createElement("span"), why = document.createElement("small");
+  name.textContent = t.name; why.textContent = t.why; name.append(why);
+  const use = button("Use", () => fillIn(t)); use.className = "go"; use.disabled = !!t.why;
+  li.append(name, use);
+  if (!t.example) li.append(button("Change", () => edit(t)));
+  li.append(button("Duplicate", () => edit({ ...t, id: "", name: `${t.name} (copy)`.slice(0, 60) })));
+  // A second press deletes: nothing is lost by one click.
+  if (!t.example) li.append(button("Delete", async (e) => { if (e.target.textContent === "Delete") return void (e.target.textContent = "Really Delete?"); try { await window.hangardive.templateRemove(t.id); await list(); } catch (x) { problem(x); } }));
+  return li;
+}
+async function list() {
+  page("t-list", "Templates");
+  try { held = await window.hangardive.templates(); } catch (x) { $("t-own").replaceChildren(); $("t-examples").replaceChildren(); return problem(x); }
+  $("t-own").replaceChildren(...held.list.filter((t) => !t.example).map(entry));
+  $("t-examples").replaceChildren(...held.list.filter((t) => t.example).map(entry));
+}
+
+/** A list of choices. What is not there any more is not replaced: the person has to choose. */
+function choose(select, options, value) {
+  const none = new Option("Choose", ""); none.disabled = true;
+  select.replaceChildren(none, ...options); select.value = value; if (select.selectedIndex < 0) select.value = "";
+}
+function models(select, role, deciding) {
+  const groups = held.providers.map((p) => { const g = document.createElement("optgroup"); g.label = p.name; g.append(...[...new Set([...p.models, ...(deciding ? p.decides : [])])].filter((m) => deciding || !p.decides.includes(m)).map((m) => new Option(nice(m), JSON.stringify([p.id, m])))); return g; });
+  choose(select, groups.filter((g) => g.children.length), role ? JSON.stringify([role.provider, role.model]) : "");
+}
+function edit(t) {
+  page("t-edit", t.id ? "Change Template" : "New Template"); editing = t.id;
+  $("t-name").value = t.name; $("t-text").value = t.text; $("t-want").value = t.want; $("t-columns").value = t.columns.join(", ");
+  choose($("t-place"), held.places.map((p) => new Option(p.name, p.id || "browser")), t.place === null ? "" : t.place || "browser");
+  models($("t-acts"), t.acts, false); models($("t-checks"), t.checks, true);
+}
+$("t-edit").onsubmit = async (e) => {
+  e.preventDefault();
+  const role = (id) => { const [provider, model] = JSON.parse($(id).value); return { provider, model }; }, place = $("t-place").value;
+  try { await window.hangardive.templateSave({ id: editing, name: $("t-name").value, text: $("t-text").value, place: place === "browser" ? "" : place, acts: role("t-acts"), checks: role("t-checks"), want: $("t-want").value, columns: $("t-columns").value.split(",") }); await list(); }
+  catch (x) { problem(x); }
+};
+
+const values = () => Object.fromEntries([...$("t-fields").querySelectorAll("input")].map((i) => [i.name, i.value]));
+/** The finished text, as far as every field is filled in. Only the last look counts. */
+async function preview() {
+  const turn = ++looks; shownAs = ""; $("t-start").disabled = true;
+  if ([...$("t-fields").querySelectorAll("input")].some((i) => !i.value.trim())) { $("t-finished").textContent = $("t-sees").textContent = ""; return problem(); }
+  try { const p = await window.hangardive.templatePreview(using, values()); if (turn !== looks) return; $("t-finished").textContent = p.text; $("t-sees").textContent = p.sees; shownAs = p.shown; $("t-start").disabled = false; problem(); }
+  catch (x) { if (turn !== looks) return; $("t-finished").textContent = $("t-sees").textContent = ""; problem(x); }
+}
+function fillIn(t) {
+  page("t-use", t.name); using = t.id;
+  $("t-fields").replaceChildren(...t.fields.map((f) => { const l = document.createElement("label"), i = document.createElement("input"); i.name = f; i.maxLength = 4000; i.required = true; i.oninput = preview; l.append(f, i); return l; }));
+  void preview(); $("t-fields").querySelector("input")?.focus();
+}
+$("t-use").onsubmit = async (e) => {
+  e.preventDefault(); if (!shownAs || sending) return;
+  sending = "job"; $("t-start").disabled = true;                // the new job comes to the front, as one written by hand does
+  try { await window.hangardive.templateStart(using, values(), shownAs); dialog.close(); }
+  catch (x) { await preview(); problem(x); }
+  finally { sending = ""; }
+};
+
+for (const b of dialog.querySelectorAll(".back")) b.onclick = () => void list();
+$("t-new").onclick = () => edit({ id: "", name: "", text: "", want: "", columns: [], place: chosenMachine ?? "", ...held.chosen });
+$("t-close").onclick = () => dialog.close();
+$("open-templates").onclick = () => { dialog.showModal(); void list(); };
+$("keep").onclick = async () => {
+  const id = chosen; dialog.showModal(); await list();
+  try { edit(await window.hangardive.templateFrom(id)); } catch (x) { problem(x); }
+};

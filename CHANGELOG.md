@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Templates: save a job with fields such as {provider} and start it again with its place and models. It can name the columns of a table as the result, and the app marks what is missing. Three examples come with the app.
 - A job shows the tokens and the estimated cost of its two models, and pauses after 500 requests or at a limit in money that you set.
 
 ## 0.4.0 (2026-12-31)

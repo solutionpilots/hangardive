@@ -9,6 +9,7 @@
 <body class="idle">
 <nav aria-label="Jobs">
   <button id="fresh" class="item"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>New job</button>
+  <button id="open-templates" class="item"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 2.5h9v11h-9zM6 5.5h4M6 8h4M6 10.5h2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>Templates</button>
   <h2 id="next-title" hidden>Next</h2>
   <div id="next" role="list" aria-labelledby="next-title"></div>
   <h2 id="jobs-title" hidden>Jobs</h2>
@@ -31,9 +32,10 @@
           <details id="trail" open><summary></summary><ol id="steps" aria-label="Steps"></ol></details>
           <p id="busy" hidden><span></span><b id="busy-text"></b></p>
           <div id="result" role="region" aria-label="Answer"></div>
+          <p id="missing" role="status"></p>
           <div id="proof" class="proof" role="region" aria-label="Where the answer comes from"></div>
           <p id="used"></p>
-          <div id="after"><p id="ended"></p><button id="back" hidden>Review Restore Points</button><button id="copy" hidden>Copy</button></div>
+          <div id="after"><p id="ended"></p><button id="back" hidden>Review Restore Points</button><button id="copy" hidden>Copy</button><button id="keep" hidden>Save as Template</button></div>
           <section class="card" id="unclear" aria-label="Check the last step" hidden>
             <h2>Check whether this happened</h2>
             <p id="unclear-step"></p>
@@ -105,8 +107,37 @@
     </section>
   </main>
 </div>
+<dialog id="templates" aria-labelledby="t-title">
+  <header><h2 id="t-title">Templates</h2><button type="button" id="t-close">Close</button></header>
+  <p id="t-problem" role="alert"></p>
+  <div id="t-list">
+    <button type="button" id="t-new">New Template</button>
+    <ul id="t-own"></ul>
+    <h3>Examples</h3>
+    <ul id="t-examples"></ul>
+  </div>
+  <form id="t-edit" autocomplete="off" hidden>
+    <label>Name<input id="t-name" maxlength="60" required></label>
+    <label>Job<textarea id="t-text" rows="4" maxlength="4000" required placeholder="Get the invoice from {provider} for {month}."></textarea></label>
+    <p>A word in braces, such as {month}, becomes a field to fill in. Passwords belong in the saved logins, not in a template.</p>
+    <label>Where it runs<select id="t-place" required></select></label>
+    <label>Model that acts<select id="t-acts" required></select></label>
+    <label>Model that checks<select id="t-checks" required></select></label>
+    <label>What the result should be (optional)<input id="t-want" maxlength="500"></label>
+    <label>Table with these columns (optional, separated by commas)<input id="t-columns" placeholder="Date, Amount, Source"></label>
+    <div class="end"><p></p><button type="button" class="back">Back</button><button class="go">Save</button></div>
+  </form>
+  <form id="t-use" autocomplete="off" hidden>
+    <div id="t-fields"></div>
+    <p>Passwords belong in the saved logins, not in these fields.</p>
+    <p id="t-finished"></p>
+    <p id="t-sees"></p>
+    <div class="end"><p></p><button type="button" class="back">Back</button><button class="go" id="t-start">Start</button></div>
+  </form>
+</dialog>
 <script src="picker.js"></script>
 <script src="words.js"></script>
 <script src="window.js"></script>
+<script src="templates.js"></script>
 </body>
 </html>

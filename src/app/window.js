@@ -13,8 +13,17 @@ function rich(text) {
     return e;
   };
   let list = null, block = [];
+  const cells = (l) => l.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim()), rows = text.split("\n");
+  const row = (tag, words, n) => { const tr = document.createElement("tr"); for (let i = 0; i < n; i++) { const c = make(tag, words[i] ?? ""); if (tag === "td" && /^[-–—]*$/.test(words[i] ?? "")) c.className = "empty"; tr.append(c); } return tr; };
   const flush = () => { if (block.length) out.push(make("p", block.join("\n"))); block = []; };
-  for (const l of text.split("\n")) {
+  for (let n = 0; n < rows.length; n++) {
+    const l = rows[n];
+    // A table: a line of names, a line of dashes, then the rows.
+    if (l.includes("|") && rows[n + 1]?.includes("|") && /^[\s|:-]*-[\s|:-]*$/.test(rows[n + 1])) {
+      flush(); list = null; const head = cells(l), table = document.createElement("table"); table.append(row("th", head, head.length));
+      for (n += 2; n < rows.length && rows[n].includes("|"); n++) table.append(row("td", cells(rows[n]), head.length));
+      n--; out.push(table); continue;
+    }
     const h = /^#{1,4}\s+(.+)/.exec(l), li = /^\s*(?:[-*•]|(\d{1,3})[.)])\s+(.+)/.exec(l);
     if (li) { flush(); const tag = li[1] ? "ol" : "ul"; if (list?.localName !== tag) { list = document.createElement(tag); out.push(list); } const e = make("li", li[2]); if (li[1]) e.value = Number(li[1]); list.append(e); continue; }          // the numbers stay as written
     if (!l.trim()) { flush(); continue; }                  // a list goes on after an empty line
@@ -171,6 +180,7 @@ function show(s) {
   $("page").textContent = s?.page || (s?.machine?.name ?? "");
   if (!live || s.status === "starting") { $("screen").hidden = true; $("screen").removeAttribute("src"); }
   $("ended").textContent = open ? `The ${s.machine ? "machine" : "page"} stays open for 15 minutes, or until a waiting job starts, so you can ask more. Finish ${s.machine?.keep ? "shuts it down" : `deletes the ${s.machine ? "copy" : "VM"}`} now.` : s && !live ? `${text}. ${after(s.machine)}` : ""; $("finish").hidden = !open; $("finish").title = s?.machine?.keep ? "End the job and shut down the machine" : "End the job and delete its virtual machine"; body.toggle("open", open); $("back").hidden = live || s?.machine?.trouble !== "unclean"; if (other || shownAnswer !== end) { shownAnswer = end; $("result").replaceChildren(...rich(end)); $("proof").replaceChildren(...proof(end ? s.proof : null)); $("copy").textContent = "Copy"; } $("copy").hidden = !end;
+  $("missing").textContent = end ? s.missing ?? "" : ""; $("keep").hidden = !s || live && !open;
   $("unclear").hidden = !check; $("unclear-step").textContent = check ? s.unclear ?? "" : "";
   $("used").textContent = used(s?.used);
   if (s?.ask?.id !== (ask ?? undefined)) question(s?.ask ?? null);
