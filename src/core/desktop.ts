@@ -76,7 +76,9 @@ export class DesktopJob extends Work {
   protected cut() { this.brain.end(); }
   protected end() { this.brain.end(); this.reader.end(); this.machine.end(); }
   /** Before anything else: what is planned and not done yet is gone, also when the hold itself has to wait for a click on its way. */
-  protected letGo() { this.brain.halt(); }
+  protected letGo() { if (!this.waits) this.brain.halt(); }
+  /** As after every pause: what was allowed for the rest of the job is asked for again. */
+  protected waited() { this.allowed.clear(); this.listAllowed(); }
   /** Whatever was approved for the rest of the job was approved for the screen of that time. After a takeover, a pause or an instruction it is asked for again. */
   protected newTurn(why: string) { super.newTurn(why); this.brain.halt(); this.allowed.clear(); this.state.allowed = []; this.point = null; this.behind = null; this.began = null; this.fields = []; if (!this.acting) this.letLoose(); }
   private letLoose() { this.mouseKeys = []; this.focus = { label: "", near: "", typed: "" }; void this.machine.release().catch(() => {}); }

@@ -55,7 +55,7 @@ const GREY = [
 ].map((t) => gunzipSync(Buffer.from(t, "base64")));
 
 /** Speaks like the engine: one line, its answer, the next line. `stale_target`, `cut_short` and a halt end a turn. */
-function setup(turns: string[][] | null, o: { mode?: Mode; slow?: number; waits?: number[]; screen?: Words; judge?: Judge | null; parkMs?: number; linger?: number; think?: (h: Hands) => Brain; keepStep?: (step: string) => Promise<void>; onRead?: () => void; near?: (w: Words) => Words; onCompare?: (box: { w: number }) => void; onInput?: (e: HostInput[], show: (w: Words) => void) => void | Promise<void> } = {}) {
+function setup(turns: string[][] | null, o: { mode?: Mode; slow?: number; waits?: number[]; screen?: Words; judge?: Judge | null; parkMs?: number; linger?: number; think?: (h: Hands) => Brain; keepStep?: (step: string) => Promise<void>; onRead?: () => void; calls?: number; near?: (w: Words) => Words; onCompare?: (box: { w: number }) => void; onInput?: (e: HostInput[], show: (w: Words) => void) => void | Promise<void> } = {}) {
   let now = o.screen ?? EDITOR, seq = 1, over = (_: string) => {}, lose = (_: Error) => {}; const sent: HostInput[][] = [], released: number[] = [], answers: string[] = [], runs: string[] = [], pictures = new Map<Buffer, Words>(), cuts = new Map<string, Words>();
   const show = (w: Words) => { now = w; seq++; };
   let width = 1280;
@@ -94,7 +94,7 @@ function setup(turns: string[][] | null, o: { mode?: Mode; slow?: number; waits?
       }),
     };
   });
-  const job = new DesktopJob("test", () => machine, think, 5, o.parkMs, o.judge === undefined ? yes : o.judge, () => reader, { mode: o.mode, linger: o.linger, keepStep: o.keepStep });
+  const job = new DesktopJob("test", () => machine, think, 5, o.parkMs, o.judge === undefined ? yes : o.judge, () => reader, { mode: o.mode, linger: o.linger, calls: o.calls, keepStep: o.keepStep });
   const late = setTimeout(() => job.stop(), 9000); void job.finished.then(() => clearTimeout(late));      // a test that waits for nothing ends
   const until = async (...s: Status[]) => { while (!s.includes(job.state.status)) { assert.ok(!["done", "stopped", "failed", "unclear"].includes(job.state.status), `the job ended: ${job.state.why}`); await once(job, "state"); } };
   return { job, sent, released, answers, runs, show, resize, until, die: (why: string) => over(why), captures: () => captures, keys: () => sent.flat().map((e) => (e.t === "text" ? `"${e.text}"` : e.t === "key" ? (e.down ? e.key : "") : e.t === "down" ? `${e.button}@${e.x},${e.y}` : "")).filter(Boolean).join(" ") };
@@ -102,6 +102,33 @@ function setup(turns: string[][] | null, o: { mode?: Mode; slow?: number; waits?
 
 // Each job waits until its screen stands still, so they run at the same time.
 describe("a job on a machine", { concurrency: true }, () => {
+  test("at the limit of model calls it pauses, whichever model wanted one, and goes on only with the person's Continue", async () => {
+    let sent = 0, t!: ReturnType<typeof setup>; const answers = ["look\n", 'click "File"\n', 'done "ok"\n'];
+    const brain = loopWith(() => ({ spend: () => t.job.spend("acts") }) as any, undefined, async (m, _q, add) => { m.spend?.(); add(answers[sent++]!); });
+    const judge: Judge = async () => { t.job.spend("checks"); return { level: "harmless", covered: true, why: "" }; };
+    t = setup(null, { think: brain, judge, calls: 1 });
+    const stands = async (limit: number, calls: number, out = /^$/) => {
+      await t.until("paused");
+      assert.equal(t.job.state.notice, `This job reached its limit of ${limit} model call${limit === 1 ? "" : "s"}. Continue allows 1 more.`);
+      const went = new Set<Status>(), look = () => { went.add(t.job.state.status); }; t.job.on("state", look);
+      t.job.resume(); await sleep(300); assert.deepEqual([...went, t.job.state.status, sent], ["paused", calls]); assert.match(t.keys(), out); t.job.off("state", look);
+    };
+    await stands(1, 1);                                     // the acting model wanted the second call
+    t.job.goOn(); await stands(2, 2);                       // the checker wanted the third: the step waits, and the job does not count it as refused
+    t.job.goOn(); await stands(3, 2, /^left@/);         // its check follows without planning again, and the click goes out
+    t.job.goOn(); await t.job.finished;
+    assert.deepEqual([t.job.state.status, t.job.state.answer, sent], ["done", "ok", 3]); assert.deepEqual(t.job.state.used, { acts: { calls: 3, tokens: 0, cost: 0, unpriced: 0, guessed: 0 }, checks: { calls: 1, tokens: 0, cost: 0, unpriced: 0, guessed: 0 } });
+  });
+test("a step on a machine that waited at a limit does not go out if the screen changed meanwhile, or the person took over", async () => {
+  for (const how of ["screen", "takeover"]) {
+    let t!: ReturnType<typeof setup>;
+    const judge: Judge = async () => { t.job.spend("checks"); return { level: "harmless", covered: true, why: "" }; };
+    t = setup([['click "File"', "done ok"], ["done ok"]], { judge, calls: 1 }); t.job.spend("acts");
+    await t.until("paused");
+    if (how === "screen") t.show(LOSE); else { t.job.take(); t.job.give(); await sleep(100); }
+    t.job.goOn(); await t.until("paused", "done", "waiting"); await sleep(100); assert.equal(t.keys(), "", how); t.job.stop(); await t.job.finished;
+  }
+});
 test("no more pictures while waiting for an answer or paused", async () => {
   const t = setup([["click 500 440", "done ok"]], { screen: LOSE });
   await t.until("waiting");
