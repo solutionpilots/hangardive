@@ -1,0 +1,9 @@
+#!/usr/bin/env node
+// Stands in for the speech recogniser on this Mac: `transcribe FOLDER`, the sound on standard input, {"text": …} on standard output.
+const { existsSync } = process.getBuiltinModule("node:fs");
+if (process.env.HANGARDIVE_FAKE_LOG) process.getBuiltinModule("node:fs").appendFileSync(process.env.HANGARDIVE_FAKE_LOG, "run\n");
+const [what, folder] = process.argv.slice(2), parts = [];
+process.stdin.on("data", (d) => parts.push(d)).on("end", () => {
+  if (what !== "transcribe" || !existsSync(folder)) { console.log(JSON.stringify({ error: "no model" })); process.exit(1); }
+  console.log(JSON.stringify({ text: Buffer.concat(parts).length > 8000 ? ["words heard on this Mac", ...JSON.parse(process.env.HANGARDIVE_WORDS || "[]").map((w) => `with ${w}`)].join(", ") : "" }));
+});
