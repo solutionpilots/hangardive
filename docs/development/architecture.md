@@ -41,9 +41,11 @@ A job sets no time limit for its VM. The VM ends when the line to the app closes
 - When it gives up, the job pauses in `job.ts` or `desktop.ts`, and the machine stays.
 - The model that checks is not asked again: without its answer the person is asked.
 
-## The limit of model calls
+## Limits and cost
 
-Every request goes through `Work.spend` right before it goes out: `Model.spend` carries it into `ask`, `decide` and `write` in `models.ts`. At the limit `spend` pauses the job itself and throws, so it works the same for both models, also for the checker, whose errors otherwise end in a question to the person. Only `Work.goOn` ends this pause, and only the person's Continue in the window, the panel or the menu calls it. `resume`, which waking up and unlocking use, leaves it alone.
+Every request goes through `Work.spend` right before it goes out: `Model.spend` carries it into `ask`, `decide` and `write` in `models.ts`. At a limit `spend` pauses the job itself and throws, so it works the same for both models, also for the checker, whose errors otherwise end in a question to the person. Only `Work.goOn` ends this pause, and only the person's Continue in the window, the panel or the menu calls it. `resume`, which waking up and unlocking use, leaves it alone.
+
+What `spend` returns hears once what the request took. `models.ts` reads that from the answer (`meter`). Where the answer says nothing, mostly because the request was cut off, it guesses from the length of the text and marks it. A request the provider turned down counts as a call that took nothing. The price is `priceOf`: what the person entered, else the provider's list, else nothing for a model that Ollama on this Mac runs itself. A cost that comes with an answer counts only from OpenRouter, where it is known to be in US dollars.
 
 ## Where an answer comes from
 

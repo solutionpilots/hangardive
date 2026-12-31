@@ -24,13 +24,19 @@ A job has no time limit: while it is paused or waits for you, the machine stays 
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="../images/answer-dark.png"><img src="../images/answer.png" alt="A finished job with its answer"></picture>
 
-## The limit of model calls
+## What a job costs, and its limits
 
-A job may ask its two models 500 times, both together. Every request counts: also one that failed, was stopped on its way or was sent again. Below the steps you see how many there were so far.
+Below the steps you see for each of the two models how often the job asked it, how many tokens that took and about what it cost. All amounts are estimates. What your provider bills can differ.
 
-At the limit nothing more is sent and the job pauses. The machine stays. Press **Continue** to allow as many calls again as the job began with. Only you can do that, in the app: waking up or unlocking the Mac does not, and no other program can. You can change the number under **Settings, Models**. It counts from the next job on.
+**The limit of model calls.** A job may ask its two models 500 times, both together. Every request counts: also one that failed, was stopped on its way or was sent again. You can change the number under **Settings, Models**.
 
-The limit holds for one job. Another program that may hand over jobs can start a new one, which begins at zero.
+**The limit in money.** Under **Settings, Models** you can also set what one job may cost, in US dollars. It is off until you enter an amount. It brakes, it does not guarantee: the request that goes over the limit is finished and counted, and where a provider says nothing about a request, its tokens are guessed from the length of the text. Only your provider can set a hard cap.
+
+At a limit nothing more is sent and the job pauses. The machine stays. Press **Continue** to allow as much again as the job began with. Only you can do that, in the app: waking up or unlocking the Mac does not, and no other program can. A changed limit counts from the next job on.
+
+**Where prices come from.** OpenRouter says with every answer what it cost. For other providers HangarDive takes the price from their list of models, if the list has one. You can enter a price yourself under **Settings, Models, Prices**, and yours counts before the list. A model that Ollama runs on this Mac costs nothing. For every other model without a price the job shows tokens only. If you set a limit in money, it pauses before it asks such a model: enter the price and press **Continue**, or press **Continue** without one. Then only the limit of model calls holds for this job.
+
+A limit holds for one job. Another program that may hand over jobs can start a new one, which begins at zero.
 
 ## Where an answer comes from
 

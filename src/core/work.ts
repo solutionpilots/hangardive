@@ -3,7 +3,8 @@
 import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
 import type { Action, Facts, Input, Outcome } from "./guest.ts";
-import type { Ask, Extra, Judge, Opinion, State, Status } from "./job.ts";
+import type { Ask, Extra, Judge, Opinion, State, Status, Tally } from "./job.ts";
+import type { Usage } from "./models.ts";
 import { Veil } from "./logins.ts";
 import type { Proof } from "./proof.ts";
 import { Numbers } from "./numbers.ts";
@@ -15,6 +16,12 @@ export const INSTRUCTION_LIMIT = 4000;
 /** So many requests to models a job may make, both models together, before the person is asked, if they set nothing else. */
 export const CALLS = 500;
 const atLimit = (limit: number, more: number) => `This job reached its limit of ${limit} model ${limit === 1 ? "call" : "calls"}. Continue allows ${more} more.`;
+/** What a job needs to know about a model to count its cost. `price`: USD per million tokens, asked each time, as the person may have entered it meanwhile. Null: nobody knows it. `sends`: the provider says the cost of each request. */
+export type Priced = { name: string; price: () => { input: number; output: number } | null; sends?: boolean };
+const UNPRICED: Priced = { name: "this model", price: () => null };
+export const usd = (x: number) => `$${x.toFixed(2)}`;
+const atMoney = (limit: number, cost: number, more: number) => `This job reached its limit of ${usd(limit)}: about ${usd(cost)} by estimate. Continue allows ${usd(more)} more.`;
+const noPrice = (name: string, limit: number) => `No price is known for ${name}, so the limit of ${usd(limit)} cannot be kept. Enter its price under Settings, Models, then press Continue. Without a price, Continue goes on with the limit of model calls only.`;
 /** "unclear": nobody knows whether the last step happened. It is not "failed", which reads as if nothing had happened. */
 export const ENDED: Status[] = ["done", "stopped", "failed", "unclear"];
 const MOST = 50;                                           // then an approval for the job is asked for again
@@ -95,19 +102,39 @@ export abstract class Work extends EventEmitter {
     this.numbers = extra.hide ? new Numbers(() => [extra.hide!.given, title, ...this.state.added]) : null;
     this.parkMs = parkMs;
     this.limit = extra.calls ?? CALLS;
+    this.money = extra.money ?? null;
   }
 
   private limit: number;                                   // of model calls, raised only by `goOn`
-  private full = "";                                       // what the job says while it is paused at that limit
+  private money: number | null;                            // the same in USD, null if there is none
+  private blind: Priced | null = null;                     // a request whose cost nobody knows: with a limit in money the person hears of it
+  private full = "";                                       // what the job says while it is paused at a limit
+  private lift = () => {};                                 // what Continue does about it
   private get atLimit() { return !!this.full && this.state.status === "paused" && this.state.notice === this.full; }
-  /** Every request to a model of this job is counted here right before it goes out. At the limit none goes out: the job pauses, and this throws. */
-  spend(which: "acts" | "checks") {
-    const used = this.state.used ?? { acts: { calls: 0 }, checks: { calls: 0 } };
-    if (used.acts.calls + used.checks.calls >= this.limit) {
-      this.pause(this.full = atLimit(this.limit, this.extra.calls ?? CALLS));
-      throw new Error(this.full);
+  private stopAt(notice: string, lift: () => void): never { this.lift = lift; this.pause(this.full = notice); throw new Error(notice); }
+  /** Every request to a model of this job is counted here right before it goes out. At a limit none goes out: the job pauses, and this throws.
+   *  What it returns takes in what the request took. */
+  spend(which: "acts" | "checks", of: Priced = UNPRICED): (u: Usage) => void {
+    const none: Tally = { calls: 0, tokens: 0, cost: 0, unpriced: 0, guessed: 0 }, used = this.state.used ?? { acts: none, checks: none };
+    const step = this.extra.calls ?? CALLS;
+    if (used.acts.calls + used.checks.calls >= this.limit) this.stopAt(atLimit(this.limit, step), () => { this.limit += step; });
+    if (this.money !== null) {
+      const unknown = this.blind ?? (of.sends || of.price() ? null : of), cost = used.acts.cost + used.checks.cost, more = this.extra.money!;
+      if (unknown) this.stopAt(noPrice(unknown.name, this.money), () => {
+        this.blind = null; if (unknown.price()) return;
+        this.money = null; this.note(`The limit in money no longer holds for this job: no price is known for ${unknown.name}.`);
+      });
+      if (cost >= this.money - 1e-9) this.stopAt(atMoney(this.money, cost, more), () => { this.money! += more; });
     }
-    this.set({ used: { ...used, [which]: { calls: used[which].calls + 1 } } });
+    this.set({ used: { ...used, [which]: { ...used[which], calls: used[which].calls + 1 } } });
+    return (u) => this.took(which, of, u);
+  }
+  private took(which: "acts" | "checks", of: Priced, { input, output, cost, guessed }: Usage) {
+    const used = this.state.used!, was = used[which], price = of.price(), tokens = input + output;
+    const known = (of.sends ? cost : undefined) ?? (price ? (input * price.input + output * price.output) / 1e6 : tokens ? null : 0);
+    if (known === null && this.money !== null) this.blind = of;
+    this.set({ used: { ...used, [which]: { ...was, tokens: was.tokens + tokens, cost: was.cost + (known ?? 0), unpriced: was.unpriced + (known === null ? 1 : 0), guessed: was.guessed + (guessed && tokens ? 1 : 0) } } });
+    if (this.kept) this.kept = { ...this.kept, used: this.state.used };       // a request may end after the job
   }
 
   /** What happened so far, for the person. */
@@ -195,9 +222,9 @@ export abstract class Work extends EventEmitter {
     this.set({ status: "running", notice: "" });
     back();
   }
-  /** The person pressed Continue in the app. At the limit that allows as many calls again as the job began with. */
+  /** The person pressed Continue in the app. At a limit that allows as much again as the job began with, or without a price drops the limit in money. */
   goOn() {
-    if (this.atLimit) { this.limit += this.extra.calls ?? CALLS; this.full = ""; }
+    if (this.atLimit) { this.full = ""; this.lift(); }
     this.resume();
   }
   protected hold(how: "takeover" | "paused", why: string) {

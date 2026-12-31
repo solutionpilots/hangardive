@@ -755,10 +755,54 @@ test("at the limit of model calls the job pauses, nothing more is sent, and only
     t.job.resume(); t.job.instruct("Go on."); t.job.setMode("ask"); t.job.setMode("usual"); await new Promise((r) => setTimeout(r, 30));
     assert.deepEqual([...went, t.job.state.status, sent], ["paused", "paused", calls]); t.job.off("state", look);
   };
-  await stands(1, 1); assert.deepEqual(t.job.state.used, { acts: { calls: 1 }, checks: { calls: 0 } });
+  await stands(1, 1); assert.deepEqual(t.job.state.used, { acts: { calls: 1, tokens: 0, cost: 0, unpriced: 0, guessed: 0 }, checks: { calls: 0, tokens: 0, cost: 0, unpriced: 0, guessed: 0 } });
   // Taking over and giving back does not raise the limit either.
   t.job.take(); t.job.give(); await t.until("paused"); await stands(1, 1);
   t.job.goOn(); await t.until("running"); await stands(2, 2);
   t.job.goOn(); await t.job.finished;
-  assert.deepEqual([t.job.state.status, t.job.state.answer, sent], ["done", "Paid.", 3]); assert.deepEqual(t.job.state.used, { acts: { calls: 3 }, checks: { calls: 0 } }); assert.ok(!t.seen.includes("commit"));
+  assert.deepEqual([t.job.state.status, t.job.state.answer, sent], ["done", "Paid.", 3]); assert.deepEqual(t.job.state.used, { acts: { calls: 3, tokens: 0, cost: 0, unpriced: 0, guessed: 0 }, checks: { calls: 0, tokens: 0, cost: 0, unpriced: 0, guessed: 0 } }); assert.ok(!t.seen.includes("commit"));
+});
+function priced(money: number | undefined, price: () => { input: number; output: number } | null, sends = false, cost?: number) {
+  let t!: ReturnType<typeof setup>, sent = 0;
+  const planner: Planner = async () => { const took = t.job.spend("acts", { name: "m1", price, sends }); sent++; took({ input: 1_000_000, output: 0, ...(cost === undefined ? {} : { cost }) }); return sent < 5 ? { id: 1 } : { done: "Read." }; };
+  t = setup({ view: { elements: [{ id: 1, label: "Pay", role: "button", type: "", href: "" }] } }, planner, undefined, undefined, 0, { mode: "all", money });
+  const stands = async (notice: string, calls: number) => { await t.until("paused"); assert.equal(t.job.state.notice, notice); t.job.resume(); assert.deepEqual([t.job.state.status, sent], ["paused", calls]); };
+  return { ...t, stands, sent: () => sent };
+}
+test("the limit in money: the cost adds up by estimate, and at the limit only the person allows as much again", async (c) => {
+  const t = priced(1, () => ({ input: 0.5, output: 2 })); c.after(() => t.job.stop());
+  await t.stands("This job reached its limit of $1.00: about $1.00 by estimate. Continue allows $1.00 more.", 2);
+  t.job.goOn(); await t.until("running");
+  await t.stands("This job reached its limit of $2.00: about $2.00 by estimate. Continue allows $1.00 more.", 4);
+  t.job.goOn(); await t.job.finished;
+  assert.deepEqual([t.job.state.status, t.job.state.used!.acts], ["done", { calls: 5, tokens: 5_000_000, cost: 2.5, unpriced: 0, guessed: 0 }]);
+});
+const NO_PRICE = "No price is known for m1, so the limit of $1.00 cannot be kept. Enter its price under Settings, Models, then press Continue. Without a price, Continue goes on with the limit of model calls only.";
+test("no price and a limit in money: nothing is sent until the person has seen it; Continue then drops the limit in money only", async (c) => {
+  const t = priced(1, () => null); c.after(() => t.job.stop());
+  await t.stands(NO_PRICE, 0);
+  t.job.goOn(); await t.job.finished;
+  assert.deepEqual([t.job.state.status, t.sent(), t.job.state.used!.acts.unpriced], ["done", 5, 5]);
+  assert.ok(t.job.state.steps.some((s) => s.text === "The limit in money no longer holds for this job: no price is known for m1."));
+});
+test("a price the person enters while the job waits keeps the limit in money", async (c) => {
+  let price: { input: number; output: number } | null = null; const t = priced(1, () => price); c.after(() => t.job.stop());
+  await t.stands(NO_PRICE, 0);
+  price = { input: 0.5, output: 0 }; t.job.goOn(); await t.until("running");
+  await t.stands("This job reached its limit of $1.00: about $1.00 by estimate. Continue allows $1.00 more.", 2);
+});
+test("a provider that sends the cost counts it as sent; a request whose cost nobody knows pauses a job with a limit in money", async (c) => {
+  const t = priced(1, () => null, true, 0.4); c.after(() => t.job.stop());
+  await t.stands("This job reached its limit of $1.00: about $1.20 by estimate. Continue allows $1.00 more.", 3);
+  const v = priced(1, () => ({ input: 0.5, output: 0 }), false, 100); c.after(() => v.job.stop());    // a cost from a provider that is not known to send dollars
+  await v.stands("This job reached its limit of $1.00: about $1.00 by estimate. Continue allows $1.00 more.", 2);
+  const u = priced(1, () => null, true); c.after(() => u.job.stop());
+  await u.stands(NO_PRICE, 1);
+  u.job.goOn(); await u.job.finished; assert.equal(u.job.state.used!.acts.unpriced, 5);
+});
+test("what a request took is counted also when it says so only after the job has ended", async () => {
+  let t!: ReturnType<typeof setup>, late!: ReturnType<ReturnType<typeof setup>["job"]["spend"]>;
+  t = setup({}, async () => { late = t.job.spend("acts"); return { done: "Read." }; }); await t.job.finished;
+  late({ input: 70, output: 5 });
+  assert.equal(t.job.listed().used!.acts.tokens, 75);
 });

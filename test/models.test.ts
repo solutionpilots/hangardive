@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { after, before, test } from "node:test";
-import { DEFAULTS, readSettings, readUrl, tryModel, warnings, type Provider, type Style, sameModel, listModels, decide, decidesOnly, ask, readProvider, sameServer, findOut, readTyped, withNames, suggest, write, modelError, pauseFor, PATIENCE, ModelError, passedTo, isNew, reaches, sees } from "../src/core/models.ts";
+import { DEFAULTS, readSettings, readUrl, tryModel, warnings, type Provider, type Style, sameModel, listModels, decide, decidesOnly, ask, readProvider, sameServer, findOut, readTyped, withNames, suggest, write, modelError, pauseFor, PATIENCE, ModelError, passedTo, isNew, reaches, sees, priceOf, sendsCost } from "../src/core/models.ts";
 import { loopWith } from "../src/core/loop.ts";
 import { judgeWith, real } from "../src/core/engine.ts";
 
@@ -321,4 +321,57 @@ test("every request to a model is counted before it goes out, and one that the c
   await check({ label: "Pay", role: "button", page: "p", query: "", href: "", submits_to: "", form: [], dialog: "", near: "" } as any, none, { do: "click" });
   assert.deepEqual([n, seen.length], [2, 2]);
   seen = []; await assert.rejects(decide(jev, "", "jev-1.16", "x", {}, 1000, undefined, no), /the limit/); assert.equal(seen.length, 0);
+});
+test("what a request took is read from every style of answer, and estimated and marked where the provider says nothing", async (c) => {
+  let how = "usage"; const got: any[] = [];
+  const s = createServer(async (q, r) => {
+    let raw = ""; for await (const b of q) raw += b; const x = JSON.parse(raw); got.push(x);
+    if (how === "401") { r.writeHead(401, { "content-type": "application/json" }); return r.end("{}"); }
+    if (how === "strict" && x.stream_options) { r.writeHead(400, { "content-type": "application/json" }); return r.end(JSON.stringify({ error: { message: "Unrecognized request argument: stream_options" } })); }
+    const usage = how !== "silent" && how !== "strict", send = (...all: any[]) => { r.writeHead(200, { "content-type": "text/event-stream" }); r.end(all.map((o) => `${o.type ? `event: ${o.type}\n` : ""}data: ${JSON.stringify(o)}\n\n`).join("")); };
+    if (q.url === "/api/chat") return r.end(JSON.stringify({ model: "m", message: { content: "{}" }, done: true, done_reason: "stop", ...(usage ? { prompt_eval_count: 11, eval_count: 3 } : {}) }) + "\n");
+    if (q.url!.endsWith("/systemone")) return r.end(JSON.stringify({ model: "jev-1.16", answers: {}, ...(usage ? { usage: { prompt_tokens: 40, completion_tokens: 2, cost: 0.001 } } : {}) }));
+    if (q.url!.endsWith("/v1/messages")) return send({ type: "message_start", message: { id: "m", type: "message", role: "assistant", model: "m", content: [], stop_reason: null, usage: { input_tokens: 5, cache_read_input_tokens: 6, output_tokens: 1 } } }, { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }, { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "{}" } }, { type: "content_block_stop", index: 0 }, { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 7 } }, { type: "message_stop" });
+    if (q.url!.endsWith("/responses")) return send({ type: "response.output_text.delta", delta: "{}", item_id: "i", output_index: 0, content_index: 0, sequence_number: 1 }, { type: "response.completed", sequence_number: 2, response: { id: "r", model: "m", status: "completed", output: [], ...(usage ? { usage: { input_tokens: 20, output_tokens: 4, cost: 0.002 } } : {}) } });
+    send({ id: "c", object: "chat.completion.chunk", choices: [{ index: 0, delta: { content: "{}" }, finish_reason: "stop" }] }, ...(usage ? [{ id: "c", object: "chat.completion.chunk", choices: [], usage: { prompt_tokens: 30, completion_tokens: 9, cost: 0.003, ...(how === "byok" ? { is_byok: true, cost_details: { upstream_inference_cost: 0.02 } } : {}) } }] : []));
+  });
+  await new Promise<void>((ok) => s.listen(0, "127.0.0.1", ok)); c.after(() => { s.closeAllConnections(); s.close(); }); const root = `http://127.0.0.1:${(s.address() as any).port}`, none = new AbortController().signal;
+  const told: any[] = [], spend = () => (u: any) => { told.push(u); }, one = { system: "s".repeat(400), text: "t".repeat(400), name: "n", schema: {} };
+  const p = (style: Style): Provider => ({ id: "p", name: "P", style, url: style === "anthropic" ? root : `${root}/v1`, models: ["m"] });
+  const took = async (style: Style) => { told.length = 0; await ask(p(style), "", "m", one, 2000, undefined, spend); await write({ provider: p(style), key: "", model: "m", spend }, one, () => {}, none, 2000); return told; };
+  assert.deepEqual(await took("anthropic"), Array(2).fill({ input: 11, output: 7 }));
+  assert.deepEqual(await took("responses"), Array(2).fill({ input: 20, output: 4, cost: 0.002 }));
+  assert.deepEqual(await took("chat"), Array(2).fill({ input: 30, output: 9, cost: 0.003 }));
+  assert.deepEqual(await took("ollama"), Array(2).fill({ input: 11, output: 3 }));
+  assert.deepEqual(got.filter((x) => x.stream_options).map((x) => x.stream_options), Array(2).fill({ include_usage: true }));
+  told.length = 0; await decide({ id: "p", name: "P", style: "systemone", url: `${root}/v1`, models: [] }, "", "jev-1.16", "x", {}, 2000, undefined, spend); assert.deepEqual(told, [{ input: 40, output: 2, cost: 0.001 }]);
+  // With an own key at OpenRouter it charges a fee only; the rest is paid to the provider behind it.
+  how = "byok"; assert.deepEqual(await took("chat"), Array(2).fill({ input: 30, output: 9, cost: 0.003 + 0.02 }));
+  // Nothing said: about a token for four characters, and it is marked.
+  how = "silent"; assert.deepEqual(await took("chat"), Array(2).fill({ input: 200, output: 1, guessed: true }));
+  // A picture counts, too, and so does a request that was cut off.
+  told.length = 0; const stop = new AbortController(); await write({ provider: p("chat"), key: "", model: "m", spend }, { ...one, image: { type: "image/jpeg", base64: "AAAA" } }, () => stop.abort(), stop.signal, 2000); assert.deepEqual(told, [{ input: 1800, output: 1, guessed: true }]);
+  // A request the provider turned down cost nothing.
+  how = "401"; told.length = 0; await assert.rejects(ask(p("chat"), "", "m", one, 2000, undefined, spend)); await assert.rejects(write({ provider: p("anthropic"), key: "", model: "m", spend }, one, () => {}, none, 2000)); assert.deepEqual(told, Array(2).fill({ input: 0, output: 0 }));
+  // A server that does not know the question about usage is asked again without it. Both requests count.
+  how = "strict"; assert.deepEqual(await took("chat"), [{ input: 0, output: 0 }, { input: 200, output: 1, guessed: true }, { input: 200, output: 1, guessed: true }]);   // the second question knows it
+});
+test("the price of a model: what the person entered, else the provider's list, and nothing to pay for a model that Ollama runs here", () => {
+  const p = (style: Style, url: string, more: object = {}): Provider => ({ id: "p", name: "P", style, url, models: ["m", "big:cloud"], ...more });
+  const listed = p("chat", "https://openrouter.ai/api/v1", { prices: { m: [1, 5] } });
+  assert.deepEqual(priceOf(listed, "m"), { input: 1, output: 5 });
+  assert.deepEqual(priceOf(listed, "m", [2, 3]), { input: 2, output: 3 });
+  assert.equal(priceOf(listed, "big:cloud"), null);
+  assert.deepEqual(priceOf(p("ollama", "http://localhost:11434"), "m"), { input: 0, output: 0 });
+  assert.equal(priceOf(p("ollama", "http://localhost:11434"), "big:cloud"), null);
+  assert.equal(priceOf(p("chat", "http://localhost:4000/v1"), "m"), null);       // another program there may pass it on to a paid service
+  assert.equal(sendsCost(listed), true); assert.equal(sendsCost(p("chat", "https://api.openai.com/v1")), false);
+});
+test("prices come from the list of a provider that sends them, per million tokens, and stay with it", async (c) => {
+  const s = createServer((_, r) => { const m = (id: string, pricing?: object) => ({ id, architecture: { output_modalities: ["text"] }, supported_parameters: ["structured_outputs"], pricing }); r.end(JSON.stringify({ data: [m("a/one", { prompt: "0.000001", completion: "0.000005" }), m("a/varies", { prompt: "-1", completion: "-1" }), m("a/none")] })); });
+  await new Promise<void>((ok) => s.listen(0, "127.0.0.1", ok)); c.after(() => { s.closeAllConnections(); s.close(); });
+  const p: Provider = { id: "p", name: "P", style: "chat", url: `http://127.0.0.1:${(s.address() as any).port}/openrouter/v1`, models: [] }, got = await listModels(p, "k");
+  assert.deepEqual(got.prices, { "a/one": [1, 5] });
+  assert.deepEqual(readProvider({ ...p, ...got }).prices, { "a/one": [1, 5] });
+  assert.ok(!("prices" in readProvider({ ...p, models: ["a/one"], prices: { "a/one": [1, -5], "a/two": [1, 1], x: "7" } })));
 });

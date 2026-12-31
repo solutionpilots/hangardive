@@ -1,12 +1,12 @@
 // The two models of a job: one proposes the next step, the other judges each step. Both only ever return data.
-import { ask, decide, hasForm, isLocal, isShare, modelError, type Provider, type Question, type Typed } from "./models.ts";
+import { ask, decide, hasForm, isLocal, isShare, modelError, type Provider, type Question, type Typed, type Spend } from "./models.ts";
 import type { Action, Facts, Outcome, View } from "./guest.ts";
 import { HIDDEN, marked } from "./numbers.ts";
 import type { Judge, Opinion, Planner, Previous, Step } from "./job.ts";
 import type { Claim } from "./proof.ts";
 
 /** `spend`: every request to it is counted there first, see `Work.spend`. */
-export type Model = { provider: Provider; model: string; key: string; spend?: () => void };
+export type Model = { provider: Provider; model: string; key: string; spend?: Spend };
 export type Ask = (m: Model, q: Question, timeout: number, signal: AbortSignal) => Promise<unknown>;
 /** Asks the model itself. Whoever counts the calls wraps it. */
 export const real: Ask = async (m, q, timeout, signal) => {

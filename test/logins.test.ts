@@ -98,3 +98,10 @@ test("the limit of model calls: 500 unless the person chose another, and what ca
   assert.deepEqual(read({}), [500, []]); assert.deepEqual(read({ calls: 25 }), [25, []]); assert.equal(readSaved("not a file").more.calls, 500);
   for (const calls of [0, -1, 2.5, "25", null, 100001]) assert.deepEqual(read({ calls }), [500, ["the limit of model calls"]], JSON.stringify(calls));
 });
+test("the limit in money is off unless the person set one, and the prices they entered come back", () => {
+  const read = (more: object) => { const r = readSaved(JSON.stringify({ settings: DEFAULTS, keys: {}, more: { browser: { mode: "internet", only: [] }, mode: "usual", logins: [], words: [], clients: [], token: "", released: [], ...more } })); return [r.more.money, r.more.prices, r.lost]; };
+  assert.deepEqual(read({}), [null, {}, []]); assert.deepEqual(read({ money: null }), [null, {}, []]);
+  assert.deepEqual(read({ money: 2.5, prices: { "p\nm": [0.5, 2] } }), [2.5, { "p\nm": [0.5, 2] }, []]);
+  for (const money of [0, -1, "2", 10001]) assert.deepEqual(read({ money }), [null, {}, ["the limit in money"]], JSON.stringify(money));
+  for (const prices of [{ x: [1] }, { x: [1, -1] }, { x: "1" }, []]) assert.deepEqual(read({ prices }), [null, {}, ["the prices you entered"]], JSON.stringify(prices));
+});

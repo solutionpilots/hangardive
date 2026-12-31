@@ -426,7 +426,7 @@ test("the settings window shows what changed elsewhere: a connected program, kep
   try {
     const page = await browser.newPage(); page.setDefaultTimeout(5000);
     await page.addInitScript((w) => {
-      const role = { provider: "local", model: "one" }, s = (window as any).state = { op: false, logins: [], mode: "usual", panel: true, words: [], clients: [], base: { instructions: "", stay: false, remember: false, kept: false }, spaces: [{ ...w, logins: {}, kept: false, others: [] as object[], models: { acts: role, checks: role } }], token: false, mcp: "", providers: [{ id: "local", name: "Local", style: "chat", url: "http://127.0.0.1:9/v1", models: ["one", "two"] }], acts: role, checks: role, styles: { chat: "Chat" }, warnings: [], notice: "", keys: [] };
+      const role = { provider: "local", model: "one" }, s = (window as any).state = { op: false, logins: [], mode: "usual", panel: true, words: [], prices: [], clients: [], base: { instructions: "", stay: false, remember: false, kept: false }, spaces: [{ ...w, logins: {}, kept: false, others: [] as object[], models: { acts: role, checks: role } }], token: false, mcp: "", providers: [{ id: "local", name: "Local", style: "chat", url: "http://127.0.0.1:9/v1", models: ["one", "two"] }], acts: role, checks: role, styles: { chat: "Chat" }, warnings: [], notice: "", keys: [] };
       const ok = async () => ({ ok: structuredClone(s) }), list = (state: string) => ({ ok: [{ id: "claude", name: "Claude Code", state }] }), quiet = () => {};
       (window as any).settings = new Proxy({ programs: async () => list("none"), connect: async (_: string, on: boolean) => { s.spaces[0].others = on ? [{ id: "l", name: "Claude Code", on: false }] : []; return list(on ? "connected" : "none"); },
         role: async () => { s.providers[0].models = ["one"]; return { error: "This model is not available any more." }; }, updates: async () => ({ ok: { phase: "off", text: "", current: "0", auto: true } }), machines: () => new Promise(quiet), onUpdates: quiet, onMachines: quiet, onTab: quiet } as any, { get: (t, k) => t[k] ?? ok });
@@ -462,6 +462,17 @@ test("a provider of one's own and the models chosen from it are there after ever
   // Its key is gone, and something else is saved: the choice waits for the key.
   const x = JSON.parse(readFileSync(file(), "utf8")); delete x.keys.mine; writeFileSync(file(), JSON.stringify(x)); s = await launch(); s.loadSettings(); s.open(); await assert.rejects(s.rolesForJob(), /Mine has no API key yet/);
   await s.call("save", { id: "other", name: "Other", style: "chat", url: "https://other.example/v1", models: ["claude-haiku-5-5"] }, "k-87654321"); assert.deepEqual(saved(), [big, small]);
+});
+test("the prices in a provider's list are kept with it, also when the provider is saved again, and go when the list has none", async (t) => {
+  plant({}, {}); rmSync(file()); const real = globalThis.fetch; t.after(() => { globalThis.fetch = real; });
+  const model = (pricing?: object) => ({ data: [{ id: "a/one", architecture: { output_modalities: ["text"] }, supported_parameters: ["structured_outputs"], pricing }] });
+  let list = model({ prompt: "0.000001", completion: "0.000005" }); globalThis.fetch = (async (u: any) => { if (!String(u).startsWith("https://gate.example/")) throw new Error("offline"); return new Response(JSON.stringify(list)); }) as typeof fetch;
+  const prices = () => JSON.parse(readFileSync(file(), "utf8")).settings.providers.find((p: any) => p.id === "mine").prices, mine = { id: "mine", name: "Mine", style: "chat", url: "https://gate.example/openrouter/v1" };
+  const s = await launch(); s.loadSettings(); s.open(); await s.call("save", { ...mine, models: ["a/one"] }, "k-12345678"); await s.call("look");
+  assert.deepEqual(prices(), { "a/one": [1, 5] });
+  await s.call("save", { ...mine, name: "Still mine", models: [] }, ""); assert.deepEqual(prices(), { "a/one": [1, 5] });
+  await s.call("save", { ...mine, models: ["a/one"] }, ""); assert.deepEqual(prices(), { "a/one": [1, 5] });
+  list = model(); await s.call("look"); assert.equal(prices(), undefined);
 });
 test("one provider that cannot be read takes neither the others with it nor the models chosen from them", () => {
   const good = { id: "p", name: "P", style: "chat", url: "https://p.example", models: ["m"] }, m = { provider: "p", model: "m" };

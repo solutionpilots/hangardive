@@ -18,7 +18,7 @@ import { readInput } from "./input.ts";
 import { BOTH, Bridge, mayAdd, type Caller } from "./bridge.ts";
 import type { Check } from "../mcp/tools.ts";
 import { granted, jobText, type Workspace } from "../core/workspaces.ts";
-import { allOf, allowClient, allowIn, answerOffer, autoUpdate, choices, chooseRole, extra, isAllowed, keyless, known, lock, lookForModels, machineChannels, mayAll, offer, openSettings, panelWanted, poses, spaceNamed, spaceOf, spacesShown, settingsWindow, tellSettings, unlock, modelFor, rolesChosen, rolesForJob, settingsChannels, startSettings, updateChannels, addRefused, offers } from "./settings.ts";
+import { allOf, allowClient, allowIn, answerOffer, autoUpdate, choices, chooseRole, extra, isAllowed, keyless, known, lock, lookForModels, machineChannels, mayAll, offer, openSettings, panelWanted, poses, priced, spaceNamed, spaceOf, spacesShown, settingsWindow, tellSettings, unlock, modelFor, rolesChosen, rolesForJob, settingsChannels, startSettings, updateChannels, addRefused, offers } from "./settings.ts";
 import { Updates } from "./updates.ts";
 import { jobList, type Listed } from "./history.ts";
 import { openReport, startReport } from "./report.ts";
@@ -146,7 +146,7 @@ const store = () => (stored ??= jobList(app.getPath("userData"), { ready: () => 
 const saveList = async (without?: unknown) => { await store().save(toKeep(without), without !== undefined); if (unsaved) { unsaved = ""; send("kept", unread); } };
 const keepList = () => { void inLine(() => saveList()).catch((e: Error) => { unsaved = `The jobs could not be saved: ${e.message}`; send("kept", unsaved); }); };
 function changed() {
-  const s = job?.state, at = s && (!busy() || s.status === "open") ? `${s.id} ${s.status} ${s.steps.length}` : ""; if (at && at !== written) { written = at; keepList(); }
+  const s = job?.state, at = s && (!busy() || s.status === "open") ? `${s.id} ${s.status} ${s.steps.length} ${(s.used?.acts.tokens ?? 0) + (s.used?.checks.tokens ?? 0)}` : "";      // the last request may say late what it took if (at && at !== written) { written = at; keepList(); }
   if (checking && job?.state.ask?.id !== checking.ask) checking.end.abort();              // the question is gone
   if (!busy() || job?.state.status === "open") lock();
   keepAwake();
@@ -336,13 +336,13 @@ function startWords(what: string, roles: Roles, by: Caller | null, space: Worksp
   const log: Log = []; let now: Work | null = null; const using = { roles };
   const words = () => jobText(what, desktop ? null : space, now?.state.added ?? []), hide = <T>(x: T): T => (now ? now.hide(x) : x);
   // Every request to either model counts for the job's limit.
-  const counted = (which: "acts" | "checks") => ({ ...using.roles[which], spend: () => now!.spend(which) });
+  const counted = (which: "acts" | "checks") => ({ ...using.roles[which], spend: () => now!.spend(which, priced(using.roles[which])) });
   const plan = planWith(() => counted("acts"), words, log, undefined, hide), second: Judge = (f, signal, act) => judgeWith(counted("checks"), words, desktop ? () => now?.state.steps.filter((s) => s.kind !== "answer").map((s) => s.text) ?? [] : log, undefined, hide)(f, signal, act);
   if (desktop) {
     const { lease, parts, spec, stop } = desktop;
     let machine: Machine | undefined, refused = false, got: Lease | undefined; void lease.then((l) => { got = l; }, () => {});
     const run: Start = (o) => desktop.start({ ...o, seen: (target, ok) => { refused ||= !ok; now?.contacted(target, ok); } });
-    try { now = begin(() => { const made = new parts.DesktopJob(what, () => (machine = later(lease.then((l) => { if (stop.signal.aborted) { l.drop(); throw new Error("stopped"); } return l.start(run); }), () => stop.abort())), parts.loopWith(() => counted("acts"), () => limits(spec.network, refused)), undefined, undefined, second, () => parts.startReader(place), { words: extra().words, calls: extra().calls, client, mode, linger: linger() }); on.set(made, { spec, name: spec.name, keep: spec.after === "keep", trouble: () => got?.trouble() ?? "" }); return made; }); }
+    try { now = begin(() => { const made = new parts.DesktopJob(what, () => (machine = later(lease.then((l) => { if (stop.signal.aborted) { l.drop(); throw new Error("stopped"); } return l.start(run); }), () => stop.abort())), parts.loopWith(() => counted("acts"), () => limits(spec.network, refused)), undefined, undefined, second, () => parts.startReader(place), { words: extra().words, calls: extra().calls, money: extra().money, client, mode, linger: linger() }); on.set(made, { spec, name: spec.name, keep: spec.after === "keep", trouble: () => got?.trouble() ?? "" }); return made; }); }
     catch (e) { machine?.end(); stop.abort(); void lease.then((l) => l.drop(), () => {}); throw e; }
     dropped = now.finished.then(() => lease.then((l) => l.drop(), () => {}));                // a job that never started its machine
   } else now = start(what, plan, second, !process.env.HANGARDIVE_TEST_PAGE, client, mode, space);

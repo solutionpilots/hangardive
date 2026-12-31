@@ -114,8 +114,11 @@ function earlier(t) {
   if (t.steps.length) { const f = document.createElement("details"), h = document.createElement("summary"), l = document.createElement("ol"), n = t.steps.filter((x) => x.kind !== "person").length; h.textContent = `${n} ${n === 1 ? "step" : "steps"}`; l.className = "steps"; l.append(...t.steps.map((x) => item(x.text, x.kind === "person" ? "person" : ""))); f.append(h, l); d.append(f); }
   const p = document.createElement("div"); p.className = "proof"; p.append(...proof(t.proof)); d.append(r, p); return d;
 }
-/** How often the two models of a job were asked, also in vain. */
-const used = (u) => { const n = u ? u.acts.calls + u.checks.calls : 0; return n ? `${n} model ${n === 1 ? "call" : "calls"}: agent ${u.acts.calls}, checker ${u.checks.calls}` : ""; };
+/** What the two models of a job took so far, a line each. All requests count, also those in vain. Every amount is an estimate. */
+const many = (n) => (n < 1000 ? `${n}` : n < 1e6 ? `${(n / 1000).toFixed(1)}k` : `${(n / 1e6).toFixed(1)}M`);
+const cost = (t) => (t.unpriced >= t.calls ? "cost unknown" : `${t.cost > 0 && t.cost < 0.005 ? "under $0.01" : `about $${t.cost.toFixed(2)}`}${t.unpriced ? `, cost unknown for ${t.unpriced} ${t.unpriced === 1 ? "call" : "calls"}` : ""}`);
+const took = (who, t) => (t.calls ? `${who}: ${t.calls} ${t.calls === 1 ? "call" : "calls"}${t.tokens ? `, ${t.guessed ? "about " : ""}${many(t.tokens)} tokens` : ""}, ${cost(t)}` : "");
+const used = (u) => (u ? [took("Agent", u.acts), took("Checker", u.checks)].filter(Boolean).join("\n") : "");
 const word = (s) => (s.help ? "Needs you" : WORDS[s.status]);
 /** What is left of a job that has ended: the browser's machine, a copy, or the machine itself. */
 const after = (m) => (!m ? "The VM and its data are deleted." : m.trouble === "unclean" ? `“${m.name}” was not shut down cleanly. Review its restore points.` : m.keep ? `Everything stays on “${m.name}”.` : m.trouble ? `The copy of “${m.name}” could not be deleted yet. HangarDive tries again.` : `The copy of “${m.name}” and its data are deleted.`);

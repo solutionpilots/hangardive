@@ -115,7 +115,7 @@ describe("a job on a machine", { concurrency: true }, () => {
     await stands(1, 1);                                     // the acting model wanted the second call
     t.job.goOn(); await stands(2, 2);                       // the checker wanted the third: the click did not happen, and the job does not count it as refused
     t.job.goOn(); await t.job.finished;
-    assert.deepEqual([t.job.state.status, t.job.state.answer, sent], ["done", "ok", 3]); assert.deepEqual(t.job.state.used, { acts: { calls: 3 }, checks: { calls: 0 } });
+    assert.deepEqual([t.job.state.status, t.job.state.answer, sent], ["done", "ok", 3]); assert.deepEqual(t.job.state.used, { acts: { calls: 3, tokens: 0, cost: 0, unpriced: 0, guessed: 0 }, checks: { calls: 0, tokens: 0, cost: 0, unpriced: 0, guessed: 0 } });
   });
 test("no more pictures while waiting for an answer or paused", async () => {
   const t = setup([["click 500 440", "done ok"]], { screen: LOSE });

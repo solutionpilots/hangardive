@@ -11,7 +11,49 @@ export type Style = keyof typeof STYLES;
 /** `decides`: those of the models that only answer typed questions with probabilities, such as Jev and Laya. They can check, but not act. With the style "systemone" that is all of them.
  *  `cloud`: those that Ollama on this Mac only passes on, and to which server, see `passedTo`.
  *  `listed`: the provider sent the list of its models itself. */
-export type Provider = { id: string; name: string; style: Style; url: string; models: string[]; decides?: string[]; cloud?: Record<string, string>; listed?: boolean };
+export type Provider = { id: string; name: string; style: Style; url: string; models: string[]; decides?: string[]; cloud?: Record<string, string>; listed?: boolean; prices?: Record<string, [number, number]> };
+/** What one request took: tokens in and out, and the cost in USD if the provider says it. `guessed`: it did not say how many, so they are estimated from the text. */
+export type Usage = { input: number; output: number; cost?: number; guessed?: boolean };
+/** Called right before every request goes out, and throws if the job may make none. What it returns hears once what that request took. */
+export type Spend = () => ((u: Usage) => void) | void;
+/** About four characters are a token, and a picture of a screen about so many. Only for what the provider does not say. */
+const PICTURE_TOKENS = 1600, tokens = (chars: number) => Math.ceil(chars / 4);
+/** Counts the requests of one question, one after the other, and collects what each says about itself. */
+function meter(spend: Spend | undefined, text: number, picture: boolean) {
+  let report = spend?.(), input: number | undefined, output: number | undefined, cost: number | undefined, got = 0, refused = false;
+  const n = (x: unknown) => (typeof x === "number" && x >= 0 && Number.isFinite(x) ? x : undefined);
+  const m = {
+    add(t: string) { got += t.length; },
+    /** The part of an answer that says what it took, in any of the styles. */
+    read(u: any) {
+      if (!u) return;
+      const i = n(u.input_tokens ?? u.prompt_tokens ?? u.prompt_eval_count);
+      if (i !== undefined) input = i + (n(u.cache_creation_input_tokens) ?? 0) + (n(u.cache_read_input_tokens) ?? 0);
+      output = n(u.output_tokens ?? u.completion_tokens ?? u.eval_count) ?? output;
+      const fee = n(u.cost); if (fee !== undefined) cost = fee + (u.is_byok ? n(u.cost_details?.upstream_inference_cost) ?? 0 : 0);
+    },
+    /** A request the provider turned down cost nothing. */
+    failed(e: unknown) { refused = !!statusOf(e) && !got; },
+    done() {
+      if (!report) return;
+      const guess = input === undefined || output === undefined;
+      report(refused && input === undefined ? { input: 0, output: 0 } : { input: input ?? tokens(text) + (picture ? PICTURE_TOKENS : 0), output: output ?? tokens(got), ...(cost === undefined ? {} : { cost }), ...(guess ? { guessed: true } : {}) });
+      report = undefined;
+    },
+    /** Before a second request inside the same question. */
+    again() { m.done(); input = output = cost = undefined; got = 0; refused = false; report = spend?.(); },
+  };
+  return m;
+}
+/** A server that does not know the question about usage in a stream says so. Then it is asked without it: a second request. */
+const plain = new Set<string>();
+function withUsage<T>(url: string, send: (more: { stream_options?: { include_usage: true } }) => Promise<T>, used: { failed: (e: unknown) => void; again: () => void }): Promise<T> {
+  if (plain.has(url)) return send({});
+  return send({ stream_options: { include_usage: true } }).catch((e) => {
+    if (![400, 422].includes(e?.status) || !/stream_options|include_usage/.test(String(e?.message))) throw e;
+    plain.add(url); used.failed(e); used.again(); return send({});
+  });
+}
 export type Role = { provider: string; model: string } | null;
 export type Settings = { providers: Provider[]; acts: Role; checks: Role };
 
@@ -31,6 +73,13 @@ const CLOUD = /:([^:/]*-)?cloud$/i, MAKER = "ollama.com";
 /** The server that Ollama on this Mac hands this model's requests to. It says so in its list, or the name does. "": none that the app knows of. */
 export const passedTo = (p: Provider, model: string) => (!isLocal(p.url) ? "" : p.cloud && Object.hasOwn(p.cloud, model) ? p.cloud[model] : p.style === "ollama" && CLOUD.test(model) ? MAKER : "");
 type At = { provider: Provider; model: string };
+/** OpenRouter says with every answer what it cost, in dollars. */
+export const sendsCost = (p: Provider) => /openrouter/i.test(p.url);
+/** USD per million tokens, in and out: what the person entered, else the provider's list, else nothing to pay if Ollama on this Mac runs it itself. Null: unknown. */
+export function priceOf(p: Provider, model: string, own?: [number, number]): { input: number; output: number } | null {
+  const at = own ?? (p.prices && Object.hasOwn(p.prices, model) ? p.prices[model] : p.style === "ollama" && !passedTo(p, model) ? [0, 0] : null);
+  return at ? { input: at[0], output: at[1] } : null;
+}
 /** Who a model belongs to, for the person. */
 export const reaches = ({ provider: p, model }: At) => { const to = passedTo(p, model); return !to ? p.name : to === MAKER ? "Ollama’s cloud" : `${to} through Ollama`; };
 /** Who will receive what the agent sees, as far as the app can know. */
@@ -69,7 +118,9 @@ export function readProvider(x: any): Provider {
   const models = [...new Set<string>(x.models.map((m: unknown) => text(m, "A model name")))];
   const decides = x.style === "systemone" ? models : Array.isArray(x.decides) ? models.filter((m) => x.decides.includes(m)) : [];
   const cloud = Object.entries(x.cloud && typeof x.cloud === "object" ? x.cloud : {}).filter(([m, to]) => models.includes(m) && typeof to === "string" && /^[\w.:[\]-]{1,253}$/.test(to));
-  return { id: text(x.id, "The id", 60), name: text(x.name, "The name", 60), style: x.style, url: readUrl(x.url), models, ...(decides.length ? { decides } : {}), ...(cloud.length ? { cloud: Object.fromEntries(cloud) as Record<string, string> } : {}), ...(x.listed === true ? { listed: true } : {}) };
+  const listed = new Set(models), amount = (n: unknown) => typeof n === "number" && n >= 0 && n < 1e9;
+  const prices = Object.entries(x.prices && typeof x.prices === "object" ? x.prices : {}).filter(([m, v]) => listed.has(m) && Array.isArray(v) && v.length === 2 && v.every(amount));
+  return { id: text(x.id, "The id", 60), name: text(x.name, "The name", 60), style: x.style, url: readUrl(x.url), models, ...(prices.length ? { prices: Object.fromEntries(prices) as Record<string, [number, number]> } : {}), ...(decides.length ? { decides } : {}), ...(cloud.length ? { cloud: Object.fromEntries(cloud) as Record<string, string> } : {}), ...(x.listed === true ? { listed: true } : {}) };
 }
 /** The same for what a person typed or pasted, where the address may have an ending too many. */
 export function readTyped(x: any): Provider { const p = readProvider(x); return { ...p, url: readUrl(p.url.replace(ENDS[p.style], "")) }; }
@@ -96,7 +147,7 @@ export function suggest(s: Settings, usable: (p: Provider) => boolean, fill = tr
   return { ...s, acts: keep(s.acts) ?? (fill ? haiku() : null), checks: keep(s.checks) ?? (fill ? jev() : null) };
 }
 /** Asks a provider which models it has. Only those are kept that can do one of the two roles, as far as the provider tells. */
-export async function listModels(p: Provider, key: string, timeout = 10000): Promise<Pick<Provider, "models" | "decides" | "cloud"> & { style?: Style }> {
+export async function listModels(p: Provider, key: string, timeout = 10000): Promise<Pick<Provider, "models" | "decides" | "cloud" | "prices"> & { style?: Style }> {
   const get = async (url: string, withKey = true) => {
     const headers: Record<string, string> = !key || !withKey ? {} : p.style === "anthropic" ? { "x-api-key": key } : { authorization: `Bearer ${key}` };
     if (p.style === "anthropic") headers["anthropic-version"] = "2023-06-01";
@@ -122,7 +173,10 @@ export async function listModels(p: Provider, key: string, timeout = 10000): Pro
   if (data.some((m) => Array.isArray(m?.architecture?.output_modalities))) {
     const gives = (m: any, what: string) => m?.architecture?.output_modalities?.includes(what);
     const decides = names(data.filter((m) => gives(m, "decisions") && !gives(m, "text"))).sort();
-    return { models: [...names(data.filter((m) => gives(m, "text") && m.supported_parameters?.includes("structured_outputs") && !/:batch$/.test(m.id))).sort().slice(0, MOST - decides.length), ...decides], decides };
+    // A price per token, as OpenRouter writes it. One that varies is written as a negative number and left out.
+    const per = (x: unknown) => { const n = typeof x === "string" && x ? Number(x) * 1e6 : NaN; return n >= 0 && n < 1e9 ? Math.round(n * 1e6) / 1e6 : null; };
+    const prices = Object.fromEntries(data.flatMap((m) => { const i = per(m?.pricing?.prompt), o = per(m?.pricing?.completion); return typeof m?.id === "string" && i !== null && o !== null ? [[m.id, [i, o] as [number, number]]] : []; }));
+    return { models: [...names(data.filter((m) => gives(m, "text") && m.supported_parameters?.includes("structured_outputs") && !/:batch$/.test(m.id))).sort().slice(0, MOST - decides.length), ...decides], decides, ...(Object.keys(prices).length ? { prices } : {}) };
   }
   // Others only send names. These words stand for models that do not write text.
   return { models: names(data).filter((m) => !/embed|whisper|tts|transcri|realtime|audio|speech|image|dall-e|sora|video|moderation|rerank/i.test(m)), decides: [] };
@@ -130,13 +184,17 @@ export async function listModels(p: Provider, key: string, timeout = 10000): Pro
 
 export type Typed = { type: "choice"; instructions: string; criteria: Record<string, string> } | { type: "noul"; instructions: string; criteria: { true: string; false: string } };
 /** Asks a decision model. Ollama and OpenRouter share this interface. The answer is checked by the caller. */
-export async function decide(p: Provider, key: string, model: string, state: unknown, questions: Record<string, Typed>, timeout: number, signal?: AbortSignal, spend?: () => void): Promise<any> {
+export async function decide(p: Provider, key: string, model: string, state: unknown, questions: Record<string, Typed>, timeout: number, signal?: AbortSignal, spend?: Spend): Promise<any> {
+  const used = meter(spend, JSON.stringify([state, questions]).length, false);
+  try { return await decisionOf(p, key, model, state, questions, timeout, used, signal); } catch (e) { used.failed(e); throw e; } finally { used.done(); }
+}
+async function decisionOf(p: Provider, key: string, model: string, state: unknown, questions: Record<string, Typed>, timeout: number, used: ReturnType<typeof meter>, signal?: AbortSignal): Promise<any> {
   const time = AbortSignal.timeout(timeout);
-  spend?.();
   const r = await fetch(`${p.url}/systemone`, { method: "POST", redirect: "error", signal: signal ? AbortSignal.any([signal, time]) : time,
     headers: { "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) }, body: JSON.stringify({ model, state, questions }) });
   const body = await r.json().catch(() => null) as any;
   if (!r.ok) throw Object.assign(new Error(String(body?.error?.message ?? body?.error ?? r.statusText)), { status: r.status });
+  used.read(body?.usage); used.add(JSON.stringify(body?.answers ?? ""));
   // Through a gateway the same model may come with or without its maker in front. A name such as "jev-latest" stands for whatever is newest.
   const by = String(body?.model ?? ""), bare = (m: string) => m.split("/").pop()!, both = model.includes("/") && by.includes("/");
   if (!by || !(/-latest$/.test(model) || (both ? sameModel(model, by) : sameModel(bare(model), bare(by))))) throw new Error("Another model answered.");
@@ -172,17 +230,19 @@ function refused(e: OpenAI.Responses.ResponseStreamEvent, headers: Headers) {
   if (why) throw Object.assign(new Error(why.message || "The model failed."), { code: why.code ?? "failed", headers });
 }
 /** Asks one model and returns its JSON. The caller checks the content: a schema is a request to the model, not a guarantee. */
-/** `spend`: called right before every request goes out. It counts it, and throws if the job may make no more. */
-export async function ask(p: Provider, key: string, model: string, q: Question, timeout = 60000, signal?: AbortSignal, spend?: () => void): Promise<Answer> {
+export async function ask(p: Provider, key: string, model: string, q: Question, timeout = 60000, signal?: AbortSignal, spend?: Spend): Promise<Answer> {
   if (p.style === "systemone") throw new Error("A decision model can only check.");
+  const used = meter(spend, q.system.length + q.text.length, !!q.image);
+  try { return await answerOf(p, key, model, q, timeout, used, signal); } catch (e) { used.failed(e); throw e; } finally { used.done(); }
+}
+async function answerOf(p: Provider, key: string, model: string, q: Question, timeout: number, used: ReturnType<typeof meter>, signal?: AbortSignal): Promise<Answer> {
   const start = performance.now(); let first = 0, out = "", by = "";
-  const add = (t: string) => { first ||= performance.now(); out += t; if (out.length > 200000) throw new Error("The answer is too long."); };
+  const add = (t: string) => { first ||= performance.now(); out += t; used.add(t); if (out.length > 200000) throw new Error("The answer is too long."); };
   // The SDKs also read keys, headers and a log level from the environment. Only the settings count here.
   for (const k of Object.keys(process.env)) if (/^(ANTHROPIC|OPENAI)_/.test(k)) delete process.env[k];
   // A redirect could carry the key elsewhere.
   const common = { baseURL: p.url, maxRetries: 0, timeout, fetchOptions: { redirect: "error" as const } };
   const over = signal ? AbortSignal.any([signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout);
-  spend?.();
   if (p.style === "anthropic") {
     const stream = new Anthropic({ ...common, apiKey: key || "none", authToken: null }).messages.stream({
       model, max_tokens: 12000, system: q.system, output_config: { format: { type: "json_schema", schema: q.schema }, ...(EFFORT.test(model) ? { effort: "low" as const } : {}) },
@@ -191,7 +251,7 @@ export async function ask(p: Provider, key: string, model: string, q: Question, 
         { type: "text", text: q.text }] }],
     }, { signal: over });
     stream.on("text", add);
-    const done = await stream.finalMessage(); by = done.model;
+    const done = await stream.finalMessage(); by = done.model; used.read(done.usage);
     if (done.stop_reason !== "end_turn") throw new Error(`The model stopped early (${done.stop_reason}).`);
   } else if (p.style === "ollama") {
     // Its own interface, because only there the size of the memory can be set: through the other one a model of 3 GB took 42 GB.
@@ -201,7 +261,7 @@ export async function ask(p: Provider, key: string, model: string, q: Question, 
       messages: [{ role: "system", content: q.system + oneLine(q) }, { role: "user", content: q.text, ...(q.image ? { images: [q.image.base64] } : {}) }] }) });
     if (!r.ok) throw Object.assign(new Error(String((await r.json().catch(() => null) as any)?.error ?? r.statusText)), { status: r.status, headers: r.headers });
     let rest = "", end = ""; const words = new TextDecoder();
-    const line = (t: string) => { if (!t.trim() || end) return; const e = JSON.parse(t); if (e.error) throw new Error(String(e.error)); by = e.model ?? by; if (e.message?.content) add(e.message.content); if (e.done) end = e.done_reason ?? "unknown"; };
+    const line = (t: string) => { if (!t.trim() || end) return; const e = JSON.parse(t); if (e.error) throw new Error(String(e.error)); by = e.model ?? by; if (e.message?.content) add(e.message.content); if (e.done) { end = e.done_reason ?? "unknown"; used.read(e); } };
     for await (const part of r.body!) { const lines = (rest + words.decode(part, { stream: true })).split("\n"); rest = lines.pop()!; if (rest.length > 200000) throw new Error("The answer is too long."); lines.forEach(line); if (/\s{200}$/.test(out)) throw new Error("The model got stuck."); }
     line(rest);
     if (!end) throw broken("The model stopped early (no reason given).");
@@ -218,7 +278,7 @@ export async function ask(p: Provider, key: string, model: string, q: Question, 
       let status = "";
       for await (const e of stream) {
         if (e.type === "response.output_text.delta") add(e.delta);
-        if (e.type === "response.completed" || e.type === "response.incomplete" || e.type === "response.failed") { status = e.response.status ?? e.type; by = e.response.model; }
+        if (e.type === "response.completed" || e.type === "response.incomplete" || e.type === "response.failed") { status = e.response.status ?? e.type; by = e.response.model; used.read(e.response.usage); }
         refused(e, headers);
       }
       if (!status) throw broken("The model stopped early (ended without a result).");
@@ -229,12 +289,13 @@ export async function ask(p: Provider, key: string, model: string, q: Question, 
       let end = "";
       for (let again = 0; ; again++) {
       out = end = ""; let stuck = false;
-      if (again) spend?.();
-      const stream = await client.chat.completions.create({
-        model, stream: true, response_format: { type: "json_schema", json_schema: { name: q.name, schema: q.schema, strict: true } },
-        messages: [{ role: "system", content: q.system + oneLine(q) }, { role: "user", content: [...(image ? [{ type: "image_url" as const, image_url: { url: image } }] : []), { type: "text", text: q.text }] }],
-      }, { signal: over });
-      for await (const e of stream) { by = e.model || by; const c = e.choices[0]; if (c?.delta?.content) add(c.delta.content); end = c?.finish_reason ?? end; if (/\s{200}$/.test(out)) { stuck = true; break; } }
+      if (again) used.again();
+      const request = {
+        model, stream: true as const, response_format: { type: "json_schema" as const, json_schema: { name: q.name, schema: q.schema, strict: true } },
+        messages: [{ role: "system" as const, content: q.system + oneLine(q) }, { role: "user" as const, content: [...(image ? [{ type: "image_url" as const, image_url: { url: image } }] : []), { type: "text" as const, text: q.text }] }],
+      };
+      const stream = await withUsage(p.url, (more) => client.chat.completions.create({ ...request, ...more }, { signal: over }), used);
+      for await (const e of stream) { used.read(e.usage); by = e.model || by; const c = e.choices[0]; if (c?.delta?.content) add(c.delta.content); end = c?.finish_reason ?? end; if (/\s{200}$/.test(out)) { stuck = true; break; } }
       if (!stuck) break;
       if (again) throw new Error("The model got stuck.");
       }
@@ -252,11 +313,12 @@ export async function ask(p: Provider, key: string, model: string, q: Question, 
 }
 
 /** Asks one model for text and passes on every piece as it comes. Without thinking where that is possible: whoever waits for the first line gains a second. */
-export async function write({ provider: p, key, model, spend }: { provider: Provider; key: string; model: string; spend?: () => void }, q: Pick<Question, "system" | "text" | "image">, add: (text: string) => void, signal: AbortSignal, timeout = 60000): Promise<void> {
+export async function write({ provider: p, key, model, spend }: { provider: Provider; key: string; model: string; spend?: Spend }, q: Pick<Question, "system" | "text" | "image">, add: (text: string) => void, signal: AbortSignal, timeout = 60000): Promise<void> {
   for (const k of Object.keys(process.env)) if (/^(ANTHROPIC|OPENAI)_/.test(k)) delete process.env[k];
   const common = { baseURL: p.url, maxRetries: 0, timeout, fetchOptions: { redirect: "error" as const } }, over = AbortSignal.any([signal, AbortSignal.timeout(timeout)]), max = 1500, image = q.image && `data:${q.image.type};base64,${q.image.base64}`;
   let complete = false, reason = "";                       // why the model stopped, "" if the answer just broke off
-  spend?.();
+  const used = meter(spend, q.system.length + q.text.length, !!q.image), pass = add;
+  add = (t) => { used.add(t); pass(t); };
   try {
     if (p.style === "anthropic") {
       const stream = await new Anthropic({ ...common, apiKey: key || "none", authToken: null }).messages.create({
@@ -266,6 +328,8 @@ export async function write({ provider: p, key, model, spend }: { provider: Prov
       }, { signal: over });
       for await (const e of stream) {
         if (e.type === "content_block_delta" && e.delta.type === "text_delta") add(e.delta.text);
+        if (e.type === "message_start") used.read({ ...e.message.usage, output_tokens: undefined });      // the answer is counted at its end
+        if (e.type === "message_delta") used.read({ output_tokens: e.usage?.output_tokens, cost: (e.usage as any)?.cost });
         if (e.type === "message_delta") { reason = e.delta.stop_reason ?? ""; complete = reason === "end_turn"; }
       }
     } else if (p.style === "ollama") {
@@ -276,7 +340,7 @@ export async function write({ provider: p, key, model, spend }: { provider: Prov
         if (!l.trim()) return;
         const e = JSON.parse(l); if (e.error) throw new Error(String(e.error));
         if (e.message?.content) add(e.message.content);
-        if (e.done) { reason = e.done_reason ?? "unknown"; complete = reason === "stop"; }
+        if (e.done) { used.read(e); reason = e.done_reason ?? "unknown"; complete = reason === "stop"; }
       };
       for await (const part of r.body!) { const lines = (rest + words.decode(part, { stream: true })).split("\n"); rest = lines.pop()!; lines.forEach(line); }
       line(rest + words.decode());
@@ -287,12 +351,14 @@ export async function write({ provider: p, key, model, spend }: { provider: Prov
         for await (const e of stream) {
           if (e.type === "response.output_text.delta") add(e.delta);
           refused(e, headers);
-          if (e.type === "response.incomplete") reason = e.response.incomplete_details?.reason ?? "incomplete";
-          if (e.type === "response.completed") { reason = e.response.status ?? "unknown"; complete = reason === "completed"; }
+          if (e.type === "response.incomplete") { used.read(e.response.usage); reason = e.response.incomplete_details?.reason ?? "incomplete"; }
+          if (e.type === "response.completed") { used.read(e.response.usage); reason = e.response.status ?? "unknown"; complete = reason === "completed"; }
         }
       } else {
-        const stream = await client.chat.completions.create({ model, stream: true, max_tokens: max, messages: [{ role: "system", content: q.system }, { role: "user", content: [...(image ? [{ type: "image_url" as const, image_url: { url: image } }] : []), { type: "text", text: q.text }] }] }, { signal: over });
+        const request = { model, stream: true as const, max_tokens: max, messages: [{ role: "system" as const, content: q.system }, { role: "user" as const, content: [...(image ? [{ type: "image_url" as const, image_url: { url: image } }] : []), { type: "text" as const, text: q.text }] }] };
+        const stream = await withUsage(p.url, (more) => client.chat.completions.create({ ...request, ...more }, { signal: over }), used);
         for await (const e of stream) {
+          used.read(e.usage);
           const c = e.choices[0]; if (c?.delta?.content) add(c.delta.content);
           if (c?.finish_reason) { reason = c.finish_reason; complete = reason === "stop"; }
         }
@@ -300,7 +366,8 @@ export async function write({ provider: p, key, model, spend }: { provider: Prov
     }
     over.throwIfAborted();
     if (!complete) throw reason ? Object.assign(new Error(`The model stopped early (${reason}).`), { early: /^(max_tokens|max_output_tokens|length|incomplete)$/.test(reason) }) : broken("The model stopped early.");
-  } catch (e) { if (signal.aborted) return; throw modelError(p.name, e, key); }
+  } catch (e) { used.failed(e); if (signal.aborted) return; throw modelError(p.name, e, key); }
+  finally { used.done(); }
 }
 
 const COLOURS = { red: [220, 30, 30], green: [20, 160, 60], blue: [30, 70, 220] };

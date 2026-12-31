@@ -260,12 +260,32 @@ test("the limit of model calls: the job pauses at it, sleeping and unlocking do 
   await s.fill("#calls", "1"); await s.press("#calls", "Tab"); await s.waitForFunction(async () => (await (window as any).settings.get()).ok.calls === 1); await s.close();
   await win.click("#fresh"); await win.fill("#what", "Read the page"); await win.waitForFunction(() => !(document.getElementById("go") as HTMLButtonElement).disabled); await win.click("#go");
   const paused = (limit: number) => win.waitForFunction((t) => document.getElementById("paused-why")!.textContent === t && !document.getElementById("paused")!.hidden, `This job reached its limit of ${limit} model call${limit === 1 ? "" : "s"}. Continue allows 1 more.`, { timeout: 40000 });
-  await paused(1); assert.equal(await win.textContent("#used"), "1 model call: agent 1, checker 0"); await shot("limit");
+  await paused(1); assert.match((await win.textContent("#used"))!, /^Agent: 1 call, about [\d.]+k? tokens, cost unknown$/); await shot("limit");
   await app.evaluate(({ powerMonitor }) => { for (const e of ["suspend", "resume", "lock-screen", "unlock-screen"]) powerMonitor.emit(e as "resume"); }); await win.waitForTimeout(1000);
   await paused(1); assert.equal(asked, 1);
   await win.click("#resume"); await paused(2); assert.equal(asked, 2);
-  await press("#yes"); await status(/^Done/); assert.equal(asked, 3); assert.equal(await win.textContent("#used"), "3 model calls: agent 3, checker 0"); assert.deepEqual(copies(), []);
+  await press("#yes"); await status(/^Done/); assert.equal(asked, 3); assert.match((await win.textContent("#used"))!, /^Agent: 3 calls, about [\d.]+k? tokens, cost unknown$/); assert.deepEqual(copies(), []);
   const last = await openSettings(); await last.evaluate(async () => { const w = (window as any).settings; await w.calls(500); await w.remove("local"); }); await last.close(); server.closeAllConnections(); server.close();
+});
+test("the limit in money: without a price nothing is sent until the person entered one or goes on without, and at the limit the job pauses", async () => {
+  let asked = 0; const server = createServer(async (q, r) => {
+    if (q.method === "GET") { r.writeHead(404); return r.end(); }
+    for await (const _ of q); asked++;
+    r.writeHead(200, { "content-type": "text/event-stream" }); r.end(`data: ${JSON.stringify({ model: "fake", choices: [{ index: 0, delta: { content: JSON.stringify(asked < 2 ? { step: "wait", id: 0, text: "", note: "", more: [] } : { step: "done", id: 0, text: "", note: "All read", more: [] }) }, finish_reason: "stop" }] })}\n\ndata: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 20000, completion_tokens: 0 } })}\n\ndata: [DONE]\n\n`);
+  });
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok)); const url = `http://127.0.0.1:${(server.address() as any).port}/v1`, s = await openSettings();
+  await s.evaluate(async (url) => { const w = (window as any).settings, r = { provider: "local", model: "fake" }; await w.save({ id: "local", name: "Local", style: "chat", url, models: ["fake"] }, ""); await w.role("acts", r); await w.role("checks", r); }, url);
+  await s.click("[data-tab=models]"); assert.equal(await s.inputValue("#money"), ""); await s.fill("#money", "0.01"); await s.press("#money", "Tab"); await s.waitForFunction(async () => (await (window as any).settings.get()).ok.money === 0.01);
+  await win.click("#fresh"); await win.fill("#what", "Read the page"); await win.waitForFunction(() => !(document.getElementById("go") as HTMLButtonElement).disabled); await win.click("#go");
+  const why = (of: RegExp) => win.waitForFunction((t) => new RegExp(t).test(document.getElementById("paused-why")!.textContent!) && !document.getElementById("paused")!.hidden, of.source, { timeout: 40000 });
+  await why(/^No price is known for fake/); assert.equal(asked, 0);
+  // A dollar per million tokens in, entered while the job waits: 20 000 tokens are two cents.
+  await s.fill('[aria-label="In price of fake"]', "1"); await s.fill('[aria-label="Out price of fake"]', "5"); await s.press('[aria-label="Out price of fake"]', "Tab");
+  await s.waitForFunction(async () => (await (window as any).settings.get()).ok.prices[0].own?.[1] === 5); if (pictures) await s.screenshot({ path: `${pictures}/prices.png` }); await s.close();
+  await win.click("#resume"); await why(/^This job reached its limit of \$0\.01: about \$0\.02 by estimate\. Continue allows \$0\.01 more\.$/); assert.equal(asked, 1);
+  assert.equal(await win.textContent("#used"), "Agent: 1 call, 20.0k tokens, about $0.02"); await shot("money");
+  await win.click("#resume"); await why(/limit of \$0\.02/); await win.click("#resume"); await status(/^Done/); assert.equal(asked, 2);
+  const last = await openSettings(); await last.evaluate(async () => { const w = (window as any).settings; await w.money(null); await w.price("local", "fake", null); await w.remove("local"); }); await last.close(); server.closeAllConnections(); server.close();
 });
 test("after the answer the page stays open: ask more in the same thread, start another job, or finish", async () => {
   const server = createServer(async (q, r) => {

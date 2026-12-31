@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- A job pauses after 500 requests to its models, and only you can let it go on. You can change the number in the settings.
+- A job shows the tokens and the estimated cost of its two models, and pauses after 500 requests or at a limit in money that you set.
 
 ## 0.4.0 (2026-12-31)
 

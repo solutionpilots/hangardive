@@ -1,7 +1,7 @@
 // The list of earlier jobs, kept until the person deletes one or it gets too long. One encrypted file, its key is in the Keychain.
 import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import type { State } from "../core/job.ts";
+import type { State, Tally } from "../core/job.ts";
 import { readProof } from "../core/proof.ts";
 import { ENDED } from "../core/work.ts";
 
@@ -11,7 +11,8 @@ export type Crypt = { ready: () => Promise<boolean>; seal: (text: string) => Pro
 function read(j: any): Listed[] {
   const text = (v: unknown) => (typeof v === "string" ? v : ""), proof = (x: unknown) => { const p = readProof(x); return p ? { proof: p } : {}; }, kinds = ["step", "person", "answer"];
   if (!text(j?.id) || !ENDED.includes(j.status)) return [];
-  const count = (x: any): x is { calls: number } => Number.isInteger(x?.calls) && x.calls >= 0, used = count(j.used?.acts) && count(j.used?.checks) ? { used: { acts: { calls: j.used.acts.calls }, checks: { calls: j.used.checks.calls } } } : {};
+  const whole = (n: unknown) => Number.isInteger(n) && (n as number) >= 0, tally = (x: any): Tally | null => (whole(x?.calls) && whole(x.tokens) && whole(x.unpriced) && whole(x.guessed) && typeof x.cost === "number" && x.cost >= 0 ? { calls: x.calls, tokens: x.tokens, cost: x.cost, unpriced: x.unpriced, guessed: x.guessed } : null);
+  const acts = tally(j.used?.acts), checks = tally(j.used?.checks), used = acts && checks ? { used: { acts, checks } } : {};
   const steps = (Array.isArray(j.steps) ? j.steps : []).filter((s: any) => typeof s?.text === "string" && kinds.includes(s.kind)).slice(-300).map((s: any) => ({ text: s.text, kind: s.kind, ...(s.kind === "answer" ? proof(s.proof) : {}) }));
   return [{ id: j.id, title: text(j.title), status: j.status, page: "", ask: null, help: "", notice: "", why: text(j.why), allowed: [], hosts: [], answer: text(j.answer), ...(j.status === "unclear" ? { unclear: text(j.unclear) } : {}), ...proof(j.proof), ...used, client: text(j.client), added: [], mode: ["ask", "usual", "all"].includes(j.mode) ? j.mode : "usual", steps, space: text(j.space), ...(j.machine ? { machine: { name: text(j.machine.name), keep: j.machine.keep === true, trouble: text(j.machine.trouble) } } : {}) }];
 }
