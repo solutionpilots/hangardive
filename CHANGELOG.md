@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A copy of the browser’s machine that stayed behind after a crash is deleted at the next start, unless something still uses it or that cannot be told. Settings, Machines shows what takes space, what you can remove, and copies that are still there
 - The two chosen models are still chosen after a restart. Before, the choice was gone at every start unless both models ran on your Mac
 - The list of the last 30 jobs stays when you quit the app, encrypted on your Mac
 - Jobs that have ended can be deleted from the list, with × beside their name

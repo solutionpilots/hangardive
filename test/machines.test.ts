@@ -337,6 +337,28 @@ test("the restore point before jobs that keep cannot go stale, also after a cras
   assert.equal(after.get(m.id).points.length, 3);
 });
 
+test("restore points that the person deleted: the next job that keeps changes saves one again", async () => {
+  const { folder, image, store } = setup();
+  const m = await store.create("Keeps", { image }); store.update(m.id, { after: "keep" });
+  await job(store, m.id, "a"); assert.equal(store.get(m.id).points.length, 1);
+  rmSync(join(folder, m.id, "restore"), { recursive: true });      // as the settings say one may, in the Finder
+  await job(store, m.id, "b");
+  assert.equal(store.get(m.id).points.length, 1);
+  // Only the disk in it: what is left is no way back.
+  rmSync(join(folder, m.id, "restore", String(store.get(m.id).points[0]), "disk.raw"));
+  await job(store, m.id, "c");
+  const [newest] = store.get(m.id).points; assert.equal(existsSync(join(folder, m.id, "restore", String(newest), "disk.raw")), true);
+  // What a person put there is neither counted nor removed, also if its name is a number.
+  const points = join(folder, m.id, "restore"), own = ["20260101", "20260102", "20261231002517"]; rmSync(points, { recursive: true });
+  for (const f of own) { mkdirSync(join(points, f), { recursive: true }); writeFileSync(join(points, f, "letter"), "mine"); }
+  await job(store, m.id, "d");
+  for (const f of own) assert.equal(readFileSync(join(points, f, "letter"), "utf8"), "mine");
+  assert.equal(readdirSync(points).length, 4);
+  // Nor does it change how a new one is called: they are still counted, at most three.
+  for (const text of ["e", "f", "g", "h"]) await setUp(store, m.id, text);
+  assert.equal(readdirSync(points).filter((f) => /^\d{13}$/.test(f)).length, 3); assert.equal(readdirSync(points).length, 6);
+});
+
 test("what going back would lose is counted, also jobs that came later", async () => {
   const { image, store } = setup();
   const m = await store.create("Work", { image });

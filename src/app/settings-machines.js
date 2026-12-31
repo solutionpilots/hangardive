@@ -15,6 +15,23 @@
     await load();
   };
   const load = async () => { const r = await window.settings.machines(); if (r.ok) draw(r.ok); };
+  /** What the machines take on the disk. A browser job does not report to this page, so it is also read when the page is opened. Not while another page is shown. */
+  const drawStorage = async () => {
+    if (page.hidden) return;
+    const r = await window.settings.storage();
+    if (!r.ok) { $("storage").hidden = false; $("storage-total").textContent = r.error; return $("storage").querySelector("section").replaceChildren(); }
+    const size = (b) => (b >= 1e8 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.ceil(b / 1e6)} MB`);
+    $("storage").hidden = !r.ok.length;
+    $("storage-total").textContent = `Up to ${size(r.ok.reduce((all, x) => all + x.bytes, 0))} altogether. Copies share what they have in common, so it can be less, and deleting one thing can free less than its number.`;
+    $("storage").querySelector("section").replaceChildren(...r.ok.map((x) => {
+      const row = document.createElement("div"), text = document.createElement("span"), about = document.createElement("small"), much = document.createElement("b");
+      row.className = "row"; row.dataset.id = x.id; text.textContent = x.title; about.textContent = x.about; about.className = x.id.startsWith("copy:") ? "warn" : ""; much.textContent = x.bytes ? size(x.bytes) : "Size unknown";
+      text.append(about); row.append(text, much);
+      if (x.show) { const b = document.createElement("button"); b.type = "button"; b.textContent = "Show in Finder"; b.onclick = () => act("showSpace", x.id); row.append(b); }
+      return row;
+    }));
+  };
+  document.querySelector("[data-tab=machines]").addEventListener("click", () => void drawStorage());
   /** Values to choose from, always with the one that is set. */
   const choices = (select, values, now, label) => {
     const all = [...new Set([...values, now])].sort((a, b) => parseInt(a) - parseInt(b));
@@ -94,6 +111,7 @@
       row.append(text, show); return row;
     }));
     for (const x of page.querySelectorAll("#get, #newer, [data-add]")) x.disabled = !!v.working;
+    void drawStorage();
   };
   window.settings.onFar((now) => { if (view?.working) { view.far = now; drawFar($("machine-status").querySelector("progress"), $("machine-far"), now); } });
   let shown = false;                                        // the first drawing opens nothing

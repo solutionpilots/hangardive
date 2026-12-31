@@ -11,6 +11,10 @@ J=$(mktemp -d "$W/job-XXXXXX")
 trap 'rm -rf "$J"' EXIT
 # One that no longer listens is ended by force, otherwise its job would never end.
 trap 'kill $P 2>/dev/null; { sleep 3; kill -9 $P 2>/dev/null; } & K=$!; wait $P || true; kill $K 2>/dev/null; exit 130' INT TERM
+# Who uses this copy, so that the app can delete it if this is killed, see src/platform/copies.ts. The note is open before it says anything, and as long
+# as this or anything it started runs, also the VM: that is what the app looks for before it deletes.
+exec 9> "$J/owner"
+echo "$$ $(env -u TZ LC_ALL=C /bin/ps -o lstart= -p $$)" >&9
 # A newer image can take the place of this one at any moment, see swap-image.sh. "version" is missing meanwhile, and both files have to be from the same image.
 at() { [ -f "$W/version" ] && stat -f %i "$W/base.raw" "$W/base.raw.efi"; }
 N=0
