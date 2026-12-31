@@ -70,6 +70,14 @@ test("a page that showed the password before the sign-in is no source for a piec
   let n = 0; const r = await run("/hint", async (v) => (n++ ? { done: "ok", quotes: [{ text: PASS, action: 0 }, { text: PASS.split(/[^a-z0-9]+/i)[0], action: 0 }, { text: "For the test", action: 0 }] } : { id: id(v, "Password"), act: { do: "login", text: "Shop" } }));
   assert.equal(r.job.state.status, "done", r.job.state.why); assert.deepEqual(r.job.state.proof!.quotes.map((q) => q.text), ["For the test"]);
 });
+test("a quote below an earlier answer goes when a login shows that it was a piece of it", async () => {
+  let n = 0, opened = 0; const quotes = [{ text: "s3cret", action: 0 }, { text: "For the test", action: 0 }];
+  const r = await run("/hint", async (v) => {
+    if (!n++) { cur.on("state", (s) => { if (s.status === "open" && ++opened < 3) setImmediate(() => (opened === 1 ? cur.instruct("Now sign in") : cur.stop())); }); return { done: "First", quotes }; }
+    return n === 2 ? (assert.equal(cur.state.steps.find((x) => x.kind === "answer")!.proof!.quotes.length, 2), { id: id(v, "Password"), act: { do: "login", text: "Shop" } }) : { done: "Second" };
+  }, undefined, true, null, { linger: 60000 });
+  assert.equal(r.job.state.answer, "Second", r.job.state.why); assert.deepEqual(r.job.state.steps.find((x) => x.kind === "answer")!.proof!.quotes.map((q) => q.text), ["For the test"]);
+});
 test("a sign-in that swaps its forms on one page and lets one choose how to verify: one approval, and none is left afterwards", async () => {
   hits.length = 0; let n = 0;
   const steps: [string, boolean][] = [["Username", true], ["Password", true], ["Sign in", false], ["Select Google Authenticator.", false], ["Enter code", true], ["Verify", false], ["Code", true]];

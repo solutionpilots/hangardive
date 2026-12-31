@@ -329,7 +329,7 @@ export class Job extends Work {
     if (!value) throw new Error("the saved login has no such part");
     this.veil.add(value, { user: "user name", password: "password", code: "one-time code" }[part]);
     // A quote below an earlier answer can be a piece of it, too.
-    if (this.pages.cover((t) => this.veil.over(t))) this.set({ ...(this.state.proof ? { proof: this.pages.still(this.state.proof) } : {}), steps: this.state.steps.map((x) => (x.proof ? { ...x, proof: this.pages.still(x.proof) } : x)) });
+    const left = this.pages.cover((t) => this.veil.over(t)); if (left) this.set({ ...(this.state.proof ? { proof: left(this.state.proof) } : {}), steps: this.state.steps.map((x) => (x.proof ? { ...x, proof: left(x.proof) } : x)) });
     return value;
   }
   private async decide(facts: Facts, act: Action, takes: number): Promise<boolean | string> {

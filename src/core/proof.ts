@@ -105,20 +105,17 @@ export class Pages {
     const mark = (page: string, frame: boolean, whole: string, part = "") => { const text = tidy(String(whole ?? "")), o = part && this.texts.find((o) => o.text === text && o.page === String(page) && o.doc === String(v.doc) && o.frame === frame); if (o) o.read = Math.max(o.read, part === whole ? text.length : tidy(part).length); };
     mark(v.page, false, v.text, got.text); if (v.sight) mark(v.page, false, v.sight, got.sight); for (const f of got.frames ?? []) mark(f.page, true, f.text, f.text);
   }
-  /** A login came in, and pages from before can have it in their text: a piece of it would no longer be recognised in a quote. True if one had it. */
-  cover(over: (t: string) => string): boolean {
-    let had = false;
+  /** A login came in, and pages from before can have it in their text: a piece of it would no longer be recognised in a quote. If one had it, this gives back what is left of the quotes below an earlier answer: those that such a page had, and has no more, go. The same words elsewhere do not save them. */
+  cover(over: (t: string) => string): ((p: Proof) => Proof) | null {
+    const had: { was: Text; is: Text }[] = [];
     for (const t of this.texts) {
       const text = over(t.text), read = over(t.text.slice(0, t.read)); t.page = over(t.page); if (text === t.text) continue;
-      had = true; Object.assign(t, ways(text)); let n = 0; while (n < read.length && read[n] === text[n]) n++; t.read = n;      // the text has another length now
+      const was = { ...t }; had.push({ was, is: t }); Object.assign(t, ways(text)); let n = 0; while (n < read.length && read[n] === text[n]) n++; t.read = n;      // the text has another length now
     }
     for (const d of this.deeds) d.step = over(d.step);
-    return had;
-  }
-  /** What is left of an earlier answer's quotes after that. */
-  still(p: Proof): Proof {
-    const stands = (q: Quote) => { this.places = 0; const f = forms(tidy(q.text.replace(/…$/, ""))); return this.texts.some((t) => this.stands(t, f)); };
-    return { ...p, quotes: p.quotes.filter(stands), deeds: p.deeds.map((d) => (d.confirmed && !stands(d.confirmed) ? { ...d, confirmed: null } : d)) };
+    if (!had.length) return null;
+    const gone = (q: Quote) => { this.places = 0; const f = forms(tidy(q.text.replace(/…$/, ""))), all = { read: Infinity }; return had.some((h) => this.stands({ ...h.was, ...all }, f) && !this.stands({ ...h.is, ...all }, f)) || this.places > PLACES; };
+    return (p) => ({ ...p, quotes: p.quotes.filter((q) => !gone(q)), deeds: p.deeds.map((d) => (d.confirmed && gone(d.confirmed) ? { ...d, confirmed: null } : d)) });
   }
   /** The agent typed this. If a page repeats it, these are not the words of the website. */
   wrote(text: string) { const t = fold(tidy(text)).toLowerCase(); if (t) this.typed.add(t); }

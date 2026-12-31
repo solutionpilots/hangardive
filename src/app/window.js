@@ -37,7 +37,7 @@ function proof(p) {
 const item = (t, name = "") => { const li = document.createElement("li"); li.textContent = t; li.className = name; return li; };
 const over = (s) => !s || ENDED.includes(s.status);
 /** `cur`: the job of the moment. `past`: the ones before it, as long as the app is open. `chosen`: the one on show, or "" for the page that starts a new one. */
-let cur = null, past = [], chosen = "", drawn = "", shownModels = "";      // shownModels: the job whose models are on show, or "" for the next one
+let cur = null, past = [], chosen = "", drawn = "", shownKept = "", shownModels = "";      // shownKept: the quotes below the earlier answers. One can go when a login comes in. shownModels: the job whose models are on show, or "" for the next one
 function state(s) {
   // A new job, or one that needs the person, comes to the front. Not while they write the next one, else its words would go to this job, and not if it only moved up from the queue.
   if ((sending === "job" || running() || !$("what").value.trim()) && (s && s.id !== cur?.id && !s.queued || s?.ask && s.ask.id !== cur?.ask?.id || s?.help && !cur?.help)) view(s.id);
@@ -140,7 +140,7 @@ function show(s) {
   $("mode").hidden = !live; $("mode").value = s?.mode ?? "usual"; $("mode").className = s?.mode === "all" ? "all" : ""; $("mode").disabled = s?.status === "stopping";
   $("screen").alt = s?.machine ? "Screen of the machine" : "Browser in the VM";
   $("goes").textContent = `Mouse and keyboard go to the ${s?.machine ? "machine" : "browser"} while you are in the live view. The agent waits.`;
-  const list = $("steps"), steps = turn.steps; if ($("earlier").children.length !== before.length || other) { $("earlier").replaceChildren(...before.map(earlier)); list.replaceChildren(); } $("asked").textContent = turn.asked; if (other || steps.length < list.children.length || steps.length >= 300) list.replaceChildren();
+  const list = $("steps"), steps = turn.steps, kept = JSON.stringify(before.map((t) => t.proof ?? 0)); if ($("earlier").children.length !== before.length || other || shownKept !== kept) { shownKept = kept; $("earlier").replaceChildren(...before.map(earlier)); list.replaceChildren(); } $("asked").textContent = turn.asked; if (other || steps.length < list.children.length || steps.length >= 300) list.replaceChildren();
   steps.slice(list.children.length).forEach((x) => list.append(item(x.text, x.kind === "person" ? "person" : "")));
   const n = steps.filter((x) => x.kind !== "person").length, end = s && (!live || open) ? s.answer : "", fold = !!end && (open || s.status === "done");
   $("trail").classList.toggle("none", !steps.length); $("trail").querySelector("summary").textContent = `${n} ${n === 1 ? "step" : "steps"}`;

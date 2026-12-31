@@ -86,13 +86,13 @@ test("the same words on several pages have the address they share, and none on s
 test("a login that comes in later is gone from the pages before it, also a piece of it", () => {
   const p = new Pages(); see(p, page("The password is s3cret-Abcd1234-xyz for now")); p.cover((t) => t.replaceAll("s3cret-Abcd1234-xyz", "<password>"));
   assert.deepEqual(quotes(p, "Abcd1234", "s3cret-Abcd1234-xyz"), []); assert.equal(quotes(p, "The password is <password>").length, 1);
-  const long = "x1".repeat(40), o = new Pages(); see(o, page(`Code ${long} here. Read this. Hidden from the model`), { text: `Code ${long} here. Read this. ` }); assert.equal(o.cover((t) => t.replaceAll(long, "<password>")), true);
-  assert.deepEqual(quotes(o, "Hidden from the model", "Hidden", "Read this").map((q) => q.text), ["Read this"]); assert.equal(o.cover((t) => t), false);
+  const long = "x1".repeat(40), o = new Pages(); see(o, page(`Code ${long} here. Read this. Hidden from the model`), { text: `Code ${long} here. Read this. ` }); assert.ok(o.cover((t) => t.replaceAll(long, "<password>")));
+  assert.deepEqual(quotes(o, "Hidden from the model", "Hidden", "Read this").map((q) => q.text), ["Read this"]); assert.equal(o.cover((t) => t), null);
 });
 test("a quote below an earlier answer goes, too, if it was a piece of a login", () => {
   const p = new Pages(); see(p, page("The password is s3cret-Abcd1234-xyz for now. Open on Sunday")); p.did("Clicked “Send”", true, SHOP); see(p, page("Sent with Abcd1234 today"));
   const was = p.proof([{ text: "Abcd1234", action: 0 }, { text: "Open on Sunday", action: 0 }, { text: "Sent with", action: 1 }]); assert.equal(was.quotes.length, 2);
-  p.cover((t) => t.replaceAll("s3cret-Abcd1234-xyz", "<password>").replaceAll("Abcd1234 today", "<password>")); const now = p.still(was); assert.deepEqual(now.quotes.map((q) => q.text), ["Open on Sunday"]); assert.equal(now.deeds[0].confirmed!.text, "Sent with");
+  see(p, page("Abcd1234 stands here, too", "https://news.example/")); const now = p.cover((t) => t.replaceAll("s3cret-Abcd1234-xyz", "<password>"))!(was); assert.deepEqual(now.quotes.map((q) => q.text), ["Open on Sunday"]); assert.equal(now.deeds[0].confirmed!.text, "Sent with");
 });
 test("a search that does not come to its end shows nothing, and two websites that look alike are two", () => {
   const p = new Pages(); see(p, page("Order placed today", "https://one.example/")); see(p, page("xOrder placed todayx ".repeat(100_001), "https://two.example/")); assert.deepEqual(quotes(p, "Order placed today"), []);
