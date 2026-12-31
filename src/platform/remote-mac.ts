@@ -61,7 +61,11 @@ function connection(place: Place, to: Address, lost: (why: string) => void, limi
   const ready = ask("connect", to).then(() => { up = true; }).finally(() => clearTimeout(slow));
   /** Ends a helper that hangs. It cannot say what is pressed. So this counts: what was pressed for sure and not let go of for sure, and all that has no answer yet. A button comes up where the pointer was for sure, never at a place it may not have reached, or else where it was pressed. */
   const pressed = new Map<string, HostInput>(), open = new Set<HostInput[]>(); let at: HostInput[] = [], unsure: HostInput[] = [];
-  const quit = (text: string) => { if (pressed.size || open.size) unsure = [...pressed.values(), ...[...open].flat().filter((e) => e.t !== "move" && e.t !== "up"), ...([...pressed.values()].some((e) => e.t === "down") ? at : [])]; child.kill("SIGKILL"); drop(text); };
+  const quit = (text: string) => {
+    const waiting = [...open].flat().filter((e) => e.t !== "move" && e.t !== "up"), is = (e: HostInput) => e.t === "down", sure = [...pressed.values()];      // the last place in the list counts
+    if (sure.length || open.size) unsure = [...sure, ...waiting.filter((e) => !is(e)), ...waiting.filter(is), ...(sure.some(is) ? at : [])];
+    child.kill("SIGKILL"); drop(text);
+  };
   const input = async (events: HostInput[], data: object) => {
     const name = (e: HostInput) => (e.t === "key" ? `key ${e.key.toLowerCase()}` : e.t === "down" || e.t === "up" ? `button ${e.button}` : ""), down = (e: HostInput) => e.t === "down" || e.t === "key" && e.down;
     open.add(events);

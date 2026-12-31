@@ -127,7 +127,11 @@ final class Hand {
             }
         }
         for name in Set(names) { for code in [Self.codes[name], Self.upper[name]] { if let code { all.keys.append(Pressed(name: name, code: code)) } } }
-        held = all
+        // One message with no button in it is enough for buttons and wheel. None with a button goes out: it would press what never arrived.
+        loose.buttons += all.buttons.filter { !loose.buttons.contains($0) }; loose.wheel = loose.wheel || all.wheel
+        let point = !all.buttons.isEmpty || all.wheel
+        all.buttons = []; all.wheel = false; held = all
+        if point { try pointer() }
         try release()
     }
     func take(_ from: Held) throws {
