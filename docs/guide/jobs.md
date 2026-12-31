@@ -8,6 +8,16 @@ Write what the agent should do, as you would tell a colleague. Name the website 
 
 Below the text you choose the two models and see who receives what the agent sees.
 
+## Speak instead of typing
+
+Choose first under **Settings, Voice** how speech becomes text, see [speech](models.md#speech). Then a microphone button stands beside the field. Click it, speak, and click **Stop**. The words appear in the field, and you send them yourself. **×** or Escape throws the recording away. A recording ends by itself after 5 minutes.
+
+- macOS asks once whether HangarDive may use the microphone.
+- With **a model on this Mac** or **Apple's recognition** your recordings stay on your Mac.
+- With **a provider** your recording and your list of words are sent to it. HangarDive asks before the first recording.
+
+HangarDive keeps no copy of the sound.
+
 ## While it runs
 
 While the job runs, its steps appear one below the other, with the live view of the browser beside them. Below the live view you find the contacted sites and what was refused, folded up, and what you allowed. With **Only these**, a refused address can be [added to the workspace](network.md#a-refused-address) from there. Write into the same field to add an instruction.

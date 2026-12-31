@@ -4,16 +4,17 @@ import { DEFAULTS, readProvider, readSettings, type Settings } from "../core/mod
 import { forBrowser, readReach, savedReach, type Reach } from "../core/reach.ts";
 import { readMode, type Mode } from "../core/rules.ts";
 import { fitModels, readInstructions, readWorkspace, type Workspace } from "../core/workspaces.ts";
+import { NO_VOICE, readVoice, type VoiceChoice } from "../core/voice.ts";
 
 export type Stored = { url: string; data: string };     // a key belongs to one server and is not sent to another
 /** Everything besides models. `token`: a service account of 1Password, encrypted, if the person uses one. `clients`: programs that may hand over jobs, each with the models and the reach of the browser the person agreed to; `all`: also where everything is allowed.
  *  `panel`: whether questions come up in a small window above other programs. `offer`: whether the start page may offer to connect Claude Code. `updates`: whether the app looks for new versions by itself. `mode`: how much jobs in the browser ask. `released`: logins the person has released for use without them; one from the Keychain with its parts, encrypted. `browser`: what the browser reaches, the public web unless they chose otherwise.
- *  All of these are the workspace "Default", together with `base`. `spaces`: the further ones. `opened`: like `released`, for the workspaces that use a login without asking. `links`: programs connected with the button, each known by a secret of its own, of which only the hash is kept; a client with an `id` is one of them. */
+ *  All of these are the workspace "Default", together with `base`. `spaces`: the further ones. `opened`: like `released`, for the workspaces that use a login without asking. `voice`: where recordings become text. `links`: programs connected with the button, each known by a secret of its own, of which only the hash is kept; a client with an `id` is one of them. */
 export type Base = Pick<Workspace, "instructions" | "stay" | "remember" | "hide">;
 export type Link = { id: string; program: string; hash: string };
-export type More = { browser: Reach; logins: Login[]; words: string[]; clients: { name: string; id?: string; agreed: string; reach?: Reach; all?: boolean }[]; token: string; mode: Mode; released: { id: string; data: string }[]; updates: boolean; offer: boolean; panel: boolean; base: Base; spaces: Workspace[]; links: Link[]; opened: { id: string; data: string }[] };
+export type More = { browser: Reach; logins: Login[]; words: string[]; clients: { name: string; id?: string; agreed: string; reach?: Reach; all?: boolean }[]; token: string; mode: Mode; released: { id: string; data: string }[]; updates: boolean; offer: boolean; panel: boolean; base: Base; spaces: Workspace[]; links: Link[]; opened: { id: string; data: string }[]; voice: VoiceChoice };
 export const readWords = (x: unknown) => [...new Set((Array.isArray(x) ? x : []).map((w) => String(w).normalize("NFKC").trim()).filter((w) => w && w.length <= 60))].slice(0, 100);
-export const FRESH: More = { browser: savedReach({ more: {} }), logins: [], words: [], clients: [], token: "", mode: "usual", released: [], updates: true, offer: true, panel: true, base: { instructions: "", stay: false, remember: false, hide: true }, spaces: [], links: [], opened: [] };
+export const FRESH: More = { browser: savedReach({ more: {} }), logins: [], words: [], clients: [], token: "", mode: "usual", released: [], updates: true, offer: true, panel: true, base: { instructions: "", stay: false, remember: false, hide: true }, spaces: [], links: [], opened: [], voice: NO_VOICE };
 
 /** A file that was cut off, up to its last whole value. */
 function mend(text: string): any {
@@ -58,7 +59,7 @@ export function readSaved(text: string): { settings: Settings; keys: Record<stri
     base: base(m.base), spaces: later(m.spaces, "workspaces", (w) => fitModels(readWorkspace(w, (what) => lost.add(what)), settings.providers)).filter((w, i, all) => { const first = all.findIndex((o) => o.id === w.id || o.name.toLowerCase() === w.name.toLowerCase()) === i; if (!first) lost.add("workspaces"); return first; }),
     links: later(m.links, "connected programs", (l) => { text1(l?.id, l?.program, l?.hash); return { id: l.id, program: l.program, hash: l.hash }; }),
     opened: later(m.opened, "which logins are released", (r) => { text1(r?.id, r?.data); return { id: r.id, data: r.data }; }),
-    updates: m.updates !== false, offer: m.offer !== false, panel: m.panel !== false,
+    updates: m.updates !== false, offer: m.offer !== false, panel: m.panel !== false, voice: readVoice(m.voice),
   };
   if (newer && m.spaces === undefined) lost.add("workspaces");
   if (m.token === undefined ? cut : typeof m.token !== "string") lost.add("the access to 1Password");

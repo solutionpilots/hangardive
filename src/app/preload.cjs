@@ -30,6 +30,7 @@ contextBridge.exposeInMainWorld("hangardive", {
   restart: () => ipcRenderer.invoke("restart"),
   onUpdate: (f) => ipcRenderer.on("update", (_, s) => f(s)),
   look: () => ipcRenderer.invoke("look"),
+  voice: () => ipcRenderer.invoke("voice"), voiceStop: () => ipcRenderer.invoke("voice-stop"), voiceCancel: () => ipcRenderer.invoke("voice-cancel"), onVoice: (f) => ipcRenderer.on("voice", (_, s) => f(s)),
   settings: (tab) => ipcRenderer.invoke("settings", tab),
   mode: (mode, id) => ipcRenderer.invoke("mode", mode, id),
   forget: () => ipcRenderer.invoke("forget"),

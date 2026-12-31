@@ -1,5 +1,9 @@
 # Changes
 
+## Unreleased
+
+- You can speak a job or an instruction: a button at the field records, and the words appear there for you to send. Choose under Settings, Voice: Parakeet on this Mac (a 483 MB download), Apple's recognition (macOS 26), or a provider such as OpenAI or OpenRouter, after the app has asked. A list of words helps with names.
+
 ## 0.4.0 (2026-12-31)
 
 - An answer from the browser shows where it comes from: up to three short quotes with their address. The app looks each one up in the text it got from the pages, and if there is none, the answer says so. Steps with an effect, such as sending or ordering, stand below: carried out, confirmed by the website with its words, or open. Other programs get the same with the result
