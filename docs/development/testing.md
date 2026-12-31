@@ -61,6 +61,18 @@ Answers and questions are compared with patterns, which cannot know every wordin
 
 The keys are taken out of everything that is shown or kept, but the answers of the models are in it. A job on the desktop ends when it has written more than 50 MB or 200 files into the shared folder.
 
+**Which local models the app suggests** stands in `PAIRS` in `src/core/local.ts`. A pair goes in only if it did every job right in three runs on a Mac, with the memory measured while the jobs ran (`ollama ps`, and the memory of the machine). Each entry names the exact version by its digest, so a model that Ollama has renewed meanwhile is not set.
+
+To measure a pair, run it at night with nothing else on the Mac, after `scripts/build.sh` and `scripts/make-desktop.sh`:
+
+```sh
+test/jobs/local.sh qwen3.8:latest d3.1-nano:latest 3
+```
+
+It talks to the Ollama at `127.0.0.1:11434` only. It starts only with 70 % of the memory free and no model loaded, and stops below 25 % free, at 4 GB more swap or when it cannot read either. A command that gives no answer within 5 seconds counts as unreadable. It stops the same way after 8 hours, or after as many as the fourth argument says. A job that has not ended 11 minutes after it began, closing its browser or machine included, ends the run. When it ends, it first ends all of its processes and then unloads the models it surely loaded. If Ollama does not answer then, it unloads none and says which may still be loaded. It holds `/tmp/hd-uitest.lock` all the time. `npm run test:app` and `test:vm` do not take that lock by themselves, so whoever runs them on this Mac takes it first.
+
+The results stay in `.work/`, with the digest of both models, the most each took while loaded, the least memory free, and `desktop` and `full`. Only a run with `full` set to true counts for `PAIRS`: every job has a result, those on the desktop too.
+
 **A failure that somebody reports becomes a new case**: rebuild the page that caused it as simply as possible in `cases.ts`, without anything private, say in code what the right result is, and write the two courses.
 
 ## The documentation

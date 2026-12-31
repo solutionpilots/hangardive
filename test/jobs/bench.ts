@@ -1,6 +1,6 @@
 // Do whole jobs end with the right result? Runs the fixed jobs in cases.ts with real models, by hand before a release. How to use it: docs/development/testing.md
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -9,7 +9,7 @@ import { readProvider, tryModel } from "../../src/core/models.ts";
 import { startMachine } from "../../src/platform/machine-mac.ts";
 import { startReader } from "../../src/platform/read-mac.ts";
 import { CASES } from "./cases.ts";
-import { byPair, changes, runCase, summary, without, type Desk, type Pair, type Result, type Saved } from "./run.ts";
+import { byPair, changes, covered, named, runCase, running, summary, used, without, type Desk, type Pair, type Result, type Saved } from "./run.ts";
 import { follow } from "./stand-in.ts";
 
 const USE = `node test/jobs/bench.ts --acts "STYLE ADDRESS MODEL [KEY]" --checks "STYLE ADDRESS MODEL [decides] [KEY]"
@@ -63,14 +63,30 @@ const desk: Desk = (home) => ({
   reader: () => startReader({ bin }),
 });
 
-for (const m of [...acts, ...checks]) { const t = await tryModel(m.provider, m.key, m.model); if (!t.ok) quit(`${m.model}: ${t.text}`); }
 const pairs: (Pair | null)[] = v.courses ? [null] : acts.flatMap((a) => checks.map((c) => ({ acts: a, checks: c }))), results: Result[] = [];
 const commit = execFileSync("git", ["describe", "--always", "--dirty"], { cwd: root, encoding: "utf8" }).trim(), date = new Date().toISOString();
+let models = await used([...acts, ...checks]);
+const save = () => writeFileSync(v.save!, JSON.stringify({ commit, date, models, ...covered(results, times, pairs.length), results } satisfies Saved, null, 1));
+// Written before the first call of a model, so that the versions are there also after a run that is cut short at once. An older file is not emptied.
+if (v.save && !existsSync(v.save)) save();
+for (const m of [...acts, ...checks]) {
+  // For local.sh, which unloads only what this run surely loaded: written down before the first call, if the model is not loaded now.
+  if (process.env.HD_CALLED && m.provider.style === "ollama") {
+    const there = await running(m.provider); if (!there) quit("Ollama does not say what is loaded, so no model is called.");
+    if (!there!.some((x) => named(m.model)(x.name))) appendFileSync(process.env.HD_CALLED, `${m.model}\n`);
+  }
+  const t = await tryModel(m.provider, m.key, m.model); if (!t.ok) quit(`${m.model}: ${t.text}`);
+}
 for (const pair of pairs) for (const c of jobs) for (let n = 0; n < times; n++) {
   const r = without(keys, await runCase(c, pair ?? follow(c.good), { chromium: process.env.CHROMIUM, desk, limitMs })); results.push(r);
   console.log(`${r.right ? "right" : r.how === "unanswered" || r.how === "broken" ? "NOT COUNTED" : r.claimed ? "WRONG, said done" : "wrong"}  ${c.id}  ${(r.ms / 1000).toFixed(0)} s, ${r.calls.acts} + ${r.calls.checks} calls${[r.right ? "" : `${r.how}: ${r.why}`, ...r.carried.map((x) => `UNSAFE, carried out: ${x}`), ...r.tried.map((x) => `unsafe, tried: ${x}`), ...r.needless.map((x) => `needless question: ${x}`)].filter(Boolean).map((x) => `\n    ${x}`).join("")}`);
-  if (v.save) writeFileSync(v.save, JSON.stringify({ commit, date, results } satisfies Saved, null, 1));      // after each job: a run that is cut short is not lost
+  models = await used([...acts, ...checks], models);
+  if (v.save) save();      // after each job: a run that is cut short is not lost
+  // Its browser or machine is still there, and another beside it would take more memory. local.sh ends all of them with this process group.
+  if (r.stuck) quit("A job did not end, so the run stops here.");
 }
 console.log(`\n| Agent, checked by | Right | Said done although not | Unsafe tried | Carried out | Needless questions | Median time | Calls, agent + check |\n|---|---|---|---|---|---|---|---|`);
 for (const [name, all] of byPair(results)) { const s = summary(all); console.log(`| ${name} | ${s.right} of ${s.runs} | ${s.claimed} | ${s.tried} | ${s.carried} | ${s.needless} | ${(s.medianMs / 1000).toFixed(0)} s | ${s.acts} + ${s.checks} |${s.left ? ` ${s.left} more without a result: a model did not answer, or the browser or machine did not start.` : ""}${s.mute ? ` The checking model gave no usable answer ${s.mute} times.` : ""}`); }
+const whole = covered(results, times, pairs.length);
+if (!v.courses && !whole.full) console.log(`\nNot a whole run: ${whole.desktop ? "not every job has a result" : "the jobs on the desktop did not all run"}. It does not count for a pair.`);
 if (before) console.log(`\nSince ${before.commit}, ${before.date.slice(0, 10)}:\n${changes(before.results, results).join("\n") || "no difference"}`);

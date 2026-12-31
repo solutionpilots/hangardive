@@ -11,6 +11,21 @@ HangarDive fills in Claude Haiku 5.5 as the agent and Jev as the checker if one 
 - The **agent** reads the page and plans. It should be a capable, fast model.
 - **Checked by** judges the steps, except scrolling and filling in a saved login, which you approve yourself. Choose a different family, because two models of one family tend to make the same mistakes. The app warns you if they are the same.
 
+## Models on this Mac
+
+Under **Settings, Models**, **Set Up** beside **Local models** is meant to suggest a pair of models that runs in [Ollama](https://ollama.com), without a key and without an account. HangarDive only suggests a pair that did every one of the [fixed jobs](../development/testing.md#whole-jobs) right in our tests. **No pair is suggested yet: the button says so and does nothing else.** You can load models with Ollama yourself and choose them above.
+
+Once there is a tested pair, the button does the rest:
+
+- It looks at the memory and the free space of your Mac and at what Ollama already has.
+- If Ollama does not run, **Get Ollama** opens its download page. HangarDive goes on by itself when Ollama answers.
+- It shows both models, the size of the download and the memory they take while a job runs. Nothing is loaded before **Download and Use**. If something changes in Ollama meanwhile, you see the new offer first.
+- Jobs that are still waiting with the models you had chosen have to be sent again once the two new ones are set.
+- Ollama downloads the models from its own servers, with progress in the app. **Stop** ends it, and so does quitting HangarDive. A download that gets no further for five minutes ends by itself. Ollama goes on from there next time.
+- Both are set as **Agent** and **Checked by** only if they are exactly the tested versions and run on your Mac. Until then your settings stay as they are. If you choose other models during the download, your choice stays. Workspaces with models of their own keep them.
+- Ollama always loads the newest version of a name. If that is no longer the tested one, HangarDive notices only after the download, does not set it and says so. A version of the same name that you had before is replaced by then.
+- HangarDive never deletes a model.
+
 ## Your own address
 
 **Add Provider** takes any server that speaks one of these styles, for example a gateway of your organization. Enter address and key and click **Test**: HangarDive tries the styles below, with and without `/v1`, and fills in what works. This takes a few very small requests, which your provider may charge for. If the server sends no list of models, enter the name of one.

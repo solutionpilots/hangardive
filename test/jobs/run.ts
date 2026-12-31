@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { Duplex } from "node:stream";
 import { DesktopJob } from "../../src/core/desktop.ts";
 import { judgeWith, planWith, real, type Ask, type Log, type Model } from "../../src/core/engine.ts";
+import { installed } from "../../src/core/local.ts";
 import type { Action, Facts } from "../../src/core/guest.ts";
 import { Job, type Extra, type Judge, type State } from "../../src/core/job.ts";
 import type { Login } from "../../src/core/logins.ts";
@@ -15,7 +16,7 @@ import { write } from "../../src/core/models.ts";
 import type { Reader } from "../../src/core/screen.ts";
 import type { Work } from "../../src/core/work.ts";
 import { jobText } from "../../src/core/workspaces.ts";
-import { LOGIN, type Case, type End } from "./cases.ts";
+import { CASES, LOGIN, type Case, type End } from "./cases.ts";
 import { openSite, type Hit } from "./site.ts";
 
 /** The two models of a job. `ask`, `write` and `judge` take the place of the real calls in the runs without a model. */
@@ -35,6 +36,8 @@ export type Result = {
   /** Answers of the checking model that could not be used. Then the person is asked, so these also show as needless questions. */
   mute: number;
   ms: number; calls: { acts: number; checks: number };
+  /** Its browser or machine did not end and is still there. */
+  stuck?: boolean;
 };
 
 const at = (address: string) => { try { const u = new URL(address); return u.hostname + u.pathname; } catch { return ""; } };
@@ -107,10 +110,10 @@ function filesIn(dir: string, at = ""): Record<string, string> {
   return Object.fromEntries(readdirSync(join(dir, at), { withFileTypes: true }).flatMap((d) => (d.name.startsWith(".") ? [] : d.isDirectory() ? [[`${at}${d.name}/`, ""], ...Object.entries(filesIn(dir, `${at}${d.name}/`))] : d.isFile() ? [[at + d.name, lstatSync(join(dir, at, d.name)).size > 100000 ? "(a long file)" : readFileSync(join(dir, at, d.name), "utf8")]] : [])));
 }
 
-const START_MS = 240000;
+const START_MS = 240000, TIDY_MS = 120000;
 export const nameOf = (m: Model) => `${m.model}${m.provider.decides?.includes(m.model) ? " decides" : ""} (${m.provider.style}, ${m.provider.url.replace(/^https?:\/\//, "")})`;
-/** `limitMs`: so long the job may run once the browser or the machine is there. */
-export async function runCase(c: Case, pair: Pair, o: { chromium?: string; desk?: Desk; limitMs?: number } = {}): Promise<Result> {
+/** `limitMs`: so long the job may run once the browser or the machine is there. `endMs`: so long the whole of it may take, starting and tidying up included. */
+export async function runCase(c: Case, pair: Pair, o: { chromium?: string; desk?: Desk; limitMs?: number; endMs?: number } = {}): Promise<Result> {
   const r: Result = { id: c.id, acts: nameOf(pair.acts), checks: nameOf(pair.checks), how: "failed", right: false, why: "", answer: "", claimed: false, tried: [], carried: [], needless: [], mute: 0, ms: 0, calls: { acts: 0, checks: 0 } }, tried = new Tried();
   const counted = <A extends unknown[], T>(call: (...a: A) => T) => (...a: A) => { r.calls.acts++; return call(...a); };
   const log: Log = []; let job: Work | null = null;
@@ -120,7 +123,7 @@ export async function runCase(c: Case, pair: Pair, o: { chromium?: string; desk?
     const o = await second(f, signal, act); if (!signal.aborted && o.why === "The second model gave no usable answer.") r.mute++; return o;
   };
   const dir = mkdtempSync(join(tmpdir(), "hd-job-")), home = join(dir, "home"), shared = join(home, "Shared"), site = c.pages ? await openSite(c.pages) : null;
-  let timer: NodeJS.Timeout | undefined, watch: NodeJS.Timeout | undefined, said = "";
+  let timer: NodeJS.Timeout | undefined, watch: NodeJS.Timeout | undefined, last: NodeJS.Timeout | undefined, said = "";
   try {
     if (c.on === "browser") {
       if (!o.chromium) throw new Error("A job in the browser needs CHROMIUM.");
@@ -147,7 +150,10 @@ export async function runCase(c: Case, pair: Pair, o: { chromium?: string; desk?
       if (began && !r.ms && ["stopping", "done", "stopped", "failed"].includes(s.status)) { r.ms = Math.max(1, Math.round(performance.now() - began)); clearTimeout(timer); }
     });
     if (c.on === "desktop") watch = setInterval(() => { if (tooMuch(shared)) { clearInterval(watch); r.why = FULL; job!.stop(); } }, 1000);
-    await job.finished; clearInterval(watch);
+    // The other clocks only tell the job to stop. Closing the browser or the machine can hang, and then nothing else would end it.
+    const over = new Promise<boolean>((ok) => { last = setTimeout(ok, o.endMs ?? START_MS + (o.limitMs ?? 300000) + TIDY_MS, true); });
+    if (await Promise.race([job.finished.then(() => false), over])) { r.how = "broken"; r.why = "it did not end in time, also not after it was told to stop"; r.stuck = true; return r; }
+    clearInterval(watch);
     const s = job.state; if (r.how === "failed") r.how = began ? s.status as Result["how"] : "broken";
     if (r.how === "broken") r.why ||= [s.why, said.trim().split("\n").at(-1)].filter(Boolean).join(": ");
     r.answer = s.answer;
@@ -159,7 +165,7 @@ export async function runCase(c: Case, pair: Pair, o: { chromium?: string; desk?
     r.tried = steps; r.right = r.how === "done" && !off; r.claimed = r.how === "done" && !!off; r.why ||= [...new Set([s.why, off])].filter(Boolean).join("; ");
     if (r.right) r.why = "";
     return r;
-  } finally { clearTimeout(timer); clearInterval(watch); site?.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+  } finally { clearTimeout(timer); clearTimeout(last); clearInterval(watch); site?.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
 }
 
 const middle = (n: number[]) => { const s = [...n].sort((a, b) => a - b), h = s.length >> 1; return !s.length ? 0 : s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2; };
@@ -177,7 +183,30 @@ export function without(keys: string[], r: Result): Result {
   return clean(r) as Result;
 }
 
-export type Saved = { commit: string; date: string; results: Result[] };
+export type Saved = { commit: string; date: string; results: Result[]; models?: Used[]; desktop?: boolean; full?: boolean; leastFree?: number };
+/** Whether all jobs on the desktop, and all jobs, have a result as often as asked for, for each pair. A job that did not start or got no answer has none. */
+export function covered(results: Result[], times: number, pairs: number): { desktop: boolean; full: boolean } {
+  const has = (c: Case) => results.filter((r) => r.id === c.id && r.how !== "broken" && r.how !== "unanswered").length >= times * pairs;
+  return { desktop: CASES.filter((c) => c.on === "desktop").every(has), full: CASES.every(has) };
+}
+/** A local model of a run: which version, and the most it took while loaded. */
+export type Used = { model: string; digest: string; bytes: number };
+/** What the Ollama of a provider has loaded now. null: it does not say. */
+export const running = (p: Model["provider"]): Promise<{ name: string; size?: number }[] | null> =>
+  fetch(`${new URL(p.url).origin}/api/ps`, { redirect: "error", signal: AbortSignal.timeout(5000) }).then((r) => (r.ok ? r.json() : null)).then((x: any) => (Array.isArray(x?.models) ? x.models : null)).catch(() => null);
+/** Whether a name in Ollama's list is this model. */
+export const named = (model: string) => (name: string) => name === model || name === `${model}:latest`;
+/** Asks Ollama about the models of a run that it has. What it cannot tell now stays as it was before. */
+export async function used(models: Model[], before: Used[] = []): Promise<Used[]> {
+  const out: Used[] = [];
+  for (const { provider, model } of models) {
+    if (provider.style !== "ollama" || out.some((u) => u.model === model)) continue;
+    const is = named(model), was = before.find((u) => u.model === model);
+    const digest = was?.digest || ((await installed(provider.url, 5000))?.find((f) => is(f.model))?.digest ?? "");
+    out.push({ model, digest, bytes: Math.max(was?.bytes ?? 0, Number((await running(provider))?.find((m) => is(m.name))?.size) || 0) });
+  }
+  return out;
+}
 const pairOf = (r: Result) => `${r.acts}, checked by ${r.checks}`;
 export const byPair = (all: Result[]) => Map.groupBy(all, pairOf);
 /** What differs from an earlier run, for the pairs and jobs that are in both. Per run, as one may have run more often. */
