@@ -1,7 +1,7 @@
 // "Activity": what happened in all jobs, by time, with what other programs did. A job is its own log (src/core/log.ts) and stays in history.ts.
 // Here is only what belongs to no job: calls of other programs, and that a job went. One encrypted file, each line for 90 days.
 import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { Entry, Kind } from "../core/log.ts";
 import { masked, type Crypt, type Listed } from "./history.ts";
 
@@ -32,16 +32,16 @@ export function activityFile(dir: string, crypt: Crypt, tell: () => void = () =>
   let lines: Line[] = [], lost = 0, lostAt = 0;           // lost: lines that went because there were too many. lostAt: the time of the newest of them
   let block = false, unread = false, trouble = "", dirty = false, writing = false, timer: ReturnType<typeof setTimeout> | null = null, chain: Promise<unknown> = Promise.resolve();
   const back: string[] = [];                              // files whose lines are in memory again. They go once these are saved
-  const fresh = () => { const from = now() - DAYS, was = lines.length; lines = lines.filter((l) => last(l) >= from); if (lost && lostAt < from) lost = 0; return lines.length !== was; };
+  const fresh = () => { const from = now() - DAYS, was = lines.length; lines = lines.filter((l) => last(l) >= from); const old = !!lost && lostAt < from; if (old) lost = 0; return old || lines.length !== was; };
   const trim = () => { fresh(); const over = lines.length - MOST; if (over > 0) { lostAt = Math.max(lostAt, ...lines.splice(0, over).map(last)); lost += over; } };
-  const open = async (path: string) => { try { const x = JSON.parse(await crypt.open(readFileSync(path))); return Array.isArray(x?.lines) ? { lines: x.lines.flatMap(read) as Line[], lost: Number.isInteger(x.lost) && Number.isFinite(x.lostAt) ? [x.lost, x.lostAt] : [0, 0] } : null; } catch { return null; } };
+  const open = async (path: string) => { try { const x = JSON.parse(await crypt.open(readFileSync(path))); return Array.isArray(x?.lines) ? { lines: x.lines.flatMap(read) as Line[], lost: Number.isInteger(x.lost) && Number.isFinite(x.lostAt) ? [x.lost, x.lostAt] : [0, 0], took: Array.isArray(x.took) ? x.took : [] } : null; } catch { return null; } };
   const putAside = () => { let n = now(); while (existsSync(`${file}.unreadable-${n}`)) n++; renameSync(file, `${file}.unreadable-${n}`); block = false; };
   async function write() {
     if (!dirty) return; dirty = false; writing = true;
     try {
       if (block) putAside(); trim();
       if (!(await crypt.ready())) throw new Error("the Keychain is not available.");
-      const sealed = await crypt.seal(JSON.stringify(masked({ lines, lost, lostAt })));
+      const sealed = await crypt.seal(JSON.stringify(masked({ lines, lost, lostAt, took: back.map((p) => basename(p)) })));
       writeFileSync(`${file}.new`, sealed, { mode: 0o600 }); renameSync(`${file}.new`, file);      // in one step: a failure leaves the old file whole
       while (back.length) { rmSync(back[0]!, { force: true }); back.shift(); }
       trouble = "";
@@ -50,14 +50,16 @@ export function activityFile(dir: string, crypt: Crypt, tell: () => void = () =>
   const inLine = <T>(f: () => Promise<T>) => { const p = chain.then(f); chain = p.catch(() => {}); return p; };
   /** What waits is written now. */
   const flush = () => { if (timer) clearTimeout(timer); timer = null; return inLine(write); };
-  function changed() { dirty = true; if (!timer) { timer = setTimeout(() => void flush().then(tell), wait); timer.unref?.(); } tell(); }
+  const later = () => { dirty = true; if (!timer) { timer = setTimeout(() => void flush().then(tell), wait); timer.unref?.(); } };
+  const changed = () => { later(); tell(); };
   /** What was noted before the file is read is kept. What cannot be read is never taken as empty: it is put aside and tried again at every start. */
   const load = () => inLine(async () => {
+    let names: string[] = [], took: unknown[] = [];       // took: files whose lines are in this one already. Only their removal was cut short
     const have = new Set(lines.map(key));               // two files can hold the same line. Two equal lines in one file are two calls
     const take = (x: NonNullable<Awaited<ReturnType<typeof open>>>) => { const more = x.lines.filter((l) => !have.has(key(l))); for (const l of more) { have.add(key(l)); lines.push(l); } if (x.lost[0]) { lost += x.lost[0]!; lostAt = Math.max(lostAt, x.lost[1]!); } };
-    if (existsSync(file)) { const x = await open(file); if (x) take(x); else { block = unread = true; try { putAside(); } catch { /* before the next save */ } } }
-    let names: string[] = []; try { names = readdirSync(dir); } catch { /* nothing there */ }
-    for (const n of names) { const m = ASIDE.exec(n); if (!m) continue; const path = join(dir, n); if (Number(m[1]) < now() - DAYS) { try { rmSync(path, { force: true }); } catch { /* next time */ } continue; } const x = await open(path); if (x) { take(x); back.push(path); } else unread = true; }
+    if (existsSync(file)) { const x = await open(file); if (x) { take(x); took = x.took; } else { block = unread = true; try { putAside(); } catch { /* before the next save */ } } }
+    try { names = readdirSync(dir); } catch { /* nothing there */ }
+    for (const n of names) { const m = ASIDE.exec(n); if (!m) continue; const path = join(dir, n); if (took.includes(n) || Number(m[1]) < now() - DAYS) { try { rmSync(path, { force: true }); } catch { /* next time */ } continue; } const x = await open(path); if (x) { take(x); back.push(path); } else unread = true; }
     lines.sort((a, b) => a.at - b.at);
     if (fresh() || back.length) { dirty = true; await write(); }
     tell();
@@ -72,7 +74,7 @@ export function activityFile(dir: string, crypt: Crypt, tell: () => void = () =>
       trim(); changed();
     },
     gone(job: { id: string; client: string }, why: Gone["why"]) { if (lines.some((l) => l.kind === "gone" && l.id === job.id)) return; lines.push({ kind: "gone", at: now(), id: job.id, why, by: job.client }); trim(); changed(); },
-    view: () => { fresh(); return { lines, lost, lostAt, unread, trouble }; },
+    view: () => { if (fresh()) later(); return { lines, lost, lostAt, unread, trouble }; },
   };
 }
 export type ActivityFile = ReturnType<typeof activityFile>;

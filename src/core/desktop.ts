@@ -153,7 +153,7 @@ export class DesktopJob extends Work {
   private async step(line: string, on?: Picture): Promise<string> {
     const takes = this.takes, gone = () => this.over || takes !== this.takes || !!this.wanted || this.state.status !== "running";
     if (gone()) return "stopped";
-    this.recalled = this.leaving = false; this.going = "";
+    this.recalled = this.leaving = false; this.going = this.by = "";
     const several = presses(line); if (several) return this.each(several, gone);
     let s = readStep(line);
     if (typeof s === "string") return this.miss(s);
@@ -175,8 +175,8 @@ export class DesktopJob extends Work {
     // Right after a command its program may ask for a password: what comes next waits until the terminal shows what it is for.
     const before = this.ran && writing ? await this.rest(1500, gone, 60, idle) : performance.now() - this.tapped < 250 && !SHOWS.test(s.keys ?? "") ? await this.rest(250, gone, 60) : await this.machine.frame(), seen = await this.text(before); let byPlace = !!s.at; this.size = before;
     const way = s.name && s.count === 1 && s.button === "left" ? cell(seen, s.name) : null; if (way) return this.each(way, gone);
-    if (s.name) { const at = find(seen, s.name, s.at), place = typeof at === "string" ? s.at : at; if (!place) return `${STALE}: ${at}`; byPlace = typeof at === "string"; s = placed(s, place); }      // with both, the words come first and the place helps out
-    if (on && byPlace && s.at && on.seq !== before.seq && (await this.reader.changed(on.jpeg, before.jpeg, { x: s.at[0] - 60, y: s.at[1] - 18, w: 120, h: 36 })).columns > 4) return `${STALE}: this place looks different by now`;
+    if (s.name) { const at = find(seen, s.name, s.at), place = typeof at === "string" ? s.at : at; if (!place) return this.stale(String(at)); byPlace = typeof at === "string"; s = placed(s, place); }      // with both, the words come first and the place helps out
+    if (on && byPlace && s.at && on.seq !== before.seq && (await this.reader.changed(on.jpeg, before.jpeg, { x: s.at[0] - 60, y: s.at[1] - 18, w: 120, h: 36 })).columns > 4) return this.stale("this place looks different by now");
     const l = look(s, seen, this.focus, this.behind); if (!l.facts.dialog) this.behind = seen; l.busy = this.ran && writing && !await idle(before); const t1 = performance.now();
     if (gone()) return "stopped";
     if (![s.at, s.to].every((p) => !p || this.inside(p))) return this.miss(OUTSIDE);
@@ -366,6 +366,8 @@ export class DesktopJob extends Work {
     this.half = `The screen size changed in the middle of a step, and only a part of it went out: ${did}. Please take over, check what it did, and give back.`;
     this.brain.halt(); return "stopped";
   }
+  /** The same as `miss`, but the engine may go on without it, so it does not count. */
+  private stale(why: string) { this.jot("step", `A step was not carried out: ${why}`); return `${STALE}: ${why}`; }
   /** It did not happen, or with `CUT` only partly, and the engine should look again. The reason follows after a colon, for an engine that can use it. */
   private miss(why: string, word = STALE) {
     if (word !== CUT) this.jot("step", `A step was not carried out: ${why}`);

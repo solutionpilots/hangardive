@@ -112,9 +112,9 @@ export abstract class Work extends EventEmitter {
   /** Goes up with every line that should be written down soon. */
   get logged() { return this.journal.marks; }
   /** One line for the log of the job. What a saved login filled in is never in it. */
-  jot(what: Kind, text: string, by = "") { this.journal.add({ at: Date.now(), what, text: this.veil.over(text), ...(by ? { by } : {}) }); }
-  /** A login filled something in: it goes out of the lines before, too. */
-  protected veiled() { this.journal.hide((t) => this.veil.over(t)); }
+  jot(what: Kind, text: string, by = "") { try { this.journal.add({ at: Date.now(), what, text: this.veil.over(text), ...(by ? { by: this.veil.over(by) } : {}) }); } catch (e) { console.error("a line of the log is missing:", (e as Error).message); } }      // never a reason to hold up a job
+  /** A login filled something in: it goes out of the lines before, too, and out of what is already written down. */
+  protected veiled() { const n = this.logged; this.journal.hide((t) => this.veil.over(t)); if (this.logged !== n) this.set({}); }
   /** Why the step on its way may run, for the log. */
   protected by = "";
   /** What happened so far, for the person. `more`: what the log says in place of that, and who decided it. */
@@ -155,7 +155,7 @@ export abstract class Work extends EventEmitter {
     this.end();
     await this.gone;
     this.allowed.clear(); this.receiving.clear(); this.letGo();
-    this.jot("control", { done: "Ended: done", stopped: "Ended: stopped", failed: "Ended: failed", unclear: "Ended: outcome unclear" }[status as "done"] + (unclear ? `, ${unclear}` : why ? `, ${why}` : ""));
+    this.jot("control", { done: "Ended: done", stopped: "Ended: stopped", failed: "Ended: failed", unclear: "Ended: outcome unclear" }[status as "done"] + (unclear ? `, ${unclear}` : why ? `, ${why}` : ""), unclear && this.by);
     this.set({ status, why, allowed: [], times: { ...this.state.times!, ended: Date.now() }, ...(unclear === undefined ? {} : { unclear }) });
     this.outside = this.state.proof && this.forModels(this.state.proof); this.kept = this.hidden();
     this.numbers?.clear(); this.veil.clear();              // others may keep a finished job for its result, but not what it filled in
@@ -173,7 +173,7 @@ export abstract class Work extends EventEmitter {
   /** What the app can show for the answer, for another program. That is often a model itself, so bank and card numbers are hidden from it as from the models of the job. */
   forPrograms(): Proof | undefined { return this.kept ? this.outside : this.state.proof && this.forModels(this.state.proof); }
   private outside: Proof | undefined;
-  private hidden(): State & Logged { const s = this.state, v = (t: string) => this.veil.over(t); return Object.assign(this.journal.read(), structuredClone({ ...s, title: v(s.title), why: v(s.why), answer: v(s.answer), ...(s.unclear === undefined ? {} : { unclear: v(s.unclear) }), ...(s.proof ? { proof: this.veil.over(s.proof) } : {}), steps: s.steps.map((x) => ({ ...x, text: v(x.text), ...(x.proof ? { proof: this.veil.over(x.proof) } : {}) })) })); }
+  private hidden(): State & Logged { const s = this.state, v = (t: string) => this.veil.over(t); return Object.assign(this.journal.read(), structuredClone({ ...s, title: v(s.title), client: v(s.client), why: v(s.why), answer: v(s.answer), ...(s.unclear === undefined ? {} : { unclear: v(s.unclear) }), ...(s.proof ? { proof: this.veil.over(s.proof) } : {}), steps: s.steps.map((x) => ({ ...x, text: v(x.text), ...(x.proof ? { proof: this.veil.over(x.proof) } : {}) })) })); }
 
   /** A model may take long. A lost VM or Stop does not wait for it. */
   protected orLost<T>(p: Promise<T>): Promise<T> { return Promise.race([p, this.lost.then((e) => { throw e; })]); }
@@ -339,8 +339,9 @@ export abstract class Work extends EventEmitter {
   protected async question(ask: Omit<Ask, "id">, takes: number): Promise<boolean> {
     const park = this.parkLater(); this.jot("approval", asks(ask)); let open = true;
     const yes = await new Promise<boolean>((resolve, reject) => {
-      this.answer = (yes) => { if (open && !this.told) this.jot("approval", "The question went away without an answer"); open = this.told = false; resolve(yes); };
-      void this.lost.then(reject);                         // nobody is left to click: the question goes away
+      const shut = () => { if (open && !this.told) this.jot("approval", "The question went away without an answer"); open = this.told = false; };
+      this.answer = (yes) => { shut(); resolve(yes); };
+      void this.lost.then((e) => { if (open) shut(); reject(e); });                         // nobody is left to click: the question goes away
       this.set({ status: "waiting", ask: { id: randomUUID(), ...ask } });
     }).finally(() => clearTimeout(park));
     if (this.over || takes !== this.takes) return false;

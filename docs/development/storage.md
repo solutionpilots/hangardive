@@ -44,11 +44,11 @@ Versions before 0.4.0 kept no list. Lists of 0.4.0 have no times, no models and 
 
 ## The log
 
-`Work.jot` in `work.ts` adds a line with its time. It passes the veil first, and when a saved login fills something in, the lines before are gone through again. `by` says what let a step run. A job keeps its newest 2,000 lines and counts what it lost. Sites are counted apart, 500 contacted and 500 refused, so that a page that calls hundreds of them pushes nothing out.
+`Work.jot` in `work.ts` adds a line with its time. It passes the veil first, and when a saved login fills something in, the lines before are gone through again and what is on the disk is written anew. `by` says what let a step run. A job keeps its newest 2,000 lines and counts what it lost. Sites are counted apart, 500 contacted and 500 refused, so that a page that calls hundreds of them pushes nothing out.
 
-The log is not in `Work.state`, which goes to the window with every change, but only in `listed()`, which is what is written. It is written with the job. Lines that are no step, such as a question, its answer, a takeover or other models, now also write the entry of the running job. No step waits longer for that than for its entry.
+The log is not in `Work.state`, which goes to the window with every change, but only in `listed()`, which is what is written. It is written with the job. Lines that are no step, such as a question, its answer, a takeover or other models, now also write the entry of the running job. A write that has not begun yet serves every later one, so at most one is ahead of a step.
 
-`src/app/activity.ts` keeps the rest in the file `activity`: 90 days, at most 5,000 lines. A program has its answer before its call is noted, and the file is written up to a second later. So a crash can lose the last second of it. Looking calls and refused ones that repeat within ten minutes become one line with a number. A line about a job that went has the id of the job, so that none is noted twice, and not its title. `look` puts both together by time when the window asks, up to 500 lines at once.
+`src/app/activity.ts` keeps the rest in the file `activity`: 90 days, at most 5,000 lines. A program has its answer before its call is noted, and the file is written about a second later, or as soon as the Keychain answers. A crash before that loses what was not written. If writing fails, **Activity** says so, and the next line tries again. That a job was deleted is written at once, after the job is gone. Old lines leave the file at the next start or the next write, or when somebody looks. Looking calls and refused ones that repeat within ten minutes become one line with a number. A line about a job that went has the id of the job, so that none is noted twice, and not its title. `look` puts both together by time when the window asks, up to 500 lines at once.
 
 There is no record that outlives the jobs, on purpose: deleting a job must delete what it was about.
 

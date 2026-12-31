@@ -243,7 +243,7 @@ export class Job extends Work {
       // A page that did not open may have got the request all the same: that is a step nobody is certain of, not one that did not happen.
       const lost = last.result === "changed" && !!last.unsure && !!effect, but = lost ? ", but the page did not open" : last.why ? `, but ${this.forPerson(last.why)}` : "";
       const what = act.do === "login" ? "login" : "step", full = did + (act.do === "login" ? ` “${this.forPerson(act.text)}”` : "") + (act.do === "open" ? "" : on(this.veil.over(view.page))) + but;      // for the log
-      if (last.result === "done" || lost) { this.settle(lost ? did + but : ""); this.note(did + but, { what, text: full, by: this.by }); }
+      if (last.result === "done" || lost) { this.settle(lost ? did + but : ""); this.note(did + but, { what, text: full, by: this.by + (this.by && this.relies.length ? `. May receive text: ${this.relies.join(", ")}` : "") }); }
       else if (last.result === "changed") { this.jot(what, `Not carried out: ${full}`); if (effect) await this.keepStep(""); }
       if (last.result === "done") { tried.set(again, times + 1); if (act.do === "type") this.pages.wrote(this.forPerson(act.text)); }              // one that did not happen counts as a miss below
       if (last.result === "done" || last.unsure) { if (effect) this.pages.did(withoutPaths(act.do === "open" ? `Opened ${safeAddress(this.forPerson(act.text)) || "a page"}${but}` : did + but), last.result === "done" && !last.why, effect.sites); else this.pages.moved(); }

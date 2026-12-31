@@ -67,6 +67,7 @@ test("taking over, giving back, instructions, other questions and Stop are in th
   const t = setup(async () => ({ id: 1 })); await t.until("waiting"); t.job.take(); await t.until("takeover"); assert.equal(t.texts("approval").at(-1), "The question went away without an answer");
   t.job.input([{ t: "key", down: true, key: "h", code: "KeyH", vk: 72, text: "hunter2", repeat: false, mods: 0 }]); t.job.give(); await t.until("waiting");
   const before = t.job.logged; t.job.instruct("Only the first one", "Claude Code"); assert.ok(t.job.logged > before); await t.until("waiting"); t.job.setMode("ask"); await t.until("waiting"); t.job.stop("you"); await t.job.finished;
+  assert.equal(t.texts("approval").at(-1), "The question went away without an answer"); assert.equal(t.texts("approval").filter((x) => x.startsWith("Asked")).length, t.texts("approval").filter((x) => !x.startsWith("Asked")).length);      // each question with one end
   const all = JSON.stringify(t.job.listed().log); for (const x of ["You took over", "You gave back", "Questions: Ask about everything", "Told to stop by you", "Ended: stopped"]) assert.ok(all.includes(x), x); assert.ok(!all.includes("hunter2"));
   assert.deepEqual(t.job.listed().log!.filter((e) => e.what === "instruction").map((e) => [e.text, e.by]), [["Pay the bill", undefined], ["Only the first one", "From “Claude Code”"]]);
 });
@@ -74,7 +75,10 @@ test("a saved login is named with its website, and what it filled in is in no li
   const login = { id: "l", name: "Shop", sites: [SITE], source: "keychain" as const, ref: "r" }; let n = 0;
   const field = { label: "Password", role: "input", type: "password", secret: true, choice: "password", signin: "d:f", submits_to: `${SITE}/in`, alone: true, form: [["Password", "<secret>"]] };
   const t = setup(async () => (n++ ? { done: `The page says ${PASS}` } : { id: 1, act: { do: "login", text: "Shop" } }), null, { logins: () => [login], read: async () => PASS }, { facts: field });
-  t.job.jot("step", `Read ${PASS}`); await t.until("waiting"); t.job.reply(t.job.state.ask!.id, true, true); await t.job.finished;
+  t.job.jot("step", `Read ${PASS}`, `From “${PASS}”`); await t.until("waiting"); const written = t.job.logged; let clean = false;
+  // What was on the disk with it before is written anew at once, not only with the next step.
+  t.job.on("state", () => { clean ||= t.job.logged > written && t.texts().includes("Read <password>") && !t.texts("login").length; });
+  t.job.reply(t.job.state.ask!.id, true, true); await t.job.finished; assert.ok(clean); assert.ok(!JSON.stringify(t.job.listed()).includes(PASS));
   const log = t.job.listed().log!; assert.deepEqual(log.filter((e) => e.what === "login").map((e) => [e.text, e.by]), [["Filled in “Password” from the saved login “Shop” on shop.example", "You allowed it"]]);
   assert.match(t.texts("approval")[0]!, /from the saved login “Shop” on shop\.example/); assert.ok(!JSON.stringify(log).includes(PASS)); assert.ok(t.texts().includes("Read <password>") && t.texts().includes("The page says <password>"));
 });
@@ -110,7 +114,7 @@ test("lines go after 90 days, and too many of them leave a gap that is said", as
   const p = place(); try {
     const s = p.start(); await s.load(); s.gone({ id: "a", client: "" }, "deleted"); s.gone({ id: "a", client: "" }, "full"); p.clock.now += 50 * DAY; s.gone({ id: "b", client: "Codex" }, "full"); await s.flush();
     const texts = () => look([], s.view(), readQuery({ what: "gone" })).rows.map((r) => r.text); assert.deepEqual(texts(), ["A job and its log are gone, as only the last 30 jobs are kept. “Codex” had started it", "A job was deleted, with its log. You had started it"]);
-    p.clock.now += 41 * DAY; assert.equal(texts().length, 1); const next = p.start(); await next.load(); assert.equal(next.view().lines.length, 1); assert.ok(!readFileSync(join(p.dir, "activity"), "utf8").includes('"id":"a"'));      // from the disk, too
+    p.clock.now += 41 * DAY; assert.equal(texts().length, 1); await s.flush(); assert.ok(!readFileSync(join(p.dir, "activity"), "utf8").includes('"id":"a"')); const next = p.start(); await next.load(); assert.equal(next.view().lines.length, 1); assert.ok(!readFileSync(join(p.dir, "activity"), "utf8").includes('"id":"a"'));      // from the disk, too
     for (let i = 0; i < 5010; i++) next.called(`p${i}`, false, "list_jobs", "done"); const v = next.view(); assert.equal(v.lines.length, 5000); assert.equal(v.lost, 11); assert.ok(look([], v, readQuery({ what: "gap" })).rows[0]!.text.startsWith("11 earlier lines"));
   } finally { p.end(); }
 });
@@ -121,6 +125,10 @@ test("without the Keychain nothing is written as plain text, and what could not 
     assert.match(look([], s.view(), readQuery({ what: "gap" })).rows.map((r) => r.text).join(), /only in memory.*Keychain.*could not be read|could not be read.*only in memory.*Keychain/); assert.equal(look([], s.view(), readQuery({ what: "gap", find: "in memory" })).rows.length, 1);
     p.key.there = true; await s.flush(); assert.equal(s.open(), false); assert.equal(s.view().trouble, ""); assert.equal(p.files().length, 2);
     s = p.start(); await s.load(); assert.deepEqual(names(s.view().lines).sort(), ["Early", "One", "Two"]); assert.deepEqual(p.files(), ["activity"]); assert.equal(s.view().unread, false);
+    // Cut short after the new file was there and before the old one went: its lines and its gap count once.
+    p.clock.now += 1000; const old = `activity.unreadable-${p.clock.now}`, line = { kind: "program", at: p.clock.now, program: "Old", connected: true, tool: "start_job", how: "done" }; writeFileSync(join(p.dir, old), `sealed${JSON.stringify({ lines: [line], lost: 7, lostAt: p.clock.now })}`);
+    s = p.start(); await s.load(); assert.equal(s.view().lost, 7); writeFileSync(join(p.dir, old), `sealed${JSON.stringify({ lines: [line], lost: 7, lostAt: p.clock.now })}`); writeFileSync(join(p.dir, "activity"), `sealed${JSON.stringify({ lines: s.view().lines, lost: 7, lostAt: p.clock.now, took: [old] })}`);
+    s = p.start(); await s.load(); assert.equal(s.view().lost, 7); assert.equal(names(s.view().lines).filter((n) => n === "Old").length, 1); assert.deepEqual(p.files(), ["activity"]);
     // The old one goes on being tried for 90 days and then goes itself.
     writeFileSync(join(p.dir, `activity.unreadable-${p.clock.now - 91 * DAY}`), "x"); await p.start().load(); assert.deepEqual(p.files(), ["activity"]);
   } finally { p.end(); }
@@ -162,7 +170,9 @@ test("the window shows lines as text, filters, saves one job, and leaves them in
     if (process.env.PICTURES) await p.screenshot({ path: `${process.env.PICTURES}/activity-page.png` });
     const n = () => p.evaluate(() => (globalThis as any).asked.length); await p.evaluate(() => { document.querySelector("main")!.scrollTop = 300; }); const before = await n(); await p.evaluate(() => (globalThis as any).changed()); await p.waitForTimeout(100); assert.equal(await n(), before);
     await p.evaluate(() => { document.querySelector("main")!.scrollTop = 0; }); await p.waitForFunction((x) => (globalThis as any).asked.length > x, before);
+    // A job that was deleted does not stay on the screen because somebody reads.
+    await p.evaluate(() => { document.querySelector("main")!.scrollTop = 300; }); const then = await n(); await p.evaluate(() => (globalThis as any).changed(true)); await p.waitForFunction((x) => (globalThis as any).asked.length > x, then);
     // The job is deleted: everything is shown again, and nothing can be saved.
-    await p.evaluate(() => { (globalThis as any).jobs = []; (globalThis as any).changed(); }); await p.waitForSelector("#save", { state: "hidden" }); assert.equal((await last()).job, ""); assert.equal(await p.inputValue("#job"), "");
+    await p.evaluate(() => { (globalThis as any).jobs = []; (globalThis as any).changed(true); }); await p.waitForSelector("#save", { state: "hidden" }); assert.equal((await last()).job, ""); assert.equal(await p.inputValue("#job"), "");
   } finally { await b.close(); }
 });

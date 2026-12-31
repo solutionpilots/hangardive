@@ -174,12 +174,15 @@ const notKept = (e: Error) => { unsaved = `New jobs are only in memory for now, 
 const keepList = () => { void inLine(async () => { await saveList(); }).catch(notKept); };
 /** The job that runs is written down too, for the case that the app ends before it does, with the step that has no outcome yet. The job does not wait long for that, so the person is told when it takes long. */
 function keepRunning(j: Work) {
+  if (unbegun?.job === j) return unbegun.done;               // that one has not begun and takes the job as it is by then
   behind++; const late = setTimeout(() => { slow = "Saving takes long. If HangarDive closes now, the latest step may be missing from the list."; tellKept(); }, 2000);
-  return inLine(async () => { if (j !== job || !busy() || j.state.status === "open") return false; await store().running(listed(j), j.openStep); return true; })
+  const done = inLine(async () => { if (unbegun?.job === j) unbegun = null; if (j !== job || !busy() || j.state.status === "open") return false; await store().running(listed(j), j.openStep); return true; })
     .then((done) => { if (done && missing === j.state.id) { unsaved = missing = ""; tellKept(); } }, (e) => { missing = j.state.id; notKept(e); })
     // Late or not, it is missing until every write that was asked for is done.
     .finally(() => { clearTimeout(late); if (!--behind && slow) { slow = ""; tellKept(); } });
+  unbegun = { job: j, done }; return done;
 }
+let unbegun: { job: Work; done: Promise<void> } | null = null;
 function changed() {
   const s = job?.state;
   if (s && (!busy() || s.status === "open")) { const at = `${s.id} ${s.status} ${s.steps.length}`; if (at !== written) { written = at; keepList(); } }
@@ -284,12 +287,12 @@ let bridge: Bridge | null = null;
 async function remove(id: unknown) {
   if (job?.state.id === id && busy()) throw new Error("This job still runs. Stop it first.");
   // First on disk, then in the list: what is no longer shown is really gone, also if the app is closed at once.
-  const was = job?.state.id === id ? job!.state : past.find((p) => p.id === id);
+  const was = job?.state.id === id ? listed(job!) : past.find((p) => p.id === id);
   await inLine(async () => {
     try { await saveList(id); } catch (e) { throw new Error(`The job was not deleted, as the list could not be saved: ${(e as Error).message}`); }
     if (job?.state.id === id) { job = null; last = null; } past = past.filter((p) => p.id !== id); bridge?.forget(String(id));
   });
-  if (was) others().gone(was, "deleted"); tellPast(); changed();
+  if (was) { others().gone(was, "deleted"); void others().flush(); } tellActivity(true); tellPast(); changed();
 }
 /** Moves a job that has ended from the list to the archive, where it stays until it is deleted. */
 async function archive(id: unknown) {
@@ -600,7 +603,7 @@ else {
           if (r.response !== 0) return;
         }
         if (current !== at || !active() || at.using.roles !== running) throw new Error("The job or its models changed meanwhile. Try again.");
-        at.using.roles = next; at.job.jot("model", `You chose other models. From the next step on ${modelsOf(next)}`);
+        at.using.roles = next; at.job.jot("model", `You chose other models. From the next step on ${modelsOf(next)}`); changed();
       }
       const home = running && at ? within.get(at.job)?.id ?? "" : spaceIn(place); if (!running || spaceOf(home)) await chooseRole(which, role, home);      // of a deleted workspace only the job goes on
     });
@@ -660,7 +663,7 @@ else {
       if (deal(roles, spaceOf("")!) !== agreed || !isAllowed(client, agreed)) throw new Error(changed);
       const to = named(client, machine, space);
       if (to.space) {
-        const yes = await permitted(client, to.space, gone); if (!yes || gone.aborted) throw new Denied("The person did not allow this program to use this workspace.");
+        const yes = await permitted(client, to.space, gone); if (gone.aborted) throw new Error("The program is gone."); if (!yes) throw new Denied("The person did not allow this program to use this workspace.");
         const mine = await rolesForJob(to.space), now = spaceOf(to.space); if (!now || !granted(now, client.id, yes) || deal(mine, now) !== yes) throw new Error(changed);
         return startOn(task, mine, client, undefined, to.space, (at) => granted(at, client.id, yes) && deal(mine, at) === yes);
       }

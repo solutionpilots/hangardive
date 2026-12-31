@@ -23,8 +23,11 @@ export class JobLog {
     if (e.what !== "step" && e.what !== "login") this.marks++;
     this.lines.push(e); if (this.lines.length > LINES) { this.lines.shift(); this.lost++; }
   }
-  /** Hides in every line what must not stay in any, such as a password that came in only now. */
-  hide(f: (text: string) => string) { const all = (l: Entry[]) => l.map((e) => { const text = f(e.text); return text === e.text ? e : { ...e, text }; }); this.lines = all(this.lines); this.sites = all(this.sites); }
+  /** Hides in every line what must not stay in any, such as a password that came in only now. Lines that are already on the disk with it are worth being written again. */
+  hide(f: (text: string) => string) {
+    let found = false; const all = (l: Entry[]) => l.map((e) => { const text = f(e.text), by = e.by && f(e.by); if (text === e.text && by === e.by) return e; found = true; return { ...e, text, ...(by ? { by } : {}) }; });
+    this.lines = all(this.lines); this.sites = all(this.sites); if (found) this.marks++;
+  }
   /** All lines, the oldest first. */
   read(): Logged { return { log: [...this.lines, ...this.sites].sort((a, b) => a.at - b.at), ...(this.lost ? { lost: this.lost } : {}) }; }
 }
