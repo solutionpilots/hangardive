@@ -230,8 +230,9 @@ export abstract class Work extends EventEmitter {
       if (round !== this.round || this.over || !back || this.state.status !== "takeover") return;      // a connection that was lost meanwhile has paused the job
       // They think it arrived. So they stay in control, see the notice, and hand back again.
       if (this.missed) { this.missed = 0; return this.set({ status: "takeover" }); }
-      this.back = null; this.onWay = this.doubt = ""; this.looked();
+      const { openStep } = this; this.back = null; this.onWay = this.doubt = ""; this.looked();
       this.set({ status: "running", notice: "" });
+      if (openStep) void this.keepStep("");                // they have looked at it: that is written down, too
       if (this.wanted) this.hold(this.wanted, this.wantedWhy);      // a pause that came while they were handing back
       back();
     });

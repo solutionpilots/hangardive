@@ -1298,7 +1298,7 @@ describe("a connected computer", { concurrency: true }, () => {
     const kept: string[] = [], t = real([['click "File"', 'click "Edit"'], ['done "ok"']], { keepStep: async () => { kept.push(t.job.openStep); } });      // the step itself is out and done, only its picture is missing
     await t.until("waiting"); say(t); await once(t.job, "state"); await t.until("waiting"); assert.equal(t.job.openStep, ""); t.drop(); assert.equal(t.job.state.status, "paused"); assert.equal(kept.at(-1), "Clicked “File”");
     t.job.resume(); while (!/connection is back/.test(t.job.state.notice)) await once(t.job, "state"); await sleep(1050); t.job.resume(); await t.until("waiting"); assert.equal(t.job.openStep, "Clicked “File”");
-    t.job.take(); await t.until("takeover"); t.job.give(); await t.job.finished; assert.equal(t.job.openStep, ""); assert.equal(t.job.state.status, "done");
+    t.job.take(); await t.until("takeover"); kept.length = 0; t.job.give(); await t.until("running"); await sleep(0); assert.deepEqual(kept, [""], "written down as well"); await t.job.finished; assert.equal(t.job.state.status, "done");
   });
   test("a step that went out, with no picture after it, is unclear too; with a newer picture it is not, once two seconds have passed", async () => {
     for (const after of [false, true]) {
