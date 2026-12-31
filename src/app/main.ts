@@ -1,7 +1,7 @@
 // The desktop app. This process owns the job and every decision; the window only shows and sends clicks.
 import "./packaged.ts";
 import { app, autoUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, powerSaveBlocker, safeStorage, shell, Tray, type IpcMainInvokeEvent } from "electron";
-import { copyFileSync, existsSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isLocal, isNew, passedTo, reaches, sees } from "../core/models.ts";
@@ -45,6 +45,8 @@ let desk: MachineDesk, updates: Updates;
 const on = new WeakMap<Work, { spec: Lease["spec"]; name: string; keep: boolean; trouble: Lease["trouble"] }>();
 /** The workspace of a job in the browser, as it was when the job started. */
 const within = new WeakMap<Work, Workspace>();
+/** The two models of a job, as they are chosen right now. */
+const chose = new WeakMap<Work, { roles: Roles }>();
 const where = (j: Work) => { const m = on.get(j); return m && { name: m.name, keep: m.keep, trouble: m.trouble() }; };
 const shown = () => (job ? { ...job.state, machine: where(job), space: spaceName(job), queued: fromQueue.has(job), offers: offered(job) } : null);
 /** What the browser was refused and the person could add. The names come from pages: only the window sees them, no model and no other program. */
@@ -135,18 +137,30 @@ async function reply(ask: string, yes: boolean, forJob: boolean, from: "window" 
 }
 
 /** What the list needs of a job. The words of the person are in the title and the steps already. */
-const listed = (j: Work): Listed => ({ ...j.listed(), ask: null, added: [], hosts: [], page: "", machine: where(j), space: spaceName(j) });
+const listed = (j: Work): Listed => { const r = chose.get(j)?.roles, named = (m: Roles["acts"]) => `${m.provider.name}: ${m.model}`; return { ...j.listed(), ask: null, added: [], hosts: [], page: "", machine: where(j), space: spaceName(j), ...(r ? { models: { acts: named(r.acts), checks: named(r.checks) } } : {}) }; };
 /** The list outlives the app: written when a job gives an answer or ends, and when one is deleted. One write after the other, each with the list as it is by then. */
-let disk: Promise<unknown> = Promise.resolve(), saving: Promise<unknown> | null = null, written = "";
+let disk: Promise<unknown> = Promise.resolve(), saving: Promise<unknown> | null = null, written = "", noted: unknown;
 function inLine<T>(f: () => Promise<T>): Promise<T> { const p = disk.then(f), now: Promise<unknown> = p.catch(() => {}).then(() => { if (saving === now) saving = null; }); disk = saving = now; return p; }
 const toKeep = (without: unknown = "") => { const s = job?.state; return [...(job && s && (!busy() || s.status === "open") ? [{ ...listed(job), status: s.status === "open" ? "done" as const : s.status }] : []), ...past].filter((j) => j.id !== without).slice(0, 30); };
-/** What the list has to say about itself: jobs that could not be read or saved. */
-let unread = "", unsaved = "";
+/** What the list has to say about itself: jobs that could not be read or saved, and once that they are kept at all. */
+let unread = "", unsaved = "", news = "";
+const aboutList = () => unsaved || unread || news;
+const tellKept = () => send("kept", aboutList());
 const store = () => (stored ??= jobList(app.getPath("userData"), { ready: () => safeStorage.isAsyncEncryptionAvailable(), seal: (text) => safeStorage.encryptStringAsync(text), open: async (sealed) => (await safeStorage.decryptStringAsync(sealed)).result })); let stored: ReturnType<typeof jobList> | undefined;
-const saveList = async (without?: unknown) => { await store().save(toKeep(without), without !== undefined); if (unsaved) { unsaved = ""; send("kept", unread); } };
-const keepList = () => { void inLine(() => saveList()).catch((e: Error) => { unsaved = `The jobs could not be saved: ${e.message}`; send("kept", unsaved); }); };
+const saveList = async (without?: unknown) => {
+  const all = toKeep(without); await store().save(all, without === undefined ? false : String(without));
+  const told = join(app.getPath("userData"), "told-jobs-kept");
+  if (all.length && !existsSync(told)) { writeFileSync(told, ""); news = "HangarDive keeps your jobs on this Mac, encrypted. You can delete them."; tellKept(); }
+  if (unsaved) { unsaved = ""; tellKept(); }
+};
+const notKept = (e: Error) => { unsaved = `New jobs are only in memory for now, as they could not be saved: ${e.message}`; tellKept(); };
+const keepList = () => { void inLine(() => saveList()).catch(notKept); };
+/** The job that runs is written down too, for the case that the app ends before it does. `step`: one with an effect that is about to go out. */
+const keepRunning = (j: Work, step = "") => inLine(async () => { if (j === job && busy() && j.state.status !== "open") await store().running(listed(j), step); }).catch(notKept);
 function changed() {
-  const s = job?.state, at = s && (!busy() || s.status === "open") ? `${s.id} ${s.status} ${s.steps.length}` : ""; if (at && at !== written) { written = at; keepList(); }
+  const s = job?.state;
+  if (s && (!busy() || s.status === "open")) { const at = `${s.id} ${s.status} ${s.steps.length}`; if (at !== written) { written = at; keepList(); } }
+  else if (s && s.steps !== noted) { noted = s.steps; written = ""; void keepRunning(job!); }      // at the start, after each step, and when it goes on after an answer
   if (checking && job?.state.ask?.id !== checking.ask) checking.end.abort();              // the question is gone
   if (!busy() || job?.state.status === "open") lock();
   keepAwake();
@@ -280,7 +294,7 @@ function start(title: string, plan: Planner, second: Judge | null = null, online
   free(); const missing = noImage(); if (missing) throw new Error(missing);
   const dial = dialFor(space.browser);                      // as it is now, for the whole job
   return begin(() => {
-    const made: Job = new Job(title, () => startVm(place, online ? new Relay((h, ok, port) => made.contacted(ok ? h : `${h.includes(":") ? `[${h}]` : h}:${port}`, ok), dial) : undefined), plan, undefined, undefined, second, online, { ...extra(space.id, space), client, mode, linger: linger() }); within.set(made, space);
+    const made: Job = new Job(title, () => startVm(place, online ? new Relay((h, ok, port) => made.contacted(ok ? h : `${h.includes(":") ? `[${h}]` : h}:${port}`, ok), dial) : undefined), plan, undefined, undefined, second, online, { ...extra(space.id, space), client, mode, linger: linger(), keepStep: (step) => keepRunning(made, step) }); within.set(made, space);
     // A frozen VM is rare and hard to provoke. Its kernel's last words are kept; pages are never in there.
     made.on("frozen", () => { try { copyFileSync(join(place.work, "console.log"), join(place.work, `frozen-${Date.now()}.log`)); } catch { /* no log */ } });
     return made;
@@ -340,11 +354,11 @@ function startWords(what: string, roles: Roles, by: Caller | null, space: Worksp
     const { lease, parts, spec, stop } = desktop;
     let machine: Machine | undefined, refused = false, got: Lease | undefined; void lease.then((l) => { got = l; }, () => {});
     const run: Start = (o) => desktop.start({ ...o, seen: (target, ok) => { refused ||= !ok; now?.contacted(target, ok); } });
-    try { now = begin(() => { const made = new parts.DesktopJob(what, () => (machine = later(lease.then((l) => { if (stop.signal.aborted) { l.drop(); throw new Error("stopped"); } return l.start(run); }), () => stop.abort())), parts.loopWith(() => using.roles.acts, () => limits(spec.network, refused)), undefined, undefined, second, () => parts.startReader(place), { words: extra().words, client, mode, linger: linger() }); on.set(made, { spec, name: spec.name, keep: spec.after === "keep", trouble: () => got?.trouble() ?? "" }); return made; }); }
+    try { now = begin(() => { const made = new parts.DesktopJob(what, () => (machine = later(lease.then((l) => { if (stop.signal.aborted) { l.drop(); throw new Error("stopped"); } return l.start(run); }), () => stop.abort())), parts.loopWith(() => using.roles.acts, () => limits(spec.network, refused)), undefined, undefined, second, () => parts.startReader(place), { words: extra().words, client, mode, linger: linger(), keepStep: (step) => keepRunning(made, step) }); on.set(made, { spec, name: spec.name, keep: spec.after === "keep", trouble: () => got?.trouble() ?? "" }); return made; }); }
     catch (e) { machine?.end(); stop.abort(); void lease.then((l) => l.drop(), () => {}); throw e; }
-    dropped = now.finished.then(() => lease.then((l) => l.drop(), () => {}));                // a job that never started its machine
+    dropped = now.finished.then(() => lease.then((l) => l.drop(), () => {})).then(keepList);                // a job that never started its machine. Then whether the copy is gone is written down
   } else now = start(what, plan, second, !process.env.HANGARDIVE_TEST_PAGE, client, mode, space);
-  current = { job: now, using };
+  current = { job: now, using }; chose.set(now, using);
   return now;
 }
 
@@ -476,7 +490,7 @@ else {
     tray = new Tray(drawn); tray.setToolTip("HangarDive");
     app.dock?.setIcon(join(root, "assets/icon.png"));
     const damaged = startSettings(); if (damaged === null) return app.quit();
-    void inLine(() => store().load()).then(({ jobs: l, lost }) => { past = [...past, ...l.filter((j) => !past.some((p) => p.id === j.id))].slice(0, 30); send("past", past); if (lost) { unread = "Some earlier jobs could not be read. HangarDive tries again at the next start."; send("kept", unsaved || unread); } }).catch(() => {});
+    void inLine(() => store().load()).then(({ jobs: l, lost }) => { past = [...past, ...l.filter((j) => !past.some((p) => p.id === j.id))].slice(0, 30); send("past", past); if (lost) { unread = "Some earlier jobs could not be read. HangarDive tries again at the next start."; tellKept(); } }).catch(() => {});
     panel = new Panel(place.bin, { drawn: (id) => attention.drawn(id), click: clicked, lost: (id) => { attention.close(id); look(); } }); locked = powerMonitor.getSystemIdleState(3600) === "locked";
     settingsChannels(place, () => { send("models", null); send("machines", null); if (job) send("state", shown()); look(); });
     desk = machineDesk(place, app.getPath("userData"), { driver, window: () => settingsWindow() ?? win, changed: () => { send("machines", null); send("update", update()); tellSettings("machines"); }, progress: (now) => { send("far", now); tellSettings("far", now); } });
@@ -502,7 +516,7 @@ else {
       { role: "help", submenu: [{ label: "Report a Problem…", click: () => openReport() }, { type: "separator" }, { label: "Solution Pilots Website", click: () => void shell.openExternal(HOME) }] },
     ]));
     handle("state", shown); handle("queue", queueShown); handle("unqueue", unqueue);
-    handle("past", () => past); handle("kept", () => unsaved || unread); handle("remove", remove);
+    handle("past", () => past); handle("kept", aboutList); handle("remove", remove);
     // Jobs without a model, for the app's own tests.
     if (process.env.HANGARDIVE_TEST_PAGE) handle("start", (kind: unknown) => { kind === "upload" ? start("Upload three invoices on the test page", uploads) : start("Pay the invoice on the test page", planner); });
     finishImage(place); setup.state = imageState(place);

@@ -210,3 +210,11 @@ test("asked again while the first start still waits, no second job starts; a sta
     again.s.destroy(); third.s.destroy();
   } finally { bridge.close(); rmSync(folder, { recursive: true, force: true }); }
 });
+test("keys and tokens in a result are replaced before another program gets it", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "b-")), token = `ghp_${"t".repeat(36)}`, job: any = Object.assign(new EventEmitter(), { state: { id: "j", title: "x", status: "done", mode: "usual", why: "", answer: `The token is ${token}` }, forPrograms: () => ({ quotes: [{ text: token, at: "a.example/x" }], deeds: [], more: 0 }) });
+  const bridge = new Bridge(folder, { allowed: async () => "yes", mayAll: () => false, start: async () => job });
+  try {
+    await new Promise((ok) => setTimeout(ok, 100)); const { s, ask } = await program(bridge);
+    await ask("start_job", { task: "x" }); const { ok } = await ask("get_result", { job: "j" }); assert.equal(ok.result_from_web_pages, "The token is <key>"); assert.equal(ok.quotes_from_web_pages[0].quote, "<key>"); s.destroy();
+  } finally { bridge.close(); rmSync(folder, { recursive: true, force: true }); }
+});

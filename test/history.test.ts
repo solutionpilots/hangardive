@@ -87,3 +87,54 @@ test("a job with an unclear outcome is still there after a restart, with the ste
     assert.deepEqual((await p.start().load()).jobs.map((j) => [j.id, j.status, j.unclear]), [["a", "unclear", step], ["b", "failed", undefined]]);
   } finally { p.end(); }
 });
+/** As version 0.4.0 writes them: without times and models, alone or with the names of older lists. */
+const V040 = '[{"id":"a1","title":"Pay the bill","status":"done","page":"","ask":null,"help":"","notice":"","why":"","allowed":[],"hosts":[],"answer":"Paid","client":"","added":[],"mode":"usual","steps":[{"text":"Clicked “Pay”","kind":"step"}],"space":"Home","proof":{"quotes":[{"text":"Thank you","at":"a.example/done"}],"deeds":[],"more":0}},{"id":"b2","title":"Sort","status":"unclear","page":"","ask":null,"help":"","notice":"","why":"it is unclear whether the last step happened","allowed":[],"hosts":[],"answer":"","unclear":"Pressed Enter","client":"Claude Code","added":[],"mode":"all","steps":[],"space":"","machine":{"name":"Desk","keep":true,"trouble":""}}]';
+test("a list of version 0.4.0 is read as it was written", async () => {
+  for (const file of [V040, `{"jobs":${V040},"holds":["jobs.unreadable-1"]}`]) {
+    const p = place(); try {
+      writeFileSync(join(p.dir, "jobs"), "sealed" + file); const s = p.start(), { jobs, lost } = await s.load(); assert.equal(lost, false); assert.deepEqual(jobs, JSON.parse(V040));
+      await s.save(jobs); assert.deepEqual((await p.start().load()).jobs, JSON.parse(V040));
+    } finally { p.end(); }
+  }
+});
+test("times and models come back, and only those that have the right form", async () => {
+  const p = place(), times = { started: 1000, answered: 2000, ended: 3000 }, models = { acts: "P: a", checks: "Q: b" }; try {
+    await p.start().save([{ ...job("a"), times, models }, { ...job("b"), times: { started: "now" }, models: { acts: 1 } }]);
+    const [a, b] = (await p.start().load()).jobs; assert.deepEqual([a.times, a.models], [times, models]); assert.ok(!("times" in b) && !("models" in b));
+  } finally { p.end(); }
+});
+test("keys and tokens are not written to disk", async () => {
+  const p = place(), keys = [`sk-ant-api03-${"a1".repeat(20)}`, `ghp_${"b".repeat(36)}`, "AKIAABCDEFGHIJKLMNOP", `eyJ${"h".repeat(10)}.eyJ${"p".repeat(10)}.${"s".repeat(10)}`, "-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----"], plain = "the task-force and a risk-adjusted-return-of-the-portfolio, Bearer of bad news"; try {
+    await p.start().save([{ ...job("a"), title: plain, answer: keys.join(" and "), steps: [{ text: `Typed “${keys[0]}”`, kind: "step" }] }]); await p.start().running({ ...job("b"), answer: keys[1] }, `Typed “${keys[2]}”`);
+    for (const f of p.files()) for (const k of keys) assert.ok(!readFileSync(join(p.dir, f), "utf8").includes(JSON.stringify(k).slice(1, -1)), `${f}: ${k}`);
+    const { jobs } = await p.start().load(), a = jobs.find((j) => j.id === "a")!; assert.equal(a.title, plain); assert.equal(a.answer, Array(keys.length).fill("<key>").join(" and ")); assert.equal(a.steps[0].text, "Typed “<key>”");
+  } finally { p.end(); }
+});
+test("a job that ran when the app ended is in the list, with the step that was on its way", async () => {
+  const p = place(), running = (id: string): any => ({ ...job(id), status: "running", answer: "", times: { started: 1 }, steps: [{ text: "Opened shop.example", kind: "step" }] }); try {
+    await p.start().save([job("old")]); await p.start().running(running("a")); await p.start().running(running("b"), "Clicked “Pay now” on shop.example"); assert.match(p.files().join(), /^jobs,jobs\.running-a,jobs\.running-b$/);
+    const { jobs, lost } = await p.start().load(); assert.equal(lost, false); assert.deepEqual(jobs.map((j) => [j.id, j.status, j.unclear]), [["b", "unclear", "Clicked “Pay now” on shop.example"], ["a", "failed", undefined], ["old", "done", undefined]]);
+    assert.match(jobs[1].why, /closed before it could keep the end.*Check/); assert.deepEqual(jobs[1].steps.map((s) => s.text), ["Opened shop.example", "HangarDive was closed before it could keep the end of this job."]); assert.ok(!jobs[1].times!.ended);
+    assert.deepEqual(p.files(), ["jobs"]); assert.deepEqual(ids(await p.start().load()), ["b", "a", "old"]);
+  } finally { p.end(); }
+});
+test("a job that went on after its answer is not shown with that answer as its end", async () => {
+  const p = place(); try {
+    await p.start().save([job("a"), job("b")]); await p.start().running({ ...job("a"), status: "running", answer: "" }, "");
+    const { jobs } = await p.start().load(); assert.deepEqual(jobs.map((j) => [j.id, j.status, j.answer]), [["a", "failed", ""], ["b", "done", "a"]]);
+  } finally { p.end(); }
+});
+test("the entry of a running job goes once the list has its end, or the job is deleted", async () => {
+  const p = place(); try {
+    const s = p.start(); await s.running({ ...job("a"), status: "running" }); await s.save([job("other")]); assert.equal(p.files().length, 2);      // the list does not have it yet
+    await s.save([job("a"), job("other")]); assert.deepEqual(p.files(), ["jobs"]);
+    await s.running({ ...job("a"), status: "running" }); await s.save([job("other")], "a"); assert.deepEqual(p.files(), ["jobs"]); assert.deepEqual(ids(await p.start().load()), ["other"]);
+    await s.running({ ...job("../x"), status: "running" }); assert.deepEqual(p.files(), ["jobs"]);
+  } finally { p.end(); }
+});
+test("the entry of a job that cannot be read today stays, and comes back", async () => {
+  const p = place(); try {
+    await p.start().running({ ...job("a"), status: "running" }); p.key.there = false; let s = p.start(); assert.deepEqual(await s.load(), { jobs: [], lost: true }); await assert.rejects(s.running({ ...job("b"), status: "running" }), /Keychain/);
+    p.key.there = true; await s.save([job("c")]); assert.equal(p.files().length, 2); assert.deepEqual(ids(await p.start().load()), ["a", "c"]); assert.deepEqual(p.files(), ["jobs"]);
+  } finally { p.end(); }
+});

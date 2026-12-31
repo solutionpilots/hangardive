@@ -183,6 +183,7 @@ export class DesktopJob extends Work {
     if (l.writes && l.facts.secret) { this.stuck = SIGN_IN; this.brain.halt(); return "stopped"; }
     const missing = s.act?.do === "type" ? COMPOSED.exec(s.act.text) : null, refuses = missing && composes(seen); if (refuses) return this.miss(`“${missing[0]}” cannot be typed here: ${refuses}.`);
     const free = l.free && (this.state.mode !== "ask" || /^page(up|down)$/.test(s.keys!));
+    let onDisk = false;                                      // the step is written down as on its way
     try {
       if (!free) {
         // While a question waits there are no new pictures: this one shows the place it is about.
@@ -195,6 +196,8 @@ export class DesktopJob extends Work {
       }
       const t2 = performance.now(), risky = !free && (this.needed || this.state.mode === "all" && outside(s, l)), unsent = () => this.unsent(told(s, l), risky);
       this.acting = true;                                  // from here on a takeover waits until it is out
+      // Written down before the screen is looked at once more, so that nothing comes between that look and the step.
+      if (!free && (this.needed || this.level !== "harmless")) { onDisk = true; await this.keepStep(told(s, l)); }
       if (!free) {
         const now = await this.machine.frame();
         if (now.width !== before.width || now.height !== before.height) return this.miss(RESIZED);
@@ -216,10 +219,11 @@ export class DesktopJob extends Work {
         this.going = told(s, l); if (!await this.out(events, before)) return unsent();
         this.echo = s.act!.do === "enter" && this.focus.typed ? written(seen, this.focus.typed) : [];
       }
-      this.misses = 0; this.focus = l.focus; this.ran = !!l.term && (s.act!.do === "enter" || s.act!.do === "type" && s.act!.text.endsWith("\n")); this.note(told(s, l));
+      this.misses = 0; this.focus = l.focus; this.ran = !!l.term && (s.act!.do === "enter" || s.act!.do === "type" && s.act!.text.endsWith("\n")); onDisk = false; this.note(told(s, l));
       this.emit("time", { step: line, read: t1 - t0, check: t2 - t1, again: t3 - t2, input: performance.now() - t3 } satisfies Times);
       return "";
     } finally {
+      if (onDisk && !this.leaving && !this.half) await this.keepStep("");      // it did not go out after all
       this.acting = false;
       if (this.wanted) this.hold(this.wanted, this.wantedWhy);
       else if (takes !== this.takes) this.letLoose();      // changed by an instruction meanwhile

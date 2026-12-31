@@ -516,3 +516,15 @@ test("the list of jobs is there again after a restart, encrypted, and what is de
   await app.close(); await launch(); await win.waitForFunction(() => document.querySelectorAll("#jobs > div").length); assert.deepEqual(await past(), rest); assert.ok(!rest.includes(gone));
   await win.evaluate(async (all) => { for (const id of all) await (window as any).hangardive.remove(id); }, rest); await app.close(); assert.equal(existsSync(kept), false); await launch();
 });
+test("a job that ran when the app was killed is in the list afterwards, and that jobs are kept is said once", async () => {
+  const entries = () => readdirSync(data).filter((f) => f.startsWith("jobs.running-")), says = () => win.evaluate(() => (window as any).hangardive.kept());
+  rmSync(join(data, "told-jobs-kept"), { force: true }); await start("pay"); await status(/Waiting for approval/); while (!entries().length) await win.waitForTimeout(50);
+  assert.doesNotMatch(readFileSync(join(data, entries()[0]), "latin1"), /invoice/); assert.equal(await says(), "");
+  const gone = new Promise((ok) => app.process().once("exit", ok)); app.process().kill("SIGKILL"); await gone; await launch();
+  const list = win.locator("#jobs > div"); await list.first().locator("button").first().click(); await status(/^Failed: HangarDive was closed before it could keep the end of this job/);
+  assert.match((await win.textContent("#steps"))!, /HangarDive was closed/); assert.deepEqual(entries(), []);
+  // The next list that is written says it, and only the first time.
+  await start("pay"); await status(/Waiting for approval/); await win.click("#stop"); await win.waitForFunction(() => /keeps your jobs on this Mac, encrypted/.test(document.getElementById("kept")!.textContent!)); assert.deepEqual(entries(), []);
+  await app.close(); await launch(); await start("pay"); await status(/Waiting for approval/); await win.click("#stop"); await status(/^Stopped/); await win.waitForTimeout(500); assert.equal(await says(), "");
+  await win.evaluate(async () => { const h = (window as any).hangardive; for (const p of await h.past()) await h.remove(p.id); const now = await h.state(); if (now) await h.remove(now.id); });
+});
