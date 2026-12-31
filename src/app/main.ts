@@ -2,7 +2,7 @@
 import "./packaged.ts";
 import { app, autoUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, powerSaveBlocker, safeStorage, shell, Tray, type IpcMainInvokeEvent } from "electron";
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isLocal, isNew, passedTo, reaches, sees } from "../core/models.ts";
 import { judgeWith, planWith, type Log } from "../core/engine.ts";
@@ -20,7 +20,10 @@ import type { Check } from "../mcp/tools.ts";
 import { granted, jobText, type Workspace } from "../core/workspaces.ts";
 import { allOf, allowClient, allowIn, answerOffer, autoUpdate, choices, chooseRole, extra, isAllowed, keyless, known, lock, lookForModels, machineChannels, mayAll, offer, openSettings, panelWanted, poses, spaceNamed, spaceOf, spacesShown, settingsWindow, tellSettings, unlock, modelFor, rolesChosen, rolesForJob, settingsChannels, startSettings, updateChannels, addRefused, offers } from "./settings.ts";
 import { Updates } from "./updates.ts";
-import { jobList, newest, type Listed } from "./history.ts";
+import { jobList, newest, type Crypt, type Listed } from "./history.ts";
+import { fileStore } from "./files.ts";
+import { quarantine } from "../platform/quarantine.ts";
+import { risky } from "../core/files.ts";
 import { openReport, startReport } from "./report.ts";
 import { machineDesk, openLog, type MachineDesk } from "./machines.ts";
 import { allowAll, reach, web } from "./mode.ts";
@@ -65,6 +68,12 @@ const planner: Planner = async (view, last) => {
 const uploads: Planner = async (view) => {
   if (view.elements.some((e) => /^Uploaded ([3-9]|\d\d)/.test(e.label))) return null;
   return view.elements.find((e) => e.label === "Upload invoice") ?? null;
+};
+
+/** Downloads the report of the test page. Once it is listed it is on its way: another click would fetch it twice. */
+const reports: Planner = async (view) => {
+  if (view.files?.length) return view.files.some((f) => f.endsWith("(downloaded)")) ? { done: "The report is downloaded." } : { wait: true };
+  return view.elements.find((e) => e.label === "Download report") ?? { wait: true };
 };
 
 function show() {
@@ -146,7 +155,12 @@ const toKeep = (without: unknown = "") => { const s = job?.state; return newest(
 let unread = "", unsaved = "", news = "";
 const aboutList = () => unsaved || unread || news;
 const tellKept = () => send("kept", aboutList());
-const store = () => (stored ??= jobList(app.getPath("userData"), { ready: () => safeStorage.isAsyncEncryptionAvailable(), seal: (text) => safeStorage.encryptStringAsync(text), open: async (sealed) => (await safeStorage.decryptStringAsync(sealed)).result })); let stored: ReturnType<typeof jobList> | undefined;
+const crypt: Crypt = { ready: () => safeStorage.isAsyncEncryptionAvailable(), seal: (text) => safeStorage.encryptStringAsync(text), open: async (sealed) => (await safeStorage.decryptStringAsync(sealed)).result };
+const store = () => (stored ??= jobList(app.getPath("userData"), crypt)); let stored: ReturnType<typeof jobList> | undefined;
+/** What browser jobs downloaded, held until the person saves it. */
+const files = () => (filed ??= fileStore(join(app.getPath("userData"), "files"), crypt, quarantine)); let filed: ReturnType<typeof fileStore> | undefined, loaded = false;
+/** Copies that no job in the list has any more, or that are too old, go. Only once the list is read, and only by age while a part of it cannot be read. */
+const tidy = () => { if (loaded) files().sweep(unread ? null : new Set([...past, ...(job ? [job.state] : [])].flatMap((j) => j.files?.map((f) => f.id) ?? []))); };
 const saveList = async (without?: unknown) => {
   const all = toKeep(without); await store().save(all, without === undefined ? false : String(without));
   const told = join(app.getPath("userData"), "told-jobs-kept");
@@ -154,7 +168,7 @@ const saveList = async (without?: unknown) => {
   if (unsaved) { unsaved = ""; tellKept(); }
 };
 const notKept = (e: Error) => { unsaved = `New jobs are only in memory for now, as they could not be saved: ${e.message}`; tellKept(); };
-const keepList = () => { void inLine(() => saveList()).catch(notKept); };
+const keepList = () => { void inLine(() => saveList()).then(tidy, notKept); };
 /** The job that runs is written down too, for the case that the app ends before it does. `step`: one with an effect that is about to go out. */
 const keepRunning = (j: Work, step = "") => inLine(async () => { if (j === job && busy() && j.state.status !== "open") await store().running(listed(j), step); }).catch(notKept);
 function changed() {
@@ -265,7 +279,31 @@ async function remove(id: unknown) {
     try { await saveList(id); } catch (e) { throw new Error(`The job was not deleted, as the list could not be saved: ${(e as Error).message}`); }
     if (job?.state.id === id) { job = null; last = null; } past = past.filter((p) => p.id !== id); bridge?.forget(String(id));
   });
-  send("past", past); changed();
+  tidy(); send("past", past); changed();
+}
+function savedFile(id: unknown, file: string) {
+  if (job?.state.id === id) { job!.savedFile(file); void keepRunning(job!); } else past = past.map((p) => (p.id === id ? { ...p, files: p.files?.map((f) => (f.id === file ? { ...f, saved: true } : f)) } : p));
+  keepList(); send("past", past);
+}
+let handing = false;                                        // one question about files at a time
+/** Saves files of a job into a folder the person chooses: nothing there is replaced, and nothing is opened. Returns what to tell them, or "". */
+async function saveFiles(id: unknown, one: unknown): Promise<string> {
+  if (handing || !win) return "";
+  const all = ((job?.state.id === id ? job!.state : past.find((p) => p.id === id))?.files ?? []).filter((f) => !f.why && !f.saved && (one === undefined || f.id === one));
+  if (!all.length) throw new Error("There is nothing left to save.");
+  handing = true;
+  try {
+    const odd = all.filter((f) => risky(f.name));
+    if (odd.length && (await dialog.showMessageBox(win, { type: "warning", message: odd.length === 1 ? `“${odd[0]!.name}” is a program or a script` : `${odd.length} of these files are programs or scripts`, detail: "A website chose what is in it. Open it only if you know what it does.", buttons: ["Cancel", "Save Anyway"], defaultId: 0, cancelId: 0 })).response !== 1) return "";
+    const to = await dialog.showOpenDialog(win, { buttonLabel: "Save Here", message: all.length === 1 ? `Save “${all[0]!.name}” to` : `Save ${all.length} files to`, properties: ["openDirectory", "createDirectory"] }), folder = to.filePaths[0];
+    if (to.canceled || !folder) return "";
+    const told: string[] = []; let n = 0;
+    for (const f of all) try {
+      const as = await files().save(f.id, folder, f.name, f.size); n++; savedFile(id, f.id);
+      if (as !== f.name) told.push(`“${f.name}” is there as “${as}”.`);
+    } catch (e) { told.push(`“${f.name}” was not saved: ${(e as Error).message}`); }
+    return [...(n ? [n === 1 ? `Saved to “${basename(folder)}”.` : `${n} files saved to “${basename(folder)}”.`] : []), ...told].join(" ");
+  } finally { handing = false; }
 }
 /** Moves a job that has ended from the list to the archive, where it stays until it is deleted. Nothing is lost if saving fails: it is tried again. */
 function archive(id: unknown) {
@@ -300,7 +338,7 @@ function start(title: string, plan: Planner, second: Judge | null = null, online
   free(); const missing = noImage(); if (missing) throw new Error(missing);
   const dial = dialFor(space.browser);                      // as it is now, for the whole job
   return begin(() => {
-    const made: Job = new Job(title, () => startVm(place, online ? new Relay((h, ok, port) => made.contacted(ok ? h : `${h.includes(":") ? `[${h}]` : h}:${port}`, ok), dial) : undefined), plan, undefined, undefined, second, online, { ...extra(space.id, space), client, mode, linger: linger(), keepStep: (step) => keepRunning(made, step) }); within.set(made, space);
+    const made: Job = new Job(title, () => startVm(place, online ? new Relay((h, ok, port) => made.contacted(ok ? h : `${h.includes(":") ? `[${h}]` : h}:${port}`, ok), dial) : undefined), plan, undefined, undefined, second, online, { ...extra(space.id, space), client, mode, linger: linger(), keepStep: (step) => keepRunning(made, step), files: files() }); within.set(made, space);
     // A frozen VM is rare and hard to provoke. Its kernel's last words are kept; pages are never in there.
     made.on("frozen", () => { try { copyFileSync(join(place.work, "console.log"), join(place.work, `frozen-${Date.now()}.log`)); } catch { /* no log */ } });
     return made;
@@ -496,7 +534,7 @@ else {
     tray = new Tray(drawn); tray.setToolTip("HangarDive");
     app.dock?.setIcon(join(root, "assets/icon.png"));
     const damaged = startSettings(); if (damaged === null) return app.quit();
-    void inLine(() => store().load()).then(({ jobs: l, lost }) => { past = newest([...past, ...l.filter((j) => !past.some((p) => p.id === j.id))]); send("past", past); if (lost) { unread = "Some earlier jobs could not be read. HangarDive tries again at the next start."; tellKept(); } }).catch(() => {});
+    void inLine(() => store().load()).then(({ jobs: l, lost }) => { past = newest([...past, ...l.filter((j) => !past.some((p) => p.id === j.id))]); send("past", past); if (lost) { unread = "Some earlier jobs could not be read. HangarDive tries again at the next start."; tellKept(); } loaded = true; tidy(); setInterval(tidy, 3600000).unref(); }).catch(() => {});
     panel = new Panel(place.bin, { drawn: (id) => attention.drawn(id), click: clicked, lost: (id) => { attention.close(id); look(); } }); locked = powerMonitor.getSystemIdleState(3600) === "locked";
     settingsChannels(place, () => { send("models", null); send("machines", null); if (job) send("state", shown()); look(); });
     desk = machineDesk(place, app.getPath("userData"), { driver, window: () => settingsWindow() ?? win, changed: () => { send("machines", null); send("update", update()); tellSettings("machines"); }, progress: (now) => { send("far", now); tellSettings("far", now); } });
@@ -522,9 +560,9 @@ else {
       { role: "help", submenu: [{ label: "Report a Problem…", click: () => openReport() }, { type: "separator" }, { label: "Solution Pilots Website", click: () => void shell.openExternal(HOME) }] },
     ]));
     handle("state", shown); handle("queue", queueShown); handle("unqueue", unqueue);
-    handle("past", () => past); handle("kept", aboutList); handle("remove", remove); handle("archive", archive);
+    handle("past", () => past); handle("kept", aboutList); handle("remove", remove); handle("archive", archive); handle("save-files", saveFiles);
     // Jobs without a model, for the app's own tests.
-    if (process.env.HANGARDIVE_TEST_PAGE) handle("start", (kind: unknown) => { kind === "upload" ? start("Upload three invoices on the test page", uploads) : start("Pay the invoice on the test page", planner); });
+    if (process.env.HANGARDIVE_TEST_PAGE) handle("start", (kind: unknown) => { kind === "upload" ? start("Upload three invoices on the test page", uploads) : kind === "report" ? start("Fetch the report on the test page", reports) : start("Pay the invoice on the test page", planner); });
     finishImage(place); setup.state = imageState(place);
     // An update may come with another browser VM. It is made again without asking, as the person has set one up before.
     if (setup.state === "old" && feed() && app.isPackaged) setUp();

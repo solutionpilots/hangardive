@@ -4,7 +4,7 @@ There is one store for jobs, `src/app/history.ts`. Features that keep jobs or po
 
 | Question | Decision |
 |---|---|
-| What | the person's words, steps, answers, times, outcome, workspace or machine, program and the two models. No pictures and no whole pages. Steps and answers can quote a page |
+| What | the person's words, steps, answers, times, outcome, workspace or machine, program, the two models and the names of downloaded files. No pictures and no whole pages. Steps and answers can quote a page |
 | On by default | yes. The app says so once |
 | Protection | encrypted, the key is in the Keychain. Without it nothing is written as plain text: the app says that new jobs are only in memory, and tries again with the next change |
 | How long | the last 30 jobs across all workspaces, with no time limit. Archived jobs do not count and stay until they are deleted |
@@ -29,8 +29,11 @@ A job that was cut off has no `ended`, and nobody has checked its machine.
 | `jobs` | the list, written when a job gives an answer or ends, and when one is deleted |
 | `jobs.running-ID` | the job that runs, as it is to be read if the app ends now |
 | `jobs.unreadable-N` | a list that could not be read, tried again at every start |
+| `files/ID` | a download that is not saved yet, see below |
 
-Each is written beside itself first and then moved into place.
+The first three are written beside themselves first and then moved into place.
+
+A downloaded file (`src/app/files.ts`) is encrypted with AES-256-GCM, with a key of its own that the Keychain seals and that stands at the start of the file. It is written in parts, each bound to its place, so that a file that was cut or changed is not saved. It goes once it is saved, when its job is deleted or falls out of the list, and 30 days after it arrived. While a list of jobs cannot be read, only the age counts.
 
 The entry of a running job is written at the start, after each step, when the job goes on after an answer, and before a step with an effect goes out. That step waits until it is written, at most two seconds. On a machine that is every step the person was asked about or the second model did not find harmless. The entry goes away once the list has the job with its end. If it is there at a start, the app ended first: the job comes into the list as **Outcome unclear** with that step, or as **Failed** if no step was on its way, and the person is told to check before repeating anything.
 

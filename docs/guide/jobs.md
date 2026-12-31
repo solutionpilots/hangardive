@@ -40,6 +40,16 @@ The app is strict here, so a step can be open although it worked: words that sto
 
 Signing in and refusing or accepting cookies are not listed. Jobs on a machine have no quotes, because there is only a picture.
 
+## Files
+
+What a job downloads in the browser stands below the answer, with name, type, size and website. Nothing reaches your folders by itself: press **Save…**, or **Save All…**, and choose a folder. A file that is there already is never replaced, the new one is saved as “report 2.pdf”. HangarDive opens nothing. It marks what it saves as downloaded from the internet, so that macOS asks before it opens a program, and it warns you before it saves a program or a script.
+
+Until you save a file, HangarDive keeps it encrypted on your Mac, for up to 30 days and never longer than its job: delete the job and the file is gone. Once it is saved, that copy is deleted. Other programs learn name, type, size and whether you saved it, nothing more.
+
+The answer waits for a download that is still coming in. One that stands still for half a minute is not waited for, and no answer waits longer than ten minutes. **Stop** ends a transfer at once. A job fetches at most 200 files, and none that would leave less than 5 GB free on your Mac. What did not arrive is listed with the reason. What you download yourself after taking over comes too.
+
+The browser downloads a PDF instead of showing it, so the agent does not see what is in it. Jobs on a machine have no files yet.
+
 ## Outcome unclear
 
 Sometimes a job ends while a step is on its way, for example because the machine stopped answering or you pressed **Stop** in that moment. Then nobody knows whether the step happened, and HangarDive does not repeat it. The job ends as **Outcome unclear** and shows that step. Look where it would show, such as your orders, your sent messages or your account, before you start the job again.

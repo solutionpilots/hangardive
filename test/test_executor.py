@@ -1,5 +1,5 @@
 """What the executor reports when the page goes away at the worst moment. Uses a stand-in for the browser."""
-import http.server, json, os, subprocess, sys, tempfile, threading, time, unittest
+import base64, http.server, json, os, subprocess, sys, tempfile, threading, time, unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "guest"))
 import executor as x
 
@@ -99,6 +99,82 @@ class Test(unittest.TestCase):
             self.assertEqual(click(-1), {"gone": "the permission expired"}); self.assertEqual(b.run("hangardive.view()")[0]["title"], "0")
             self.assertEqual(click(500), {"done": True}); self.assertEqual(b.run("hangardive.view()")[0]["title"], "1")
         finally: b.proc.kill(); b.proc.wait()
+
+    def test_a_tab_that_closes_while_it_is_asked_is_not_waited_for(self):
+        b = x.Browser.__new__(x.Browser)                 # pipes of its own, no browser behind them
+        (b.r, says), (hears, b.w) = os.pipe(), os.pipe()
+        b.n, b.buf, b.session, b.kids = 0, b"", "s", {}
+        send = lambda m: os.write(says, json.dumps(m).encode() + b"\0")
+        try:
+            send({"method": "Target.detachedFromTarget", "params": {"sessionId": "other"}}); send({"id": 1, "result": {"a": 1}})
+            self.assertEqual(b.call("Page.enable", session="s", limit=2), {"a": 1})      # another tab is none of this call's business
+            send({"method": "Target.detachedFromTarget", "params": {"sessionId": "s"}}); began = time.monotonic()
+            with self.assertRaises(x.NoWorld): b.call("Page.enable", session="s", limit=2)
+            self.assertLess(time.monotonic() - began, 1)
+        finally:
+            for f in (b.r, says, hears, b.w): os.close(f)
+
+    @unittest.skipUnless(os.environ.get("CHROMIUM"), "needs CHROMIUM")
+    def test_downloads_stay_inside_the_profile_of_the_browser(self):
+        # Tests start the guest on the Mac itself, where "~/downloads" is the person's own folder.
+        home, profile, key = tempfile.mkdtemp(prefix="al-"), tempfile.mkdtemp(prefix="al-"), bytes(32)
+        guest = os.path.join(os.path.dirname(__file__), "..", "guest", "executor.py")
+        p = subprocess.Popen([sys.executable, guest, os.environ["CHROMIUM"], "--headless=new", "--no-first-run", "--use-mock-keychain", "--user-data-dir=" + profile, "data:text/html,<button>Hi</button>"],
+                             env={**os.environ, "HOME": home, "HANGARDIVE_STDIO": "1"}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        try:
+            body = json.dumps({"do": "files"})
+            p.stdin.write(json.dumps({"key": key.hex(), "run": "r", "blank": False}) + "\n" + json.dumps({"run": "r", "seq": 1, "body": body, "mac": x.mac(key, "host", "r", 1, body)}) + "\n"); p.stdin.flush()
+            self.assertEqual(json.loads(json.loads(p.stdout.readline())["body"]), {"ok": True, "downloads": [], "more": 0})
+            self.assertTrue(os.path.isdir(os.path.join(profile, "hd-downloads")))
+            self.assertFalse(os.path.exists(os.path.join(home, "downloads")))
+        finally: p.terminate(); p.wait(10); p.stdin.close(); p.stdout.close()
+
+    @unittest.skipUnless(os.environ.get("CHROMIUM"), "needs CHROMIUM")
+    def test_downloads_are_reported_and_handed_out_in_parts(self):
+        big = bytes(range(256)) * 2048                   # more than one part
+        page = ("<a href=/att>Link</a> <a href=/att target=_blank>Tab</a> <button onclick=\"const a = document.createElement('a'); a.href = window.URL.createObjectURL(new Blob(['a;b'])); a.download = '../made.csv'; a.click()\">Script</button>").encode()
+        class Web(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                if self.path.startswith("/att"):
+                    self.send_header("content-disposition", 'attachment; filename="report.pdf"'); self.send_header("content-length", str(len(big))); self.end_headers(); self.wfile.write(big)
+                else: self.send_header("content-type", "text/html"); self.end_headers(); self.wfile.write(page)
+            def log_message(self, *_): pass
+        web = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Web); base = f"http://127.0.0.1:{web.server_port}/"; threading.Thread(target=web.serve_forever, daemon=True).start()
+        folder = tempfile.mkdtemp(prefix="al-dl-")
+        b = x.Browser([os.environ["CHROMIUM"], "--headless=new", "--no-first-run", "--use-mock-keychain", "--user-data-dir=" + tempfile.mkdtemp(prefix="al-"), base])
+        try:
+            e = x.Executor(b, folder)
+            def view(until):
+                for _ in range(100):
+                    v = e.handle({"do": "view"})
+                    if until(v): return v
+                    time.sleep(0.1)
+                self.fail(f"the page shows {v}")
+            v = view(lambda v: v["elements"]); self.assertNotIn("downloads", v)      # nothing to say costs nothing
+            done = lambda v: [d for d in v.get("downloads", []) if d["state"] == "done"]
+            for n, label in enumerate(("Link", "Tab", "Script")):
+                v = view(lambda v: any(x["label"] == label for x in v["elements"]))
+                p = e.handle({"do": "prepare", "doc": v["doc"], "id": next(x["id"] for x in v["elements"] if x["label"] == label), "act": {"do": "click"}})
+                began = time.monotonic(); e.handle({"do": "commit", "nonce": p["nonce"], "action": f"a{n}"}); self.assertLess(time.monotonic() - began, 4, label)
+                v = view(lambda v: len(done(v)) == n + 1)
+                self.assertEqual((v["page"], [x["label"] for x in v["elements"]]), (base, ["Link", "Tab", "Script"]))      # still on the page
+            # Opening the address of a file is not a page that did not open.
+            self.assertEqual(e.handle({"do": "open", "doc": v["doc"], "url": base + "att?opened", "from": [v["page"], v["query"]]}), {})
+            view(lambda v: len(done(v)) == 4)
+            got = e.handle({"do": "files"}); self.assertEqual(got["more"], 0)
+            self.assertEqual([(d["name"], d["url"], d["size"], d["got"]) for d in got["downloads"]][:2], [("report.pdf", base, len(big), len(big))] * 2)
+            script = got["downloads"][2]; self.assertEqual((script["url"], script["size"]), (base, 3)); self.assertNotIn("/", script["name"])
+            data = b""
+            while len(data) < len(big):
+                part = base64.b64decode(e.handle({"do": "fetch", "id": got["downloads"][0]["id"], "at": len(data)})["data"])
+                self.assertTrue(0 < len(part) <= x.PART); data += part
+            self.assertEqual(data, big)
+            for bad in ({"id": "../" + got["downloads"][0]["id"], "at": 0}, {"id": "nothing", "at": 0}):
+                with self.assertRaises(x.Refused): e.handle({"do": "fetch", **bad})
+            os.remove(os.path.join(folder, script["id"]))
+            with self.assertRaises(x.Refused): e.handle({"do": "fetch", "id": script["id"], "at": 0})
+        finally: b.proc.kill(); b.proc.wait(); web.shutdown()
 
     @unittest.skipUnless(os.environ.get("CHROMIUM"), "needs CHROMIUM")
     def test_a_page_that_has_only_just_begun_is_read_a_moment_later(self):

@@ -2,6 +2,7 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
+import { readDownloads, type Download } from "./files.ts";
 
 export type Facts = {
   label: string; role: string; type: string; secret: boolean; disabled: boolean; page: string; query: string;
@@ -15,7 +16,7 @@ export type Facts = {
   screen?: string; window?: string; cut?: string;                           // only for a machine known as a picture: all text on it, and a JPEG of the place if nothing is written there
   signin?: string;                                         // names the form if it only signs in and this step fills it in or sends it
 };
-export type View = { title: string; page: string; query: string; doc: string; text: string; cut?: boolean; sight?: string; loading?: boolean; frames?: { page: string; text: string }[]; asked?: { kind: string; text: string; answer: string; cut?: boolean }[]; logins?: { name: string; has?: string[] }[]; actions?: { n: number; step: string }[]; above: boolean; below: boolean;   // above, below: there is more to scroll to. cut: the text goes on. sight: of a long page, the text the window shows right now. actions: what the agent did in this job that has an effect
+export type View = { title: string; page: string; query: string; doc: string; text: string; cut?: boolean; sight?: string; loading?: boolean; frames?: { page: string; text: string }[]; asked?: { kind: string; text: string; answer: string; cut?: boolean }[]; logins?: { name: string; has?: string[] }[]; actions?: { n: number; step: string }[]; downloads?: Download[]; more?: number; files?: string[]; above: boolean; below: boolean;   // above, below: there is more to scroll to. cut: the text goes on. sight: of a long page, the text the window shows right now. actions: what the agent did in this job that has an effect
   elements: { id: number; label: string; role: string; type: string; href: string; frame?: string; away?: boolean; more?: boolean;   // frame: the embedded page it is in. away: that one is covered or outside the window right now. more: it stands in a part of the page, such as a list, that goes on below
     disabled?: boolean; secret?: boolean; checked?: boolean; value?: string; options?: string[] }[] };
 /** What to do with an element. Typing replaces what the field holds; choosing takes one entry of a list by its name;
@@ -123,7 +124,19 @@ export class Guest {
     const v = await this.ask({ do: "view" });
     if (!v.ok) throw new Error(v.why);
     this.at = { doc: String(v.doc), page: String(v.page), query: String(v.query ?? "") };
-    return v;
+    const { downloads, more, files, ...page } = v;          // `files` is for the models, and only the job says it
+    return downloads === undefined ? page : { ...page, downloads: readDownloads(downloads), more: Number(more) || 0 };
+  }
+
+  /** What the browser has downloaded, and how far each one is. */
+  async files(): Promise<{ downloads: Download[]; more: number }> {
+    const r = await this.ask({ do: "files" });
+    return r.ok ? { downloads: readDownloads(r.downloads), more: Number(r.more) || 0 } : { downloads: [], more: 0 };
+  }
+  /** A part of a finished download, or null if the VM does not give it. */
+  async fetch(id: string, at: number): Promise<Buffer | null> {
+    const r = await this.ask({ do: "fetch", id, at });
+    return r.ok && typeof r.data === "string" && /^[A-Za-z0-9+/]*={0,2}$/.test(r.data) ? Buffer.from(r.data, "base64") : null;
   }
 
   async screen(target: { doc: string; id: number } | null = null): Promise<Screen> {

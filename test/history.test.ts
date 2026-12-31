@@ -144,3 +144,11 @@ test("the entry of a job that cannot be read today stays, and comes back", async
     p.key.there = true; await s.save([job("c")]); assert.equal(p.files().length, 2); assert.deepEqual(ids(await p.start().load()), ["a", "c"]); assert.deepEqual(p.files(), ["jobs"]);
   } finally { p.end(); }
 });
+test("the files of a job stay with it in the list, each part with the type it must have", async () => {
+  const p = place(); try {
+    const held = { id: "f1", name: "a.pdf", size: 3, site: "shop.example", until: 5 }, saved = { id: "f2", name: "b", size: 0, site: "", saved: true }, gone = { id: "f3", name: "c", size: 9, site: "", why: "the download failed" };
+    await p.start().save([{ ...job("a"), files: [{ ...held, path: "/Users/someone/x" }, saved, gone, { id: "../x", name: "d", size: 1 }, { id: "f4", name: 7, size: 1 }, null] }, job("b")]);
+    const [a, b] = (await p.start().load()).jobs;
+    assert.deepEqual(a!.files, [held, saved, gone]); assert.equal(b!.files, undefined);
+  } finally { p.end(); }
+});

@@ -18,8 +18,9 @@ packages: [xserver-xorg-core, xserver-xorg-legacy, xserver-xorg-input-libinput, 
 write_files:
   - {path: /etc/X11/Xwrapper.config, content: "allowed_users=anybody\nneeds_root_rights=yes\n"}
   # The browser looks for no updates by itself: each VM lives for one job, and the image is rebuilt instead.
+  # A PDF is downloaded instead of shown, so that it reaches the person as a file of the job.
   - path: /etc/chromium/policies/managed/hangardive.json
-    content: '{"ComponentUpdatesEnabled": false, "ExtensionInstallBlocklist": ["*"], "MetricsReportingEnabled": false, "SafeBrowsingProtectionLevel": 0, "SearchSuggestEnabled": false, "NetworkPredictionOptions": 2, "DnsOverHttpsMode": "off", "BrowserSignin": 0, "PasswordManagerEnabled": false, "DefaultNotificationsSetting": 2, "DefaultGeolocationSetting": 2}'
+    content: '{"ComponentUpdatesEnabled": false, "ExtensionInstallBlocklist": ["*"], "MetricsReportingEnabled": false, "SafeBrowsingProtectionLevel": 0, "SearchSuggestEnabled": false, "NetworkPredictionOptions": 2, "DnsOverHttpsMode": "off", "BrowserSignin": 0, "PasswordManagerEnabled": false, "DefaultNotificationsSetting": 2, "DefaultGeolocationSetting": 2, "AlwaysOpenPdfExternally": true}'
   - path: /opt/hangardive/session
     permissions: '0755'
     content: |
