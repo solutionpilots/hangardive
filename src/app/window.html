@@ -9,10 +9,14 @@
 <body class="idle">
 <nav aria-label="Jobs">
   <button id="fresh" class="item"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>New job</button>
-  <h2 id="next-title" hidden>Next</h2>
+  <button id="open-templates" class="item"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 2.5h9v11h-9zM6 5.5h4M6 8h4M6 10.5h2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>Templates</button>
+  <div id="next-head" hidden><h2 id="next-title">Next</h2><button id="pause" title="The running job goes on, but no other one starts by itself">Pause</button></div>
+  <div id="checks-first" role="status"></div>
   <div id="next" role="list" aria-labelledby="next-title"></div>
+  <label id="keep" hidden>After an answer<select id="keep-page"><option value="">Start the next job right away</option><option value="keep">Keep the page open</option></select></label>
   <h2 id="jobs-title" hidden>Jobs</h2>
   <div id="jobs"></div>
+  <details id="archive-box" hidden><summary></summary><input id="find" type="search" placeholder="Search the archive" aria-label="Search the archive" spellcheck="false"><div id="archived"></div></details>
   <p id="kept" role="status" hidden></p>
   <div id="update" role="status" hidden><p></p><div><button id="update-skip" hidden>Skip</button><button id="update-go" class="go">Restart</button></div></div>
   <button id="open-settings" class="item"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 5h6M12 5h2M2 11h2M8 11h6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="10" cy="5" r="1.9" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="6" cy="11" r="1.9" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>Settings</button>
@@ -31,12 +35,16 @@
           <details id="trail" open><summary></summary><ol id="steps" aria-label="Steps"></ol></details>
           <p id="busy" hidden><span></span><b id="busy-text"></b></p>
           <div id="result" role="region" aria-label="Answer"></div>
+          <p id="missing" role="status"></p>
           <div id="proof" class="proof" role="region" aria-label="Where the answer comes from"></div>
-          <div id="after"><p id="ended"></p><button id="back" hidden>Review Restore Points</button><button id="copy" hidden>Copy</button></div>
+          <section id="files" aria-label="Files" hidden><header><h3>Files</h3><button id="save-all">Save All…</button></header><ul></ul><p id="files-unsure" role="status" hidden>The browser could not say what was downloaded: files may be missing.</p><p id="files-said" role="status"></p></section>
+          <p id="used"></p>
+          <div id="after"><p id="ended"></p><button id="back" hidden>Review Restore Points</button><button id="copy" hidden>Copy</button><button id="to-template" hidden>Save as Template</button><button id="put-away" hidden>Archive</button></div>
           <section class="card" id="unclear" aria-label="Check the last step" hidden>
             <h2>Check whether this happened</h2>
             <p id="unclear-step"></p>
             <p>HangarDive does not know whether the last step went through. Before you start the job again, look where it would show, such as your orders, your sent messages or your account.</p>
+            <div class="end" id="unclear-end"><p>Until you have checked it, no other job starts by itself.</p><button id="checked" class="go">Checked, Continue</button></div>
           </section>
           <section class="card" id="ask" aria-label="Approval" hidden>
             <h2 id="question"></h2>
@@ -83,6 +91,8 @@
             <button type="button" class="pick" id="checks"><span>Checked by</span> <b></b></button>
             <button type="button" id="finish" class="end-job" hidden>Finish</button>
             <button type="button" id="stop" class="end-job" title="Stop the job" hidden><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect x="1" y="1" width="10" height="10" rx="2" fill="currentColor"/></svg>Stop</button>
+            <button type="button" class="pick" id="mic-cancel" title="Throw the recording away (Escape)" aria-label="Cancel the recording" hidden>×</button>
+            <button type="button" class="pick" id="mic" title="Speak" hidden><svg width="13" height="15" viewBox="0 0 13 15" aria-hidden="true"><path d="M6.5 1.2a2.2 2.2 0 0 1 2.2 2.2v3.4a2.2 2.2 0 0 1-4.4 0V3.4a2.2 2.2 0 0 1 2.2-2.2zM2 7a4.5 4.5 0 0 0 9 0M6.5 11.5v2.3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg> <b id="mic-to"></b></button>
             <button class="go round" id="go" aria-label="Start" title="Start"><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 13V1.5M2 6.5l5-5 5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
           </div>
         </form>
@@ -92,6 +102,7 @@
     </section>
     <section id="live" aria-label="Live view" hidden>
       <div id="bar"><p id="page"></p><button id="take" hidden>Take Over</button><button id="paste" hidden title="Types the text from the clipboard of your Mac">Paste</button><button id="give" class="go" hidden title="Command-Escape">Give Back</button></div>
+      <p id="real" hidden></p>
       <div id="stage" tabindex="-1">
         <img id="screen" alt="Browser in the VM" hidden>
         <svg id="pointer" width="22" height="28" viewBox="0 0 22 28" aria-hidden="true" hidden><path d="M2 2v20l5-5 4 9 4-2-4-8h7z"/></svg>
@@ -104,8 +115,37 @@
     </section>
   </main>
 </div>
+<dialog id="templates" aria-labelledby="t-title">
+  <div class="head"><h2 id="t-title">Templates</h2><button type="button" id="t-close">Close</button></div>
+  <p id="t-problem" role="alert"></p>
+  <div id="t-list">
+    <button type="button" id="t-new">New Template</button>
+    <ul id="t-own"></ul>
+    <h3>Examples</h3>
+    <ul id="t-examples"></ul>
+  </div>
+  <form id="t-edit" autocomplete="off" hidden>
+    <label>Name<input id="t-name" maxlength="60" required></label>
+    <label>Job<textarea id="t-text" rows="4" maxlength="4000" required placeholder="Get the invoice from {provider} for {month}."></textarea></label>
+    <p>A word in braces, such as {month}, becomes a field to fill in. Passwords belong in the saved logins, not in a template.</p>
+    <label>Where it runs<select id="t-place" required></select></label>
+    <label>Model that acts<select id="t-acts" required></select></label>
+    <label>Model that checks<select id="t-checks" required></select></label>
+    <label>What the result should be (optional)<input id="t-want" maxlength="500"></label>
+    <label>Table with these columns (optional, separated by commas)<input id="t-columns" placeholder="Date, Amount, Source"></label>
+    <div class="end"><p></p><button type="button" class="back">Back</button><button class="go">Save</button></div>
+  </form>
+  <form id="t-use" autocomplete="off" hidden>
+    <div id="t-fields"></div>
+    <p>Passwords belong in the saved logins, not in these fields.</p>
+    <p id="t-finished"></p>
+    <p id="t-sees"></p>
+    <div class="end"><p></p><button type="button" class="back">Back</button><button class="go" id="t-start">Start</button></div>
+  </form>
+</dialog>
 <script src="picker.js"></script>
 <script src="words.js"></script>
 <script src="window.js"></script>
+<script src="templates.js"></script>
 </body>
 </html>

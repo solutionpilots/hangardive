@@ -24,6 +24,8 @@ If a form has filled hidden fields with secrets, such as a code, the question sa
 
 **Your own words:** in the settings you can add words, such as the name of a client. A step asks if one of them is in the button, its form, its destination, or the text around it. For the same button you can still allow it for the rest of the job.
 
+On a [connected computer](computers.md) every single step asks, also scrolling and moving the pointer, and there is no approval for the rest of the job.
+
 ## Text to new websites
 
 A [workspace](workspaces.md) and Default can ask before the agent gives text to a website you have not allowed yet. It is off at first: switch it on in **Settings, Workspaces**, under **Text to new websites**.

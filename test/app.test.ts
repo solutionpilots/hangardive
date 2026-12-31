@@ -1,8 +1,9 @@
 // The real app with the real VM. Needs scripts/build.sh and scripts/make-image.sh. Run: npm run test:app
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { createInterface } from "node:readline";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
@@ -21,14 +22,21 @@ const status = (t: RegExp) => win.waitForFunction((r) => new RegExp(r).test(docu
 const panel = async () => { for (;;) { const p = app.windows().find((w) => w.url().endsWith("/panel.html")); if (p) return p; await new Promise((ok) => setTimeout(ok, 50)); } };
 const press = async (button: string) => { const p = await panel(); await p.waitForSelector(`${button}:enabled`, { state: "visible" }); await p.click(button); };
 
+/** In place of the speech model: one small file from the fake server of the voice test. */
+const WEIGHTS = "w".repeat(3000);
+let modelAt = "";
 let feed: ReturnType<typeof createServer>; const feedAt = () => `http://127.0.0.1:${(feed.address() as any).port}/update.json`;
+/** What the app hears in place of the microphone. */
+const spoken = join(data, "spoken.wav");
 before(async () => {
-  feed = createServer((_, r) => { r.end(JSON.stringify({ currentRelease: "9.8.7", releases: [{ version: "9.8.7", updateTo: { version: "9.8.7", url: feedAt().replace("update.json", "v9/HangarDive.zip"), minimumSystemVersion: "15.0", sha256: "a".repeat(64) } }] })); });
+  execFileSync("say", ["-v", "Samantha", "-o", spoken, "--data-format=LEI16@16000", "Open the orders page."]);
+  feed = createServer((q, r) => { if (q.url === "/model/weights.bin") return r.end(WEIGHTS); r.end(JSON.stringify({ currentRelease: "9.8.7", releases: [{ version: "9.8.7", updateTo: { version: "9.8.7", url: feedAt().replace("update.json", "v9/HangarDive.zip"), minimumSystemVersion: "15.0", sha256: "a".repeat(64) } }] })); });
   await new Promise<void>((ok) => feed.listen(0, "127.0.0.1", ok)); feed.unref();
+  writeFileSync(join(data, "speech.json"), JSON.stringify({ id: "tiny", folder: "tiny", program: "tiny", words: true, name: "Tiny", license: "none", about: "", from: feedAt().replace("update.json", "model/"), files: [{ path: "weights.bin", size: WEIGHTS.length, sha256: createHash("sha256").update(WEIGHTS).digest("hex") }] }));
   await launch();
 });
 async function launch() {
-  app = await _electron.launch({ args: [".", "--background", "--use-mock-keychain", `--user-data-dir=${data}`], colorScheme: null, env: { ...process.env, HANGARDIVE_TEST_PAGE: "1", HANGARDIVE_TEST_FEED: feedAt(), HANGARDIVE_OP: resolve("test/bin/op"), OP_LOG: join(data, "op.log"), HANGARDIVE_PROGRAMS: resolve("test/bin/programs"), PROGRAMS_LOG: join(data, "claude.log") } as Record<string, string> });      // follows the system like the real app
+  app = await _electron.launch({ args: [".", "--background", "--use-mock-keychain", `--user-data-dir=${data}`], colorScheme: null, env: { ...process.env, HANGARDIVE_TEST_PAGE: "1", HANGARDIVE_VOICE_FILE: spoken, HANGARDIVE_RECOGNIZER: resolve("test/bin/fake-parakeet"), HANGARDIVE_SPEECH_MODEL: join(data, "speech.json"), HANGARDIVE_FAKE_LOG: join(data, "recognised.log"), HANGARDIVE_TEST_FEED: feedAt(), HANGARDIVE_OP: resolve("test/bin/op"), OP_LOG: join(data, "op.log"), HANGARDIVE_PROGRAMS: resolve("test/bin/programs"), PROGRAMS_LOG: join(data, "claude.log") } as Record<string, string> });      // follows the system like the real app
   app.context().setDefaultTimeout(20000); win = await app.firstWindow();
   // Whether the window is in front must not depend on what else happens on this Mac.
   await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0] as any; w.isFocused = () => false; w.emit("blur"); });
@@ -248,6 +256,52 @@ test("a model that does not answer: a short failure is waited out, a refused key
   // Without a key again, as the other tests expect it.
   const last = await openSettings(); await last.evaluate(() => (window as any).settings.remove("local")); await last.close(); server.closeAllConnections(); server.close();
 });
+test("the limit of model calls: the job pauses at it, sleeping and unlocking do not end that, and Continue in the window or the panel allows as many again", async () => {
+  let asked = 0; const server = createServer(async (q, r) => {
+    if (q.method === "GET") { r.writeHead(404); return r.end(); }
+    for await (const _ of q); asked++;
+    r.writeHead(200, { "content-type": "text/event-stream" }); r.end(`data: ${JSON.stringify({ model: "fake", choices: [{ index: 0, delta: { content: JSON.stringify(asked < 3 ? { step: "wait", id: 0, text: "", note: "", more: [] } : { step: "done", id: 0, text: "", note: "All read", more: [] }) }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
+  });
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok)); const url = `http://127.0.0.1:${(server.address() as any).port}/v1`, s = await openSettings();
+  await s.evaluate(async (url) => { const w = (window as any).settings, r = { provider: "local", model: "fake" }; await w.save({ id: "local", name: "Local", style: "chat", url, models: ["fake"] }, ""); await w.role("acts", r); await w.role("checks", r); }, url);
+  await s.click("[data-tab=models]"); assert.equal(await s.inputValue("#calls"), "500"); await s.fill("#calls", "0"); await s.press("#calls", "Tab"); await s.waitForFunction(() => /whole number/.test(document.getElementById("notice")!.textContent!)); assert.equal(await s.inputValue("#calls"), "500");
+  await s.fill("#calls", "1"); await s.press("#calls", "Tab"); await s.waitForFunction(async () => (await (window as any).settings.get()).ok.calls === 1); await s.close();
+  await app.evaluate(({ Menu }) => { const g = globalThis as any, real = Menu.buildFromTemplate; Menu.buildFromTemplate = ((t: any) => { g.menu = t; return real.call(Menu, t); }) as typeof real; });
+  await win.click("#fresh"); await win.fill("#what", "Read the page"); await win.waitForFunction(() => !(document.getElementById("go") as HTMLButtonElement).disabled); await win.click("#go");
+  const paused = (limit: number) => win.waitForFunction((t) => document.getElementById("paused-why")!.textContent === t && !document.getElementById("paused")!.hidden, `This job reached its limit of ${limit} model call${limit === 1 ? "" : "s"}. Continue allows 1 more.`, { timeout: 40000 });
+  await paused(1); assert.match((await win.textContent("#used"))!, /^Agent: 1 call, about [\d.]+k? tokens, cost unknown$/); await shot("limit");
+  await app.evaluate(({ powerMonitor }) => { for (const e of ["suspend", "resume", "lock-screen", "unlock-screen"]) powerMonitor.emit(e as "resume"); }); await win.waitForTimeout(1000);
+  await paused(1); assert.equal(asked, 1);
+  // The menu does not go on blind: at a limit it opens the window, which says what Continue allows.
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).menu.map((m: any) => m.label).filter((l: string) => /Continue|Limit/.test(l ?? ""))), ["Review Limit…"]);
+  // A Continue that names another job or another pause does nothing.
+  const stale = () => win.evaluate("Promise.all([window.hangardive.resume('other', cur.pause), window.hangardive.resume(cur.id, cur.pause - 1), window.hangardive.resume()])");
+  await stale(); await win.waitForTimeout(500); await paused(1); assert.equal(asked, 1);
+  await win.click("#resume"); await paused(2); assert.equal(asked, 2);
+  await stale(); await win.waitForTimeout(500); await paused(2); assert.equal(asked, 2);
+  await press("#yes"); await status(/^Done/); assert.equal(asked, 3); assert.match((await win.textContent("#used"))!, /^Agent: 3 calls, about [\d.]+k? tokens, cost unknown$/); assert.deepEqual(copies(), []);
+  const last = await openSettings(); await last.evaluate(async () => { const w = (window as any).settings; await w.calls(500); await w.remove("local"); }); await last.close(); server.closeAllConnections(); server.close();
+});
+test("the limit in money: without a price nothing is sent until the person entered one or goes on without, and at the limit the job pauses", async () => {
+  let asked = 0; const server = createServer(async (q, r) => {
+    if (q.method === "GET") { r.writeHead(404); return r.end(); }
+    for await (const _ of q); asked++;
+    r.writeHead(200, { "content-type": "text/event-stream" }); r.end(`data: ${JSON.stringify({ model: "fake", choices: [{ index: 0, delta: { content: JSON.stringify(asked < 2 ? { step: "wait", id: 0, text: "", note: "", more: [] } : { step: "done", id: 0, text: "", note: "All read", more: [] }) }, finish_reason: "stop" }] })}\n\ndata: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 20000, completion_tokens: 0 } })}\n\ndata: [DONE]\n\n`);
+  });
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok)); const url = `http://127.0.0.1:${(server.address() as any).port}/v1`, s = await openSettings();
+  await s.evaluate(async (url) => { const w = (window as any).settings, r = { provider: "local", model: "fake" }; await w.save({ id: "local", name: "Local", style: "chat", url, models: ["fake"] }, ""); await w.role("acts", r); await w.role("checks", r); }, url);
+  await s.click("[data-tab=models]"); assert.equal(await s.inputValue("#money"), ""); await s.fill("#money", "0.01"); await s.press("#money", "Tab"); await s.waitForFunction(async () => (await (window as any).settings.get()).ok.money === 0.01);
+  await win.click("#fresh"); await win.fill("#what", "Read the page"); await win.waitForFunction(() => !(document.getElementById("go") as HTMLButtonElement).disabled); await win.click("#go");
+  const why = (of: RegExp) => win.waitForFunction((t) => new RegExp(t).test(document.getElementById("paused-why")!.textContent!) && !document.getElementById("paused")!.hidden, of.source, { timeout: 40000 });
+  await why(/^No price is known for fake/); assert.equal(asked, 0);
+  // A dollar per million tokens in, entered while the job waits: 20 000 tokens are two cents.
+  await s.fill('[aria-label="In price of fake"]', "1"); await s.fill('[aria-label="Out price of fake"]', "5"); await s.press('[aria-label="Out price of fake"]', "Tab");
+  await s.waitForFunction(async () => (await (window as any).settings.get()).ok.prices[0].own?.[1] === 5); if (pictures) await s.screenshot({ path: `${pictures}/prices.png` }); await s.close();
+  await win.click("#resume"); await why(/^This job reached its limit of \$0\.01: about \$0\.02 by estimate\. Continue allows \$0\.01 more\.$/); assert.equal(asked, 1);
+  assert.equal(await win.textContent("#used"), "Agent: 1 call, 20.0k tokens, about $0.02"); await shot("money");
+  await win.click("#resume"); await why(/limit of \$0\.02/); await win.click("#resume"); await status(/^Done/); assert.equal(asked, 2);
+  const last = await openSettings(); await last.evaluate(async () => { const w = (window as any).settings; await w.money(null); await w.price("local", "fake", null); await w.remove("local"); }); await last.close(); server.closeAllConnections(); server.close();
+});
 test("after the answer the page stays open: ask more in the same thread, start another job, or finish", async () => {
   const server = createServer(async (q, r) => {
     if (q.method === "GET") { r.writeHead(404); return r.end(); }
@@ -332,6 +386,20 @@ test("another program hands over a job: allowed by the person, approved by the p
   assert.match((await win.textContent("#proof"))!, /Quotes from the pages.*HangarDive test page.*Steps with an effect.*Clicked “Pay invoice”.*Carried out.*Confirmed by the website: .*Paid 1/s); assert.doesNotMatch((await win.textContent("#proof"))!, /money/); await shot("proof");
   assert.match(jobs.at(-1)!, /saved login “Shop”.*Added later: Only one invoice\nAdded later: Be quick/s);
   assert.equal((await call("list_jobs")).length, 1);
+  // The access ends when the job is no longer among the last 30 that the app keeps.
+  const run = () => win.evaluate(async () => { const h = (window as any).hangardive; await h.start("pay"); await h.stop((await h.state()).id); while (!["stopped", "failed"].includes((await h.state()).status)) await new Promise((ok) => setTimeout(ok, 20)); });
+  for (let i = 0; i < 30; i++) await run();
+  assert.deepEqual(await call("list_jobs"), []); assert.match(await call("get_result", { job: j.job }), /no such job/);
+  // Deleting another one does not open it again.
+  await win.evaluate(async () => { const h = (window as any).hangardive; await h.remove((await h.past())[3].id); });
+  assert.deepEqual(await call("list_jobs"), []); assert.match(await call("get_result", { job: j.job }), /no such job/);
+  // Archiving the oldest job waits behind a write while a new job starts: it does not drop out meanwhile, and it is archived when the app says so.
+  await app.evaluate(({ safeStorage }) => { const g = globalThis as any, real = safeStorage.encryptStringAsync; g.seal = real; safeStorage.encryptStringAsync = async (t: string) => { await new Promise((ok) => setTimeout(ok, 1500)); return real.call(safeStorage, t); }; });
+  await run();
+  const archived = await win.evaluate(async () => { const h = (window as any).hangardive, oldest = (await h.past()).at(-1).id, done = h.archive(oldest).then(() => "", (e: Error) => e.message); await h.start("pay"); return { said: await done, held: (await h.past()).some((x: any) => x.id === oldest && x.archived) }; });
+  assert.deepEqual(archived, { said: "", held: true });
+  await app.evaluate(({ safeStorage }) => { safeStorage.encryptStringAsync = (globalThis as any).seal; });
+  await win.evaluate(async () => { const h = (window as any).hangardive; await h.stop((await h.state()).id); while (!["stopped", "failed"].includes((await h.state()).status)) await new Promise((ok) => setTimeout(ok, 20)); for (const past of await h.past()) await h.remove(past.id); await h.remove((await h.state()).id); });
   await app.evaluate(() => { (globalThis as any).asked = []; }); p.kill(); server.closeAllConnections(); server.close();
 });
 test("everything allowed in the browser: the warning, Touch ID, then a payment without a question and without the second model", async () => {
@@ -499,6 +567,21 @@ test("Refuse is shown as refused, not as done", async () => {
   await start("pay"); await status(/Waiting for approval/);
   await win.click("#no"); await status(/^Stopped: you refused the step/);
 });
+test("a download comes with the answer, and only a click brings it to the Mac, marked and without replacing anything", async () => {
+  const held = () => (existsSync(join(data, "files")) ? readdirSync(join(data, "files")) : []), folder = mkdtempSync(join(tmpdir(), "got-")); writeFileSync(join(folder, "test-report.csv"), "mine");
+  await start("report"); await status(/Waiting for approval/); assert.equal(await win.textContent("#question"), "Click “Download report”?"); await win.click("#yes"); await status(/^Done/);
+  const row = win.locator("#files li"); assert.equal(await row.count(), 1); assert.match((await row.textContent())!, /test-report\.csv.*CSV · 3\.0 MB · kept until /);
+  assert.equal(held().length, 1); assert.doesNotMatch(readFileSync(join(data, "files", held()[0]!), "latin1"), /a;b\na;b/); assert.deepEqual(readdirSync(folder), ["test-report.csv"]); await shot("files");
+  await app.evaluate(({ dialog }, to) => { dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [to] })) as any; }, folder);
+  await row.locator("button").click(); await win.waitForFunction(() => /Saved to/.test(document.querySelector("#files-said")!.textContent!));
+  assert.match((await win.textContent("#files-said"))!, /Saved to .*“test-report\.csv” is there as “test-report 2\.csv”/); assert.equal(await row.locator("button").count(), 0); assert.deepEqual(held(), []);
+  assert.equal(readFileSync(join(folder, "test-report.csv"), "utf8"), "mine"); assert.equal(readFileSync(join(folder, "test-report 2.csv"), "utf8"), "a;b\n".repeat(750000));
+  assert.match(execFileSync("/usr/bin/xattr", ["-p", "com.apple.quarantine", join(folder, "test-report 2.csv")], { encoding: "utf8" }), /HangarDive/);
+  // A file that was not saved goes with its job.
+  await start("report"); await status(/Waiting for approval/); await win.click("#yes"); await status(/^Done/); assert.equal(held().length, 1);
+  await win.evaluate(async () => { const h = (window as any).hangardive; await h.remove((await h.state()).id); }); assert.deepEqual(held(), []);
+  rmSync(folder, { recursive: true, force: true });
+});
 test("quitting the app during a job leaves nothing behind", async () => {
   await start("pay"); await status(/Waiting for approval/);
   await app.close();
@@ -515,4 +598,149 @@ test("the list of jobs is there again after a restart, encrypted, and what is de
   await win.waitForTimeout(800); await list.first().hover(); await list.first().locator(".remove").click(); await win.waitForFunction((n) => document.querySelectorAll("#jobs > div").length === n, n - 1);
   await app.close(); await launch(); await win.waitForFunction(() => document.querySelectorAll("#jobs > div").length); assert.deepEqual(await past(), rest); assert.ok(!rest.includes(gone));
   await win.evaluate(async (all) => { for (const id of all) await (window as any).hangardive.remove(id); }, rest); await app.close(); assert.equal(existsSync(kept), false); await launch();
+});
+test("a job that ran when the app was killed is in the list afterwards, and that jobs are kept is said once", async () => {
+  const entries = () => readdirSync(data).filter((f) => f.startsWith("jobs.running-")), says = () => win.evaluate(() => (window as any).hangardive.kept());
+  rmSync(join(data, "told-jobs-kept"), { force: true }); await start("pay"); await status(/Waiting for approval/); while (!entries().length) await win.waitForTimeout(50);
+  assert.doesNotMatch(readFileSync(join(data, entries()[0]), "latin1"), /invoice/); assert.equal(await says(), "");
+  const gone = new Promise((ok) => app.process().once("exit", ok)); app.process().kill("SIGKILL"); await gone; await launch();
+  const list = win.locator("#jobs > div"); await list.first().locator("button").first().click(); await status(/^Failed: HangarDive was closed before it could keep the end of this job/);
+  assert.match((await win.textContent("#steps"))!, /HangarDive was closed/); assert.deepEqual(entries(), []);
+  assert.match((await win.textContent("#ended"))!, /Nobody checked whether the VM was deleted/);      // and nobody saw it happen
+  // The next list that is written says it, and only the first time.
+  await start("pay"); await status(/Waiting for approval/); await win.click("#stop"); await win.waitForFunction(() => /keeps your jobs on this Mac, encrypted/.test(document.getElementById("kept")!.textContent!)); assert.deepEqual(entries(), []);
+  await app.close(); await launch(); await start("pay"); await status(/Waiting for approval/); await win.click("#stop"); await status(/^Stopped/); await win.waitForTimeout(500); assert.equal(await says(), "");
+  await win.evaluate(async () => { const h = (window as any).hangardive; for (const p of await h.past()) await h.remove(p.id); const now = await h.state(); if (now) await h.remove(now.id); });
+});
+test("writing the running job down takes long: the job does not wait, and the person is told until it is written", async () => {
+  const says = () => win.evaluate(() => (window as any).hangardive.kept()), run = () => win.evaluate(async () => { const h = (window as any).hangardive; await h.start("pay"); await h.stop((await h.state()).id); });
+  await run(); await status(/^Stopped/); await run(); await status(/^Stopped/); await win.waitForTimeout(500);
+  await app.evaluate(({ safeStorage }) => { const g = globalThis as any, real = safeStorage.encryptStringAsync; g.seal = real; safeStorage.encryptStringAsync = async (t: string) => { await new Promise((ok) => setTimeout(ok, 2500)); return real.call(safeStorage, t); }; });
+  // A write of the list is ahead of the step's: done first, it does not take the warning back.
+  await win.evaluate(async () => { const h = (window as any).hangardive; void h.remove((await h.past()).at(-1).id); await h.start("pay"); });
+  await win.waitForFunction(() => /Saving takes long/.test(document.getElementById("kept")!.textContent!)); await win.waitForTimeout(1500); assert.match(await says(), /Saving takes long/);
+  await app.evaluate(({ safeStorage }) => { safeStorage.encryptStringAsync = (globalThis as any).seal; });
+  await win.waitForFunction(() => !/Saving takes long/.test(document.getElementById("kept")!.textContent!)); await win.click("#stop"); await status(/^Stopped/);
+  await win.evaluate(async () => { const h = (window as any).hangardive; for (const past of await h.past()) await h.remove(past.id); await h.remove((await h.state()).id); });
+});
+test("an ended job can be archived: it leaves the list, is found by search, outlives a restart and can be deleted", async () => {
+  let list = win.locator("#jobs > div"), away = win.locator("#archived > div");
+  await start("pay"); await status(/Waiting for approval/); assert.ok(await win.isHidden("#put-away")); assert.ok(await win.isHidden("#archive-box"));
+  await assert.rejects(win.evaluate(async () => { const h = (window as any).hangardive; await h.archive((await h.state()).id); }), /still runs/);
+  await win.click("#stop"); await status(/^Stopped/); while (!existsSync(join(data, "jobs"))) await win.waitForTimeout(50);
+  // If it cannot be stored, nothing moves and the person is told.
+  mkdirSync(join(data, "jobs.new")); await win.click("#put-away"); await win.waitForFunction(() => /was not archived, as the list could not be saved/.test(document.getElementById("models")!.textContent!));
+  assert.equal(await list.count(), 1); assert.ok(await win.isHidden("#archive-box")); rmSync(join(data, "jobs.new"), { recursive: true });
+  await win.click("#put-away"); await win.waitForSelector("#hello", { state: "visible" }); await win.waitForFunction(() => !document.querySelector("#jobs > div"));
+  assert.equal(await win.textContent("#archive-box summary"), "Archive (1)"); await win.click("#archive-box summary"); await shot("archive");
+  await win.fill("#find", "nothing like this"); assert.equal(await away.count(), 0); await win.fill("#find", "INVOICE"); assert.equal(await away.count(), 1); await win.fill("#find", "");
+  await app.close(); await launch(); await win.waitForSelector("#archive-box:not([hidden])"); list = win.locator("#jobs > div"); away = win.locator("#archived > div"); assert.equal(await list.count(), 0);
+  await win.click("#archive-box summary"); await away.first().locator("button").first().click(); await status(/^Stopped/); assert.ok(await win.isHidden("#put-away"));
+  await away.first().hover(); await away.first().locator(".remove").click(); await win.waitForFunction(() => document.getElementById("archive-box")!.hidden); assert.equal(existsSync(join(data, "jobs")), false);
+});
+test("a job that has ended normally is still in the list after a restart", async () => {
+  const server = createServer(async (q, r) => {
+    if (q.method === "GET") { r.writeHead(404); return r.end(); }
+    for await (const _ of q);
+    r.writeHead(200, { "content-type": "text/event-stream" }); r.end(`data: ${JSON.stringify({ model: "fake", choices: [{ index: 0, delta: { content: JSON.stringify({ step: "done", id: 0, text: "", note: "Hello", more: [] }) }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
+  });
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok)); const url = `http://127.0.0.1:${(server.address() as any).port}/v1`, s = await openSettings();
+  await s.evaluate(async (url) => { const w = (window as any).settings, r = { provider: "local", model: "fake" }; await w.save({ id: "local", name: "Local", style: "chat", url, models: ["fake"] }, ""); await w.role("acts", r); await w.role("checks", r); }, url); await s.close();
+  await win.click("#fresh"); await win.fill("#what", "Say hello"); await win.waitForFunction(() => !(document.getElementById("go") as HTMLButtonElement).disabled); await win.click("#go"); await status(/^Done/);
+  await app.close(); await launch(); await win.waitForFunction(() => document.querySelectorAll("#jobs > div").length, null, { timeout: 5000 });
+  const kept = await win.evaluate(async () => (await (window as any).hangardive.past()).map((p: any) => p.title)); assert.equal(kept[0], "Say hello");
+  const last = await openSettings(); await last.evaluate(async () => { await (window as any).settings.remove("local"); }); await last.close(); server.closeAllConnections(); server.close();
+});
+test("a job killed while it was paused is kept with the calls it made, also those that no step came after, and is not paused any more", async () => {
+  const server = createServer(async (q, r) => { for await (const _ of q); r.writeHead(q.method === "GET" ? 404 : 401, { "content-type": "application/json" }); r.end("{}"); });
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok)); const url = `http://127.0.0.1:${(server.address() as any).port}/v1`, s = await openSettings();
+  await s.evaluate(async (url) => { const w = (window as any).settings, r = { provider: "local", model: "fake" }; await w.save({ id: "local", name: "Local", style: "chat", url, models: ["fake"] }, ""); await w.role("acts", r); await w.role("checks", r); }, url); await s.close();
+  await win.click("#fresh"); await win.fill("#what", "Count my calls"); await win.waitForFunction(() => !(document.getElementById("go") as HTMLButtonElement).disabled); await win.click("#go"); await status(/^Paused/);
+  const used = (await win.textContent("#used"))!; assert.match(used, /^Agent: 1 call, /);
+  await win.waitForTimeout(1500); const gone = new Promise((ok) => app.process().once("exit", ok)); app.process().kill("SIGKILL"); await gone; await launch();
+  await win.locator("#jobs > div", { hasText: "Count my calls" }).locator("button").first().click(); await status(/^Failed: HangarDive was closed/);
+  assert.equal(await win.textContent("#used"), used); assert.ok(await win.isHidden("#paused"));
+  const last = await openSettings(); await last.evaluate(async () => { await (window as any).settings.remove("local"); }); await last.close(); server.closeAllConnections(); server.close();
+});
+
+test("voice: a question before the first recording goes to a provider, both ways put text into the field, cancel does not, and no page gets the microphone", async () => {
+  // Asked, not opened: this never touches the microphone.
+  assert.deepEqual(await win.evaluate(async () => Promise.all(["microphone", "camera"].map(async (name) => (await navigator.permissions.query({ name: name as PermissionName })).state))), ["denied", "denied"]);
+  let sent = 0, got = "";
+  const server = createServer((q, r) => { q.on("data", (d) => { got += d.toString("latin1"); }).on("end", () => { if (q.method === "POST") sent++; r.setHeader("content-type", "application/json"); r.end(JSON.stringify(q.url!.endsWith("/models") ? { data: [{ id: "whisper-1" }] } : { text: "words from the provider" })); }); });
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok)); server.unref();
+  await app.evaluate(({ dialog }) => { const g = globalThis as any; g.shown = []; g.show = dialog.showMessageBox; (dialog as any).showMessageBox = async (_: unknown, o: any) => { g.shown.push(o.message); return { response: 0 }; }; });
+  assert.equal(await win.isVisible("#mic"), false);      // off until the person has chosen
+  const opened = app.waitForEvent("window"); await win.evaluate(() => (window as any).hangardive.settings("voice")); const s = await opened;
+  await s.waitForSelector("#voice-kind");
+  await s.evaluate((url) => (window as any).settings.save({ id: "voicefake", name: "Voice fake", style: "chat", url, models: [] }, ""), `http://127.0.0.1:${(server.address() as any).port}/v1`);
+  await s.reload(); await s.click("[data-tab=voice]"); await s.selectOption("#voice-kind", "provider");
+  await s.waitForSelector("#voice-to option[value=voicefake]", { state: "attached" }); await s.selectOption("#voice-to", "voicefake");
+  await s.waitForFunction(() => (document.getElementById("voice-model") as HTMLSelectElement).value === "whisper-1");
+  await s.fill("#voice-words", "Zynqora, Quiring"); await s.press("#voice-words", "Tab");
+  const label = (t: string) => win.waitForFunction((t) => document.getElementById("mic-to")!.textContent!.includes(t), t);
+  const speak = async () => { await win.click("#mic"); await label("Stop"); await win.click("#mic"); };
+  const holds = (t: RegExp) => win.waitForFunction((r) => new RegExp(r, "i").test((document.getElementById("what") as HTMLTextAreaElement).value), t.source);
+  await win.fill("#what", "Typed."); await label("Voice fake");
+  await speak(); await holds(/^Typed\. words from the provider$/);
+  assert.deepEqual([await app.evaluate(() => (globalThis as any).shown), sent, /Zynqora, Quiring/.test(got)], [["Send your recordings to Voice fake?"], 1, true]);
+  await win.click("#mic"); await label("Stop · 0:01"); await win.press("#what", "Escape"); await label("Voice fake"); assert.equal(sent, 1);
+  await win.click("#mic"); await label("Stop"); await win.click("#mic-cancel"); await label("Voice fake"); assert.equal(sent, 1);
+  await s.selectOption("#voice-kind", "apple"); await label("This Mac"); await s.waitForFunction(() => /cannot use/.test(document.getElementById("voice-note")!.textContent!));
+  await s.selectOption("#voice-lang", "en_US"); await win.fill("#what", ""); await speak(); await holds(/open the orders page/);
+  // A model on this Mac: without it nothing is recorded. It is downloaded with its size on show, and can be deleted there.
+  await s.selectOption("#voice-kind", "model"); await s.waitForSelector("#voice-get", { state: "visible" });
+  await win.click("#mic"); await win.waitForFunction(() => /Download the speech model/.test(document.getElementById("models")!.textContent!));
+  assert.match((await s.textContent("#voice-load-about"))!, /0 MB to download/); await s.click("#voice-get"); await s.waitForFunction(() => document.getElementById("voice-get")!.textContent === "Delete");
+  // The new model is made ready right away, not on the first words.
+  const runs = () => { try { return readFileSync(join(data, "recognised.log"), "utf8").length / 4; } catch { return 0; } };
+  for (let i = 0; i < 100 && !runs(); i++) await win.waitForTimeout(100);
+  assert.equal(runs(), 1);
+  await win.fill("#what", ""); await speak(); await holds(/words heard on this Mac, with Zynqora, with Quiring/);
+  await s.click("#voice-get"); await s.waitForFunction(() => document.getElementById("voice-get")!.textContent === "Download"); assert.ok(!existsSync(join(data, "speech", "tiny")));
+  await s.selectOption("#voice-kind", ""); await win.waitForSelector("#mic", { state: "hidden" });
+  await win.fill("#what", ""); await s.evaluate(() => (window as any).settings.remove("voicefake")); await s.close();
+  await app.evaluate(({ dialog }) => { (dialog as any).showMessageBox = (globalThis as any).show; });
+});
+test("voice: a change, a lock, a new question or quitting throws the recording away, and words for a job that ended start nothing", async () => {
+  let sent = 0, refuse: (() => void) | null = null;
+  const server = createServer((q, r) => { q.resume().on("end", () => { if (q.url!.includes("/chat/")) { refuse = () => { r.writeHead(401); r.end("{}"); }; return; } if (q.method === "POST") sent++; r.setHeader("content-type", "application/json"); r.end(JSON.stringify(q.url!.includes("/models") ? { data: [{ id: "gpt-6-luna" }, { id: "whisper-1" }] } : { text: "words for that job" })); }); });
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok)); server.unref();
+  await app.evaluate(({ dialog }) => { const g = globalThis as any; g.show = dialog.showMessageBox; (dialog as any).showMessageBox = async () => ({ response: 0 }); });
+  await win.click("#fresh"); await win.fill("#what", "");
+  const opened = app.waitForEvent("window"); await win.evaluate(() => (window as any).hangardive.settings("voice")); const s = await opened;
+  await s.waitForSelector("#voice-kind");
+  await s.evaluate((url) => (window as any).settings.save({ id: "voicetwo", name: "Voice two", style: "chat", url, models: [] }, ""), `http://127.0.0.1:${(server.address() as any).port}/v1`);
+  const choose = async () => { await s.evaluate(() => (window as any).settings.voiceSet({ kind: "provider", to: "voicetwo", model: "whisper-1" })); };
+  // With both models chosen a job could start: so the last part shows that it is the ended job that stops Enter.
+  await win.evaluate(async () => { for (const which of ["acts", "checks"]) await (window as any).hangardive.role(which, { provider: "voicetwo", model: "gpt-6-luna" }, true, ""); });
+  await choose();
+  const label = (t: string) => win.waitForFunction((t) => document.getElementById("mic-to")!.textContent!.includes(t), t);
+  const record = async () => { await win.click("#mic"); await label("Stop"); };
+  const gone = async (what: string) => { await label("Voice two").catch(() => assert.fail(`${what}: still recording`)); assert.equal(sent, 0, what); };
+  await label("Voice two");
+  await record(); await s.evaluate(() => (window as any).settings.voiceSet({ words: ["Zynqora"] })); await gone("another list of words");
+  await record(); await app.evaluate(({ powerMonitor }) => { (powerMonitor as any).emit("lock-screen"); }); await gone("a locked Mac");
+  await app.evaluate(({ powerMonitor }) => { (powerMonitor as any).emit("unlock-screen"); });
+  // A dialog of the app, opened the usual way and closed again at once: `show` is the app's own, from before the stand-in.
+  await record(); await app.evaluate(async ({ BrowserWindow }) => { const c = new AbortController(), box = (globalThis as any).show(BrowserWindow.getAllWindows()[0], { message: "A test", signal: c.signal }); setTimeout(() => c.abort(), 300); await box; }); await gone("a dialog");
+  // Restart Now for an update.
+  await app.evaluate(({ autoUpdater }) => { autoUpdater.quitAndInstall = () => {}; autoUpdater.emit("update-downloaded"); });
+  await record(); await win.evaluate(() => (window as any).hangardive.restart()); await gone("a restart for an update");
+  await win.click("#mic"); await win.waitForTimeout(500); assert.equal(await win.textContent("#mic-to"), "Voice two");      // nothing is recorded while the app is closing
+  await app.evaluate(({ autoUpdater }) => { autoUpdater.emit("error", new Error("disk full")); });
+  await record(); await start("pay"); await win.waitForSelector("#yes", { state: "visible", timeout: 60000 }); await gone("a new question");
+  // Speaking while the question is already open is fine. The job then ends during the recording.
+  await record(); await win.click("#stop"); await win.waitForFunction(() => document.getElementById("stop")!.offsetParent === null); await win.click("#mic");
+  await win.waitForFunction(() => (document.getElementById("what") as HTMLTextAreaElement).value === "words for that job");
+  await win.waitForFunction(() => !(document.getElementById("go") as HTMLButtonElement).disabled); await win.press("#what", "Enter"); await win.waitForFunction(() => /That job has ended/.test(document.getElementById("models")!.textContent!));
+  assert.equal(await win.inputValue("#what"), "words for that job"); await win.fill("#what", "");
+  // A job pauses, as at its limit of calls or money: there is a button to press then.
+  await win.click("#fresh"); await win.fill("#what", "Wait here"); await win.waitForFunction(() => !(document.getElementById("go") as HTMLButtonElement).disabled); await win.click("#go");
+  while (!refuse) await win.waitForTimeout(100);
+  sent = 0; await record(); (refuse as () => void)(); await win.waitForSelector("#resume", { state: "visible", timeout: 60000 }); await gone("a paused job");
+  await win.click("#stop"); await win.waitForFunction(() => document.getElementById("stop")!.offsetParent === null); await win.fill("#what", "");
+  sent = 0; await record(); await app.evaluate(({ app }) => { app.emit("before-quit", { preventDefault() {} }); }); await gone("quitting");
+  await win.click("#mic"); await win.waitForTimeout(500); assert.equal(await win.textContent("#mic-to"), "Voice two"); assert.equal(sent, 0);
+  await s.close(); await app.evaluate(({ dialog }) => { (dialog as any).showMessageBox = (globalThis as any).show; });
 });

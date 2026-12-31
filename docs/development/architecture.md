@@ -11,7 +11,8 @@ The app has two paths. A job in the **browser** runs in a machine that holds not
 | `src/platform` | what only macOS can do: start the VM, Touch ID, Keychain, 1Password, building the image |
 | `src/mcp` | the MCP server and its tools |
 | `guest` | runs inside the VM: the executor that controls Chromium, and the way to the relay |
-| `Sources` | three small Swift programs: the VM starter, Touch ID with the Keychain, and the text recognition for steps on a machine. And `panel`, a small library in Objective-C for the small window |
+| `Sources` | four small Swift programs: the VM starter, Touch ID with the Keychain, the text recognition for steps on a machine, and, for voice input, the recording and Apple's speech recognition. And `panel`, a small library in Objective-C for the small window |
+| `parakeet` | `hangardive-parakeet`, recognition with a model on this Mac. A program of its own: a separate Swift package, because it needs the source of [FluidAudio](https://github.com/FluidInference/FluidAudio): `scripts/build-parakeet.sh` fetches one commit of it, removes the prebuilt binary target and builds. `scripts/build.sh` does not need the network, `scripts/make-app.sh` runs both. The models the app knows are in `core/speech-model.ts`; another one is one more entry there and its recogniser. |
 | `test` | tests, a stand-in for the 1Password tool, cases to compare checking models, and fixed jobs that measure [whole jobs](testing.md#whole-jobs) |
 
 The TypeScript runs as it is, without a build step. `npm run check` only checks types.
@@ -28,6 +29,15 @@ A job sets no time limit for its VM. The VM ends when the line to the app closes
 
 `src/core/workspaces.ts` reads the workspaces and says which logins and which programs a job there may have. A job gets a copy of its workspace when it starts. `src/app/sessions.ts` keeps the cookies between jobs; they travel over the same signed channel as everything else (`cookies` and `bring` in `guest/executor.py`).
 
+## The queue
+
+One job runs at a time. `src/app/queue.ts` holds the jobs of the person that wait, their pause, and the jobs whose outcome is unclear and not checked yet. It knows no Electron, so its rules have tests of their own.
+
+- Every job in words goes through `startOn` in `main.ts`, and `starting` is set from its first moment on. What comes in meanwhile lines up or, from another program, is refused.
+- `next()` starts the job that `queue.first` names. Making room and preparing a machine take a moment, so `startOn` asks again before it closes the page of the last job, before it prepares a machine and right before the start. If the person paused, moved or removed the job by then, it does not start.
+- `full()` is the same question for other programs, for `start_job` and `check_job`.
+- A new source of jobs that belong to the person adds them to the queue and never calls `startOn` itself.
+
 ## Bank and card numbers
 
 `src/core/numbers.ts` finds IBANs and card numbers and gives each a name for the job, such as `<IBAN 1>`. What a page says goes to a model through `forModels` in `work.ts`: first `Veil` hides what a saved login filled in, then `Numbers` the rest. The agent's own notes, answers and the list of its steps pass it again before a model gets them back. The page, the questions and the live view keep the real text. If the agent chooses an entry of a list, answers a question of the page or names a login, `meant` in `job.ts` turns the name back into the own text, if exactly one fits. Neither a name nor a hidden number is typed or put into an address.
@@ -35,6 +45,10 @@ A job sets no time limit for its VM. The VM ends when the line to the app closes
 ## Text to new websites
 
 `src/core/receivers.ts` says who gets text by a step: the page of the field and where its form sends (`goes` and `texts`, which `guest/executor.py` adds only while the question is on, and `submits_to`), or the address that is opened. `mayGet` in `job.ts` asks before every other check, and `approve` in `work.ts` judges the step afterwards as if nobody had been asked. Right before the step, `still` looks again whether a website it relied on is still allowed. What the guest does not say counts as an unknown receiver.
+
+## Templates
+
+`src/core/templates.ts` turns a template and the entered values into the words of a job; `startTemplate` in `main.ts` starts it without the window. A value is the person's own word, as the rest of the instruction is: it is not marked or checked apart from it. So whatever starts a template by itself, such as a weekly start, must take the values from the person, never from a page, a model or another program.
 
 ## A model that does not answer
 
@@ -45,11 +59,21 @@ A job sets no time limit for its VM. The VM ends when the line to the app closes
 - When it gives up, the job pauses in `job.ts` or `desktop.ts`, and the machine stays.
 - The model that checks is not asked again: without its answer the person is asked.
 
+## Limits and cost
+
+Every request goes through `Work.spend` right before it goes out: `Model.spend` carries it into `ask`, `decide` and `write` in `models.ts`. At a limit `spend` pauses the job itself and throws, so it works the same for both models, also for the checker, whose errors otherwise end in a question to the person. Only `Work.goOn` ends this pause, and only the person's Continue in the window or the panel calls it: at a limit the menu opens the window. Every pause has a number (`State.pause`), and a Continue counts only for the one that was on show when it was pressed. If the checker runs into the limit, `approve` keeps the step and asks the checker again after Continue; a takeover, a later instruction or a change of the questions drops it. `resume`, which waking up and unlocking use, leaves it alone.
+
+What `spend` returns hears once what the request took. `models.ts` reads that from the answer (`meter`). Where the answer says nothing, mostly because the request was cut off, it guesses from the length of the text and marks it. A request that surely never reached the model counts as a call that took nothing: the provider turned it down (400, 401, 403, 404, 429 and the like) or there was no connection. Any other end without an answer is estimated, also a stream that breaks off and says it took nothing. The price is `priceOf`: what the person entered, else the list of OpenRouter, else unknown. Amounts from a provider, in an answer or in a list, count only from OpenRouter's own host, where they are known to be in US dollars. `counted` in `engine.ts` makes a request, its price and its count of the model chosen at one moment.
+
 ## Where an answer comes from
 
 `proof.ts` keeps the text of every page of a job, without what a saved login filled in, also if that comes in later. With `done` the planner names quotes, and `Pages.proof` keeps those that stand in what the model really got (`got` says how much that was), whole words and numbers only, in the spelling of the page. It keeps the text with its bank and card numbers, while the planner knows them only by their names: `Numbers.unite` makes each number one unit in both, the same for every way to write it, and the place found leads back to the text of the page. `State.proof` has the numbers, for the person. What the app keeps goes through `forPerson`, which hides what a login filled in but leaves each number whole, also if a user name is a few digits of it. The planner gets the steps through `forModels`, and `forPrograms` in `work.ts` is what the bridge gives to other programs. Words that stood on several pages get the part their addresses share, and on several websites they are left out. `safeAddress` decides what is shown of an address.
 
 `matters` in `rules.ts` says which steps have an effect, from the reasons of the rules and the opinion of the second model. The planner gets them numbered and may name words of the website that confirm one. They count only if no page had them before the step, and if a page had them before any other step, scrolling or input of the person. Right before such a step, after the question to the person, the job reads the page once more, so that what came up meanwhile is not taken for its result. Another website than the one of the step or the one it leads to confirms nothing, also inside the page, nor do words with something the agent typed. Everything else is open. An address that did not open counts as a step that is not certain, as the website may have got the request. A step of unclear outcome ends the job and stands in `State.unclear`, never among those that were carried out. All of this stands in `State.proof`, which only jobs in the browser have, and an earlier answer in the thread keeps its own.
+
+## Files of a job
+
+The executor has the browser save downloads inside its profile, under a name the browser makes up, and says in `view` what there is. The app asks for the list with `files` and for a finished one with `fetch`, 256 KiB at a time, so that no folder is shared. The size of a part fits into one line in either direction. `core/files.ts` cleans the name, decides what is fetched and what is listed as missing, and `app/files.ts` holds the files encrypted and writes them out when the person asks. Nothing else writes a downloaded file to the Mac.
 
 ## Jobs on a machine
 

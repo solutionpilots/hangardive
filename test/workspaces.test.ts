@@ -157,7 +157,7 @@ function playElectron() {
   const handlers = new Map<string, any>(), events = new Map<string, any>(), quiet = () => {};
   /** Takes every call and answers with itself. */
   const anything: any = new Proxy(function () {}, { get: (_, k) => (k === Symbol.toPrimitive ? () => "" : k === "then" || typeof k === "symbol" ? undefined : anything), apply: () => anything, construct: () => anything }), only = (own: object) => new Proxy(own as any, { get: (t, k) => t[k] ?? anything });
-  g.electron = { handlers, ...Object.fromEntries(["autoUpdater", "clipboard", "Menu", "nativeImage", "net", "Notification", "powerMonitor", "powerSaveBlocker", "screen", "Tray"].map((n) => [n, anything])),
+  g.electron = { handlers, ...Object.fromEntries(["autoUpdater", "clipboard", "Menu", "nativeImage", "net", "Notification", "powerMonitor", "powerSaveBlocker", "screen", "session", "Tray"].map((n) => [n, anything])),
     app: only({ getPath: () => files, getVersion: () => "0", isPackaged: false, requestSingleInstanceLock: () => true, whenReady: async () => {}, on: (n: string, f: any) => events.set(n, f) }), events, shell: {}, ipcMain: { handle: (n: string, f: any) => handlers.set(n, f) },
     safeStorage: { isAsyncEncryptionAvailable: async () => true, encryptStringAsync: async (s: string) => Buffer.from(s), decryptStringAsync: async (b: Buffer) => ({ result: b.toString() }) },
     dialog: { showMessageBox: (...a: any[]) => new Promise((ok) => dialogs.push({ ...a.at(-1), press: (response) => ok({ response }) })), showMessageBoxSync: (q: any) => blocked(q) },
@@ -346,15 +346,33 @@ test("models that changed while the last job makes room: the next one does not s
     assert.deepEqual(await agreed("here"), ["here", "o", "ollama", at, "unseen"]); assert.deepEqual(await agreed("gemma4:cloud"), ["gemma4:cloud", "o", "ollama", at, "ollama.com"]); await window("role", "checks", one, true, "");
   });
   // The next ones wait, also behind one that could not start, and a program cannot step in.
-  const waiting = () => window("queue").map((q: any) => [q.title, q.problem ? "problem" : ""]), begun = () => jobs().map((j) => j.state.title);
+  const waiting = () => window("queue").jobs.map((q: any) => [q.title, q.problem ? "problem" : ""]), begun = () => jobs().map((j) => j.state.title);
   jobs()[2].state.status = "running"; await job("Sixth"); await window("role", "acts", two, true, ""); await job("Seventh"); await job("Eighth"); assert.deepEqual(waiting().map((w: string[]) => w[0]), ["Sixth", "Seventh", "Eighth"]); assert.equal(jobs().length, 3);
   assert.match((await hand("From a program")).error, /more jobs waiting|still running/); assert.equal(await why(), "busy");
-  assert.deepEqual(window("unqueue", window("queue")[2].id), { what: "Eighth", on: "Linux", place: "m" }); jobs()[2].state.status = "stopped"; jobs()[2].leave(); jobs()[2].emit("state");
-  await until(() => jobs().length === 4); assert.equal(begun()[3], "Seventh"); await until(() => waiting().length === 1); assert.deepEqual(waiting(), [["Sixth", "problem"]]); assert.match(window("queue")[0].problem, /models changed/); assert.equal(window("unqueue", window("queue")[0].id).what, "Sixth");
+  assert.deepEqual(window("unqueue", window("queue").jobs[2].id), { what: "Eighth", on: "Linux", place: "m" }); jobs()[2].state.status = "stopped"; jobs()[2].leave(); jobs()[2].emit("state");
+  await until(() => jobs().length === 4); assert.equal(begun()[3], "Seventh"); await until(() => waiting().length === 1); assert.deepEqual(waiting(), [["Sixth", "problem"]]); assert.match(window("queue").jobs[0].problem, /models changed/); assert.equal(window("unqueue", window("queue").jobs[0].id).what, "Sixth");
   // Deleted while a window cannot be told: no program can read the job any more, and asked again it does not start.
   main.webContents.send = () => { throw new Error("the window is gone"); }; await assert.rejects(window("remove", "2"), /window is gone/); main.webContents.send = send;
   assert.match((await hand("Third")).error, /deleted the job/); assert.equal(jobs().length, 4);
-  jobs()[3].leave();
+  await t.test("the queue: the page stays if wanted, a pause while a start is being prepared counts, and an unclear outcome stops everything", async () => {
+    const last = () => jobs().at(-1), names = () => window("queue").jobs.map((q: any) => q.title + q.problem), quiet = () => new Promise((ok) => setTimeout(ok, 80)), ends = (how: string) => { const j = last(); j.leave(); j.state.status = how; j.emit("state"); }, id = (what: string) => window("queue").jobs.find((q: any) => q.title === what).id;
+    assert.equal(last().state.status, "open"); await window("queue-keep", true); assert.equal(onDisk().keep, true); await job("Ninth"); await quiet(); assert.deepEqual([names(), last().stopping], [["Ninth"], undefined]);
+    // The page is about to go for the next job. Paused in that moment, the job stays where it is and is not marked as one that cannot start.
+    await window("queue-keep", false); await until(() => last().stopping); window("queue-pause", true); last().leave(); await quiet(); assert.deepEqual([names(), jobs().length], [["Ninth"], 4]);
+    await job("Tenth"); window("queue-move", id("Tenth"), true); assert.deepEqual(names(), ["Tenth", "Ninth"]); assert.match((await hand("While paused")).error, /has paused/); assert.equal(await why(), "busy");
+    window("queue-pause", false); await until(() => jobs().length === 5); assert.equal(begun()[4], "Tenth");
+    last().state.unclear = "Clicked “Pay”"; ends("unclear"); await quiet(); assert.deepEqual([names(), jobs().length, window("queue").unclear], [["Ninth"], 5, [{ id: "5", title: "Tenth", step: "Clicked “Pay”" }]]); last().emit("state");
+    window("queue-checked", "5"); await until(() => jobs().length === 6); last().emit("state"); assert.equal(begun()[5], "Ninth"); assert.deepEqual(window("queue").unclear, []); ends("done");
+    // The program that started it waits for the person, another one does not. The same request is still the same job.
+    await (await import("../src/app/settings.ts")).allowClient({ name: "Claude Code", id: "c" }, (await window("models", true, "m")).agreed, web); const pay = (await hand("Pay")).ok; assert.equal(pay.job, "7"); ends("unclear"); assert.match((await hand("Pay again")).error, /has to check it/); assert.equal(await why(), "busy"); assert.equal(await why(linux, { client: "claude-code", key: "right" }), "ready"); assert.equal((await hand("Pay")).ok.job, "7");
+    await job("Eleventh"); await quiet(); assert.deepEqual([names(), jobs().length], [["Eleventh"], 7]); window("unqueue", id("Eleventh")); window("queue-checked", "7"); assert.equal(await why(), "ready");
+    // Moved while the machine that keeps its disk is being prepared: the other job gets it only once the first try has given it back.
+    mkdirSync(at("machines", "k", "state-1"), { recursive: true }); writeFileSync(at("machines", "k", "state-1", "disk.raw"), "disk"); writeFileSync(at("machines", "k", "machine.json"), JSON.stringify({ name: "Kept", state: "state-1", after: "keep" }));
+    const cp = (process as any).getBuiltinModule("node:child_process"), real = cp.execFile, sync = () => (process as any).getBuiltinModule("node:module").syncBuiltinESMExports(), on = async (what: string) => window("job", what, (await window("models", true, "k")).agreed, "k"); let slow = 0;
+    cp.execFile = (file: string, ...a: unknown[]) => { if (file !== "/usr/bin/chflags" || slow++) return real(file, ...a); window("queue-move", id("Kept two"), true); setTimeout(() => real(file, ...a), 700); }; sync();
+    try { window("queue-pause", true); await on("Kept one"); await on("Kept two"); window("queue-pause", false); await until(() => jobs().length === 8); assert.ok(slow); assert.equal(last().state.title, "Kept two"); await quiet(); assert.deepEqual(names(), ["Kept one"]); } finally { cp.execFile = real; sync(); }
+    window("unqueue", id("Kept one")); ends("done");
+  });
 });
 test("a refused address is added to the workspace of the job: the exact rule and the programs first, only then is the name looked up", async () => {
   const only = (...t: string[]) => ({ mode: "only" as const, only: t.map(readTarget) }), shop = only("shop.example:443"), what = "login.example:443", rule = readTarget(what), links = [{ id: "c", program: "claude", hash: "x" }, { id: "d", program: "codex", hash: "y" }];
@@ -444,7 +462,7 @@ test("the settings window shows what changed elsewhere: a connected program, kep
   try {
     const page = await browser.newPage(); page.setDefaultTimeout(5000);
     await page.addInitScript((w) => {
-      const role = { provider: "local", model: "one" }, s = (window as any).state = { op: false, logins: [], mode: "usual", panel: true, words: [], clients: [], base: { instructions: "", stay: false, remember: false, newSites: false, receivers: [], kept: false }, spaces: [{ ...w, logins: {}, kept: false, others: [] as object[], models: { acts: role, checks: role } }], token: false, mcp: "", providers: [{ id: "local", name: "Local", style: "chat", url: "http://127.0.0.1:9/v1", models: ["one", "two"] }], acts: role, checks: role, styles: { chat: "Chat" }, warnings: [], notice: "", keys: [] };
+      const role = { provider: "local", model: "one" }, s = (window as any).state = { op: false, logins: [], mode: "usual", panel: true, words: [], prices: [], clients: [], base: { instructions: "", stay: false, remember: false, newSites: false, receivers: [], kept: false }, spaces: [{ ...w, logins: {}, kept: false, others: [] as object[], models: { acts: role, checks: role } }], token: false, mcp: "", providers: [{ id: "local", name: "Local", style: "chat", url: "http://127.0.0.1:9/v1", models: ["one", "two"] }], acts: role, checks: role, styles: { chat: "Chat" }, warnings: [], notice: "", keys: [] };
       const ok = async () => ({ ok: structuredClone(s) }), list = (state: string) => ({ ok: [{ id: "claude", name: "Claude Code", state }] }), quiet = () => {};
       (window as any).settings = new Proxy({ programs: async () => list("none"), connect: async (_: string, on: boolean) => { s.spaces[0].others = on ? [{ id: "l", name: "Claude Code", on: false }] : []; return list(on ? "connected" : "none"); },
         role: async () => { s.providers[0].models = ["one"]; return { error: "This model is not available any more." }; }, updates: async () => ({ ok: { phase: "off", text: "", current: "0", auto: true } }), machines: () => new Promise(quiet), onUpdates: quiet, onMachines: quiet, onTab: quiet } as any, { get: (t, k) => t[k] ?? ok });
@@ -480,6 +498,17 @@ test("a provider of one's own and the models chosen from it are there after ever
   // Its key is gone, and something else is saved: the choice waits for the key.
   const x = JSON.parse(readFileSync(file(), "utf8")); delete x.keys.mine; writeFileSync(file(), JSON.stringify(x)); s = await launch(); s.loadSettings(); s.open(); await assert.rejects(s.rolesForJob(), /Mine has no API key yet/);
   await s.call("save", { id: "other", name: "Other", style: "chat", url: "https://other.example/v1", models: ["claude-haiku-5-5"] }, "k-87654321"); assert.deepEqual(saved(), [big, small]);
+});
+test("the prices in a provider's list are kept with it, also when the provider is saved again, and go when the list has none", async (t) => {
+  plant({}, {}); rmSync(file()); const real = globalThis.fetch; t.after(() => { globalThis.fetch = real; });
+  const model = (pricing?: object) => ({ data: [{ id: "a/one", architecture: { output_modalities: ["text"] }, supported_parameters: ["structured_outputs"], pricing }] });
+  let list = model({ prompt: "0.000001", completion: "0.000005" }); globalThis.fetch = (async (u: any) => { if (!String(u).startsWith("https://openrouter.ai/")) throw new Error("offline"); return new Response(JSON.stringify(list)); }) as typeof fetch;
+  const prices = () => JSON.parse(readFileSync(file(), "utf8")).settings.providers.find((p: any) => p.id === "mine").prices, mine = { id: "mine", name: "Mine", style: "chat", url: "https://openrouter.ai/api/v1" };
+  const s = await launch(); s.loadSettings(); s.open(); await s.call("save", { ...mine, models: ["a/one"] }, "k-12345678"); await s.call("look");
+  assert.deepEqual(prices(), { "a/one": [1, 5] });
+  await s.call("save", { ...mine, name: "Still mine", models: [] }, ""); assert.deepEqual(prices(), { "a/one": [1, 5] });
+  await s.call("save", { ...mine, models: ["a/one"] }, ""); assert.deepEqual(prices(), { "a/one": [1, 5] });
+  list = model(); await s.call("look"); assert.equal(prices(), undefined);
 });
 test("one provider that cannot be read takes neither the others with it nor the models chosen from them", () => {
   const good = { id: "p", name: "P", style: "chat", url: "https://p.example", models: ["m"] }, m = { provider: "p", model: "m" };

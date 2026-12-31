@@ -7,7 +7,8 @@ import { once } from "node:events";
 import { test } from "node:test";
 import { together } from "../src/core/work.ts";
 import { Job, type Extra, type Judge, type Opinion, type Planner, type Status } from "../src/core/job.ts";
-import { planWith } from "../src/core/engine.ts";
+import { counted, judgeWith, planWith, type Ask } from "../src/core/engine.ts";
+import type { Priced } from "../src/core/work.ts";
 import { ModelError, type Patience } from "../src/core/models.ts";
 
 const facts = { label: "Pay", role: "button", type: "", secret: false, disabled: false, page: "p", query: "", href: "", submits_to: "", form: [], dialog: "", near: "", same: "", choice: "" };
@@ -742,6 +743,173 @@ test("the name of a login may hold a number, and what a login filled in stays hi
   assert.equal(option, "<user name> <IBAN 1>"); assert.equal((t.job.state.ask.act as any).text, entry); t.job.reply(t.job.state.ask.id, true, true); await t.job.finished;
   assert.deepEqual(t.acts.at(-1), { do: "choose", text: entry }); assert.equal(seen.length, 4); for (const x of seen.slice(1)) assert.ok(!hidden(x).includes("max.muster"), JSON.stringify(x));
 });
+test("at the limit of model calls the job pauses, nothing more is sent, and only the person's Continue goes on", async (c) => {
+  let sent = 0, plans = 0, t!: ReturnType<typeof setup>;
+  const model = (role: "acts" | "checks") => ({ provider: { id: "p", name: "P", style: "chat" as const, url: "https://a.example", models: ["m"] }, model: "m", key: "", spend: () => t.job.spend(role) }), log: string[] = [];
+  const send: Ask = async (m, q) => { m.spend?.(); sent++; return q.name === "judgement" ? { level: "important", covered: true, why: "Pays." } : ++plans < 3 ? { step: "click", id: 1, text: "", note: "" } : { step: "done", id: 0, text: "", note: "Paid." }; };
+  t = setup({ view: { elements: [{ id: 1, label: "Pay", role: "button", type: "", href: "" }] } }, planWith(() => model("acts"), "test", log, send), undefined, (f, signal, act) => judgeWith(model("checks"), () => "test", log, send)(f, signal, act), 0, { calls: 1 }); c.after(() => t.job.stop());      // a paused job would hold the run open
+  const stands = async (limit: number, calls: number) => {
+    await t.until("paused");
+    assert.equal(t.job.state.notice, `This job reached its limit of ${limit} model call${limit === 1 ? "" : "s"}. Continue allows 1 more.`);
+    // Waking up, unlocking, another program and a change of the questions: none of them ends this pause.
+    const went = new Set<Status>(), look = () => { went.add(t.job.state.status); }; t.job.on("state", look);
+    t.job.resume(); t.job.instruct("Go on."); t.job.setMode("ask"); t.job.setMode("usual"); await new Promise((r) => setTimeout(r, 30));
+    assert.deepEqual([...went, t.job.state.status, sent], ["paused", "paused", calls]); t.job.off("state", look);
+  };
+  await stands(1, 1); assert.deepEqual(t.job.state.used, { acts: { calls: 1, tokens: 0, cost: 0, unpriced: 0, guessed: 0 }, checks: { calls: 0, tokens: 0, cost: 0, unpriced: 0, guessed: 0 } });
+  // Taking over and giving back does not raise the limit either.
+  t.job.take(); t.job.give(); await t.until("paused"); await stands(1, 1);
+  t.job.goOn(); await t.until("running"); await stands(2, 2);
+  t.job.goOn(); await t.job.finished;
+  assert.deepEqual([t.job.state.status, t.job.state.answer, sent], ["done", "Paid.", 3]); assert.deepEqual(t.job.state.used, { acts: { calls: 3, tokens: 0, cost: 0, unpriced: 0, guessed: 0 }, checks: { calls: 0, tokens: 0, cost: 0, unpriced: 0, guessed: 0 } }); assert.ok(!t.seen.includes("commit"));
+});
+function priced(money: number | undefined, price: () => { input: number; output: number } | null, sends = false, cost?: number) {
+  let t!: ReturnType<typeof setup>, sent = 0;
+  const planner: Planner = async () => { const took = t.job.spend("acts", { name: "m1", price, sends }); sent++; took({ input: 1_000_000, output: 0, ...(cost === undefined ? {} : { cost }) }); return sent < 5 ? { id: 1 } : { done: "Read." }; };
+  t = setup({ view: { elements: [{ id: 1, label: "Pay", role: "button", type: "", href: "" }] } }, planner, undefined, undefined, 0, { mode: "all", money });
+  const stands = async (notice: string, calls: number) => { await t.until("paused"); assert.equal(t.job.state.notice, notice); t.job.resume(); assert.deepEqual([t.job.state.status, sent], ["paused", calls]); };
+  return { ...t, stands, sent: () => sent };
+}
+test("the limit in money: the cost adds up by estimate, and at the limit only the person allows as much again", async (c) => {
+  const t = priced(1, () => ({ input: 0.5, output: 2 })); c.after(() => t.job.stop());
+  await t.stands("This job reached its limit of $1.00: about $1.00 by estimate. Continue allows $1.00 more.", 2);
+  t.job.goOn(); await t.until("running");
+  await t.stands("This job reached its limit of $2.00: about $2.00 by estimate. Continue allows $1.00 more.", 4);
+  t.job.goOn(); await t.job.finished;
+  assert.deepEqual([t.job.state.status, t.job.state.used!.acts], ["done", { calls: 5, tokens: 5_000_000, cost: 2.5, unpriced: 0, guessed: 0 }]);
+});
+const NO_PRICE = "No price is known for m1, so the limit of $1.00 cannot be kept. Enter its price under Settings, Models, then press Continue. Without a price, Continue goes on with the limit of model calls only.";
+test("no price and a limit in money: nothing is sent until the person has seen it; Continue then drops the limit in money only", async (c) => {
+  const t = priced(1, () => null); c.after(() => t.job.stop());
+  await t.stands(NO_PRICE, 0);
+  t.job.goOn(); await t.job.finished;
+  assert.deepEqual([t.job.state.status, t.sent(), t.job.state.used!.acts.unpriced], ["done", 5, 5]);
+  assert.ok(t.job.state.steps.some((s) => s.text === "The limit in money no longer holds for this job: no price is known for m1."));
+});
+test("a price the person enters while the job waits keeps the limit in money", async (c) => {
+  let price: { input: number; output: number } | null = null; const t = priced(1, () => price); c.after(() => t.job.stop());
+  await t.stands(NO_PRICE, 0);
+  price = { input: 0.5, output: 0 }; t.job.goOn(); await t.until("running");
+  await t.stands("This job reached its limit of $1.00: about $1.00 by estimate. Continue allows $1.00 more.", 2);
+});
+test("a provider that sends the cost counts it as sent; a request whose cost nobody knows pauses a job with a limit in money", async (c) => {
+  const t = priced(1, () => null, true, 0.4); c.after(() => t.job.stop());
+  await t.stands("This job reached its limit of $1.00: about $1.20 by estimate. Continue allows $1.00 more.", 3);
+  const v = priced(1, () => ({ input: 0.5, output: 0 }), false, 100); c.after(() => v.job.stop());    // a cost from a provider that is not known to send dollars
+  await v.stands("This job reached its limit of $1.00: about $1.00 by estimate. Continue allows $1.00 more.", 2);
+  const u = priced(1, () => null, true); c.after(() => u.job.stop());
+  await u.stands(NO_PRICE, 1);
+  u.job.goOn(); await u.job.finished; assert.equal(u.job.state.used!.acts.unpriced, 5);
+});
+test("what a request took is counted also when it says so only after the job has ended", async () => {
+  let t!: ReturnType<typeof setup>, late!: ReturnType<ReturnType<typeof setup>["job"]["spend"]>;
+  t = setup({}, async () => { late = t.job.spend("acts"); return { done: "Read." }; }); await t.job.finished;
+  late({ input: 70, output: 5 });
+  assert.equal(t.job.listed().used!.acts.tokens, 75);
+});
+
+/** A job with a limit that the check runs into: the step is planned, and then the second model wants a call that is not allowed any more. */
+function stoppedCheck(extra: Extra = { calls: 1 }) {
+  let t!: ReturnType<typeof setup>, plans = 0, checks = 0;
+  const planner: Planner = async () => { t.job.spend("acts"); return ++plans === 1 ? { id: 1 } : { done: "Done." }; };
+  const second: Judge = async () => { t.job.spend("checks"); checks++; return { level: "harmless", covered: true, why: "" }; };
+  t = setup({ view: { elements: [{ id: 1, label: "Details", role: "button", type: "", href: "" }] }, prepare: { nonce: "n", facts: { ...facts, label: "Details" } } }, planner, undefined, second, 0, extra);
+  /** Continue, until the job stands again or has ended. */
+  const on = async () => { t.job.goOn(); while (t.job.state.status === "running" || t.job.state.status === "waiting") await once(t.job, "state"); };
+  return { ...t, on, done: () => [plans, checks, t.seen.filter((x) => x === "commit").length, t.job.state.status] };
+}
+test("a check that the limit stopped is made after Continue, on the same step, without planning it again", { timeout: 8000 }, async (c) => {
+  const t = stoppedCheck(); c.after(() => t.job.stop());
+  await t.until("paused"); assert.deepEqual(t.done(), [1, 0, 0, "paused"]);
+  await t.on(); assert.deepEqual(t.done(), [1, 1, 1, "paused"]);     // the step went out; now the next plan wants a call
+  await t.on(); assert.deepEqual(t.done(), [2, 1, 1, "done"]);
+});
+test("a step that waited at a limit does not go out if the page has changed meanwhile", { timeout: 8000 }, async (c) => {
+  const t = stoppedCheck({ calls: 2 }); c.after(() => t.job.stop()); t.job.spend("acts");      // one call is used up: the check finds none left
+  await t.until("paused"); assert.deepEqual(t.done(), [1, 0, 0, "paused"]);
+  t.answers.prepare = { nonce: "n", facts: { ...facts, label: "Pay" } };
+  await t.on(); assert.deepEqual(t.done().slice(1, 3), [1, 0]); assert.equal(t.done()[0], 2);
+});
+for (const how of ["takeover", "instruction", "mode"]) test(`a step that waits at a limit is dropped after a ${how}`, { timeout: 8000 }, async (c) => {
+  const t = stoppedCheck(); c.after(() => t.job.stop()); await t.until("paused");
+  if (how === "takeover") { t.job.take(); t.job.give(); await new Promise((r) => setTimeout(r, 30)); }
+  if (how === "instruction") t.job.instruct("Leave it.");
+  if (how === "mode") t.job.setMode("ask");
+  if (t.job.state.status !== "paused") await t.until("paused");
+  await t.on(); assert.deepEqual(t.done().slice(0, 3), [2, 0, 0]);      // planned again, and nothing of the old step went out
+});
+test("Stop ends a job whose step waits at a limit", { timeout: 8000 }, async () => {
+  const t = stoppedCheck(); await t.until("paused"); t.job.stop(); await t.job.finished; assert.deepEqual(t.done(), [1, 0, 0, "stopped"]);
+});
+test("Continue counts only for the pause it was pressed for", { timeout: 8000 }, async (c) => {
+  const t = stoppedCheck(); c.after(() => t.job.stop()); await t.until("paused");
+  const first = t.job.state.pause!; t.job.goOn(first); await t.until("running"); await t.until("paused");
+  const second = t.job.state.pause!; assert.ok(second > first);
+  t.job.goOn(first); assert.equal(t.job.state.status, "paused");
+  t.job.goOn(second); await t.job.finished; assert.equal(t.job.state.status, "done");
+});
+function unpriced() {
+  const m = (name: string, price: { input: number; output: number } | null) => ({ name, price: () => price });
+  let chosen = m("m1", null), t!: ReturnType<typeof setup>, sent = 0;
+  const planner: Planner = async () => { const took = t.job.spend("acts", { ...chosen, now: () => chosen }); sent++; took({ input: 1_000_000, output: 0 }); return sent < 3 ? { id: 1 } : { done: "Read." }; };
+  t = setup({ view: { elements: [{ id: 1, label: "Pay", role: "button", type: "", href: "" }] } }, planner, undefined, undefined, 0, { mode: "all", money: 1 });
+  return { ...t, sent: () => sent, choose: (name: string, price: { input: number; output: number } | null) => { chosen = m(name, price); } };
+}
+test("another model with a price, chosen while the job waits: Continue keeps the limit in money", { timeout: 8000 }, async (c) => {
+  const t = unpriced(); c.after(() => t.job.stop()); await t.until("paused");
+  t.choose("m2", { input: 1, output: 1 }); t.job.goOn(); await t.until("running"); await t.until("paused");
+  assert.equal(t.job.state.notice, "This job reached its limit of $1.00: about $1.00 by estimate. Continue allows $1.00 more."); assert.equal(t.sent(), 1);
+});
+test("another model without a price, chosen while the job waits: the job says so before it asks it", { timeout: 8000 }, async (c) => {
+  const t = unpriced(); c.after(() => t.job.stop()); await t.until("paused");
+  t.choose("m2", null); t.job.goOn(); if (t.job.state.status !== "paused") await t.until("paused");
+  assert.match(t.job.state.notice, /^No price is known for m2,/); assert.equal(t.sent(), 0);
+  t.job.goOn(); await t.job.finished; assert.deepEqual([t.job.state.status, t.sent()], ["done", 3]);
+});
+test("a request and what counts for it are of the model chosen at one moment", () => {
+  let chosen = { model: "one", key: "", provider: { id: "p", name: "P", style: "chat" as const, url: "https://a.example", models: [] } };
+  const spent: Priced[] = [], price = (m: { model: string }) => ({ name: m.model, price: () => null });
+  const m = counted(() => chosen, price, (of) => { spent.push(of); });
+  chosen = { ...chosen, model: "two" }; m.spend!();
+  assert.deepEqual([m.model, spent[0].name, spent[0].now!().name], ["one", "one", "two"]);
+});
+test("cache tokens are priced as what they are if the price is known, else the amount is an upper limit", async () => {
+  const t = async (price: { input: number; output: number; read?: number; write?: number }) => {
+    let job!: ReturnType<typeof setup>;
+    job = setup({}, async () => { job.job.spend("acts", { name: "m", price: () => price })({ input: 3_000_000, output: 0, read: 1_000_000, write: 1_000_000 }); return { done: "Read." }; }); await job.job.finished;
+    return [job.job.state.used!.acts.cost, job.job.state.used!.acts.most ?? 0];
+  };
+  assert.deepEqual(await t({ input: 1, output: 5, read: 0.1, write: 1.25 }), [2.35, 0]);
+  assert.deepEqual(await t({ input: 1, output: 5 }), [4, 1]);          // a read at most as input, a write at most twice that
+  assert.deepEqual(await t({ input: 0, output: 0 }), [0, 0]);
+});
+const sleeps = (ms: number) => new Promise((r) => setTimeout(r, ms));
+test("a step with an effect is written down before it goes out, and taken back if it did not happen", async () => {
+  for (const [commit, after] of [[{}, []], [{ ok: false, why: "the page changed" }, [["", 1]]]] as const) {
+    const kept: [string, number][] = []; let commits = () => 0;
+    const t = setup({ commit }, async (_, last) => (last ? null : { id: 1 }), undefined, undefined, 0, { keepStep: async (step) => { await sleeps(30); kept.push([step, commits()]); } });
+    commits = () => t.seen.filter((x) => x === "commit").length;
+    await t.until("waiting"); t.job.reply(t.job.state.ask!.id, true, true); await t.job.finished;
+    assert.deepEqual(kept, [["Clicked “Pay”", 0], ...after]); assert.equal(commits(), 1);
+  }
+});
+test("a step without an outcome goes with every write: after a further instruction, and when its page did not open", async () => {
+  const t = setup({ commit: { ms: 300 } }, async (_, last) => (last ? null : { id: 1 })); await t.until("waiting"); t.job.reply(t.job.state.ask!.id, true, true);
+  while (!t.seen.includes("commit")) await sleeps(5);
+  assert.ok(t.job.instruct("and then look at the receipt")); assert.equal(t.job.openStep, "Clicked “Pay”"); await t.job.finished; assert.equal(t.job.openStep, "");
+  const open = { ok: false, why: "the page did not open: net::ERR_ABORTED" }, lost = setup({ open }, async (_, last) => (last ? { done: "ok" } : { id: 0, act: { do: "open", text: "https://shop.example/delete/entry" } }), undefined, undefined, 0, { mode: "all" }); await lost.job.finished;
+  assert.equal(lost.job.state.status, "done"); assert.equal(lost.job.openStep, "Opened shop.example/delete/entry, but the page did not open");
+});
+test("a Keychain that hangs holds up neither the step for long nor Stop", async () => {
+  const hangs = { keepStep: () => new Promise<void>(() => {}) }, run = async () => { const t = setup({}, undefined, undefined, undefined, 0, hangs); await t.until("waiting"); t.job.reply(t.job.state.ask!.id, true, true); return t; };
+  let t = await run(), from = Date.now(); await t.job.finished; assert.ok(Date.now() - from < 5000); assert.equal(t.seen.filter((x) => x === "commit").length, 1);
+  t = await run(); await sleeps(50); from = Date.now(); t.job.stop(); await t.job.finished; assert.ok(Date.now() - from < 1000); assert.equal(t.seen.filter((x) => x === "commit").length, 0);
+});
+test("when a job began, when its answer was there and when it ended are three different times", async () => {
+  const t = setup({}, async () => ({ done: "Nine" }), undefined, undefined, 60000); await t.until("open");
+  const open = { ...t.job.state.times! }; assert.ok(open.started <= open.answered! && !open.ended);
+  t.job.stop(); await t.job.finished; assert.deepEqual({ ...t.job.state.times, ended: 0 }, { ...open, ended: 0 }); assert.ok(t.job.state.times!.ended! >= open.answered!);
+});
 
 /** A job with a field that is typed into and a button that sends it, and a list of websites that may get text. */
 const field = { ...facts, label: "Note", role: "input", type: "text", page: "https://shop.example/x", goes: "" }, go = { ...facts, label: "Look", type: "submit", page: field.page, submits_to: "https://shop.example/found", form: [["q", "hi"]], texts: [["q", "hi"]] };
@@ -838,4 +1006,42 @@ test("everything allowed suspends it; a new instruction, another mode or Ask Aga
 test("a new instruction while the question about a website is open: the step does not happen, and nothing was allowed", async () => {
   const t = strict([hi]); await t.until("waiting"); const a = t.job.state.ask!; t.job.instruct("Do something else"); assert.equal(t.job.reply(a.id, true, false, true), false);
   await t.job.finished; assert.equal(t.commits(), 0); assert.deepEqual(t.job.state.allowed, []);
+});
+/** A step that sends a form, in a job whose check runs into the limit: the question about the website comes before the check. Every question is answered with yes. */
+function sending(known: string[]) {
+  let t!: ReturnType<typeof setup>, plans = 0, was = "";
+  const asked: string[] = [], send = { ...go, submits_to: "https://other.example/in" };
+  const planner: Planner = async () => { t.job.spend("acts"); return ++plans <= 2 ? { id: 1, act: { do: "click" } } as any : { done: "Done." }; };
+  const second: Judge = async () => { t.job.spend("checks"); return { level: "harmless", covered: true, why: "" }; };
+  t = setup({ view: { page: field.page, elements: [{ id: 1, label: "Look" }] }, prepare: { nonce: "n", facts: send } }, planner, undefined, second, 0, { calls: 1, receivers: { known: () => known, given: "" } });
+  t.job.on("state", () => { const a = t.job.state.ask; if (a && a.id !== was) { was = a.id; asked.push(a.to ? `to ${a.to.join("+")}` : a.act.do); queueMicrotask(() => t.job.reply(a.id, true, !!a.heavy)); } });
+  /** Continue, until the job stands again or has ended. */
+  const on = async () => { t.job.goOn(); while (["running", "waiting"].includes(t.job.state.status)) await once(t.job, "state"); };
+  return { ...t, on, asked, commits: () => t.seen.filter((x) => x === "commit").length };
+}
+const BOTH = "to https://shop.example+https://other.example";
+test("a step that was allowed for its website and then waits at a limit goes out after Continue without that question again", { timeout: 8000 }, async (c) => {
+  const t = sending([]); c.after(() => t.job.stop()); await t.until("paused"); assert.deepEqual([t.asked, t.commits()], [[BOTH], 0]);
+  await t.on(); assert.deepEqual([t.asked, t.commits(), t.job.state.status], [[BOTH], 1, "paused"]);
+});
+test("a website taken off the list while a step waits at a limit: the step does not go out before the person is asked about it", { timeout: 8000 }, async (c) => {
+  const known = ["https://shop.example", "https://other.example"], t = sending(known); c.after(() => t.job.stop()); await t.until("paused"); assert.deepEqual([t.asked, t.commits()], [[], 0]);
+  known.length = 0; await t.on(); assert.deepEqual([t.asked, t.commits(), t.job.state.status], [[], 0, "paused"]);
+  await t.on(); assert.deepEqual(t.asked, [BOTH]);                         // planned again: now the website is asked about
+});
+test("the same model name at another provider or address is another model: the limit in money stays over the change", { timeout: 8000 }, async (c) => {
+  const role = (id: string, url: string) => ({ model: "a/m", key: "", provider: { id, name: id, style: "chat" as const, url, models: ["a/m"] } });
+  const local = role("p", "http://127.0.0.1:4000/v1");
+  for (const other of [role("q", "http://127.0.0.1:4000/v1"), role("p", "https://openrouter.ai/api/v1")]) {
+    let chosen = local, t!: ReturnType<typeof setup>, sent = 0;
+    const planner: Planner = async () => {
+      const took = counted(() => chosen, (m) => ({ name: m.model, sends: m.provider.url.includes("openrouter.ai"), price: () => (m.provider.id === "q" ? { input: 2, output: 0 } : null) }), (of) => t.job.spend("acts", of)).spend!()!;
+      sent++; took({ input: 1_000_000, output: 0, cost: 2 }); return sent < 3 ? { id: 1 } : { done: "Read." };
+    };
+    t = setup({ view: { elements: [{ id: 1, label: "Pay", role: "button", type: "", href: "" }] } }, planner, undefined, undefined, 0, { mode: "all", money: 1 }); c.after(() => t.job.stop());
+    await t.until("paused"); assert.match(t.job.state.notice, /^No price is known for a\/m,/);
+    chosen = other; t.job.goOn(); await t.until("running"); while (t.job.state.status === "running") await once(t.job, "state");
+    assert.deepEqual([t.job.state.status, sent, t.job.state.notice], ["paused", 1, "This job reached its limit of $1.00: about $2.00 by estimate. Continue allows $1.00 more."], other.provider.url);
+    t.job.stop(); await t.job.finished;
+  }
 });

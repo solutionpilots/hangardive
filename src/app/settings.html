@@ -2,13 +2,14 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:">
 <title>Settings</title>
 <link rel="stylesheet" href="window.css"><link rel="stylesheet" href="picker.css"><link rel="stylesheet" href="settings.css">
 </head>
 <body>
 <nav aria-label="Settings">
   <button class="item" data-tab="models" aria-current="true"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8l5.4 3.1v6.2L8 14.2l-5.4-3.1V4.9zM2.6 4.9L8 8l5.4-3.1M8 8v6.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Models</button>
+  <button class="item" data-tab="voice"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8a2.3 2.3 0 0 1 2.3 2.3v3.6a2.3 2.3 0 0 1-4.6 0V4.1A2.3 2.3 0 0 1 8 1.8zM3.4 7.8a4.6 4.6 0 0 0 9.2 0M8 12.4v2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Voice</button>
   <button class="item" data-tab="machines"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3h12v8H2zM6 14h4M8 11v3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Machines</button>
   <button class="item" data-tab="spaces"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 5V3.5h4.5L8 5h6v8H2zM2 7.5h12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Workspaces</button>
   <button class="item" data-tab="signin"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 9.5a4 4 0 1 0-3.6-2.3L2 12.1V14h2.4v-1.6H6v-1.6h1.4l1-1.5c.6.2 1.3.2 2.1.2zM11.3 4.7h.01" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Logins</button>
@@ -26,9 +27,32 @@
       <div class="row"><span>Checked by<small>Judges steps before they happen, except scrolling and saved logins</small></span><button class="pick" id="checks"><b></b></button></div>
     </section>
     <ul id="warnings"></ul>
+    <h3>Limit</h3>
+    <section><label class="row"><span>Model calls in one job<small>Of both models together. Then the job pauses until you press Continue. Counts from the next job on.</small></span><input id="calls" type="number" min="1" max="100000" step="1"></label>
+      <label class="row"><span>Money in one job, in US dollars<small>Empty for no limit. It counts by estimate, so it slows you down before it gets expensive. Only your provider can set a hard cap.</small></span><input id="money" type="number" min="0.01" max="10000" step="0.01" placeholder="No limit"></label></section>
+    <h3>Prices</h3>
+    <p class="soft">US dollars per million tokens, in and out. Enter them only where HangarDive does not know them, or knows them wrong.</p>
+    <section id="prices"></section>
     <h3>Providers</h3>
     <div id="providers"></div>
     <div class="add"><button id="add">Add Provider</button></div>
+  </div>
+  <div data-page="voice" hidden>
+    <h2>Voice</h2>
+    <p class="soft">Speak a job instead of typing it. The words appear in the field, and you send them yourself. Off until you choose a way.</p>
+    <section>
+      <label class="row"><span>Speech becomes text<small id="voice-about"></small></span><select id="voice-kind"><option value="">Off</option><option value="apple">Apple's recognition on this Mac</option><option value="model">A model on this Mac</option><option value="provider">A provider</option></select></label>
+      <label class="row" id="voice-lang-row" hidden><span>Language<small>What you speak</small></span><select id="voice-lang"></select></label>
+      <label class="row" id="voice-local-row" hidden><span>Model<small id="voice-local-about"></small></span><select id="voice-local"></select></label>
+      <div class="row" id="voice-load-row" hidden><span id="voice-load-about"></span><button type="button" id="voice-source">About</button><button type="button" id="voice-get"></button></div>
+      <div class="row" id="voice-far" hidden><progress id="voice-progress" aria-label="Loading the speech model"></progress></div>
+      <label class="row" id="voice-to-row" hidden><span>Provider<small>One you have set up under Models</small></span><select id="voice-to"></select></label>
+      <label class="row" id="voice-model-row" hidden><span>Model<small id="voice-model-about">Only for speech. It never acts or checks</small></span><select id="voice-model"></select></label>
+    </section>
+    <h3>Words often heard wrong</h3>
+    <p class="soft">Names, companies, special words, separated by commas. They are given to the recognition, nothing is replaced in the text.</p>
+    <textarea id="voice-words" rows="3" spellcheck="false" aria-label="Words often heard wrong"></textarea>
+    <p class="soft" id="voice-note"></p>
   </div>
   <div data-page="machines" hidden>
     <h2>Machines</h2>
@@ -49,6 +73,11 @@
         <div class="row"><span>Another Linux desktop<small>A second ready one, for other programs or data.</small></span><button data-add="ready">Add</button></div>
       </section>
     </details>
+    <h3>Connected computers</h3>
+    <p class="soft">A real computer, or a machine that runs somewhere else, controlled over VNC. HangarDive cannot isolate or reset it, so every step of the agent asks you. <button type="button" class="link" id="computer-guide">How to set it up safely</button></p>
+    <p id="computers-problem" class="bad" role="alert"></p>
+    <div id="computers"></div>
+    <div class="add"><button type="button" id="computer-add">Connect a Computer</button></div>
     <div id="storage" hidden><h3>Space used</h3><p class="soft" id="storage-total"></p><section></section></div>
   </div>
   <div data-page="spaces" hidden>
@@ -125,6 +154,16 @@
   </details></form>
 </template>
 <template id="target"><li class="row"><span><b></b><small></small></span><label class="inside"><input type="checkbox"><span>Internal</span></label><button type="button">Remove</button></li></template>
+<template id="computer">
+  <form class="machine computer" autocomplete="off"><details><summary class="row"><span><b></b><small></small></span></summary>
+    <label class="row"><span>Name</span><input name="name" maxlength="50" spellcheck="false"></label>
+    <label class="row"><span>Address<small>Name or IP address. With an SSH tunnel: localhost</small></span><input name="host" maxlength="260" spellcheck="false" required></label>
+    <label class="row"><span>Port<small>Usually 5900</small></span><input name="port" inputmode="numeric" maxlength="5" placeholder="5900"></label>
+    <label class="row"><span>VNC password<small>Often only the first 8 characters count. HangarDive saves it encrypted and never gives it to a model</small></span><input name="password" type="password" autocomplete="off" maxlength="200"></label>
+    <div class="row seen" hidden><span><b>Is this the right computer?</b><small></small><img alt="Screen of the connected computer"></span></div>
+    <div class="row"><p class="result" role="status"></p><button type="button" class="remove stop">Remove…</button><button type="button" class="test">Test Connection…</button><button class="go save">Save</button></div>
+  </details></form>
+</template>
 <template id="space">
   <section class="machine space"><details><summary class="row"><span><b></b><small></small></span></summary>
     <label class="row more"><span>Name</span><input name="name" maxlength="60"></label>
@@ -169,5 +208,6 @@
 <script src="settings.js"></script>
 <script src="settings-spaces.js"></script>
 <script src="settings-machines.js"></script>
+<script src="settings-computers.js"></script>
 </body>
 </html>

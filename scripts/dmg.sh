@@ -11,7 +11,15 @@ hdiutil convert -quiet scripts/dmg/window.dmg -format UDRW -o "$T/new.dmg"
 hdiutil resize -size "$(($(du -sm "$1" | cut -f1) * 5 / 4 + 50))m" "$T/new.dmg"
 mkdir "$T/volume"; on=1; hdiutil attach -quiet -nobrowse -mountpoint "$T/volume" "$T/new.dmg"
 ditto "$1" "$T/volume/HangarDive.app"; rm -rf "$T/volume/.fseventsd" "$T/volume/.Trashes"
-# Spotlight may still be looking at it.
-for i in 1 2 3 4 5; do hdiutil detach -quiet "$T/volume" && on= && break; sleep 2; done
-[ -z "$on" ] || { echo "the volume of the DMG is still in use" >&2; exit 1; }
+# Spotlight or a virus scanner may still be looking at it, on a busy computer for longer than a few seconds.
+out() { hdiutil detach -quiet "$@" "$T/volume" && on=; }
+for i in $(seq 1 30); do out && break; sleep 2; done
+# Everything is written by now, so it can be taken away from a program that does not let go. The check below would find a damaged app.
+[ -z "$on" ] || { echo "the volume of the DMG is still in use, by:" >&2; lsof +f -- "$T/volume" >&2 || true; sync; out -force; }
 rm -f "$2"; hdiutil convert -quiet "$T/new.dmg" -format ULFO -o "$2"
+# What is in the DMG is what went in: content, rights, where links lead, and the signature if there was one.
+hdiutil attach -quiet -nobrowse -readonly -mountpoint "$T/volume" "$2"; on=1; IN="$T/volume/HangarDive.app"
+list() { (cd "$1" && { find . -exec stat -f '%N %Sp %Y' {} +; find . -type f -exec shasum -a 256 {} +; } | sort) > "$2"; }
+list "$1" "$T/before"; list "$IN" "$T/after"
+{ cmp "$T/before" "$T/after" && [ -s "$T/after" ] && { ! codesign --verify --deep --strict "$1" 2>/dev/null || codesign --verify --deep --strict "$IN"; }; } >&2 || { rm -f "$2"; echo "the app in the DMG is not the one that went in" >&2; exit 1; }
+for i in $(seq 1 30); do out && break; sleep 2; done; [ -z "$on" ] || out -force

@@ -13,8 +13,8 @@ function ask(r) {
   now = r; turn++; clearTimeout(timer); late = busy = seen = false; body.hidden = !r; $("picture").hidden = true;
   $("facts").replaceChildren(); for (const id of ["from", "question", "why", "job", "said", "yes", "no"]) $(id).textContent = "";      // nothing stays behind
   if (!r) return;
-  $("from").textContent = [r.machine && `On ${r.machine}`, r.space && `In ${r.space}`, r.client && `From ${r.client}`].filter(Boolean).join(" · ");
-  $("job").textContent = r.job ? `Job: ${r.job}` : ""; $("review").textContent = r.kind === "help" ? "Open" : "Review"; $("no").hidden = r.kind === "help" || r.kind === "paused"; $("yes").hidden = false;
+  $("from").textContent = [r.machine && `On ${r.machine}${r.real ? ", a real computer" : ""}`, r.space && `In ${r.space}`, r.client && `From ${r.client}`].filter(Boolean).join(" · ");
+  $("job").textContent = r.job ? `Job: ${r.job}` : ""; $("review").textContent = r.kind === "help" || r.kind === "paused" && r.real ? "Open" : "Review"; $("no").hidden = r.kind === "help" || r.kind === "paused"; $("yes").hidden = r.kind === "paused" && !!r.real;      // the person looks at the screen of a real computer first
   if (r.ask) {
     shortened = false; const a = r.ask, facts = a.to ? entering(a) : glance(a.facts, a.act, a.reasons, a.has); $("question").textContent = headline(a);
     // Something left out: here the person can only refuse, or look at the whole in the window.
@@ -44,6 +44,11 @@ async function answer(what) {
   if (now?.id !== id) return; busy = false; ready(); $("said").textContent = r || what !== "yes" ? "" : "Not confirmed. The question is still open."; void fit();
 }
 // Never the keyboard: whoever is typing somewhere must never say yes by accident.
-for (const [id, what] of [["yes", "yes"], ["no", "no"], ["review", "open"], ["close", "close"]]) $(id).addEventListener("click", (e) => { if (e.isTrusted) void answer(what); });
+// A click counts only for the question that was there when the button went down: another one may have come up under the pointer.
+for (const [id, what] of [["yes", "yes"], ["no", "no"], ["review", "open"], ["close", "close"]]) {
+  let pressed = 0;
+  $(id).addEventListener("pointerdown", (e) => { if (e.isTrusted) pressed = turn; });
+  $(id).addEventListener("click", (e) => { const mine = pressed; pressed = 0; if (e.isTrusted && mine === turn) void answer(what); });
+}
 addEventListener("keydown", (e) => e.preventDefault());
 window.panel.onAsk(ask); window.panel.onPicture(picture); void window.panel.get().then((r) => { if (r && !now) ask(r); });

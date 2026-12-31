@@ -7,7 +7,7 @@ import type { Screen } from "../core/guest.ts";
 import type { Ask } from "../core/job.ts";
 import type { Request } from "./attention.ts";
 
-export type Shown = Request & { title?: string; text?: string; ask?: Ask; job?: string; client?: string; machine?: string; space?: string; picture?: Screen | null };
+export type Shown = Request & { title?: string; text?: string; ask?: Ask; job?: string; client?: string; machine?: string; real?: true; space?: string; picture?: Screen | null };
 export type Click = "yes" | "no" | "open" | "close";
 const page = join(import.meta.dirname, "panel.html"), WIDTH = 372, EDGE = 14;
 /** In the app's own tests it is there, but nobody sees it and it catches no clicks. */

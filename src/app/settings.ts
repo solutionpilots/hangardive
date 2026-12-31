@@ -13,17 +13,20 @@ import { fitModels, granted, loginsIn, MOST_SPACES, readInstructions, readName, 
 import { clearSignIns, forgetSignIns, hasSignIns, signIns } from "./sessions.ts";
 import type { Caller } from "./bridge.ts";
 import { allowAll, web } from "./mode.ts";
-import { FRESH, readSaved, readWords, type More, type Stored } from "./saved.ts";
+import { FRESH, priceKey, readCalls, readMoney, readPrice, readSaved, readWords, type More, type Stored } from "./saved.ts";
 import { changedList, forBrowser, lists, lookTarget, MOST, mustBePublic, readReach, readTarget, readTargets, ruleFor, savedReach, widens, type Find, type Reach } from "../core/reach.ts";
 import { OP, deleteKeychain, listOnePassword, openKeychain, openOnePassword, partOf, readOnePassword, saveKeychain, type Secret } from "../platform/logins-mac.ts";
 import { present } from "../platform/presence-mac.ts";
 import type { Place } from "../platform/place.ts";
 import type { MachineDesk } from "./machines.ts";
+import type { ComputerDesk, Entered } from "./computers.ts";
 import type { Updates } from "./updates.ts";
 import type { Model } from "../core/engine.ts";
+import { readVoice, speaks, speechModels, wordsNote, type Apple } from "../core/voice.ts";
+import { sizeOf, type SpeechStore } from "../core/speech-model.ts";
 import { pathToFileURL } from "node:url";
 import { connect, goesBy, nameOf, programs } from "../platform/programs-mac.ts";
-import { DEFAULTS, explain, findOut, isLocal, listModels, readProvider, readSettings, readTyped, readUrl, sameServer, STYLES, suggest, tryModel, warnings, withNames, type Provider, type Role, type Settings } from "../core/models.ts";
+import { DEFAULTS, explain, findOut, isLocal, priceOf, sendsCost, listModels, readProvider, readSettings, readTyped, readUrl, sameServer, STYLES, suggest, tryModel, warnings, withNames, type Provider, type Role, type Settings } from "../core/models.ts";
 
 let more: More = FRESH, place: Place;
 const page = join(import.meta.dirname, "settings.html");
@@ -59,6 +62,8 @@ export function startSettings(): string | null {
     if (press !== 0) return null;
   }
 }
+/** Told after every save, so that a recording for a choice that no longer counts ends. */
+let saved = () => {};
 /** When a website was taken off a list of those that may receive text, so that a running job does not get it back. */
 const off = new Map<string, number>(); let offs = 0;
 function save(next: Settings, nextKeys: Record<string, Stored>, nextMore = more) {
@@ -68,6 +73,7 @@ function save(next: Settings, nextKeys: Record<string, Stored>, nextMore = more)
   renameSync(`${file()}.new`, file());
   for (const [id, was, now] of [["", more.base, nextMore.base] as const, ...more.spaces.map((w) => [w.id, w, nextMore.spaces.find((n) => n.id === w.id)] as const)]) for (const s of was.receivers) if (!now?.receivers.includes(s)) off.set(`${id} ${s}`, ++offs);
   settings = next; keys = nextKeys; more = nextMore; notice = ""; changed();
+  saved();
 }
 const hasKey = (p: Provider, by = keys) => !!by[p.id] && sameServer(by[p.id].url, p.url);
 /** For calls from this process only. */
@@ -106,7 +112,7 @@ async function refresh(p: Provider): Promise<string> {
     const cloud = { ...Object.fromEntries(Object.entries(now.cloud ?? {}).filter(([m]) => got.style !== "ollama" || !got.models.includes(m))), ...got.cloud };
     // One that was chosen to act stays able to, whatever the list says today: a choice must not go away by itself. If it really cannot act any more, the job says so.
     const kept = chosenOf(p.id), acting = [settings, ...more.spaces.map((w) => w.models)].flatMap((r) => (r?.acts?.provider === p.id ? [r.acts.model] : [])), decides = [...new Set([...(got.decides ?? []).filter((m) => !acting.includes(m)), ...(now.decides ?? []).filter((m) => kept.includes(m) || !got.decides?.length && got.models.includes(m))])];
-    const next = readProvider(got.models.length ? { ...now, style: got.style ?? now.style, models: withNames(got.models, kept), decides, cloud, listed: true } : { ...now, cloud });
+    const next = readProvider(got.models.length ? { ...now, style: got.style ?? now.style, models: withNames(got.models, kept), decides, cloud, prices: got.prices, listed: true } : { ...now, cloud });
     if (JSON.stringify(next) !== JSON.stringify(now)) save(filled(readSettings({ ...settings, providers: settings.providers.map((o) => (o === now ? next : o)) })), keys);
   })();
   return got.models.length ? "" : "The provider named no usable models.";
@@ -148,7 +154,7 @@ export const extra = (space = "", at = spaceOf(space)!, given = releasedIn(space
   const since = offs;
   /** Logins the person saved while this job waited for them. */
   const added = new Set<string>();
-  return { logins: () => { const now = spaceOf(space); return more.logins.filter((l) => added.has(l.id) && !!now && Object.hasOwn(now.logins, l.id)).concat(loginsIn(more.logins, at, now)); }, add: {
+  return { calls: more.calls, money: more.money ?? undefined, logins: () => { const now = spaceOf(space); return more.logins.filter((l) => added.has(l.id) && !!now && Object.hasOwn(now.logins, l.id)).concat(loginsIn(more.logins, at, now)); }, add: {
   // One that is saved but switched off here stays off: that was the person's choice.
   may: (site) => !!spaceOf(space) && !more.logins.some((l) => l.sites.includes(site)),
   save: (site, x, still) => inTurn(async () => {
@@ -313,8 +319,8 @@ async function link(program: string, on: boolean) {
 export async function offer() { if (!more.offer) return null; const all = await allPrograms(); return all.some((p) => p.state === "connected" || p.state === "plain") ? null : (all.find((p) => p.state === "none") ?? null); }
 export async function answerOffer(id: unknown) { await inTurn(async () => { if (typeof id === "string") await link(id, true); save(settings, keys, { ...more, offer: false }); })(); }
 /** The only addresses this window can open, by name. */
-const LINKS: Record<string, string> = { "op-settings": "onepassword://settings/developers", "op-download": "https://app-updates.agilebits.com/product_history/CLI2", "op-more": "https://www.1password.dev/cli/get-started/", privacy: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders" };
-const shown = () => ({ op: !!OP(), logins: more.logins.map((l) => ({ ...l, released: more.released.some((r) => r.id === l.id) })), mode: more.mode, panel: more.panel, words: more.words, clients: more.clients.map((c) => ({ name: c.name, id: c.id ?? "", all: c.all === true })), base: { ...more.base, kept: hasSignIns("") }, spaces: more.spaces.map((w) => ({ ...w, kept: hasSignIns(w.id), others: more.links.map((l) => ({ id: l.id, name: nameOf(l.program), on: w.others.some((g) => g.id === l.id) })) })), token: !!more.token, mcp: mcp(), ...settings, styles: STYLES, warnings: warnings(settings), notice, keys: settings.providers.filter((p) => hasKey(p)).map((p) => p.id) });
+const LINKS: Record<string, string> = { computers: "https://github.com/solutionpilots/hangardive/blob/main/docs/guide/computers.md", "op-settings": "onepassword://settings/developers", "op-download": "https://app-updates.agilebits.com/product_history/CLI2", "op-more": "https://www.1password.dev/cli/get-started/", privacy: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders" };
+const shown = () => ({ op: !!OP(), logins: more.logins.map((l) => ({ ...l, released: more.released.some((r) => r.id === l.id) })), mode: more.mode, panel: more.panel, words: more.words, calls: more.calls, money: more.money, prices: prices(), clients: more.clients.map((c) => ({ name: c.name, id: c.id ?? "", all: c.all === true })), base: { ...more.base, kept: hasSignIns("") }, spaces: more.spaces.map((w) => ({ ...w, kept: hasSignIns(w.id), others: more.links.map((l) => ({ id: l.id, name: nameOf(l.program), on: w.others.some((g) => g.id === l.id) })) })), token: !!more.token, mcp: mcp(), ...settings, styles: STYLES, warnings: warnings(settings), notice, keys: settings.providers.filter((p) => hasKey(p)).map((p) => p.id) });
 
 /** Saves one provider. An empty key field keeps the saved key, as long as the address stays on the same server. */
 async function saveProvider(x: unknown, key: unknown) {
@@ -327,11 +333,11 @@ async function saveProvider(x: unknown, key: unknown) {
   }
   if (next[p.id]) { if (sameServer(next[p.id].url, p.url)) next[p.id] = { ...next[p.id], url: p.url }; else delete next[p.id]; }
   // The window sends no list if the provider has one. What it can do was learned from the provider and stays with the address.
-  if (old?.url === p.url && old.listed && (old.style === "systemone") === (p.style === "systemone") && !p.models.length) Object.assign(p, { models: old.models, decides: old.decides, cloud: old.cloud, listed: true });
+  if (old?.url === p.url && old.listed && (old.style === "systemone") === (p.style === "systemone") && !p.models.length) Object.assign(p, { models: old.models, decides: old.decides, cloud: old.cloud, prices: old.prices, listed: true });
   // Without a list yet: the chosen models stay, until the provider sends one. What was known to decide only, or to be in the cloud, is not forgotten.
   else if (old && sameServer(old.url, p.url)) {
     if (!p.models.length || p.listed) p.models = withNames(p.models, chosenOf(p.id));
-    p = readProvider({ ...p, decides: [...(p.decides ?? []), ...(old.decides ?? [])], cloud: { ...old.cloud, ...p.cloud } });
+    p = readProvider({ ...p, decides: [...(p.decides ?? []), ...(old.decides ?? [])], cloud: { ...old.cloud, ...p.cloud }, prices: old.prices });
   }
   save(filled(readSettings({ ...settings, providers: all.some((o) => o.id === p.id) ? all.map((o) => (o.id === p.id ? p : o)) : [...all, p] }), next), next);
   return shown();
@@ -364,6 +370,62 @@ export function rolesChosen(space = ""): { acts: Omit<Model, "key">; checks: Omi
   return { acts, checks };
 }
 
+/** For voice input: what was chosen, and the provider it names. Never another one in its place. */
+async function speechProvider(id: string) {
+  const provider = settings.providers.find((p) => p.id === id); if (!provider || !speaks(provider)) throw new Error("Choose where speech becomes text under Settings, Models.");
+  const key = await keyFor(provider); if (!key && !isLocal(provider.url)) throw new Error(`${provider.name} has no API key yet. Add one in the settings, or choose another one for voice.`);
+  return { provider, key };
+}
+export const voiceDeps = () => ({ choice: () => more.voice, agree: async (agreed: string) => { await inTurn(() => save(settings, keys, { ...more, voice: { ...more.voice, agreed } }))(); }, provider: speechProvider,
+  account: (id: string) => { const p = settings.providers.find((o) => o.id === id); return p ? JSON.stringify([p.url, p.style, keys[id]?.data]) : ""; } });
+/** Where a recording would go, as the button says it. "": voice is off. */
+export const voiceWhere = () => { const v = more.voice; return !v.kind ? "" : v.kind !== "provider" ? "This Mac" : settings.providers.find((p) => p.id === v.to && speaks(p))?.name ?? "Choose in Settings"; };
+/** The "Voice" page. `stores`: the models the app knows for this Mac. `there`: whether this build can run one. */
+export function voiceChannels(apple: Apple & { languages(): Promise<string[]> }, stores: SpeechStore[], there: (s: SpeechStore) => boolean, prepare: (s: SpeechStore) => Promise<unknown>, changed: () => void) {
+  saved = changed;
+  const view = async () => {
+    const v = more.voice, os = await apple.status("").then((s) => s.os, () => false), at = stores.find((s) => s.model.id === v.local);
+    return { ...v, note: wordsNote(v, settings.providers.find((p) => p.id === v.to), at?.model), providers: settings.providers.filter((p) => usable(p) && speaks(p)).map(({ id, name }) => ({ id, name })),
+      apple: { os, languages: os && v.kind === "apple" ? await apple.languages().catch(() => []) : [] },
+      models: stores.map((s) => ({ id: s.model.id, name: s.model.name, license: s.model.license, size: sizeOf(s.model), there: there(s), installed: s.installed, loading: s.loading, done: s.done, problem: s.problem })) };
+  };
+  const store = (id: unknown) => { const s = stores.find((o) => o.model.id === id); if (!s) throw new Error("There is no such model."); return s; };
+  handle("voice", view);
+  /** The person has seen the size. It loads on while the window is closed. */
+  handle("voice-download", (id) => {
+    const s = store(id); let shown = 0;
+    // macOS prepares a new model on its first use, which takes a while. It is done now, not while the person waits for their words.
+    void s.load((done) => { if (done - shown >= 1e6 || done < shown) tellSettings("voice-progress", (shown = done)); })
+      .then(() => (s.installed ? prepare(s) : null)).catch(() => {}).finally(() => tellSettings("voice-changed"));
+    return view();
+  });
+  handle("voice-cancel", (id) => { store(id).cancel(); return view(); });
+  handle("voice-delete", (id) => { store(id).remove(); return view(); });
+  handle("voice-models", async (id) => { let key = ""; try { const got = await speechProvider(String(id)); key = got.key; return await speechModels(got.provider, key); } catch (e) { throw new Error(explain(e, key)); } });
+  handle("voice-set", async (x: any) => {
+    await inTurn(() => {
+      const voice = readVoice({ ...more.voice, ...(x?.to !== undefined && x.to !== more.voice.to ? { model: "" } : {}), ...x, agreed: more.voice.agreed });
+      if (voice.kind === "model" && !stores.some((s) => s.model.id === voice.local)) voice.local = stores[0]?.model.id ?? "";
+      if (voice.kind === "provider" && !settings.providers.some((p) => p.id === voice.to && speaks(p))) voice.to = settings.providers.find((p) => usable(p) && speaks(p))?.id ?? "";
+      save(settings, keys, { ...more, voice });
+    })();
+    return view();
+  });
+  // Where a model comes from, in the person's own browser.
+  handle("voice-about", (id) => shell.openExternal(store(id).model.about));
+}
+
+/** What a job needs to count the cost of a model. The price is read each time: the person may enter it while the job waits. */
+export const priced = ({ provider, model }: { provider: Provider; model: string }) => ({ name: model, sends: sendsCost(provider), price: () => priceOf(settings.providers.find((p) => p.id === provider.id) ?? provider, model, more.prices[priceKey(provider.id, model)]) });
+/** A line for each model that is chosen somewhere. */
+function prices() {
+  const all = [settings, ...more.spaces.flatMap((w) => (w.models ? [w.models] : []))].flatMap((r) => [r.acts, r.checks]);
+  return [...new Set(all.flatMap((r) => (r ? [priceKey(r.provider, r.model)] : [])))].flatMap((key) => {
+    const [id, model] = key.split("\n"), p = settings.providers.find((o) => o.id === id); if (!p) return [];
+    const at = priceOf(p, model);
+    return [{ provider: id, model, name: p.name, own: more.prices[key] ?? null, else: sendsCost(p) ? "sends" : at ? [at.input, at.output] : null }];
+  });
+}
 export const settingsWindow = () => win;
 export const tellSettings = (channel: string, data?: unknown) => { if (win && !win.webContents.isDestroyed()) win.webContents.send(channel, data); };
 /** `tab`: the page to open at, else where it was. */
@@ -447,6 +509,13 @@ export function machineChannels(desk: MachineDesk) {
   for (const name of ["add", "update", "share", "setUp", "show", "restore", "eject", "attach", "reveal", "showSpace", "log", "remove"] as const)
     handle(`machine-${name}`, async (...a) => { await (desk[name] as (...a: unknown[]) => unknown)(...a); return view(); });
 }
+/** The connected computers on the same page. */
+export function computerChannels(desk: ComputerDesk) {
+  handle("computers", () => desk.view());
+  handle("computer-test", (x) => desk.test((x ?? {}) as Entered));
+  handle("computer-save", async (x) => { await desk.save((x ?? {}) as Entered); return desk.view(); });
+  handle("computer-remove", async (id) => { await desk.remove(id); return desk.view(); });
+}
 /** The "Updates" page. `restart` says why not, if something still runs. `browser`: how old the browser's machine is. */
 export function updateChannels(u: Updates, restart: () => void, browser: () => string) {
   const view = () => ({ ...u.state, current: app.getVersion(), auto: more.updates, browser: browser() });
@@ -460,6 +529,9 @@ export function updateChannels(u: Updates, restart: () => void, browser: () => s
 export const autoUpdate = () => more.updates;
 /** Whether questions come up above other programs. Without it there is only a notification. */
 export const panelWanted = () => more.panel;
+/** Whether the page of an answer stays open while other jobs wait. Chosen beside the list of these jobs. */
+export const keepsPage = () => more.keep;
+export const keepPage = inTurn((on) => save(settings, keys, { ...more, keep: on === true }));
 /** What a confirmation is about: the login exactly as it is now. After a change it counts no more. */
 const asLogin = ({ id, name, sites, ref }: Login) => `login ${JSON.stringify([id, name, sites, ref])}`;
 /** Reading it once is the confirmation. What is kept then, encrypted: the parts of a Keychain login, with 1Password only the permission. Null: not confirmed. */
@@ -567,6 +639,13 @@ export function settingsChannels(where: Place, onChange: () => void) {
   }));
   handle("panel", inTurn((on) => { save(settings, keys, { ...more, panel: on === true }); return shown(); }));
   handle("words", inTurn((w) => { save(settings, keys, { ...more, words: readWords(w) }); return shown(); }));
+  handle("calls", inTurn((n) => { const calls = readCalls(n); if (calls === null) throw new Error("Enter a whole number from 1 to 100000."); save(settings, keys, { ...more, calls }); return shown(); }));
+  handle("money", inTurn((n) => { const money = n === null ? null : readMoney(n); if (n !== null && money === null) throw new Error("Enter an amount from 0.01 to 10000, or nothing."); save(settings, keys, { ...more, money }); return shown(); }));
+  handle("price", inTurn((provider, model, x) => {
+    const key = priceKey(String(provider), String(model)), at = x === null ? null : readPrice(x), { [key]: _, ...rest } = more.prices;
+    if (x !== null && !at) throw new Error("Enter both prices per million tokens, or neither.");
+    save(settings, keys, { ...more, prices: at ? { ...rest, [key]: at } : rest }); return shown();
+  }));
   handle("client", inTurn((name, id) => { const gone = isClient({ name: String(name), id: String(id ?? "") }); save(settings, keys, { ...more, clients: more.clients.filter((c) => !gone(c)), spaces: more.spaces.map((w) => ({ ...w, others: w.others.filter((g) => !id || g.id !== id) })) }); return shown(); }));
   handle("programs", allPrograms);
   handle("connect", async (id, on) => { await inTurn(() => link(String(id), on === true))(); return allPrograms(); });

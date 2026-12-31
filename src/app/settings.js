@@ -16,10 +16,48 @@ function head(s) {
   const usable = s.providers.filter((p) => s.keys.includes(p.id) || local(p.url));
   pickers.acts(usable, s.acts, false); pickers.checks(usable, s.checks, true);
   for (const f of document.querySelectorAll("form")) f.count?.();
-  rest(s); drawSpaces(s);
+  rest(s); drawSpaces(s); void voice();
   $("warnings").replaceChildren(...s.warnings.map((w) => { const li = document.createElement("li"); li.textContent = w; return li; }));
   $("notice").textContent = s.notice;
 }
+/** The "Voice" page. */
+let voiced = 0, spoken = null;
+const mb = (n) => `${Math.round(n / 1e6)} MB`;
+const ABOUT_VOICE = { "": "There is no button for speaking", apple: "Your recordings stay on this Mac", model: "Your recordings stay on this Mac", provider: "Your recordings and your words are sent to this provider. HangarDive asks before the first recording" };
+const fill = (id, options, value) => { $(id).replaceChildren(...options); $(id).value = value; };
+async function voice(r) {
+  const turn = ++voiced, v = (r ?? await window.settings.voice()).ok; if (!v || turn !== voiced) return;
+  spoken = v;
+  const m = v.models.find((o) => o.id === v.local), kind = v.kind;
+  $("voice-kind").value = kind; $("voice-about").textContent = kind === "apple" && !v.apple.os ? "Apple's recognition needs macOS 26" : ABOUT_VOICE[kind];
+  $("voice-lang-row").hidden = kind !== "apple" || !v.apple.os; $("voice-local-row").hidden = $("voice-load-row").hidden = kind !== "model" || !m; $("voice-to-row").hidden = $("voice-model-row").hidden = kind !== "provider";
+  $("voice-far").hidden = $("voice-load-row").hidden || !m.loading;
+  if (document.activeElement !== $("voice-words")) $("voice-words").value = v.words.join(", ");
+  $("voice-note").textContent = v.note;
+  if (kind === "apple") { const named = new Intl.DisplayNames(["en"], { type: "language" }); fill("voice-lang", [option("", "As this Mac is set"), ...v.apple.languages.map((l) => option(l, named.of(l.replace("_", "-"))))], v.lang); }
+  if (kind === "model" && m) {
+    fill("voice-local", v.models.map((o) => option(o.id, o.name)), v.local); $("voice-local-about").textContent = `Licence ${m.license}`;
+    $("voice-load-about").textContent = !m.there ? "This version cannot run it yet" : m.problem || (m.installed ? `Installed, ${mb(m.size)}` : m.loading ? `Downloading ${mb(m.size)}` : `${mb(m.size)} to download`);
+    $("voice-get").textContent = m.installed ? "Delete" : m.loading ? "Cancel" : "Download"; $("voice-get").hidden = !m.there && !m.installed;
+    $("voice-progress").max = m.size; $("voice-progress").value = m.done;
+  }
+  if (kind !== "provider") return;
+  const known = v.providers.some((p) => p.id === v.to);
+  fill("voice-to", [...v.providers.map((p) => option(p.id, p.name)), ...(known ? [] : [option(v.to, v.to ? "Not available any more" : "None set up with a key")])], v.to);
+  if (!known) return fill("voice-model", [], "");
+  const got = await window.settings.voiceModels(v.to); if (turn !== voiced) return;
+  const names = got.ok ?? [], list = v.model && !names.includes(v.model) ? [v.model, ...names] : names;
+  fill("voice-model", list.map((n) => option(n, n)), v.model || list[0] || "");
+  $("voice-model-about").textContent = got.error ?? (list.length ? "Only for speech. It never acts or checks" : "This provider names no model for speech");
+  if (!v.model && list[0]) await voiceSet({ model: list[0] });
+}
+const voiceSet = async (x) => { const r = await window.settings.voiceSet(x); if (r.error) { $("notice").textContent = r.error; await voice(); } else await voice(r); };
+for (const [id, key] of [["voice-kind", "kind"], ["voice-lang", "lang"], ["voice-local", "local"], ["voice-to", "to"], ["voice-model", "model"]]) $(id).onchange = () => voiceSet({ [key]: $(id).value });
+$("voice-words").onchange = () => voiceSet({ words: $("voice-words").value.split(/[,\n]/) });
+$("voice-get").onclick = async () => { const m = spoken.models.find((o) => o.id === spoken.local), x = await (m.installed ? window.settings.voiceDelete(m.id) : m.loading ? window.settings.voiceCancel(m.id) : window.settings.voiceDownload(m.id)); if (x.error) $("notice").textContent = x.error; else await voice(x); };
+$("voice-source").onclick = () => window.settings.voiceAbout(spoken.local);
+window.settings.onVoiceProgress((n) => { $("voice-progress").value = n; });
+window.settings.onVoiceChanged(() => void voice());
 const line = (title, small, label, click, choice) => {
   const d = document.createElement("div"), t = document.createElement("span"), m = document.createElement("small"), b = document.createElement("button");
   d.className = "row"; t.textContent = title; m.textContent = small; t.append(m); b.textContent = label; b.onclick = click; d.append(t, ...[choice ?? []].flat(), b); return d;
@@ -36,7 +74,23 @@ function rest(s) {
   $("browser-mode").value = s.mode; $("browser-mode-about").textContent = ABOUT[s.mode];
   $("panel").value = s.panel ? "panel" : "note"; $("panel-about").textContent = s.panel ? "You answer in a small window, without leaving your work" : "Nothing covers your screen, for example while you share it";
   if (document.activeElement !== $("words")) $("words").value = s.words.join(", ");
+  if (document.activeElement !== $("calls")) $("calls").value = s.calls;
+  if (document.activeElement !== $("money")) $("money").value = s.money ?? "";
+  if (!$("prices").contains(document.activeElement)) $("prices").replaceChildren(...(s.prices.length ? s.prices.map(price) : [none("Choose your models first")]));
   $("mcp").textContent = s.mcp; $("op-token").placeholder = s.token ? "Saved" : "None";
+}
+/** One model and its price. Empty fields show what counts without them. */
+function price(m) {
+  const known = m.else === "sends" ? "The provider says the cost with each answer" : m.else ? "Price known" : "No price known";
+  const field = (i, what) => { const f = document.createElement("input"); f.type = "number"; f.min = "0"; f.step = "any"; f.className = "price"; f.setAttribute("aria-label", `${what} price of ${m.model}`); f.placeholder = Array.isArray(m.else) ? m.else[i] : what; f.value = m.own?.[i] ?? ""; return f; };
+  const into = field(0, "In"), out = field(1, "Out"), row = document.createElement("div"), title = document.createElement("span"), small = document.createElement("small");
+  row.className = "row"; title.textContent = m.model; small.textContent = `${m.name}. ${m.own ? "Your price" : known}`; title.append(small); row.append(title, into, out);
+  into.onchange = out.onchange = async () => {
+    if (!into.value !== !out.value) return;                  // the other one is still to come
+    const r = await window.settings.price(m.provider, m.model, into.value ? [Number(into.value), Number(out.value)] : null);
+    if (r.ok) head(r.ok); else $("notice").textContent = r.error;
+  };
+  return row;
 }
 /** The list to choose from: logins in 1Password, or those of an exported file. */
 let vault = [], fromFile = "";
@@ -97,6 +151,8 @@ $("op-save").onclick = async () => { if (done(await window.settings.token($("op-
 $("browser-mode").onchange = async () => { const r = await window.settings.mode($("browser-mode").value); if (r.ok) head(r.ok); else rest(now); };
 $("panel").onchange = async () => { const r = await window.settings.panel($("panel").value === "panel"); if (r.ok) head(r.ok); else rest(now); };
 $("words").onchange = async () => { const r = await window.settings.words($("words").value.split(",")); if (r.ok) head(r.ok); };
+$("money").onchange = async () => { const r = await window.settings.money($("money").value ? Number($("money").value) : null); if (r.ok) head(r.ok); else { $("notice").textContent = r.error; $("money").value = now.money ?? ""; } };
+$("calls").onchange = async () => { const r = await window.settings.calls(Number($("calls").value)); if (r.ok) head(r.ok); else { $("notice").textContent = r.error; $("calls").value = now.calls; } };
 /** Claude Code and Codex, if they are on this Mac. One press connects them. */
 async function programs(answer) {
   const say = (t, bad = false) => { $("programs-notice").textContent = t; $("programs-notice").classList.toggle("bad", bad); }, r = answer ?? await window.settings.programs(); if (r.error) return say(r.error, true);

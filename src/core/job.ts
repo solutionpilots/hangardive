@@ -5,6 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { around, declinesStay, judge, matters, type Mode, type Verdict } from "./rules.ts";
 import { loginsAt, matchLogin, PARTS, readSite, siteOf, type Login, type Part, type ReadPart } from "./logins.ts";
 import { Guest, type Action, type Facts, type Input, type Outcome, type Screen, type View } from "./guest.ts";
+import { Downloads, risky, safeName, type JobFile, type Keep, type Limits } from "./files.ts";
 import { Pages, safeAddress, type Claim, type Got, type Proof } from "./proof.ts";
 import { lasting, receivers, written } from "./receivers.ts";
 import { TAKEN, Work } from "./work.ts";
@@ -27,7 +28,10 @@ export type Judge = (facts: Facts, signal: AbortSignal, act: Action) => Promise<
 /** `has`: for a sign-in, which parts the login holds, null if not known yet. `to`: the question is only whether these websites may get text, and nothing else about the step. */
 export type Ask = { second: string; act: Action; has?: Login["has"] | null; to?: string[] } & { id: string; facts: Facts } & Verdict;
 export type Status = "starting" | "running" | "open" | "waiting" | "takeover" | "paused" | "stopping" | "done" | "stopped" | "failed" | "unclear";
-export type State = { id: string; title: string; status: Status; page: string; ask: Ask | null; help: string; login?: string; unclear?: string; notice: string; why: string; allowed: string[]; hosts: string[]; unlisted?: { reached?: true; refused?: true }; answer: string; client: string; added: string[]; mode: Mode; steps: { text: string; kind: "step" | "person" | "answer"; proof?: Proof }[]; proof?: Proof; newSites?: boolean };   // newSites: the workspace wants a question before text goes to a new website. login: the website for which the person can save a login now, only together with help. allowed: buttons approved for the rest of the job. hosts: sites the browser reached for, blocked ones marked. client: the program that handed over the job. added: later instructions. status "open": the answer is there, and the machine stays a while for more. status "unclear": `unclear` is the step of which nobody knows whether it happened. proof: what the app can show for the answer, only for jobs in the browser
+/** What one of the two models took so far. `calls`: all requests, also those that failed. `cost` in USD, by estimate. `unpriced`: requests whose cost nobody knows. `guessed`: requests whose tokens the provider did not say. `most`: requests whose cost is an upper limit. */
+export type Tally = { calls: number; tokens: number; cost: number; unpriced: number; guessed: number; most?: number };
+export type Used = Record<"acts" | "checks", Tally>;
+export type State = { id: string; title: string; status: Status; page: string; ask: Ask | null; help: string; login?: string; unclear?: string; used?: Used; times?: { started: number; answered?: number; ended?: number }; notice: string; why: string; allowed: string[]; hosts: string[]; unlisted?: { reached?: true; refused?: true }; answer: string; client: string; added: string[]; mode: Mode; pause?: number; real?: true; steps: { text: string; kind: "step" | "person" | "answer"; proof?: Proof }[]; proof?: Proof; newSites?: boolean; files?: JobFile[]; filesUnsure?: boolean };   // real: it runs on a connected computer, not on a machine of this app. files: what the job downloaded, and what of it never arrived. filesUnsure: the VM could not say what it was, so files may be missing. newSites: the workspace wants a question before text goes to a new website. times: in ms since 1970; answered: the answer is there; ended: the job is over, and a browser job’s machine is deleted. login: the website for which the person can save a login now, only together with help. allowed: buttons approved for the rest of the job. hosts: sites the browser reached for, blocked ones marked. client: the program that handed over the job. added: later instructions. status "open": the answer is there, and the machine stays a while for more. status "unclear": `unclear` is the step of which nobody knows whether it happened. proof: what the app can show for the answer, only for jobs in the browser
 
 const SCROLLS = 30;
 /** The guest gives this much text of an embedded page and does not say when there was more. */
@@ -44,8 +48,10 @@ const APP = /authenticator|(one.?time|verification|security|6.?digit) (code|pass
 const LOGIN_MS = 180000;                                    // one approved sign-in has to be finished by then
 /** What a job may use besides the page: saved logins with a way to read them, the person's own words that always ask, who sent it, and how much it asks. `release` opens a login the person has released for use without them, else false. `released`: whether it still is. `remember`: accept when a website offers to stay signed in. `kept`: sign-ins from the last job go in, and those of this one are kept. `linger`: how long the machine stays after an answer, so that the person can ask more. */
 /** `patience`: how long to wait for a model that does not answer. `hide`: no model gets bank and card numbers that stand in a page, except those in `given` and in the job itself, which the person wrote. */
+/** `files`: where downloads are held for the person; without it none is fetched. `stallMs`: a download that stands still so long is not waited for. `downloadMs`: all of them before one answer. `startMs`: what each file gets on top of the least speed. */
 /** `receivers`: ask before text goes to a website that is not in `known`. `given`: what the person wrote for every job, so an address in it is theirs. */
-export type Extra = { patience?: Patience; hide?: { given: string }; receivers?: { known: () => string[]; given: string }; logins?: () => Login[]; read?: ReadPart; words?: string[]; client?: string; mode?: Mode; release?: (l: Login, signal: AbortSignal) => Promise<boolean>; released?: (l: Login) => boolean; linger?: number; remember?: boolean; kept?: Kept; add?: { may: (site: string) => boolean; save: (site: string, x: NewLogin, still: () => boolean) => Promise<string> } };
+/** `keepStep`: a step with an effect is about to go out, or "" if it did not happen after all. The job waits until that is written down. */
+export type Extra = { patience?: Patience; calls?: number; money?: number; hide?: { given: string }; receivers?: { known: () => string[]; given: string }; logins?: () => Login[]; read?: ReadPart; words?: string[]; client?: string; mode?: Mode; release?: (l: Login, signal: AbortSignal) => Promise<boolean>; released?: (l: Login) => boolean; linger?: number; remember?: boolean; kept?: Kept; keepStep?: (step: string) => Promise<unknown>; add?: { may: (site: string) => boolean; save: (site: string, x: NewLogin, still: () => boolean) => Promise<string> }; files?: Keep } & Limits;
 /** A login the person enters while a job waits for it. */
 export type NewLogin = { user: string; password: string; code: string };
 const SIGNS_IN = /log ?-?(in|on)\b|sign ?-?(in|on)\b|anmeld|einlogg|passw|kennwort|\baccount\b|\bkonto\b/i;
@@ -112,6 +118,7 @@ export class Job extends Work {
     this.everyMs = everyMs;
     this.vm = start();
     this.guest = new Guest(this.vm.line, this.vm.line, 40000, blank);
+    if (extra.files) this.downloads = new Downloads(extra.files, (id, at) => this.guest.fetch(id, at), (f) => this.filed(f), extra, this.halted.signal);
     if (extra.receivers) this.state.newSites = true;
     void this.guest.lost.then((e) => { this.ended.abort(); if (/did not answer/.test(e.message)) this.emit("frozen"); });
     this.finished = this.main();
@@ -119,7 +126,9 @@ export class Job extends Work {
   protected get lost() { return this.guest.lost; }
   protected get gone() { return this.vm.gone; }
   protected pass(events: Input[]) { if (events.some((e) => e.t !== "move" && e.t !== "up")) this.pages.moved(); return this.guest.input(events).then(() => {}); }
-  protected cut() { this.guest.close("stopped"); }
+  /** Set by Stop alone: `ended` also goes when the VM is lost, and why that was is the better thing to say. */
+  private halted = new AbortController();
+  protected cut() { this.halted.abort(); this.guest.close("stopped"); }
   protected end() { this.vm.end(); }
   protected letGo() { this.endSignIn(); }
   protected quiet() { this.target = null; }
@@ -151,7 +160,44 @@ export class Job extends Work {
     catch { if (!this.over) { this.keeps = false; this.note("Sign-ins of this job could not be kept"); } }
   }
 
+  private downloads: Downloads | null = null;
+  private filed(f: JobFile) {
+    // Name and website come from the page. What a saved login filled in is hidden in both, and the warning goes by the name the file gets.
+    const all = this.state.files ?? [], at = all.findIndex((x) => x.id === f.id), name = this.forPerson(f.name), site = this.forPerson(f.site), from = site ? ` from ${site}` : "";
+    const { risky: _, ...rest } = f, file = { ...rest, name, site, ...(risky(safeName(name)) ? { risky: true } : {}) };
+    this.set({ files: at < 0 ? [...all, file] : all.with(at, file) });
+    this.note(f.why ? `Could not fetch “${name}”: ${f.why}` : `Downloaded “${name}”${from}`);
+  }
+  private beyond = 0;
+  private tooMany(more = 0) { more += this.downloads!.unlisted; if (more > this.beyond) { this.beyond = more; this.note(`${more} more downloads were not fetched: a job fetches at most 200 files`); } }
+  private unsure(is: boolean) {
+    if (!!this.state.filesUnsure === is) return;
+    this.set({ filesUnsure: is });
+    if (is) this.note("The browser could not say what was downloaded: files may be missing");
+  }
+  /** Before the job says that it is done: what is still being downloaded gets time to arrive, for as long as it moves and the time for this answer lasts. A new instruction or a takeover does not wait. */
+  private async awaitDownloads(takes: number) {
+    const d = this.downloads;
+    if (!d) return;
+    await d.timed(async () => {
+      for (let told = false; !this.over && takes === this.takes; ) {
+        let got: Awaited<ReturnType<Guest["files"]>> | undefined;
+        try { got = await d.within(() => this.guest.files()); } catch (e) { if (!this.over) this.unsure(true); throw e; }
+        this.unsure(!got);
+        if (!got) break;
+        await d.take(got.downloads, this.state.page); this.tooMany(got.more);
+        if (!d.running() || d.left() <= 0) break;
+        if (!told) { told = true; this.note("Waiting for a download to finish"); }
+        await d.within(() => wait(this.everyMs));
+      }
+    });
+    if (takes === this.takes && !this.over) d.missing();
+  }
+
   protected async work(): Promise<Outcome | null> {
+    try { return await this.turns(); } finally { this.downloads?.missing(); }
+  }
+  private async turns(): Promise<Outcome | null> {
     let last = null as Previous | null, known = this.takes, misses = 0, scrolls = 0, looks = 0, waits = 0, moved = 0, tries = 0, since = 0, picture: string | undefined, stale = false; let seen = ""; const tried = new Map<string, number>();
     while (!this.over) {
       if (this.wanted) this.hold(this.wanted, this.wantedWhy);
@@ -175,13 +221,16 @@ export class Job extends Work {
       while (more()) { await wait(150); if (more()) view = await this.guest.view(); }
       if (this.over) return last;
       if (takes !== this.takes) continue;
+      const { downloads: coming, more: dropped, ...seenPage } = view; view = seenPage;
+      if (this.downloads && coming) { await this.downloads.take(coming, view.page); this.tooMany(dropped); if (this.over) return last; }
+      const files = this.downloads?.told();
       // The page may show one only since the picture was taken.
       if (picture && this.shows(view)) { picture = undefined; last = { result: "changed", why: NO_PICTURE }; }
       this.set({ page: this.veil.over(view.page) });
       if (this.signIn && !this.signIn.sent && view.doc !== this.signIn.top) this.endSignIn();      // another page came before the form was sent
       const names = this.extra.read ? loginsAt(this.extra.logins?.() ?? [], view.page) : [];
       // The app looks up quotes in the page as it is. The models get it without bank and card numbers.
-      const deeds = this.pages.open(), real = this.forPerson(view), given = this.forModels({ ...view, ...(names.length ? { logins: names } : {}), ...(deeds.length ? { actions: deeds } : {}) });
+      const deeds = this.pages.open(), real = this.forPerson(view), given = this.forModels({ ...view, ...(names.length ? { logins: names } : {}), ...(deeds.length ? { actions: deeds } : {}), ...(files?.length ? { files } : {}) });
       this.pages.saw(real, FRAME_TEXT, view);
       let next: Awaited<ReturnType<Planner>>;
       try { next = await this.thisTurn((signal) => this.planner(given, this.forModels(last), signal, picture, (x) => this.forModels(x))); }
@@ -199,8 +248,8 @@ export class Job extends Work {
       tries = since = 0; picture = undefined; if (next) this.pages.read(real, next.got, given);
       if (this.over) return last;
       if (takes !== this.takes) continue;                  // the page may be another one by now
-      if (!next) { await this.keep(); return last; }
-      if ("done" in next) { this.set({ answer: next.done, proof: this.forPerson(this.pages.proof(next.quotes)) }); await this.keep(); if (takes !== this.takes || this.over) { if (!this.over) this.set(this.turned()); continue; } if (await this.stay()) continue; return last; }
+      if (!next) { await this.awaitDownloads(takes); await this.keep(); return last; }
+      if ("done" in next) { await this.awaitDownloads(takes); if (this.over) return last; if (takes !== this.takes) continue; this.downloads?.answered(); this.set({ answer: next.done, proof: this.forPerson(this.pages.proof(next.quotes)) }); await this.keep(); if (takes !== this.takes || this.over) { if (!this.over) this.set(this.turned()); continue; } if (await this.stay()) continue; return last; }
       if ("wait" in next || "help" in next) {
         // Between two pages of a sign-in there is often one that only says "Connecting". Nobody is needed for that, and a call for help that came too early goes away once the page has moved on.
         const help = "help" in next ? next.help : waits++ < WAITS ? "" : "The page does not get ready.";
@@ -229,7 +278,7 @@ export class Job extends Work {
       scrolls = 0;
       const meant = this.meant(next.act ?? { do: "click" }, next.id, view, names.map((l) => l.name)); if (!meant) { last = { result: "changed", why: NO_ENTRY }; if (++misses >= 5) { misses = 0; await this.askForHelp("The agent does not find the right entry or question of the page, because its bank or card number is hidden from it."); } continue; }
       const act: Action = Object.freeze(meant);              // one copy: what is shown is what is sent
-      const shown = JSON.stringify([view.doc, view.page, view.query, view.text, view.frames, view.elements.map((e) => [e.label, e.value, e.checked])]);
+      const shown = JSON.stringify([view.doc, view.page, view.query, view.text, view.frames, view.elements.map((e) => [e.label, e.value, e.checked]), files?.length]);      // a download changes nothing on a page, but it is something new
       if (shown !== seen) { seen = shown; tried.clear(); }
       const again = JSON.stringify([act, next.id]), times = tried.get(again) ?? 0;
       if (times >= SAME) { tried.clear(); await this.askForHelp(`The agent tried the same step ${SAME} times, and nothing on the page changed.`); continue; }
@@ -239,7 +288,8 @@ export class Job extends Work {
       const did = told(this.forPerson(act), this.forPerson(view.elements.find((e) => e.id === next.id)?.label ?? "")), effect = this.effect as { sites: string[] | null } | null;
       // A page that did not open may have got the request all the same: that is a step nobody is certain of, not one that did not happen.
       const lost = last.result === "changed" && !!last.unsure && !!effect, but = lost ? ", but the page did not open" : last.why ? `, but ${this.forPerson(last.why)}` : "";
-      if (last.result === "done" || lost) this.note(did + but);
+      if (last.result === "done" || lost) { this.settle(lost ? did + but : ""); this.note(did + but); }
+      else if (effect && last.result === "changed") await this.keepStep("");
       if (last.result === "done") { tried.set(again, times + 1); if (act.do === "type") this.pages.wrote(this.forPerson(act.text)); }              // one that did not happen counts as a miss below
       if (last.result === "done" || last.unsure) { if (effect) this.pages.did(withoutPaths(act.do === "open" ? `Opened ${safeAddress(this.forPerson(act.text)) || "a page"}${but}` : did + but), last.result === "done" && !last.why, effect.sites); else this.pages.moved(); }
       const s = this.signIn;
@@ -423,6 +473,7 @@ export class Job extends Work {
       // While the question was open the page can have changed: what it says by now is not the answer to this step.
       this.effect = { sites: null };
       try { const v = await this.guest.view(); this.pages.saw(this.forPerson(v), FRAME_TEXT, v); this.effect.sites = (act.do === "open" ? [act.text] : [facts.page, facts.top ?? "", facts.submits_to, facts.href]).map(siteOf).filter(Boolean); } catch { /* then nobody can say what is new after the step */ }
+      await this.keepStep(told(this.forPerson(act), this.forPerson(facts.label)) + (act.do === "open" ? "" : on(this.veil.over(facts.page))));
     }
     this.beside = yes && !login && !this.needed && act.do !== "open" && top === this.signIn?.top && !facts.submits_to && (!facts.href || facts.href.split("#")[0] === `${facts.page}${facts.query}`.split("#")[0]);
     return yes;

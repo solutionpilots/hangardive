@@ -1,7 +1,8 @@
 // The host's end of the channel to the VM, and the only place that can release an action.
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { createInterface } from "node:readline";
+import { StringDecoder } from "node:string_decoder";
 import type { Readable, Writable } from "node:stream";
+import { PART, readDownloads, type Download } from "./files.ts";
 
 export type Facts = {
   label: string; role: string; type: string; secret: boolean; disabled: boolean; page: string; query: string;
@@ -18,14 +19,14 @@ export type Facts = {
   also?: [kind: string, label: string][];                  // what else the click sets off: buttons around the element or that it is the label of ("button", "file"), and links around it ("link")
   signin?: string;                                         // names the form if it only signs in and this step fills it in or sends it
 };
-export type View = { title: string; page: string; query: string; doc: string; text: string; cut?: boolean; sight?: string; loading?: boolean; frames?: { page: string; text: string }[]; asked?: { kind: string; text: string; answer: string; cut?: boolean }[]; logins?: { name: string; has?: string[] }[]; actions?: { n: number; step: string }[]; above: boolean; below: boolean;   // above, below: there is more to scroll to. cut: the text goes on. sight: of a long page, the text the window shows right now. actions: what the agent did in this job that has an effect
+export type View = { title: string; page: string; query: string; doc: string; text: string; cut?: boolean; sight?: string; loading?: boolean; frames?: { page: string; text: string }[]; asked?: { kind: string; text: string; answer: string; cut?: boolean }[]; logins?: { name: string; has?: string[] }[]; actions?: { n: number; step: string }[]; downloads?: Download[]; more?: number; files?: string[]; above: boolean; below: boolean;   // above, below: there is more to scroll to. cut: the text goes on. sight: of a long page, the text the window shows right now. actions: what the agent did in this job that has an effect
   elements: { id: number; label: string; role: string; type: string; href: string; frame?: string; away?: boolean; more?: boolean;   // frame: the embedded page it is in. away: that one is covered or outside the window right now. more: it stands in a part of the page, such as a list, that goes on below
     disabled?: boolean; secret?: boolean; checked?: boolean; value?: string; options?: string[] }[] };
 /** What to do with an element. Typing replaces what the field holds; choosing takes one entry of a list by its name;
  *  opening goes to the address in `text` and needs no element.
  *  Enter presses the key in a field. Login fills in the part of the saved login named in `text` that belongs there; what it is, only the Mac knows.
  *  Confirm is a click whose question on the page, exactly `text`, gets an OK. Only on a machine: press is the shortcut in `text`, drag goes to the place in `text`. */
-export type Action = { do: "click" | "enter" } | { do: "type" | "choose" | "open" | "login" | "confirm" | "press" | "drag"; text: string };
+export type Action = { do: "click" | "enter" } | { do: "type" | "choose" | "open" | "login" | "confirm" | "press" | "drag" | "scroll" | "move"; text: string };
 /** In `same` the guest gives a box as a value and a yes or no, and any other field as a text. */
 export const ticks = (same: string) => { try { return (JSON.parse(same) as unknown[]).filter((x) => Array.isArray(x) && Array.isArray(x[1]) && x[1].length === 2 && x[1][1] === true).length; } catch { return 0; } };
 /** A picture of the page, and where the wanted element sits in it, as fractions of width and height. */
@@ -58,6 +59,9 @@ export function readCookies(text: string): string {
   return text;
 }
 
+/** A line from the VM is never longer. A picture, or what a website keeps in cookies, is a few megabytes at most. */
+const LINE = 16 * 1024 * 1024, TOO_MUCH = "the VM sent more than it may";
+
 export class Guest {
   private key = randomBytes(32);
   private run = randomUUID();
@@ -78,12 +82,24 @@ export class Guest {
     this.timeoutMs = timeoutMs;
     out.on("error", () => this.close("the VM is not reachable"));
     for (const end of [input, out]) end.on("close", () => this.close("the VM is not reachable"));
-    const lines = createInterface({ input });
-    lines.on("line", (l) => this.receive(l));
-    lines.on("close", () => this.close("the VM is not reachable"));
+    input.on("error", () => this.close("the VM is not reachable"));
+    this.lines(input);
     out.write(JSON.stringify({ key: this.key.toString("hex"), run: this.run, blank }) + "\n");
   }
 
+  /** Splits what comes from the VM into lines, and holds no more of one than a line may be long. */
+  private lines(input: Readable) {
+    const text = new StringDecoder("utf8"); let held: string[] = [], long = 0;
+    input.on("data", (data: Buffer | string) => {
+      const [first, ...more] = (typeof data === "string" ? data : text.write(data)).split("\n");
+      for (const [n, piece] of [first!, ...more].entries()) {
+        if (n) { const line = held.join(""); held = []; long = 0; if (line && !this.closed) this.receive(line); }
+        if (this.closed) return;
+        if ((long += piece.length) > LINE) { held = []; this.close(TOO_MUCH); input.destroy(); return; }
+        held.push(piece);
+      }
+    });
+  }
   private mac(side: string, seq: number, body: string) {
     return createHmac("sha256", this.key).update(`${side}|${this.run}|${seq}|${body}`).digest();
   }
@@ -128,7 +144,27 @@ export class Guest {
     const v = await this.ask({ do: "view" });
     if (!v.ok) throw new Error(v.why);
     this.at = { doc: String(v.doc), page: String(v.page), query: String(v.query ?? "") };
-    return v;
+    const { downloads, more, files, ...page } = v;          // `files` is for the models, and only the job says it
+    return downloads === undefined && more === undefined ? page : { ...page, ...this.read(downloads, more) };
+  }
+  /** `more`: how many there are beyond the list. */
+  private read(downloads: unknown, more: unknown): { downloads: Download[]; more: number } {
+    try {
+      if (!Number.isSafeInteger(more) || (more as number) < 0) throw new Error("the VM sent what cannot be read");
+      return { downloads: readDownloads(downloads), more: more as number };
+    } catch (e) { this.close((e as Error).message); throw this.closed!; }
+  }
+
+  /** What the browser has downloaded, and how far each one is. Null if it cannot say, which is not the same as nothing. */
+  async files(): Promise<{ downloads: Download[]; more: number } | null> {
+    const r = await this.ask({ do: "files" });
+    return r.ok ? this.read(r.downloads, r.more) : null;
+  }
+  /** A part of a finished download, or null if the VM does not give it. */
+  async fetch(id: string, at: number): Promise<Buffer | null> {
+    const r = await this.ask({ do: "fetch", id, at });
+    if (typeof r.data === "string" && r.data.length > Math.ceil(PART / 3) * 4) { this.close(TOO_MUCH); throw this.closed!; }
+    return r.ok && typeof r.data === "string" && r.data.length % 4 === 0 && /^[A-Za-z0-9+/]*={0,2}$/.test(r.data) ? Buffer.from(r.data, "base64") : null;
   }
 
   async screen(target: { doc: string; id: number } | null = null): Promise<Screen> {

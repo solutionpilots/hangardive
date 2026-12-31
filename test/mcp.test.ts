@@ -84,6 +84,16 @@ test("a program loses the right to add to a job on a machine but can still read 
     bridge.forget("j"); assert.deepEqual((await ask("list_jobs", {})).ok, []); assert.ok((await ask("get_result", { job: "j" })).error);
   } finally { bridge.close(); rmSync(folder, { recursive: true, force: true }); }
 });
+test("the access of a program ends when its job is no longer among those that are kept", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "b-")), job = jobNamed("j"); let kept = true; job.state.status = "done";
+  const bridge = new Bridge(folder, { allowed: async () => "yes", mayAll: () => false, start: async () => job as any, kept: () => kept });
+  try {
+    await new Promise((ok) => setTimeout(ok, 100)); const { s, ask } = await program(bridge), first = { task: "pay", request_id: "a" };
+    await ask("start_job", first); assert.equal((await ask("get_result", { job: "j" })).ok.job, "j"); assert.equal((await ask("start_job", first)).ok.job, "j");
+    kept = false; assert.deepEqual((await ask("list_jobs", {})).ok, []); assert.ok((await ask("get_result", { job: "j" })).error); assert.match((await ask("start_job", first)).error, /older than.*not started again/);
+    s.destroy();
+  } finally { bridge.close(); rmSync(folder, { recursive: true, force: true }); }
+});
 test("a long program name ends in an ellipsis at the server and at the app", async () => {
   const folder = mkdtempSync(join(tmpdir(), "b-")), names: string[] = [];
   const bridge = new Bridge(folder, { allowed: async (who) => { names.push(who.name); return "yes"; }, mayAll: () => false, start: async () => { throw new Error("no"); } });
@@ -208,5 +218,26 @@ test("asked again while the first start still waits, no second job starts; a sta
     const one = again.ask("start_job", { task: "send", request_id: "b" }); await soon(); const two = third.ask("start_job", { task: "send", request_id: "b" }); await soon();
     assert.equal(starts.length, 2); starts[1].no(); assert.match((await one).error, /still running/); await soon(); assert.equal(starts.length, 3); starts[2].ok(); assert.equal((await two).ok.job, "j2");
     again.s.destroy(); third.s.destroy();
+  } finally { bridge.close(); rmSync(folder, { recursive: true, force: true }); }
+});
+test("keys and tokens in a result are replaced before another program gets it", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "b-")), token = `ghp_${"t".repeat(36)}`, job: any = Object.assign(new EventEmitter(), { state: { id: "j", title: "x", status: "done", mode: "usual", why: "", answer: `The token is ${token}` }, forPrograms: () => ({ quotes: [{ text: token, at: "a.example/x" }], deeds: [], more: 0 }) });
+  const bridge = new Bridge(folder, { allowed: async () => "yes", mayAll: () => false, start: async () => job });
+  try {
+    await new Promise((ok) => setTimeout(ok, 100)); const { s, ask } = await program(bridge);
+    await ask("start_job", { task: "x" }); const { ok } = await ask("get_result", { job: "j" }); assert.equal(ok.result_from_web_pages, "The token is <key>"); assert.equal(ok.quotes_from_web_pages[0].quote, "<key>"); s.destroy();
+  } finally { bridge.close(); rmSync(folder, { recursive: true, force: true }); }
+});
+test("another program learns of the files of a job only what the job says of them", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "b-")), files = [{ name: "a.pdf", type: "pdf", bytes: 3, saved: false }];
+  const state = { id: "j", title: "x", status: "done", mode: "usual", client: "Tester", answer: "ready", files: [{ id: "f", name: "a.pdf", size: 3, site: "bank.example", until: 9 }] };
+  const job = Object.assign(new EventEmitter(), { state, forPrograms: () => undefined, filesForPrograms: () => files });
+  const bridge = new Bridge(folder, { allowed: async () => "yes", mayAll: () => false, start: async () => job as any });
+  try {
+    await new Promise((ok) => setTimeout(ok, 100));
+    const s = connect(bridge.path), lines = createInterface({ input: s })[Symbol.asyncIterator](), ask = async (tool: string, args: object) => { s.write(JSON.stringify({ id: 1, tool, client: "Tester", args }) + "\n"); return JSON.parse(String((await lines.next()).value)).ok; };
+    await ask("start_job", { task: "x" }); const r = await ask("get_result", { job: "j" });
+    assert.deepEqual(r.files, files); assert.doesNotMatch(JSON.stringify(r), /bank\.example/); assert.match(r.files_note, /saved by the person/); assert.equal(r.files_missing, undefined);
+  (state as any).filesUnsure = true; files.length = 0; assert.match((await ask("get_result", { job: "j" })).files_missing, /may be missing/); s.destroy();
   } finally { bridge.close(); rmSync(folder, { recursive: true, force: true }); }
 });

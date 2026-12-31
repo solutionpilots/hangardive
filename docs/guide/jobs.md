@@ -8,21 +8,60 @@ Write what the agent should do, as you would tell a colleague. Name the website 
 
 Below the text you choose the two models and see who receives what the agent sees.
 
+## Speak instead of typing
+
+Choose first under **Settings, Voice** how speech becomes text, see [speech](models.md#speech). Then a microphone button stands beside the field. Click it, speak, and click **Stop**. The words appear in the field, and you send them yourself. **×** or Escape throws the recording away. A recording ends by itself after 5 minutes. It is thrown away if the app has a new question, if a dialog of HangarDive or macOS opens, such as Touch ID, if you lock your Mac or it goes to sleep, if you close, quit or restart HangarDive, or if you change anything about voice or its provider.
+
+- macOS asks once whether HangarDive may use the microphone.
+- With **a model on this Mac** or **Apple's recognition** your recordings stay on your Mac.
+- With **a provider** your recording and your list of words are sent to it. HangarDive asks before the first recording.
+
+HangarDive keeps no copy of the sound.
+
 ## While it runs
 
 While the job runs, its steps appear one below the other, with the live view of the browser beside them. Below the live view you find the contacted sites and what was refused, folded up, and what you allowed. With **Only these**, a refused address can be [added to the workspace](network.md#a-refused-address) from there. Write into the same field to add an instruction.
 
 You can also choose other models there: they count from the next step on, and the app asks first if someone new would receive what the agent sees.
 
-The last 30 jobs stay in the list on the left, also after you quit the app. They are kept encrypted on your Mac. Point at one that has ended and press × to delete it from the list, with its steps and its answer. **Stop** ends a job at any time, in the list or below the conversation, also while the agent works, asks or waits, and deletes its virtual machine or copy. You can close the window: the job goes on, and **Stop Job** is in the menu bar.
-
-One job runs at a time. You can write the next ones meanwhile: press **New job**. They wait under **Next** and start by themselves in that order, as soon as the job before has given its answer or has ended, also if you stopped it. A job that waits takes the settings that count when it starts. If one cannot start, for example because you chose other models meanwhile, it stays there with the reason and lets the others pass. Click it to change it, or press × to remove it. The list is gone when you quit the app. While jobs wait, a page with an answer does not stay open for more questions, and other programs cannot start a job.
+The last 30 jobs stay in the list on the left, also after you quit the app. They are kept encrypted on your Mac. Point at one that has ended and press × to delete it from the list, with its steps and its answer. **Archive**, below a job that has ended, moves it out of the list into the **Archive** under it, which you can search. Archived jobs stay until you delete them and do not count towards the 30. There is no way back into the list. If saving takes long, the app says so under the list. If HangarDive ends while a job runs, for example in a crash, the job is in the list afterwards with its steps. If a step with an effect was on its way, it is shown as **Outcome unclear**, else as **Failed**. Look at what was done before you start it again. In what is kept, common forms of keys and tokens are replaced by `<key>`, so copy one that you need before you quit. **Stop** ends a job at any time, in the list or below the conversation, also while the agent works, asks or waits, and deletes its virtual machine or copy. You can close the window: the job goes on, and **Stop Job** is in the menu bar.
 
 If the model that acts does not answer, for example because of too many requests or a lost connection, the agent asks it again up to five times, with growing pauses. If the provider says how long to wait, it waits that long. About two minutes after the first failure it starts no further try, and it gives up at once if the provider asks for a longer wait. **Stop** and **Take Over** work meanwhile. Only the question to the model is repeated, with the page or the screen as it is by then, never a step. If it still fails, or waiting cannot help, as with a refused key, the job pauses and says why. Its machine stays. Press **Continue** to try again; you can choose another model first. Until you continue or stop it, the jobs under **Next** wait, too.
 
 A job has no time limit: while it is paused or waits for you, the machine stays as it is, with the page and what is filled in.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="../images/answer-dark.png"><img src="../images/answer.png" alt="A finished job with its answer"></picture>
+
+## Templates
+
+A template is a job you need again and again. Open **Templates** above the list of jobs. Write a new one with **New Template**, or press **Save as Template** below a job.
+
+A word in braces is a field: “Get the invoice from {provider} for {month}.” Press **Use**, fill in the fields, and you see the finished job and who receives what the agent sees. Then press **Start**. If another job runs, it waits under **Next**. It keeps the models, the mode and the question about new websites as you saw them, and gets the date of the day it starts; changing the mode or that question meanwhile never makes it ask less, also when you fill it in again. What you change under **May receive text** or **Words that always ask** counts for it too, as for every waiting job. If what the workspace adds to every job changes, it does not start before you have looked. Click it to fill it in again. Write `{{` and `}}` for real braces. A template cannot run on a [connected computer](computers.md) yet.
+
+- **Where and which models.** A template keeps one place, the browser, a workspace or a machine, and the two models. If one of them is gone, the app says so and does not take another. **Change** the template and choose again. A template from a job takes its place and models. If the job no longer says them or one is gone, you choose.
+- **What the result should be.** You can say it in your own words. In the browser you can also name the columns of a table. Below the first answer the app says which columns or cells are missing. It checks the form, not whether the values are right.
+- **The date.** A job from a template is told the date of the start, so that “last month” works.
+- **What is never in it.** A template holds no approvals, passwords or limits. Every job asks as usual. Passwords belong in the [saved logins](logins.md), not in a template or its fields. What you fill in is not saved in the template.
+
+**Change**, **Duplicate** and **Delete** are beside each of your templates. Three examples come with the app: look something up on a website, compare a price, list open invoices. They use the models that are chosen when you start them. Templates are kept encrypted on your Mac. Other programs cannot see or start them.
+
+## What a job costs, and its limits
+
+Below the steps you see for each of the two models how often the job asked it, how many tokens that took and about what it cost. All amounts are estimates. What your provider bills can differ.
+
+**The limit of model calls.** A job may ask its two models 500 times, both together. Every request counts: also one that failed, was stopped on its way or was sent again. You can change the number under **Settings, Models**.
+
+**The limit in money.** Under **Settings, Models** you can also set what one job may cost, in US dollars. It is off until you enter an amount. It brakes, it does not guarantee: the request that goes over the limit is finished and counted, and where a provider says nothing about a request, its tokens are guessed from the length of the text. Only your provider can set a hard cap.
+
+At a limit nothing more is sent and the job pauses. The machine stays. Press **Continue** to allow as much again as the job began with. A step that was waiting to be checked goes on to its check, unless the page or screen has changed meanwhile. Only you can do that, in the app: waking up or unlocking the Mac does not, and no other program can. A changed limit counts from the next job on.
+
+**Where prices come from.** OpenRouter says with every answer what it cost, and its list of models has prices. No other provider is taken at its word on amounts, as HangarDive cannot know in which unit they are. Enter a price yourself under **Settings, Models, Prices** in US dollars; yours counts before the list. A model at an address on this Mac is not free by itself, as it may pass calls on: if it costs nothing, enter 0. For every model without a price the job shows tokens only and "cost unknown".
+
+**Caches.** With Anthropic, a read from its cache counts as a tenth of the input price and a write as one and a quarter. Where the price of a cache is not known, the amount says "at most".
+
+A request that ends without an answer, for example with an error of a gateway, may have cost money all the same. It is counted as an estimate. If you set a limit in money, it pauses before it asks such a model: enter the price and press **Continue**, or press **Continue** without one. Then only the limit of model calls holds for this job.
+
+A limit holds for one job. Another program that may hand over jobs can start a new one, which begins at zero.
 
 ## Where an answer comes from
 
@@ -40,13 +79,34 @@ The app is strict here, so a step can be open although it worked: words that sto
 
 Signing in and refusing or accepting cookies are not listed. Jobs on a machine have no quotes, because there is only a picture.
 
+## Files
+
+What a job downloads in the browser stands below the answer, with name, type, size and website. Nothing reaches your folders by itself: press **Save…**, or **Save All…**, and choose a folder. A file that is there already is never replaced, the new one is saved as “report 2.pdf”. HangarDive opens nothing. It marks what it saves as downloaded from the internet, so that macOS asks before it opens a program, and it warns you before it saves a program or a script.
+
+Until you save a file, HangarDive keeps it encrypted on your Mac, for up to 30 days and never longer than its job: delete the job and the file is gone. Once it is saved, that copy is deleted. Other programs learn name, type, size and whether you saved it, nothing more.
+
+The answer waits for a download that is still coming in. One that stands still or only crawls for half a minute is not waited for, and the downloads before one answer get ten minutes in all. **Stop**, **Finish** and the next job end a transfer at once. A job fetches at most 200 files, and none that would leave less than 5 GB free on your Mac. What did not arrive is listed with the reason, and if the browser cannot say what was downloaded, the job says that files may be missing. What you download yourself after taking over comes too, with the next answer after you give back.
+
+A PDF that a page offers as a download becomes a file like any other. One that the page only opens is shown in the browser, where the agent can look at it, and is not listed: the browser does not hand its bytes to HangarDive, and HangarDive does not ask the website a second time. While a download runs, the agent cannot click the same link again. Jobs on a machine have no files yet.
+
 ## Outcome unclear
 
-Sometimes a job ends while a step is on its way, for example because the machine stopped answering or you pressed **Stop** in that moment. Then nobody knows whether the step happened, and HangarDive does not repeat it. The job ends as **Outcome unclear** and shows that step. Look where it would show, such as your orders, your sent messages or your account, before you start the job again.
+Sometimes a job ends while a step is on its way, for example because the machine stopped answering or you pressed **Stop** in that moment. Then nobody knows whether the step happened, and HangarDive does not repeat it. The job ends as **Outcome unclear** and shows that step. Look where it would show, such as your orders, your sent messages or your account, before you start the job again. Until you press **Checked, Continue**, the jobs under **Next** wait and new ones line up, and a program that handed over this job cannot start another one. HangarDive never repeats the job by itself.
 
 ## Asking more
 
-After the answer the page stays open for 15 minutes, unless another job waits, with the machine and everything you are signed in to. Write into the same field to ask more about it, for example “show me the whole list”. The agent goes on from there. **Finish**, in the list or beside the arrow for sending, ends the job at once and deletes the machine, and so does starting another job.
+After the answer the page stays open for 15 minutes, unless another job waits and you did not choose [Keep the page open](#several-jobs), with the machine and everything you are signed in to. Write into the same field to ask more about it, for example “show me the whole list”. The agent goes on from there. **Finish**, in the list or beside the arrow for sending, ends the job at once and deletes the machine, and so does starting another job, unless you chose **Keep the page open**.
+
+## Several jobs
+
+One job runs at a time. You can write the next ones meanwhile: press **New job**. They wait under **Next** and start by themselves in that order, as soon as the job before has given its answer or has ended, also if it failed or you stopped it. A job that waits takes the settings that count when it starts. If one cannot start, for example because you chose other models meanwhile, it stays there with the reason and lets the others pass. Click it to change it, or press × to remove it. While jobs wait, other programs cannot start one.
+
+- **Order.** The arrows beside a waiting job move it up or down.
+- **Pause.** The running job goes on, but no other one starts by itself. New jobs line up, and other programs cannot start one until you press **Continue**, also if the list is empty by then.
+- **After an answer.** Below the list you choose what happens to the page of an answer while jobs wait. **Start the next job right away** closes it. **Keep the page open** leaves it there, so that you can ask more: the next job starts when you press **Finish**, or after 15 minutes without a question. A new job you write meanwhile lines up, too. HangarDive remembers the choice.
+- **Outcome unclear.** If nobody knows whether the last step of a job [happened](#outcome-unclear), no other job starts by itself, so that nothing is done twice. The list shows the step. Look whether it happened, then press **Checked, Continue**.
+
+The list, a pause and the stop after an unclear outcome last until you quit the app. After that a program can hand over jobs again, so check an unclear step before you quit; the job stays in the list with it. HangarDive asks before it quits if jobs are waiting. It does not ask when you log out or shut down the Mac.
 
 ## Taking over
 
