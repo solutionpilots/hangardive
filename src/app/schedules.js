@@ -43,6 +43,7 @@ async function list(quiet) {
     const now = await window.hangardive.schedules(), as = JSON.stringify(now);
     if (quiet && as === listed) return; listed = as;
     $("s-own").replaceChildren(...now.list.map(entry)); $("s-none").hidden = !!now.list.length || !!now.problem;
+    $("s-lost").hidden = !(now.lost && now.list.length);
     if (now.problem) problem(new Error(now.problem));
   } catch (x) { problem(x); }
 }
@@ -79,6 +80,7 @@ $("s-edit").onsubmit = async (e) => {
   finally { saving = false; }
 };
 dialog.addEventListener("close", () => hush());
+$("s-seen").onclick = () => void window.hangardive.scheduleSeen().then(() => list()).catch(problem);
 $("s-back").onclick = () => void list();
 $("s-new").onclick = () => void edit(null).catch(problem);
 $("s-close").onclick = () => { hush(); dialog.close(); };

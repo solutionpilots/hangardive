@@ -376,6 +376,9 @@ export function rolesChosen(space = ""): { acts: Omit<Model, "key">; checks: Omi
   return { acts, checks };
 }
 
+/** A provider as it is stored at this moment: where it is, and its key, still encrypted. "": there is none. */
+export const accountOf = (id: string) => { const p = settings.providers.find((o) => o.id === id); return p ? JSON.stringify([p.url, p.style, keys[id]?.data]) : ""; };
+
 /** For voice input: what was chosen, and the provider it names. Never another one in its place. */
 async function speechProvider(id: string) {
   const provider = settings.providers.find((p) => p.id === id); if (!provider || !speaks(provider)) throw new Error("Choose where speech becomes text under Settings, Models.");
@@ -383,7 +386,7 @@ async function speechProvider(id: string) {
   return { provider, key };
 }
 export const voiceDeps = () => ({ choice: () => more.voice, agree: async (agreed: string) => { await inTurn(() => save(settings, keys, { ...more, voice: { ...more.voice, agreed } }))(); }, provider: speechProvider,
-  account: (id: string) => { const p = settings.providers.find((o) => o.id === id); return p ? JSON.stringify([p.url, p.style, keys[id]?.data]) : ""; } });
+  account: accountOf });
 /** Where a recording would go, as the button says it. "": voice is off. */
 export const voiceWhere = () => { const v = more.voice; return !v.kind ? "" : v.kind !== "provider" ? "This Mac" : settings.providers.find((p) => p.id === v.to && speaks(p))?.name ?? "Choose in Settings"; };
 /** The "Voice" page. `stores`: the models the app knows for this Mac. `there`: whether this build can run one. */

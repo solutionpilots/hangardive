@@ -31,6 +31,8 @@ before(async () => {
     r.writeHead(200, { "content-type": "text/event-stream" }); r.end(`data: ${JSON.stringify({ model: "fake", choices: [{ index: 0, delta: { content: JSON.stringify(out) }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
   });
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+  // One older list of jobs that cannot be read: schedules start only once the person has seen that.
+  writeFileSync(join(data, "jobs.unreadable-1"), "nonsense");
   app = await _electron.launch({ args: [".", "--background", "--use-mock-keychain", `--user-data-dir=${data}`], colorScheme: null, env: { ...process.env, HANGARDIVE_TEST_PAGE: "1", HANGARDIVE_OP: resolve("test/bin/op"), HANGARDIVE_PROGRAMS: resolve("test/bin/programs"), PROGRAMS_LOG: log } as Record<string, string> });
   app.context().setDefaultTimeout(20000); win = await app.firstWindow();
   await app.evaluate(({ BrowserWindow, dialog }) => {
@@ -248,6 +250,9 @@ test("a schedule starts a template by itself, approves nothing, ends after 24 ho
   await d.locator("#s-new").click(); await d.locator("#s-template").selectOption({ label: "Weekly bill" }); const day = (new Date().getDay() + 3) % 7; await d.locator("#s-day").selectOption(String(day)); await d.locator("#s-time").fill("09:00"); assert.equal(await d.locator("#s-save").isDisabled(), true);
   await d.locator("#s-fields input").fill("Acme"); await until(() => d.locator("#s-save").isEnabled()); assert.match((await d.locator("#s-sees").textContent())!, /Runs in: Nightly\..*asks as with Auto.*model calls.*at your provider.*waits 24 hours/); await shot(win, "schedule-new");
   await d.locator("#s-save").click(); await d.locator("#s-own li").waitFor(); assert.match((await d.locator("#s-own li").textContent())!, /Weekly bill, .*at 09:00.*Acme.*Next:/); assert.doesNotMatch(readFileSync(join(data, "schedules"), "latin1"), /Acme|Weekly bill/); await shot(win, "schedule-list");
+  // One older list could not be read at the start: nothing starts until the person has seen the note about it.
+  assert.match((await d.locator("#s-lost").textContent())!, /could not be read/); await d.getByRole("button", { name: "Run Now" }).click(); await until(async () => /could not be read/.test((await d.locator("#s-problem").textContent())!));
+  await d.getByRole("button", { name: "I Have Looked" }).click(); await until(async () => !(await d.locator("#s-lost").isVisible()));
   // Run Now: nobody is there, so it waits for an answer.
   heard.length = 0; await d.getByRole("button", { name: "Run Now" }).click(); await status(/Waiting for approval/); assert.equal((await job()).mode, "usual"); assert.equal(await win.locator("#mode option[value=all]").isDisabled(), true); assert.match(heard[0]!.job, /^Pay the invoice of Acme\n/);
   await until(async () => !(await d.isVisible())); await win.click("#open-schedules"); await until(() => d.getByRole("button", { name: "Run Now" }).isDisabled()); await d.locator("#s-close").click();

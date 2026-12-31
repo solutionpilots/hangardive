@@ -25,7 +25,7 @@ contextBridge.exposeInMainWorld("hangardive", {
   templatePreview: (id, values) => ipcRenderer.invoke("template-preview", id, values), templateStart: (id, values, shown, replaces) => ipcRenderer.invoke("template-start", id, values, shown, replaces),
   schedules: () => ipcRenderer.invoke("schedules"), schedulePreview: (x) => ipcRenderer.invoke("schedule-preview", x), scheduleSave: (x, shown) => ipcRenderer.invoke("schedule-save", x, shown),
   schedulePause: (id, on) => ipcRenderer.invoke("schedule-pause", id, on), scheduleRemove: (id) => ipcRenderer.invoke("schedule-remove", id),
-  scheduleRun: (id) => ipcRenderer.invoke("schedule-run", id), scheduleChecked: (id) => ipcRenderer.invoke("schedule-checked", id),
+  scheduleRun: (id) => ipcRenderer.invoke("schedule-run", id), scheduleChecked: (id) => ipcRenderer.invoke("schedule-checked", id), scheduleSeen: () => ipcRenderer.invoke("schedule-seen"),
   onSchedules: (f) => ipcRenderer.on("schedules", () => f()),
   past: () => ipcRenderer.invoke("past"),
   kept: () => ipcRenderer.invoke("kept"),

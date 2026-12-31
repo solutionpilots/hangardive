@@ -4,10 +4,11 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ANSWER, ASLEEP, atMost, due, LATE, mayDo, nextRun, notNow, Unanswered } from "../src/core/schedule.ts";
+import { ANSWER, ASLEEP, atMost, costSaid, due, LATE, mayDo, nextRun, notNow, Unanswered } from "../src/core/schedule.ts";
 import { jobFor, sameResult } from "../src/core/templates.ts";
 import { jobList } from "../src/app/history.ts";
 import { wordsOf } from "../src/app/queue.ts";
+import { priceOf, sendsCost, type Provider } from "../src/core/models.ts";
 import { scheduler, type Doors } from "../src/app/schedules.ts";
 import type { Workspace } from "../src/core/workspaces.ts";
 
@@ -334,4 +335,27 @@ test("24 hours are looked at before anything goes on, also right after sleep", (
 
 test("nothing starts by itself before the earlier jobs are read", () => {
   assert.match(notNow({ closing: false, updating: false, building: false, unclear: 0, waiting: 0, unread: true }), /not read/);
+});
+
+test("a price is called known only where there is one for both models", () => {
+  const router: Provider = { id: "r", name: "Router", style: "chat", url: "https://openrouter.ai/api/v1", models: ["x/auto", "x/fixed"], prices: { "x/fixed": [1, 2] } };
+  const of = (model: string, p = router) => ({ name: model, sends: sendsCost(p), price: () => priceOf(p, model) });
+  assert.match(costSaid([of("x/fixed"), of("x/fixed")], 500, undefined), /The price of both models is known/);
+  const said = costSaid([of("x/fixed"), of("x/auto")], 500, "$2.00");
+  assert.doesNotMatch(said, /is known\. Amounts|No price is known|before the first call/); assert.match(said, /What x\/auto costs is only known after each request, as the provider reports it\./); assert.match(said, /about \$2\.00/);
+  const local: Provider = { id: "l", name: "Local", style: "chat", url: "http://127.0.0.1:9/v1", models: ["one"] };
+  assert.match(costSaid([of("one", local), of("x/fixed")], 500, "$2.00"), /No price is known for one, .*before the first call/);
+});
+
+test("that the person has looked is kept with the job, and wins over a schedule that still holds", () => tried(async (p, s, id) => {
+  p.clock.now = at(1, 4); await s.tick(); await run(s, id, "j1", { status: "unclear", unclear: "Clicked “Pay”" }); assert.ok((await one(s)).hold);
+  const again = p.open(); await again.all(); await again.settle(() => ({ status: "unclear", checked: true }));
+  assert.equal((await one(again)).hold, undefined);
+  // The same when the app ended while the run was on its way.
+  p.clock.now = at(1, 11); await again.tick(); await begin(again, id); await again.started(id, "j2");
+  const third = p.open(); await third.all(); await third.settle(() => ({ status: "unclear", checked: true, cut: "n" })); assert.equal((await one(third)).hold, undefined);
+}));
+
+test("with earlier jobs that could not be read, nothing starts until the person has seen that", () => {
+  assert.match(notNow({ closing: false, updating: false, building: false, unclear: 0, waiting: 0, lost: true }), /could not be read.*Schedules/);
 });

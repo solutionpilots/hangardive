@@ -20,7 +20,7 @@ import { BOTH, Bridge, mayAdd, type Caller } from "./bridge.ts";
 import { Queue, wordsOf, type Waiting } from "./queue.ts";
 import type { Check } from "../mcp/tools.ts";
 import { granted, jobText, type Workspace } from "../core/workspaces.ts";
-import { allOf, allowClient, allowIn, answerOffer, autoUpdate, choices, computerChannels, chooseRole, extra, isAllowed, keyless, known, lock, lookForModels, keepPage, keepsPage, machineChannels, mayAll, offer, openSettings, panelWanted, poses, priced, spaceNamed, spaceOf, spacesShown, settingsWindow, tellSettings, unasked, unlock, modelFor, rolesChosen, rolesForJob, settingsChannels, startSettings, updateChannels, addRefused, offers, voiceChannels, voiceDeps, voiceWhere } from "./settings.ts";
+import { accountOf, allOf, allowClient, allowIn, answerOffer, autoUpdate, choices, computerChannels, chooseRole, extra, isAllowed, keyless, known, lock, lookForModels, keepPage, keepsPage, machineChannels, mayAll, offer, openSettings, panelWanted, poses, priced, spaceNamed, spaceOf, spacesShown, settingsWindow, tellSettings, unasked, unlock, modelFor, rolesChosen, rolesForJob, settingsChannels, startSettings, updateChannels, addRefused, offers, voiceChannels, voiceDeps, voiceWhere } from "./settings.ts";
 import { refuseMedia, Voice } from "../core/voice.ts";
 import { macVoice, recogniser } from "../platform/voice-mac.ts";
 import { LOCAL_MODELS, localModels, SpeechStore } from "../core/speech-model.ts";
@@ -33,7 +33,7 @@ import { risky, safeName, type JobFile } from "../core/files.ts";
 import { openReport, startReport } from "./report.ts";
 import { templateList } from "./templates.ts";
 import { scheduler, type Doors } from "./schedules.ts";
-import { ANSWER, atMost, mayDo, NO_ANSWER, notNow, Unanswered, type Schedule } from "../core/schedule.ts";
+import { ANSWER, atMost, costSaid, mayDo, NO_ANSWER, notNow, Unanswered, type Schedule } from "../core/schedule.ts";
 import { EXAMPLES, damaged, fields, fromJob, jobFor, missingIn, readTemplate, type Asks, type From, type Template } from "../core/templates.ts";
 import { machineDesk, openLog, type MachineDesk } from "./machines.ts";
 import { computerDesk, isComputer, isHere, type ComputerDesk } from "./computers.ts";
@@ -160,11 +160,12 @@ let checking: { ask: string; end: AbortController; from: "window" | "panel" } | 
 async function reply(ask: string, yes: boolean, forJob: boolean, from: "window" | "panel" = "window") {
   const open = job?.state.ask;
   if (!job || open?.id !== ask || locked) return false;
-  answers(); if (job.state.ask?.id !== ask) return false;
-  if (!yes || !open.heavy) return job.reply(ask, yes, false, forJob);
+  // Looked at first. The 24 hours start again only with an answer that reaches the job, not with a click that still needs Touch ID.
+  expire(); if (job.state.ask?.id !== ask) return false;
+  if (!yes || !open.heavy) { answered++; return job.reply(ask, yes, false, forJob); }
   if (checking) return false;
   const mine = checking = { ask, end: new AbortController(), from }; look();
-  try { return (await (open.act.do === "login" ? unlock(open.act.text, open.facts.page, `sign in to ${new URL(open.facts.page).host}`, mine.end.signal) : present(place, doing(open), mine.end.signal))) && (expire(), !mine.end.signal.aborted) && !locked && job.reply(ask, true, true); }
+  try { return (await (open.act.do === "login" ? unlock(open.act.text, open.facts.page, `sign in to ${new URL(open.facts.page).host}`, mine.end.signal) : present(place, doing(open), mine.end.signal))) && (expire(), !mine.end.signal.aborted) && !locked && (answered++, job.reply(ask, true, true)); }
   finally { checking = null; look(); }
 }
 
@@ -244,7 +245,7 @@ function changed() {
     { label: "Open HangarDive", click: show },
     { label: "Settings…", click: openSettings },
     ...(update().phase === "ready" && !update().waits ? [{ label: `Restart for Version ${update().version}`, click: () => { try { restart(); } catch { /* a job began meanwhile */ } } }] : []),
-    { label: "Take Over", enabled: ["running", "waiting", "paused", "open"].includes(job?.state.status ?? ""), click: () => { if (job === mine) mine?.take(); show(); } },
+    { label: "Take Over", enabled: ["running", "waiting", "paused", "open"].includes(job?.state.status ?? ""), click: () => { if (job === mine) { expire(); mine?.take(); } show(); } },
     // At a limit the window says what Continue allows, so the menu leads there.
     job?.atLimit ? { label: "Review Limit…", click: show }
       : { label: "Continue", enabled: job?.state.status === "paused", click: () => { if (job === mine && mine?.state.real) show(); else if (job === mine) { answers(); mine?.goOn(pause); } } },
@@ -298,7 +299,7 @@ async function clicked(id: string, what: Click): Promise<boolean> {
   if (open.kind === "program") { program!.answer(yes); return true; }
   if (open.kind === "step") return reply(id, yes, false, "panel");
   if (!yes) return false;
-  if (open.kind === "help") { job!.take(); show(); } else if (open.real) show(); else { answers(); job!.goOn(); }      // on a real computer the person looks at its screen first. The question’s id names the pause, and was compared above
+  if (open.kind === "help") { expire(); job!.take(); show(); } else if (open.real) show(); else { answers(); job!.goOn(); }      // on a real computer the person looks at its screen first. The question’s id names the pause, and was compared above
   return true;
 }
 
@@ -495,11 +496,14 @@ async function startNow(what: string, roles: Roles, client: Caller | null, machi
   if (isComputer(machine)) { preparing = true; try { far = await reachFar(machine, to); } finally { preparing = false; } }
   else if (machine) { preparing = true; try { desktop = await prepare(machine); } finally { preparing = false; } }
   // Making room and preparing take a moment. What another program was allowed must still be so, and the models must still be the chosen ones, at the same addresses.
+  // Reading the keys does, too: a provider that is removed or gets another key meanwhile is not used any more.
+  const stored = () => JSON.stringify([roles.acts, roles.checks].map((m) => accountOf(m.provider.id))), were = stored();
   try {
     const chosen = await rolesOf(space, tpl?.t), now = spaceOf(space); if (!now || !still(now) || terms(chosen) !== terms(roles)) throw new Error(CHANGED);
     // Compared after the last wait: nothing comes between this and the job, which takes its words from the workspace as it is now.
     if (tpl && tpl.added !== addedBy(space, machine)) throw new Error("What the workspace adds to a job changed since you filled this in. Open the job to look again.");
     if (loggingOut) throw new Error("The Mac is shutting down."); turn(); const no = client ? queue.refuses(client) : ""; if (no) throw new Error(no);
+    if (stored() !== were) throw new Error("A model provider or its key changed while the job was getting ready.");
     // The last look at a scheduled run: nothing is awaited between it and the job.
     if (tpl?.schedule) { const look = schedules.lastLook(tpl.schedule, tpl.run!, agreedFor({ tpl, space, roles: chosen })); if (look) throw look === "changed" ? new Error(CHANGED_SCHEDULE) : look === "wait" ? new Later() : new Gone(); }
     begins = !!waited; try { return startWords(what, chosen, client, now, desktop, far, tpl); } finally { begins = false; }
@@ -640,11 +644,13 @@ const doors: Doors = {
   },
   check: (s) => prepareRun(s).then(() => "", (e) => (e as Error).message),
   unqueue: (id) => { const its = queue.list.filter((q) => q.tpl?.schedule === id); for (const q of its) queue.take(q.id); if (its.length) requeued(); },
-  notNow: () => notNow({ closing: closing || loggingOut, updating: updates?.state.phase === "installing", building: setup.state === "building", unclear: queue.unclear.length + (unchecked() ? 1 : 0), unread: !loaded, waiting: queue.list.length }),
+  notNow: () => notNow({ closing: closing || loggingOut, updating: updates?.state.phase === "installing", building: setup.state === "building", unclear: queue.unclear.length + (unchecked() ? 1 : 0), unread: !loaded, lost: gap, waiting: queue.list.length }),
   // On a locked screen anybody can read it, so it says nothing about the job.
   alert: (title) => { told = new Notification({ title, body: "Open HangarDive to see it." }); told.on("click", show); told.show(); },
   changed: () => send("schedules", null),
 };
+/** Some earlier jobs could not be read at this start, and the person has not said that they looked. */
+let gap = false;
 /** An unclear job in the list that nobody has looked at, also one from before the app was started. */
 const unchecked = () => [...(job && !busy() ? [listed(job)] : []), ...past].some((j) => j.status === "unclear" && !j.checked);
 /** The person has looked at what an unclear job did. Kept with the job, so that it also counts after a restart. */
@@ -653,11 +659,9 @@ function looked(id: string) {
   keepList(); send("past", pastShown()); send("state", shown()); requeued(); void schedules.checked(id).catch(() => {});
 }
 /** What a run may cost, as far as the app knows. */
-function costSaid(roles: Roles, space: string): string {
-  const { calls = CALLS, money } = extra(space), unknown = [...new Set([roles.acts, roles.checks].filter((m) => { const x = priced(m); return !x.sends && !x.price(); }).map((m) => m.model))];
-  const price = unknown.length ? `No price is known for ${unknown.join(" and ")}, so what it costs cannot be counted here.` : "The price of both models is known. Amounts are estimates.";
-  const limit = money === undefined ? `Each run pauses after ${calls} model calls, and there is no limit in money.` : `Each run pauses after ${calls} model calls or at about ${usd(money)}${unknown.length ? ", and without a price it pauses before the first call and waits for you" : ""}.`;
-  return `${price} ${limit} A cap that surely holds is one you set at your provider.`;
+function aboutCost(roles: Roles, space: string): string {
+  const { calls = CALLS, money } = extra(space);
+  return costSaid([priced(roles.acts), priced(roles.checks)], calls, money === undefined ? undefined : usd(money));
 }
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 function scheduleChannels() {
@@ -669,13 +673,13 @@ function scheduleChannels() {
     if (p.machine) throw new Error(BROWSER_ONLY);
     const w = spaceOf(p.space)!, { logins } = unasked(p.space), entry = { id: typeof x?.id === "string" && x.id ? x.id : undefined, template: p.tpl.t.id, title: p.tpl.t.name, values, day, time };
     const text = [`Every ${DAYS[day]} at ${time}, while HangarDive is open and the Mac is awake. A time that is missed is skipped.`, seenBy(p, atMost(p.tpl.asks.mode)), web(w.browser, w.stay),
-      costSaid(p.roles, p.space),
+      aboutCost(p.roles, p.space),
       logins.length ? `It signs in without asking: ${logins.map((l) => `${l.name} (${l.sites.map((s) => new URL(s).host).join(", ")})`).join(", ")}.` : "",
       "A run that needs you waits 24 hours for your answer, then ends."].filter(Boolean).join(" ");
     return { entry, job: p.what, text, agreed: agreedFor(p), unasked: logins.length > 0 || w.stay, shown: JSON.stringify([entry, text, agreedFor(p)]) };
   }
   handle("schedules", async () => {
-    try { return { list: (await schedules.all()).map(({ agreed: _, ...s }) => s), problem: "" }; }
+    try { return { list: (await schedules.all()).map(({ agreed: _, ...s }) => s), problem: "", lost: gap }; }
     catch (e) { return { list: [], problem: (e as Error).message }; }
   });
   handle("schedule-preview", async (x: unknown) => { const { job, text, shown } = await preview(x); return { job, text, shown }; });
@@ -688,6 +692,7 @@ function scheduleChannels() {
   handle("schedule-pause", (id: unknown, on: unknown) => schedules.pause(String(id), on === true));
   handle("schedule-remove", (id: unknown) => schedules.remove(String(id)));
   handle("schedule-run", (id: unknown) => schedules.runNow(String(id)));
+  handle("schedule-seen", () => { gap = false; send("schedules", null); });
   handle("schedule-checked", async (id: unknown) => { const hold = schedules.now(String(id))?.hold; await schedules.checked(String(id)); if (hold?.job) looked(hold.job); });
 }
 
@@ -867,7 +872,7 @@ else {
     guardDialogs(dialog); onPrompt(() => voice?.interrupt());      // before any dialog of the app
     const damaged = startSettings(); if (damaged === null) return app.quit();
     try { files().recover(); } catch (e) { console.error("old copies of files were not removed:", (e as Error).message); }
-    void inLine(() => store().load()).then(({ jobs: l, lost }) => { past = trim([...past, ...l.filter((j) => !past.some((p) => p.id === j.id))]); send("past", pastShown()); if (lost) { unread = "Some earlier jobs could not be read. HangarDive tries again at the next start."; tellKept(); } loaded = true; tidy(); setInterval(tidy, 3600000).unref(); void schedules.settle((id) => past.find((p) => p.id === id)).catch(() => {}); }).catch(() => {});
+    void inLine(() => store().load()).then(({ jobs: l, lost }) => { past = trim([...past, ...l.filter((j) => !past.some((p) => p.id === j.id))]); send("past", pastShown()); if (lost) { gap = true; send("schedules", null); unread = "Some earlier jobs could not be read. HangarDive tries again at the next start."; tellKept(); } loaded = true; tidy(); setInterval(tidy, 3600000).unref(); void schedules.settle((id) => past.find((p) => p.id === id)).catch(() => {}); }).catch(() => {});
     panel = new Panel(place.bin, { drawn: (id) => attention.drawn(id), click: clicked, lost: (id) => { attention.close(id); look(); } }); locked = powerMonitor.getSystemIdleState(3600) === "locked";
     settingsChannels(place, () => { send("models", null); send("machines", null); if (job) send("state", shown()); look(); });
     desk = machineDesk(place, app.getPath("userData"), { driver, window: () => settingsWindow() ?? win, changed: () => { send("machines", null); send("update", update()); tellSettings("machines"); }, progress: (now) => { send("far", now); tellSettings("far", now); } });

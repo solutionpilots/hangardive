@@ -198,9 +198,11 @@ export function scheduler(dir: string, crypt: Crypt, doors: Doors, now: () => nu
       if (how !== "same" && how !== "interrupted") doors.alert(how === "unclear" ? CUT_OFF : how === "done" ? "A scheduled job has an answer" : DID_NOT);
     }),
     /** After a start of the app, once the list of jobs is read: how the runs ended that were cut off. `cut`: the list has only what was written while the job ran. */
-    settle: (find: (id: string) => { status: string; unclear?: string; cut?: string } | undefined) => inLine(async () => {
+    settle: (find: (id: string) => { status: string; unclear?: string; cut?: string; checked?: boolean } | undefined) => inLine(async () => {
       let all: Schedule[]; try { all = (await read()).good; } catch { return; }
       for (const s of all) {
+        // The list of jobs and this file are not written together: the one that says checked wins.
+        if (s.hold?.job && find(s.hold.job)?.checked) { await put(s.id, (s) => ({ ...s, hold: undefined })); continue; }
         if (s.hold?.why !== "closed") continue;
         const job = s.hold.job ? find(s.hold.job) : undefined;
         if (job?.status === "unclear") { await put(s.id, (s) => ({ ...s, hold: { job: s.hold!.job, why: "unclear", step: job.unclear ?? "" } })); doors.alert(CUT_OFF); }
