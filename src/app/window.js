@@ -40,14 +40,15 @@ const over = (s) => !s || ENDED.includes(s.status);
 let cur = null, past = [], chosen = "", drawn = "", shownKept = "", shownModels = "";      // shownKept: the quotes below the earlier answers. One can go when a login comes in. shownModels: the job whose models are on show, or "" for the next one
 function state(s) {
   // A new job, or one that needs the person, also to check its last step, comes to the front. Not while they write the next one, else its words would go to this job, and not if it only moved up from the queue.
-  if ((sending === "job" || running() || !$("what").value.trim()) && (s && s.id !== cur?.id && !s.queued || s?.ask && s.ask.id !== cur?.ask?.id || s?.help && !cur?.help || s?.status === "unclear" && cur?.status !== "unclear")) view(s.id);
+  if (s?.ask && s.ask.id !== cur?.ask?.id || s?.help && !cur?.help) hush();      // a new question ends a recording
+  if ((!voicing || voicing.dropped) && (sending === "job" || running() || !$("what").value.trim()) && (s && s.id !== cur?.id && !s.queued || s?.ask && s.ask.id !== cur?.ask?.id || s?.help && !cur?.help || s?.status === "unclear" && cur?.status !== "unclear")) view(s.id);
   const ended = cur && !over(cur) && over(s), before = shownModels, mode = cur?.mode;
   cur = s && { ...s }; draw(); if (ended || before !== (running() ? cur.id : "")) void models();      // a running job may have other models than the next one
   if (running() && mode !== cur.mode) tellAbout();
 }
 /** What is written for one page stays there when another one is shown. */
 const drafts = new Map(); let sending = "", meant = "";       // meant: the running job that the words in the field were written for
-function view(id) { if (id === chosen) return; drafts.set(chosen, [$("what").value, meant]); chosen = id; [$("what").value, meant] = drafts.get(id) ?? ["", ""]; }
+function view(id) { if (id === chosen) return; hush(); drafts.set(chosen, [$("what").value, meant]); chosen = id; [$("what").value, meant] = drafts.get(id) ?? ["", ""]; }
 /** The job before has not given its answer yet: a new one waits for it. */
 const waits = () => !over(cur) && (cur.status !== "open" || ahead.keep) || ahead.paused || ahead.unclear.length > 0 || ahead.jobs.some((q) => !q.problem);
 let ahead = { jobs: [], paused: false, keep: false, unclear: [] };
@@ -65,7 +66,7 @@ function queue(now) {
   $("next").replaceChildren(...list.map((q, i) => {
     const d = document.createElement("div"), b = document.createElement("button"), t = document.createElement("span"), x = document.createElement("button"); d.role = "listitem";
     t.textContent = q.title; b.append(t); b.title = `${q.title.slice(0, 300)}\n\nClick to change it`; if (q.on || q.problem) { const s = document.createElement("small"); s.textContent = q.problem || `On ${q.on}`; s.className = q.problem ? "bad" : ""; t.append(s); }
-    b.onclick = async () => { if ($("what").readOnly) return; view(""); draw(); if ($("what").value.trim()) return said(new Error("Send or delete the text here first. Then this job can be changed.")); $("what").readOnly = true; const was = await window.hangardive.unqueue(q.id).finally(() => { $("what").readOnly = false; }); if (!was) return; view(""); $("what").value = was.what; chosenName = was.on; choosePlace(was.place); };
+    b.onclick = async () => { if ($("what").readOnly) return; hush(); view(""); draw(); if ($("what").value.trim()) return said(new Error("Send or delete the text here first. Then this job can be changed.")); $("what").readOnly = true; const was = await window.hangardive.unqueue(q.id).finally(() => { $("what").readOnly = false; }); if (!was) return; view(""); $("what").value = was.what; chosenName = was.on; choosePlace(was.place); };
     x.className = "remove"; x.textContent = "×"; x.title = "Remove"; x.setAttribute("aria-label", `Remove ${q.title.slice(0, 80)}`); x.onclick = () => window.hangardive.unqueue(q.id);
     const order = document.createElement("div"); order.className = "order"; order.hidden = list.length < 2;
     for (const [up, sign] of [[true, "▴"], [false, "▾"]]) { const o = document.createElement("button"); o.textContent = sign; o.title = up ? "Move up" : "Move down"; o.setAttribute("aria-label", `${o.title}: ${q.title.slice(0, 80)}`); o.dataset.does = `${q.id} ${up}`; o.disabled = up ? !i : i === list.length - 1; o.onclick = () => window.hangardive.moveQueued(q.id, up); order.append(o); }
@@ -347,7 +348,7 @@ addEventListener("resize", place);
 const running = () => !over(cur) && chosen === cur.id;
 /** Can the chosen place take a job now? */
 const free = () => { const m = machine(); return m ? !m.installing && !m.blank && m.used !== "setup" && !(m.used === "job" && m.after === "keep" && cur?.status !== "open" && !waits()) : inBrowser() && vm === "ready"; };
-const go = () => { $("go").disabled = !$("what").value.trim() || (running() ? cur.status === "stopping" : !ready || !free()); $("go").title = running() ? "Send" : waits() ? "Start after the others" : "Start"; $("go").setAttribute("aria-label", $("go").title); };
+const go = () => { $("go").disabled = !!voicing || !$("what").value.trim() || (running() ? cur.status === "stopping" : !ready || !free()); $("go").title = running() ? "Send" : waits() ? "Start after the others" : "Start"; $("go").setAttribute("aria-label", $("go").title); };
 const pick = (which) => (r) => window.hangardive.role(which, r, !running(), chosenMachine ?? "").then(() => models(), async (e) => { await models(); said(e); });
 const acts = picker($("acts"), pick("acts")), checks = picker($("checks"), pick("checks"));
 let about = "", browserMode = "usual", browserNew = false;
@@ -357,7 +358,7 @@ const tellAbout = () => { const mode = running() ? cur.mode : machine()?.mode ??
 const lasts = () => { const m = machine(); return !running() && m?.after === "reset" ? ` Files saved inside “${m.name}” are gone after the job.` : ""; };
 let asking = 0;                                           // only the last answer counts
 const models = async () => {
-  shownModels = running() ? cur.id : ""; const turn = ++asking, m = await window.hangardive.models(!running(), chosenMachine ?? ""); if (turn !== asking) return;
+  shownModels = running() ? cur.id : ""; const turn = ++asking, m = await window.hangardive.models(!running(), chosenMachine ?? ""); if (turn !== asking) return; mouth = m.voice ?? mouth; voiceShows();
   acts(m.providers, m.acts, false); checks(m.providers, m.checks, true);
   about = m.text; browserMode = m.mode; browserNew = m.newSites; agreed = m.agreed; ready = !m.missing; tellAbout(); go();
 };
@@ -430,6 +431,36 @@ $("calls").querySelector("button").onclick = () => { view(cur.id); draw(); void 
 $("fresh").onclick = () => { view(""); draw(); void models(); $("what").focus(); };
 $("what").oninput = () => { if (!$("what").value) meant = ""; else if (running()) meant = cur.id; go(); };       // stays when that job ends, until the field is empty or the person sends it again
 $("what").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!$("go").disabled) $("new").requestSubmit(); } };
+/** Voice input. `voicing`: what is going on, or null. The words go into the field they were meant for, and nothing is sent by itself. */
+let voicing = null, mouth = "", ticking = 0;
+const LIMIT = 4000;
+function voiceShows() {
+  const v = voicing; $("mic").hidden = !v && !mouth;      // no button while voice is off
+  const time = v?.since ? Math.floor((Date.now() - v.since) / 1000) : 0;
+  $("mic-to").textContent = !v ? mouth : v.stage === "recording" ? `Stop · ${Math.floor(time / 60)}:${String(time % 60).padStart(2, "0")} · ${v.to}` : v.stage === "working" ? `Writing… ${v.to}` : "Preparing…";
+  $("mic").classList.toggle("on", !!v); $("mic-cancel").hidden = !v; $("mic").disabled = !!v && v.stage !== "recording";
+  $("mic").title = v ? "Stop and write down what was said" : `Speak. The recording goes to: ${mouth}`;
+}
+/** Throws the recording away. */
+function hush() { if (voicing && !voicing.dropped) { voicing.dropped = true; void window.hangardive.voiceCancel(); } }
+window.hangardive.onVoice((s) => { if (!voicing) return; Object.assign(voicing, s); if (s.stage === "recording") voicing.since = Date.now(); voiceShows(); });
+$("mic").onclick = async () => {
+  if (voicing) return void window.hangardive.voiceStop();
+  const mine = voicing = { stage: "preparing" }, job = running() ? cur.id : "";      // job: the one the words are spoken for
+  ticking = setInterval(voiceShows, 500); voiceShows(); go();
+  try {
+    const r = await window.hangardive.voice();
+    if (r.error) said(new Error(r.error));
+    else if (r.text && !mine.dropped) {
+      const had = $("what").value, all = had && !/\s$/.test(had) ? `${had} ${r.text}` : had + r.text;
+      $("what").value = running() ? all : all.slice(0, LIMIT); $("what").oninput(); if (job) meant = job; $("what").focus();      // also if that job has ended meanwhile: then one Enter starts nothing
+      if (!running() && all.length > LIMIT) said(new Error("The text was cut at 4,000 characters."));
+    }
+  } catch (x) { said(x); }
+  finally { clearInterval(ticking); voicing = null; voiceShows(); go(); }
+};
+$("mic-cancel").onclick = hush;
+addEventListener("keydown", (e) => { if (e.key === "Escape" && voicing) { e.preventDefault(); hush(); } });
 const said = (x) => { $("models").textContent = x.message.replace(/^.*?Error: /, ""); };
 $("new").onsubmit = async (e) => {
   e.preventDefault(); const t = $("what").value, id = running() ? cur.id : "", from = chosen;

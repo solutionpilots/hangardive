@@ -18,6 +18,8 @@ A **test build** can be driven from outside with `--inspect`, which the tests ne
 
 `npm test` also runs on GitHub for every pull request, see `.github/workflows/test.yml`. There the slow tests are split among four computers, with `PART=1/4` to `PART=4/4` (`test/part.ts`). The tests with a virtual machine do not.
 
+Tests never use the microphone. With `HANGARDIVE_VOICE_FILE` set to a sound file, the app hears that file instead, and `say` can make one. `HANGARDIVE_RECOGNIZER` and `HANGARDIVE_SPEECH_MODEL` put a stand-in in the place of the speech recogniser and of the list of model files. For the real one, run `scripts/build-parakeet.sh` once.
+
 Tests never use your settings, keys or 1Password. `test:app` briefly stores one made-up login in your Keychain and removes it.
 
 To compare checking models: `KEY=… node test/judge/bench.ts ADDRESS MODEL [decides]`. This costs money with a paid provider.

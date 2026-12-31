@@ -52,3 +52,5 @@ button.link { border: 0; padding: 0; background: none; color: var(--go); }
 .space .tall { align-items: flex-start; } .space textarea { flex: 0 1 340px; padding: 6px 8px; border: 1px solid light-dark(#cfcfd4, #55555a); border-radius: 6px; background: var(--card); color: var(--ink); font: inherit; resize: vertical; user-select: text; }
 .space textarea:focus-visible { outline: 3px solid light-dark(#7fb4f5, #4a90e2); } .space :is(.logins, .others):not(:empty) { border-top: 1px solid var(--line); } .space :is(.logins, .others) + .row { border-top: 1px solid var(--line); }
 #space-notice { margin: 0 0 10px; } #space-notice:empty { display: none; } #space-new input { flex: 1; } .space p.base { margin: 0; }
+#voice-words { display: block; box-sizing: border-box; width: 100%; padding: 6px 8px; border: 1px solid light-dark(#cfcfd4, #55555a); border-radius: 6px; background: var(--card); color: var(--ink); font: inherit; resize: vertical; user-select: text; }
+#voice-words:focus-visible { outline: 3px solid light-dark(#7fb4f5, #4a90e2); }

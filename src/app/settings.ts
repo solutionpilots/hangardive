@@ -21,6 +21,8 @@ import type { Place } from "../platform/place.ts";
 import type { MachineDesk } from "./machines.ts";
 import type { Updates } from "./updates.ts";
 import type { Model } from "../core/engine.ts";
+import { readVoice, speaks, speechModels, wordsNote, type Apple } from "../core/voice.ts";
+import { sizeOf, type SpeechStore } from "../core/speech-model.ts";
 import { pathToFileURL } from "node:url";
 import { connect, goesBy, nameOf, programs } from "../platform/programs-mac.ts";
 import { DEFAULTS, explain, findOut, isLocal, priceOf, sendsCost, listModels, readProvider, readSettings, readTyped, readUrl, sameServer, STYLES, suggest, tryModel, warnings, withNames, type Provider, type Role, type Settings } from "../core/models.ts";
@@ -59,6 +61,8 @@ export function startSettings(): string | null {
     if (press !== 0) return null;
   }
 }
+/** Told after every save, so that a recording for a choice that no longer counts ends. */
+let saved = () => {};
 /** When a website was taken off a list of those that may receive text, so that a running job does not get it back. */
 const off = new Map<string, number>(); let offs = 0;
 function save(next: Settings, nextKeys: Record<string, Stored>, nextMore = more) {
@@ -68,6 +72,7 @@ function save(next: Settings, nextKeys: Record<string, Stored>, nextMore = more)
   renameSync(`${file()}.new`, file());
   for (const [id, was, now] of [["", more.base, nextMore.base] as const, ...more.spaces.map((w) => [w.id, w, nextMore.spaces.find((n) => n.id === w.id)] as const)]) for (const s of was.receivers) if (!now?.receivers.includes(s)) off.set(`${id} ${s}`, ++offs);
   settings = next; keys = nextKeys; more = nextMore; notice = ""; changed();
+  saved();
 }
 const hasKey = (p: Provider, by = keys) => !!by[p.id] && sameServer(by[p.id].url, p.url);
 /** For calls from this process only. */
@@ -362,6 +367,51 @@ export function rolesChosen(space = ""): { acts: Omit<Model, "key">; checks: Omi
   const acts = find(chosen.acts), checks = find(chosen.checks);
   if (!acts || !checks) throw new Error(nothing() ? NONE : chosen === settings ? "Choose both models first." : `Choose the models of “${spaceOf(space)!.name}” again.`);
   return { acts, checks };
+}
+
+/** For voice input: what was chosen, and the provider it names. Never another one in its place. */
+async function speechProvider(id: string) {
+  const provider = settings.providers.find((p) => p.id === id); if (!provider || !speaks(provider)) throw new Error("Choose where speech becomes text under Settings, Models.");
+  const key = await keyFor(provider); if (!key && !isLocal(provider.url)) throw new Error(`${provider.name} has no API key yet. Add one in the settings, or choose another one for voice.`);
+  return { provider, key };
+}
+export const voiceDeps = () => ({ choice: () => more.voice, agree: async (agreed: string) => { await inTurn(() => save(settings, keys, { ...more, voice: { ...more.voice, agreed } }))(); }, provider: speechProvider,
+  account: (id: string) => { const p = settings.providers.find((o) => o.id === id); return p ? JSON.stringify([p.url, p.style, keys[id]?.data]) : ""; } });
+/** Where a recording would go, as the button says it. "": voice is off. */
+export const voiceWhere = () => { const v = more.voice; return !v.kind ? "" : v.kind !== "provider" ? "This Mac" : settings.providers.find((p) => p.id === v.to && speaks(p))?.name ?? "Choose in Settings"; };
+/** The "Voice" page. `stores`: the models the app knows for this Mac. `there`: whether this build can run one. */
+export function voiceChannels(apple: Apple & { languages(): Promise<string[]> }, stores: SpeechStore[], there: (s: SpeechStore) => boolean, prepare: (s: SpeechStore) => Promise<unknown>, changed: () => void) {
+  saved = changed;
+  const view = async () => {
+    const v = more.voice, os = await apple.status("").then((s) => s.os, () => false), at = stores.find((s) => s.model.id === v.local);
+    return { ...v, note: wordsNote(v, settings.providers.find((p) => p.id === v.to), at?.model), providers: settings.providers.filter((p) => usable(p) && speaks(p)).map(({ id, name }) => ({ id, name })),
+      apple: { os, languages: os && v.kind === "apple" ? await apple.languages().catch(() => []) : [] },
+      models: stores.map((s) => ({ id: s.model.id, name: s.model.name, license: s.model.license, size: sizeOf(s.model), there: there(s), installed: s.installed, loading: s.loading, done: s.done, problem: s.problem })) };
+  };
+  const store = (id: unknown) => { const s = stores.find((o) => o.model.id === id); if (!s) throw new Error("There is no such model."); return s; };
+  handle("voice", view);
+  /** The person has seen the size. It loads on while the window is closed. */
+  handle("voice-download", (id) => {
+    const s = store(id); let shown = 0;
+    // macOS prepares a new model on its first use, which takes a while. It is done now, not while the person waits for their words.
+    void s.load((done) => { if (done - shown >= 1e6 || done < shown) tellSettings("voice-progress", (shown = done)); })
+      .then(() => (s.installed ? prepare(s) : null)).catch(() => {}).finally(() => tellSettings("voice-changed"));
+    return view();
+  });
+  handle("voice-cancel", (id) => { store(id).cancel(); return view(); });
+  handle("voice-delete", (id) => { store(id).remove(); return view(); });
+  handle("voice-models", async (id) => { let key = ""; try { const got = await speechProvider(String(id)); key = got.key; return await speechModels(got.provider, key); } catch (e) { throw new Error(explain(e, key)); } });
+  handle("voice-set", async (x: any) => {
+    await inTurn(() => {
+      const voice = readVoice({ ...more.voice, ...(x?.to !== undefined && x.to !== more.voice.to ? { model: "" } : {}), ...x, agreed: more.voice.agreed });
+      if (voice.kind === "model" && !stores.some((s) => s.model.id === voice.local)) voice.local = stores[0]?.model.id ?? "";
+      if (voice.kind === "provider" && !settings.providers.some((p) => p.id === voice.to && speaks(p))) voice.to = settings.providers.find((p) => usable(p) && speaks(p))?.id ?? "";
+      save(settings, keys, { ...more, voice });
+    })();
+    return view();
+  });
+  // Where a model comes from, in the person's own browser.
+  handle("voice-about", (id) => shell.openExternal(store(id).model.about));
 }
 
 /** What a job needs to count the cost of a model. The price is read each time: the person may enter it while the job waits. */
