@@ -28,7 +28,7 @@ function setup(answers: Record<string, object> = {}, planner?: Planner, parkMs?:
   const vm = { line: host, gone: new Promise<void>((r) => (gone = r)), end: () => { ended++; host.destroy(); gone(); } };
   const job = new Job("test", () => vm, planner ?? (async (_, last) => (last ? null : { id: 1 })), 5, parkMs, second ?? null, false, { linger, ...extra });
   const until = async (s: Status) => { while (job.state.status !== s) await once(job, "state"); };
-  return { job, seen, acts, inputs, until, host, ended: () => ended };
+  return { job, seen, acts, inputs, until, host, answers, ended: () => ended };
 }
 
 test("an approved click is done once and the VM ends", async () => {
@@ -580,6 +580,57 @@ test("what goes to disk is without what a login filled in, also if the answer re
   await t.job.finished; assert.equal(t.job.state.answer, "Signed in as p4ssw0rd-x"); const l = t.job.listed();
   assert.equal(l.answer, "Signed in as <password>"); assert.doesNotMatch(JSON.stringify(l), /p4ssw0rd/); assert.equal(l.id, t.job.state.id); assert.equal(l.status, "done");
 });
+/** A page that says something else after the click. */
+function shop(after: string, planner: Planner, extra: Extra = {}, linger = 0) {
+  const view: any = { page: "https://shop.example/cart", text: "Your cart: 2 tickets, 30 €" }, t = setup({ view, prepare: { facts: { ...facts, page: "https://shop.example/cart" } } }, planner, undefined, async () => ({ level: "important", covered: true, why: "" }), linger, extra);
+  let once = false; t.job.on("state", (s) => { if (!once && s.steps.some((x: any) => x.text === "Clicked “Pay”")) once = true, Object.assign(view, { page: "https://shop.example/orders/8812345678", text: after }); }); return { ...t, view };
+}
+test("an answer has the quotes that stood on a page, and says which step the website confirmed", async () => {
+  const given: any[] = [], t = shop("Thank you, your order was placed", async (v, last) => { given.push(v.actions); return last ? { done: "Two tickets are ordered.", quotes: [{ text: "2 tickets, 30 €", action: 0 }, { text: "Delivery is free", action: 0 }, { text: "your order was placed", action: 1 }] } : { id: 1 }; });
+  await t.until("waiting"); t.job.reply(t.job.state.ask!.id, true, true); await t.job.finished;
+  assert.deepEqual(given, [undefined, [{ n: 1, step: "Clicked “Pay”" }]]);
+  assert.deepEqual(t.job.state.proof, { quotes: [{ text: "2 tickets, 30 €", at: "shop.example/cart" }], deeds: [{ step: "Clicked “Pay”", sure: true, confirmed: { text: "your order was placed", at: "shop.example/orders/…" } }], more: 0 });
+  assert.deepEqual(t.job.listed().proof, t.job.state.proof);
+});
+test("without a quote the answer says so, and a step nobody confirmed stays open, also with everything allowed", async () => {
+  const t = shop("Your cart: 2 tickets, 30 €", async (_, last) => (last ? { done: "Ordered.", quotes: [{ text: "your order was placed", action: 1 }] } : { id: 1 }), { mode: "all" });
+  await t.job.finished; assert.equal(t.job.state.answer, "Ordered."); assert.deepEqual(t.job.state.proof, { quotes: [], deeds: [{ step: "Clicked “Pay”", sure: true, confirmed: null }], more: 0 });
+});
+test("a step that went out with a reservation is open, and a harmless one is not listed", async () => {
+  const run = async (commit: object, level: Opinion["level"], label: string) => { const t = setup({ commit, prepare: { facts: { ...facts, label } } }, async (_, last) => (last ? { done: "ok" } : { id: 1 }), undefined, async () => ({ level, covered: true, why: "" })); t.job.on("state", (s) => { if (s.ask) t.job.reply(s.ask.id, true, true); }); await t.job.finished; return t.job.state.proof!.deeds; };
+  assert.deepEqual((await run({ note: "the form was not sent" }, "important", "Go there")).map((d) => [d.step, d.sure]), [["Clicked “Pay”, but the form was not sent", false]]);
+  assert.deepEqual(await run({}, "harmless", "More about us"), []);
+});
+for (const [how, did] of [["clicked", [{ t: "down", x: 0.5, y: 0.5, button: 0, buttons: 1, clicks: 1, mods: 0 }, { t: "up", x: 0.5, y: 0.5, button: 0, buttons: 0, clicks: 1, mods: 0 }]], ["scrolled", [{ t: "wheel", x: 0.5, y: 0.5, dx: 0, dy: 300, mods: 0 }]], ["only moved the pointer", [{ t: "move", x: 0.5, y: 0.5, button: 0, buttons: 0, clicks: 0, mods: 0 }]]] as [string, any[]][]) test(`after the person ${how}, new words ${how.startsWith("only") ? "still" : "no longer"} confirm the step before`, async () => {
+  let ready = false; const t = shop("Your cart", async (_, last) => (!last ? { id: 1 } : ready ? { done: "Ordered.", quotes: [{ text: "your order was placed", action: 1 }] } : { help: "Please solve the puzzle" }));
+  await t.until("waiting"); t.job.reply(t.job.state.ask!.id, true, true); while (!t.job.state.help) await once(t.job, "state");
+  t.job.take(); t.job.input(did); ready = true; Object.assign(t.view, { text: "your order was placed" }); while (!t.inputs.length) await new Promise((r) => setTimeout(r, 2)); t.job.give();
+  await t.job.finished; assert.equal(!!t.job.state.proof!.deeds[0].confirmed, how.startsWith("only"));
+});
+const placed = { done: "Ordered.", quotes: [{ text: "your order was placed", action: 1 }] };
+test("words that came while the question was open do not confirm the step", async () => {
+  const t = shop("Ready. your order was placed", async (_, last) => (last ? placed : { id: 1 }));
+  await t.until("waiting"); Object.assign(t.view, { text: "Your cart. your order was placed" }); t.job.reply(t.job.state.ask!.id, true, true);
+  await t.job.finished; assert.deepEqual(t.job.state.proof!.deeds, [{ step: "Clicked “Pay”", sure: true, confirmed: null }]);
+});
+test("what a page says after a further step, also a harmless one, does not confirm the step before", async () => {
+  let n = 0; const t = shop("Your cart", async () => (++n === 1 ? { id: 1 } : n === 2 ? { id: 0, act: { do: "open", text: "https://shop.example/past-orders" } } : placed), { mode: "all" });
+  t.job.on("state", (s) => { if (s.steps.some((x: any) => x.text.startsWith("Opened"))) Object.assign(t.view, { doc: "e", page: "https://shop.example/past-orders", text: "In May your order was placed" }); });
+  await t.job.finished; assert.equal(n, 3, t.job.state.why); assert.deepEqual(t.job.state.proof!.deeds.map((d) => [d.step, d.confirmed]), [["Clicked “Pay”", null]]);
+});
+test("a step that opens an address shows only its safe parts", async () => {
+  const t = setup({ view: { page: "https://shop.example/", text: "Shop" } }, async (_, last) => (last ? { done: "Deleted." } : { id: 0, act: { do: "open", text: "https://shop.example/delete/aa9daa5ce0e34fbba5?key=s3cret" } }), undefined, undefined, 0, { mode: "all" });
+  await t.job.finished; assert.deepEqual(t.job.state.proof!.deeds.map((d) => d.step), ["Opened shop.example/delete/…"]);
+});
+test("a page the model did not read for an answer is no source for it", async () => {
+  const run = async (got?: object) => { const t = setup({ view: { page: "https://shop.example/", text: "Open on Sunday. Only outside the visible part" } }, async () => ({ done: "ok", quotes: [{ text: "Only outside the visible part", action: 0 }], ...(got === undefined ? {} : { got }) })); await t.job.finished; return t.job.state.proof!.quotes.length; };
+  assert.deepEqual([await run(), await run({ text: "Open on Sunday. " }), await run({})], [1, 0, 0]);
+});
+test("each answer keeps its own quotes when the person asks more", async () => {
+  let n = 0; const t = shop("", async () => ({ done: `Answer ${++n}`, quotes: n === 1 ? [{ text: "2 tickets, 30 €", action: 0 }] : [] }), {}, 60000);
+  await t.until("open"); t.job.instruct("And now?"); while (n < 2) await once(t.job, "state"); await t.until("open"); t.job.stop(); await t.job.finished;
+  const first = t.job.state.steps.find((x) => x.kind === "answer")!; assert.equal(first.text, "Answer 1"); assert.equal(first.proof!.quotes.length, 1); assert.deepEqual(t.job.state.proof, { quotes: [], deeds: [], more: 0 });
+});
 test("what the VM adds to the facts of an element is left out, also what only a machine has", async () => {
   let seen: any; const { job } = setup({ prepare: { nonce: "n", facts: { ...facts, screen: "made up", window: "made up", cut: "AAAA", other: 1, ticks: 1, top: "p" } } }, undefined, undefined, async (f) => { seen = f; return { level: "harmless", covered: true, why: "" }; });
   job.on("state", (s) => { if (s.ask) { seen = s.ask.facts; setImmediate(() => job.reply(s.ask!.id, true, true)); } }); await job.finished;
@@ -598,6 +649,49 @@ test("bank and card numbers reach neither model, and the person sees them all th
   await t.until("waiting"); const ask = t.job.state.ask!; assert.equal(ask.facts.label, `Pay ${IBAN}`); assert.equal(ask.facts.form[0][1], IBAN); assert.deepEqual(ask.act, { do: "choose", text: `Giro ${IBAN}` });
   t.job.reply(ask.id, true, true); await t.job.finished; assert.equal(t.job.state.status, "done"); assert.deepEqual(t.acts[0], { do: "choose", text: `Giro ${IBAN}` }, "the page gets its own entry");
   assert.ok(seen.length >= 3); for (const x of seen) hidden(x); assert.match(hidden(seen[0]), /Pay to <IBAN 1> or by <card number 1>/); assert.match(hidden(seen[1]), /"text":"Giro <IBAN 1>"/); assert.match(t.job.state.steps[0].text, /Chose “Giro DE89/);
+});
+test("quotes and confirmations show the person the number, and no model and no other program gets it back", async () => {
+  const label = `Transfer the whole amount of this bill right now, please, to ${IBAN}`, answers: any = bank({ page: "https://a.example/pay", text: `Pay to ${IBAN} by Friday`, frames: [], elements: [{ id: 1, label }] }), seen: unknown[] = [];
+  answers.prepare.facts = { ...facts, page: "https://a.example/pay", label };
+  const says: any[] = [{ id: 1 }, { done: "Paid to <IBAN 1>.", quotes: [{ text: "Pay to <IBAN 1> by Friday", action: 0 }, { text: "Paid to <IBAN 1>", action: 1 }] }, { done: "Still paid.", quotes: [] }];
+  const t = setup(answers, async (v, last, _, __, hide) => { seen.push([v, last, hide!(IBAN)]); return says.shift(); }, undefined, async (f, _, act) => { seen.push([f, act]); return { level: "important", covered: true, why: "" }; }, 60000, { hide: { given: "" } });
+  t.job.on("state", (s) => { if (s.ask) setImmediate(() => { t.job.reply(s.ask!.id, true, true); }); if (s.steps.some((x: any) => x.text.startsWith("Clicked"))) answers.view = { ...answers.view, text: `Paid to ${IBAN.replaceAll(" ", "")}` }; });
+  await t.until("open"); const { quotes, deeds } = t.job.state.proof!; assert.deepEqual(quotes, [{ text: `Pay to ${IBAN} by Friday`, at: "a.example/pay" }]); assert.equal(deeds[0].confirmed!.text, `Paid to ${IBAN.replaceAll(" ", "")}`); assert.equal(deeds[0].sure, true);
+  const out = t.job.forPrograms()!; hidden(out); assert.equal(out.quotes[0].text, "Pay to <IBAN 1> by Friday"); assert.equal(out.deeds[0].confirmed!.text, "Paid to <IBAN 1>"); assert.ok(!/DE89|3704/.test(JSON.stringify(out)), "nor the beginning of one in a name that was cut");
+  t.job.instruct("And now?"); while (says.length) await once(t.job, "state"); await t.until("open"); t.job.stop(); await t.job.finished;
+  for (const x of seen) assert.ok(!/DE89|3704/.test(hidden(x))); assert.ok(seen.some((x) => /"actions":\[\{"n":1/.test(JSON.stringify(x)))); assert.ok(t.job.state.steps.some((x) => x.proof?.quotes[0]?.text.includes(IBAN)), "the person still sees it below the earlier answer");
+  // After the end the names are gone. What another program gets stays hidden, with the names the answer has.
+  const u = setup(bank({ title: "Bill of GB82 WEST 1234 5698 7654 32" }), async () => ({ done: "x", quotes: [{ text: "Pay to <IBAN 2>", action: 0 }] }), undefined, undefined, 0, { hide: { given: "" } }); await u.job.finished; assert.equal(u.job.state.proof!.quotes[0].text, `Pay to ${IBAN}`); assert.equal(u.job.forPrograms()!.quotes[0].text, "Pay to <IBAN 2>"); assert.equal(u.job.listed().proof!.quotes[0].text, `Pay to ${IBAN}`);
+  const off = setup(bank(), async () => ({ done: "x", quotes: [{ text: `Pay to ${IBAN}`, action: 0 }] })); await off.job.finished; assert.equal(off.job.forPrograms()!.quotes[0].text, `Pay to ${IBAN}`, "switched off");
+});
+test("a user name that is a few digits of a bank number breaks it up neither in a quote nor in a step", async () => {
+  const label = `Pay 3704 to ${IBAN}`, answers: any = bank({ page: "https://a.example/pay", text: `3704, pay to ${IBAN} by Friday`, frames: [], elements: [{ id: 1, label }] }), seen: unknown[] = []; answers.prepare.facts = { ...facts, page: "https://a.example/pay", label };
+  const says: any[] = [{ id: 1 }, { done: "Paid.", quotes: [{ text: "pay to <IBAN 1> by Friday", action: 0 }, { text: "Paid to <IBAN 1>", action: 1 }] }];
+  const t = setup(answers, async (v, last) => { seen.push([v, last]); return says.shift(); }, undefined, async (f, _, act) => { seen.push([f, act]); return { level: "important", covered: true, why: "" }; }, 0, { hide: { given: "" } });
+  (t.job as any).veil.add("3704", "user name");
+  t.job.on("state", (s) => { if (s.ask) setImmediate(() => t.job.reply(s.ask!.id, true, true)); if (s.steps.some((x: any) => x.text.startsWith("Clicked"))) answers.view = { ...answers.view, text: `Paid to ${IBAN}` }; });
+  await t.job.finished; const p = t.job.state.proof!; assert.deepEqual(p.quotes.map((q) => q.text), [`pay to ${IBAN} by Friday`]); assert.equal(p.deeds[0].step, `Clicked “Pay <user name> to ${IBAN}”`); assert.equal(p.deeds[0].confirmed!.text, `Paid to ${IBAN}`);
+  for (const x of [...seen, t.job.forPrograms()]) assert.doesNotMatch(JSON.stringify(x), /DE89|3704|0044|0532/); assert.match(JSON.stringify(seen.at(-1)), /"step":"Clicked “Pay <user name> to <IBAN 1>”"/); assert.equal(t.job.forPrograms()!.quotes[0].text, "pay to <IBAN 1> by Friday");
+});
+test("a number with spaces behind an address in a name goes with the address, and nothing of it stays in the step", async () => {
+  for (const [name, is] of [[`https://a.example/users/${IBAN} now`, "a.example/users/… now"], [`https://a.example/4111 1111 1111 1111`, "a.example/…"], [`https://${IBAN}`, "…"], ["http://4111.1111.1111.1111€ now", "… now"], ["https://a.example/4111-1111-1111-1111/help", "a.example/…"], [`https://a.example/orders?to=${IBAN}, https://b.ex/help`, "a.example/orders/…, b.ex/help"], [`${IBAN} https://a.example/help`, `${IBAN} a.example/help`]]) {
+    const label = `Pay ${name}`, answers: any = bank({ page: "https://a.example/pay", text: "Pay", frames: [], elements: [{ id: 1, label }] }), seen: unknown[] = []; answers.prepare.facts = { ...facts, page: "https://a.example/pay", label };
+    const t = setup(answers, async (v, last) => { seen.push([v, last]); return last ? { done: "Paid." } : { id: 1 }; }, undefined, undefined, 0, { hide: { given: "" }, mode: "all" }); await t.job.finished;
+    assert.equal(t.job.state.proof!.deeds[0].step, `Clicked “Pay ${is}”`); assert.equal(seen.length, 2); for (const x of [...seen, t.job.forPrograms()]) assert.doesNotMatch(JSON.stringify(x), /3704|0044|1111/);
+  }
+});
+test("a page that did not open after a step with an effect is open, not carried out, and confirms nothing", async () => {
+  const run = async (open: object, url: string) => { let n = 0; const view: any = { page: "https://shop.example/", text: "Shop" }, t = setup({ view, open }, async () => (n++ ? { done: "Deleted.", quotes: [{ text: "Entry deleted", action: 1 }] } : { id: 0, act: { do: "open", text: url } }), undefined, undefined, 0, { mode: "all" }); t.job.on("state", () => { if (t.seen.includes("open")) view.text = "Entry deleted"; }); await t.job.finished; return t.job.state; };
+  const lost = await run({ ok: false, why: "the page did not open: net::ERR_ABORTED" }, "https://shop.example/delete/entry"); assert.equal(lost.status, "done", lost.why);
+  assert.deepEqual(lost.proof!.deeds, [{ step: "Opened shop.example/delete/entry, but the page did not open", sure: false, confirmed: null }]); assert.ok(lost.steps.some((x) => /but the page did not open/.test(x.text)));
+  assert.deepEqual((await run({ ok: false, why: "another page is open" }, "https://shop.example/delete/entry")).proof!.deeds, [], "this one had not left");
+  assert.deepEqual((await run({ ok: false, why: "the page did not open: net::ERR_ABORTED" }, "https://shop.example/help")).proof!.deeds, [], "without an effect it is not listed");
+});
+test("a step of unclear outcome is not among those that were carried out, and earlier answers keep their quotes", async () => {
+  let n = 0; const t = shop("Shop", async () => (n++ ? { id: 1 } : { done: "Two tickets.", quotes: [{ text: "2 tickets, 30 €", action: 0 }] }), { mode: "all" }, 60000);
+  await t.until("open"); (t as any).answers.commit = { ok: false, unsure: true, why: "x" }; t.job.instruct("Pay"); await t.job.finished;
+  const s = t.job.state; assert.equal(s.status, "unclear"); assert.equal(s.unclear, "Clicked “Pay” on shop.example"); assert.equal(s.proof, undefined); assert.ok(!s.steps.some((x) => x.kind === "step" && x.text.startsWith("Clicked"))); assert.equal(s.steps.find((x) => x.kind === "answer")!.proof!.quotes.length, 1);
+  const l = t.job.listed(); assert.equal(l.unclear, s.unclear); assert.equal(l.steps.find((x) => x.kind === "answer")!.proof!.quotes.length, 1);
 });
 test("switched off, or written into the job or its workspace by the person, the models get a number as it stands there", async () => {
   for (const [hide, title, got] of [[undefined, "test", 2], [{ given: "" }, "test", 0], [{ given: `Our bank: ${IBAN}` }, "test", 1]] as const) {

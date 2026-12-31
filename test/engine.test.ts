@@ -42,7 +42,7 @@ test("several steps in one answer run one by one, only while the page stays the 
   const v = { ...view, query: "", elements: [e(1, "A"), e(2, "B"), e(3, "Send")] } as View, filled = { ...v, elements: [e(1, "A", "x"), e(2, "B"), e(3, "Send")] } as View, ok = { result: "done" } as const;
   answer = { step: "type", id: 1, text: "x", note: "", more: [{ step: "type", id: 2, text: "y" }, { step: "click", id: 3, text: "" }] };
   const all = async (second: View, last: any = ok) => { calls = 0; await plan(v, null, none); const n = await plan(second, last, none); return [calls, n]; };
-  assert.deepEqual(await all(filled), [1, { id: 2, act: { do: "type", text: "y" } }]); assert.deepEqual(await plan(filled, ok, none), { id: 3 }); assert.equal(calls, 1); await plan(filled, ok, none); assert.equal(calls, 2); assert.match(log.join(), /Type "y" in "B": Done/);
+  assert.deepEqual(await all(filled), [1, { id: 2, act: { do: "type", text: "y" }, got: {} }]); assert.deepEqual(await plan(filled, ok, none), { id: 3, got: {} }); assert.equal(calls, 1); await plan(filled, ok, none); assert.equal(calls, 2); assert.match(log.join(), /Type "y" in "B": Done/);
   for (const [w, last] of [[{ ...v, doc: "other" }, ok], [{ ...v, elements: v.elements.slice(1) }, ok], [{ ...v, elements: [e(1, "A"), e(2, "Delete"), e(3, "Send")] }, ok], [{ ...v, asked: [{}] }, ok], [v, { result: "changed" }], [v, { result: "done", why: "x" }], [v, { result: "done", takeover: true }]] as any[]) assert.equal((await all(w, last))[0], 2);
   for (const more of [[{ step: "open", id: 0, text: "https://evil.example/" }], [{ step: "type", id: 2 }], [{ step: "click", id: 9, text: "" }]]) { answer = { ...answer, more }; assert.equal((await all(v))[0], 2); }
   answer = { ...answer, more: "x" }; assert.match((await plan({ ...v, doc: "n" } as View, null, none) as any).help, /requested form/);
@@ -68,6 +68,30 @@ test("both models are told what stands for a hidden number, only where there is 
 test("the answer of the model reaches the person", async () => {
   let tries = 0; assert.deepEqual(await planWith(m, "Which year?", [], async (_, x) => ({ step: "done", id: 0, text: "", note: tries++ ? (assert.match(x.text, /empty "note"/), "1903") : "" }))(view, null, none), { done: "1903" });
   assert.deepEqual(await planWith(m, "Which year?", [], async () => ({ step: "done", id: 0, text: "", note: " 1903 " }))(view, null, none), { done: "1903" });
+});
+test("quotes come with the answer, and the steps with an effect go to the planner; a quote in another form costs nothing", async () => {
+  let answer: any, q!: Question; const plan = planWith(m, "Do it", [], async (_, x) => { q = x; return answer; }), base = { step: "done", id: 0, text: "", note: "Sent" }, asked = { ...view, actions: [{ n: 1, step: "Clicked “Send”" }] } as View;
+  answer = { ...base, quotes: [{ text: "Open on Sunday", action: 0 }, { text: "Message sent", action: 1 }, { text: 5, action: 0 }, null, { text: "x", action: "1" }] };
+  assert.deepEqual(await plan(asked, null, none), { done: "Sent", quotes: [{ text: "Open on Sunday", action: 0 }, { text: "Message sent", action: 1 }, { text: "x", action: 0 }] });
+  assert.deepEqual(JSON.parse(q.text).page.actions, [{ n: 1, step: "Clicked “Send”" }]); assert.ok((q.schema.required as string[]).includes("quotes"));
+  for (const quotes of [undefined, "x", null, [], {}]) { answer = { ...base, quotes }; assert.deepEqual(await plan(view, null, none), { done: "Sent" }); }
+  answer = { step: "click", id: 4, text: "", note: "", quotes: [{ text: "x", action: 0 }] }; assert.deepEqual(await plan(view, null, none), { id: 4 }); assert.equal(JSON.parse(q.text).page.actions, undefined);
+});
+test("the planner says how much of the page the model got", async () => {
+  let q!: Question; const answer = { step: "done", id: 0, text: "", note: "ok" }, ask = async (_: any, x: Question) => { q = x; return answer; }, near = { ...m, provider: { ...m.provider, url: "http://127.0.0.1:11434" } }, long = { ...view, text: "word ".repeat(2000) } as View;
+  assert.deepEqual(await planWith(near, "Do it", [], ask)(long, null, none), { done: "ok", got: { text: long.text.slice(0, 6000) } }); assert.equal(JSON.parse(q.text).page.text.length, 6000); assert.equal(JSON.parse(q.text).page.text_goes_on, true);
+  assert.deepEqual(await planWith(m, "Do it", [], ask)(long, null, none), { done: "ok" }); assert.equal(JSON.parse(q.text).page.text.length, 10000);
+  for (const say of [{ step: "help", id: 0, text: "", note: "Please go on" }, { step: "nonsense" }]) assert.equal((await planWith(near, "Do it", [], async () => say)(long, null, none) as any).got.text.length, 6000, "also with a call for help");
+  const sight = { ...long, sight: "On the screen" } as View; assert.deepEqual(await planWith(m, "Do it", [], ask)(sight, null, none), { done: "ok", got: { text: long.text } }); assert.equal(JSON.parse(q.text).page.on_screen, undefined);
+  assert.deepEqual((await planWith(m, "Do it", [], ask)({ ...sight, cut: true }, null, none) as any).got.sight, "On the screen");
+});
+test("what the person wrote and what a page shows are hidden each in its own way, beside quotes and steps with an effect", async () => {
+  const swap = (a: string, b: string) => <T>(x: T): T => JSON.parse(JSON.stringify(x).replaceAll(a, b)), own = swap("s3cret", "<password>"), hide = swap("DE89", "<IBAN 1>"), sent: any[] = [], systems: string[] = [];
+  const says = [{ step: "click", id: 4, text: "", note: "s3cret and DE89 on the page" }, { step: "done", id: 0, text: "", note: "DE89 is paid with s3cret", quotes: [{ text: "Pay to <IBAN 1>", action: 0 }, { text: "Paid", action: 1 }] }, { step: "done", id: 0, text: "", note: "ok" }];
+  const plan = planWith(m, "Sign in with s3cret and DE89", ["Typed s3cret"], async (_, q) => { sent.push(JSON.parse(q.text)); systems.push(q.system); return says[sent.length - 1]; }, own), shown = { ...view, text: "Pay to <IBAN 1>. A page may say s3cret", actions: [{ n: 1, step: "Clicked “Pay <IBAN 1>”" }] } as View;
+  assert.deepEqual(await plan(shown, null, none, undefined, hide), { id: 4 }); assert.deepEqual(await plan(shown, { result: "done" }, none, undefined, hide), { done: "DE89 is paid with s3cret", quotes: [{ text: "Pay to <IBAN 1>", action: 0 }, { text: "Paid", action: 1 }] }); await plan(shown, null, none, undefined, hide);
+  for (const s of sent) { assert.equal(s.job, "Sign in with <password> and DE89", "the person wrote this number"); assert.equal(s.history[0], "Typed <password>"); assert.equal(s.page.text, shown.text, "the page comes hidden already"); assert.deepEqual(s.page.actions, shown.actions); }
+  assert.deepEqual(sent[2].found, ["<password> and <IBAN 1> on the page"]); assert.deepEqual(sent[2].answered, ["<IBAN 1> is paid with <password>"]); for (const s of systems) assert.match(s, /in "quotes" copy it exactly/);
 });
 test("the second model sees what is typed", async () => {
   let q!: Question; await judgeWith(m, "Do it", [], async (_, x) => { q = x; return null; })(facts, none, { do: "type", text: "Hello" });
