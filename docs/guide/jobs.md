@@ -24,6 +24,22 @@ A job has no time limit: while it is paused or waits for you, the machine stays 
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="../images/answer-dark.png"><img src="../images/answer.png" alt="A finished job with its answer"></picture>
 
+## Where an answer comes from
+
+Below an answer from the browser stand up to three short quotes, each with its address. The agent names them, and the app looks each one up in the text it got from the pages. What it does not find there is left out. If nothing is left, the answer says so: then check it yourself. A quote shows where something stood, not that it is true or that the agent understood it.
+
+Of an address you see the website and the parts of the path that read like words. A number of a customer, a key or an e-mail address in it becomes “…”, and what follows a question mark is left out.
+
+If the agent did something with an effect, such as sending, ordering or deleting, these steps are listed, too. For each one the app keeps three things apart:
+
+- **Carried out:** the browser did the step. That does not say that it worked.
+- **Confirmed by the website:** after the step, a page said something new that the agent names as the confirmation. You see these words, with their address.
+- **Open:** no such words, or it is not certain that the step was carried out. Look at the website before you do it again.
+
+The app is strict here, so a step can be open although it worked: words that stood on a page before the step do not count, nor do words that came after a further step or after you clicked or typed yourself, or that the agent typed. On a very long page the app cannot tell what is new.
+
+Signing in and refusing or accepting cookies are not listed. Jobs on a machine have no quotes, because there is only a picture.
+
 ## Asking more
 
 After the answer the page stays open for 15 minutes, unless another job waits, with the machine and everything you are signed in to. Write into the same field to ask more about it, for example “show me the whole list”. The agent goes on from there. **Finish**, in the list or beside the arrow for sending, ends the job at once and deletes the machine, and so does starting another job.

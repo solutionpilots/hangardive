@@ -69,3 +69,9 @@ test("no more than 30 jobs, and none twice", async () => {
     const l = await p.start().load(); assert.equal(l.jobs.length, 30); assert.equal(new Set(ids(l)).size, 30); assert.deepEqual(p.files(), ["jobs"]);
   } finally { p.end(); }
 });
+test("the quotes of an answer come back with it", async () => {
+  const p = place(), proof = { quotes: [{ text: "Open on Sunday", at: "a.example/hours" }], deeds: [{ step: "Clicked “Send”", sure: true, confirmed: null }], more: 0 }; try {
+    await p.start().save([{ ...job("a"), proof, steps: [{ text: "x", kind: "step", proof }, { text: "before", kind: "answer", proof }] }, job("b"), { ...job("c"), proof: { quotes: 1 } }]);
+    const { jobs } = await p.start().load(); assert.deepEqual(jobs[0].proof, proof); assert.deepEqual(jobs[0].steps, [{ text: "x", kind: "step" }, { text: "before", kind: "answer", proof }]); assert.ok(!("proof" in jobs[1]) && !("proof" in jobs[2]));
+  } finally { p.end(); }
+});

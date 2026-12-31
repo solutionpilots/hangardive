@@ -51,7 +51,7 @@ For Keychain logins, the small program that reads them asks for Touch ID or your
 - **The model providers.** They receive what the agent sees: the text of the pages, and pictures when it asks for one. The app says who before each job, and asks before a change during a job adds someone. With two local models, no page content goes to a model provider. The browser still uses the internet, and the app still loads the model lists of the providers you set up.
 - **The website you sign in to.** It gets the login, as it always does. After signing in, the agent acts as you. An account with few rights is the better choice.
 - **Your own Mac.** Programs that run under your account can do what you can do. The running app takes no code from `NODE_OPTIONS` and no debugger with `--inspect`. Another program can still start the app’s file as plain Node, because the MCP server needs that, and run its own code there, also with `--inspect`. The name a program gives itself over MCP is not proven, and one that can read the settings of a connected program can use its key.
-- **The virtual machine's report.** If a page took over the whole virtual machine, it could lie about what it shows. That is one more reason to delete it after every job.
+- **The virtual machine's report.** If a page took over the whole virtual machine, it could lie about what it shows, and so about what the quotes below an answer are checked against. That is one more reason to delete it after every job.
 
 ## Known limits
 
@@ -69,4 +69,5 @@ For Keychain logins, the small program that reads them asks for Touch ID or your
 - An address found for an allowed name stays open until the machine ends, also if the name moves on.
 - A machine with access to your internal network can do there what any computer in it can do.
 - The virtual machine rarely stops answering. The job then ends. Whether the last step happened is reported as unknown, never guessed.
+- A quote below an answer shows that these words stood on a page the app got, not that they are true. Whether words confirm a step is the agent's judgement; the app only checks that the website said them, and when. An address below a quote leaves out what looks like a key, a number or a name after words such as “user”. A name that stands elsewhere in it, like an ordinary word, is shown.
 - HangarDive has not been examined by an outside security firm.

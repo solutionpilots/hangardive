@@ -37,6 +37,12 @@ A job sets no time limit for its VM. The VM ends when the line to the app closes
 - When it gives up, the job pauses in `job.ts` or `desktop.ts`, and the machine stays.
 - The model that checks is not asked again: without its answer the person is asked.
 
+## Where an answer comes from
+
+`proof.ts` keeps the text of every page the planner got, as the planner got it: without what a saved login filled in. With `done` the planner names quotes, and `Pages.proof` keeps those that stand there, whole words and numbers only, in the spelling of the page. `safeAddress` decides what is shown of an address.
+
+`matters` in `rules.ts` says which steps have an effect, from the reasons of the rules and the opinion of the second model. The planner gets them numbered and may name words of the website that confirm one. They count only if no page had them before the step, and if no other step with an effect and no click or key of the person lies between the step and the first page that has them. Everything else is open. All of this stands in `State.proof`, which only jobs in the browser have, and an earlier answer in the thread keeps its own.
+
 ## Jobs on a machine
 
 `src/core/desktop.ts` runs a job on a machine that is only known as a picture (see [Machines](machines.md)). It shares `work.ts` with the job in the browser: questions, approvals, takeover, pause, later instructions, stop. For each line of the engine:

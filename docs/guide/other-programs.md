@@ -31,7 +31,7 @@ HangarDive has to be open. The first time a program hands over a job, the app as
 | `start_job` | hands over a job in plain words, for the browser, for a workspace or for a machine by its name |
 | `job_status`, `wait_for_job` | says how it is going, or waits until it ends, needs you or is paused for a reason, such as a model that does not answer |
 | `send_instruction` | adds up to 4,000 characters to a running job or asks more while it is still open |
-| `get_result` | the answer, marked as content from web pages or from the machine |
+| `get_result` | the answer, marked as content from web pages or from the machine. From the browser also the [quotes](jobs.md#where-an-answer-comes-from) with their address, marked the same way, and for each step with an effect whether it was carried out and whether the website confirmed it, or that this is open |
 | `stop_job`, `list_jobs` | stops a job, lists the program's own jobs |
 
 A program can use a machine by its name only if you set **Other programs** to **May use it** for that machine; the permission you gave a program covers the browser with the settings of Default only. It can never create, change or set up a machine.

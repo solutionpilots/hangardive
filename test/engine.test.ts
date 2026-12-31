@@ -56,6 +56,14 @@ test("the answer of the model reaches the person", async () => {
   let tries = 0; assert.deepEqual(await planWith(m, "Which year?", [], async (_, x) => ({ step: "done", id: 0, text: "", note: tries++ ? (assert.match(x.text, /empty "note"/), "1903") : "" }))(view, null, none), { done: "1903" });
   assert.deepEqual(await planWith(m, "Which year?", [], async () => ({ step: "done", id: 0, text: "", note: " 1903 " }))(view, null, none), { done: "1903" });
 });
+test("quotes come with the answer, and the steps with an effect go to the planner; a quote in another form costs nothing", async () => {
+  let answer: any, q!: Question; const plan = planWith(m, "Do it", [], async (_, x) => { q = x; return answer; }), base = { step: "done", id: 0, text: "", note: "Sent" }, asked = { ...view, actions: [{ n: 1, step: "Clicked “Send”" }] } as View;
+  answer = { ...base, quotes: [{ text: "Open on Sunday", action: 0 }, { text: "Message sent", action: 1 }, { text: 5, action: 0 }, null, { text: "x", action: "1" }] };
+  assert.deepEqual(await plan(asked, null, none), { done: "Sent", quotes: [{ text: "Open on Sunday", action: 0 }, { text: "Message sent", action: 1 }, { text: "x", action: 0 }] });
+  assert.deepEqual(JSON.parse(q.text).page.actions, [{ n: 1, step: "Clicked “Send”" }]); assert.ok((q.schema.required as string[]).includes("quotes"));
+  for (const quotes of [undefined, "x", null, [], {}]) { answer = { ...base, quotes }; assert.deepEqual(await plan(view, null, none), { done: "Sent" }); }
+  answer = { step: "click", id: 4, text: "", note: "", quotes: [{ text: "x", action: 0 }] }; assert.deepEqual(await plan(view, null, none), { id: 4 }); assert.equal(JSON.parse(q.text).page.actions, undefined);
+});
 test("the second model sees what is typed", async () => {
   let q!: Question; await judgeWith(m, "Do it", [], async (_, x) => { q = x; return null; })(facts, none, { do: "type", text: "Hello" });
   const sent = JSON.parse(q.text); assert.equal(sent.step, "type"); assert.equal(sent.text, "Hello"); assert.equal(sent.element.label, "Next");

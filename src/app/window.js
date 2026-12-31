@@ -23,6 +23,17 @@ function rich(text) {
   }
   flush(); return out;
 }
+/** What the app could check about an answer: quotes that stood on a page, and what is known of the steps with an effect. The words of a page stand in quotation marks, and an address is no link. */
+function proof(p) {
+  if (!p) return [];
+  const add = (tag, text, name = "", ...more) => { const e = document.createElement(tag); e.textContent = text; e.className = name; e.append(...more); return e; }, out = [];
+  const cite = (q) => add("q", q.text), at = (q) => (q.at ? [add("small", q.at)] : []), list = (rows) => { const l = document.createElement("ul"); l.append(...rows); return l; };
+  if (p.quotes.length) out.push(add("h3", "Quotes from the pages"), list(p.quotes.map((q) => add("li", "", "", cite(q), ...at(q)))));
+  else if (!p.deeds.some((d) => d.confirmed)) out.push(add("p", "No quote: the app found nothing in the text of the pages that shows where this answer comes from."));
+  if (p.deeds.length) out.push(add("h3", "Steps with an effect"), list([...(p.more ? [add("li", `${p.more} earlier, see the steps above`)] : []), ...p.deeds.map((d) => add("li", d.step, "", add("p", d.sure ? "Carried out" : "Open whether it was carried out", d.sure ? "" : "unsure"),
+    d.confirmed ? add("p", "Confirmed by the website: ", "", cite(d.confirmed), ...at(d.confirmed)) : add("p", "Open whether it worked: no confirmation by the website that the app could check", "unsure")))]));
+  return out;
+}
 const item = (t, name = "") => { const li = document.createElement("li"); li.textContent = t; li.className = name; return li; };
 const over = (s) => !s || ENDED.includes(s.status);
 /** `cur`: the job of the moment. `past`: the ones before it, as long as the app is open. `chosen`: the one on show, or "" for the page that starts a new one. */
@@ -91,7 +102,7 @@ function draw() {
 function turns(s) {
   let turn = { asked: s?.title ?? "", steps: [], answer: "" }; const before = [];
   for (const x of s?.steps ?? []) {
-    if (x.kind === "answer") { if (turn.answer) { before.push(turn); turn = { asked: "", steps: [], answer: "" }; } turn.answer = x.text; }
+    if (x.kind === "answer") { if (turn.answer) { before.push(turn); turn = { asked: "", steps: [], answer: "" }; } turn.answer = x.text; turn.proof = x.proof; }
     else if (turn.answer) { before.push(turn); turn = x.kind === "person" ? { asked: x.text, steps: [], answer: "" } : { asked: "", steps: [x], answer: "" }; }
     else turn.steps.push(x);
   }
@@ -101,7 +112,7 @@ function turns(s) {
 function earlier(t) {
   const d = document.createElement("div"), a = document.createElement("p"), r = document.createElement("div"); d.className = "turn"; a.className = "asked"; a.textContent = t.asked; r.className = "result"; r.append(...rich(t.answer)); if (t.asked) d.append(a);
   if (t.steps.length) { const f = document.createElement("details"), h = document.createElement("summary"), l = document.createElement("ol"), n = t.steps.filter((x) => x.kind !== "person").length; h.textContent = `${n} ${n === 1 ? "step" : "steps"}`; l.className = "steps"; l.append(...t.steps.map((x) => item(x.text, x.kind === "person" ? "person" : ""))); f.append(h, l); d.append(f); }
-  d.append(r); return d;
+  const p = document.createElement("div"); p.className = "proof"; p.append(...proof(t.proof)); d.append(r, p); return d;
 }
 const word = (s) => (s.help ? "Needs you" : WORDS[s.status]);
 /** What is left of a job that has ended: the browser's machine, a copy, or the machine itself. */
@@ -137,7 +148,7 @@ function show(s) {
   $("busy").hidden = !live || !["starting", "running", "stopping"].includes(s.status); $("busy-text").textContent = s?.status === "starting" ? "Starting the virtual machine" : s?.status === "stopping" ? "Ending" : `Working${working()}`;
   $("page").textContent = s?.page || (s?.machine?.name ?? "");
   if (!live || s.status === "starting") { $("screen").hidden = true; $("screen").removeAttribute("src"); }
-  $("ended").textContent = open ? `The ${s.machine ? "machine" : "page"} stays open for 15 minutes, or until a waiting job starts, so you can ask more. Finish ${s.machine?.keep ? "shuts it down" : `deletes the ${s.machine ? "copy" : "VM"}`} now.` : s && !live ? `${text}. ${after(s.machine)}` : ""; $("finish").hidden = !open; $("finish").title = s?.machine?.keep ? "End the job and shut down the machine" : "End the job and delete its virtual machine"; body.toggle("open", open); $("back").hidden = live || s?.machine?.trouble !== "unclean"; if (other || shownAnswer !== end) { shownAnswer = end; $("result").replaceChildren(...rich(end)); $("copy").textContent = "Copy"; } $("copy").hidden = !end;
+  $("ended").textContent = open ? `The ${s.machine ? "machine" : "page"} stays open for 15 minutes, or until a waiting job starts, so you can ask more. Finish ${s.machine?.keep ? "shuts it down" : `deletes the ${s.machine ? "copy" : "VM"}`} now.` : s && !live ? `${text}. ${after(s.machine)}` : ""; $("finish").hidden = !open; $("finish").title = s?.machine?.keep ? "End the job and shut down the machine" : "End the job and delete its virtual machine"; body.toggle("open", open); $("back").hidden = live || s?.machine?.trouble !== "unclean"; if (other || shownAnswer !== end) { shownAnswer = end; $("result").replaceChildren(...rich(end)); $("proof").replaceChildren(...proof(end ? s.proof : null)); $("copy").textContent = "Copy"; } $("copy").hidden = !end;
   if (s?.ask?.id !== (ask ?? undefined)) question(s?.ask ?? null);
   $("ask").hidden = !s?.ask;
   $("paused").querySelector(".end p").textContent = `The agent then looks at the ${s?.machine ? "screen" : "page"} again.`;
