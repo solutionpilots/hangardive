@@ -9,8 +9,19 @@ export type HostInput =
   | { t: "text"; text: string }                                       // typed on a US layout, other characters are refused
   | { t: "pause"; ms: number };
 
-export type Picture = { jpeg: Buffer; seq: number; width: number; height: number };
+/** `at`: up to when the screen is known to look like this, as `performance.now()` counts. Only a connected computer says it, as a newer picture may be on its way. Without it the picture is as new as the request. */
+export type Picture = { jpeg: Buffer; seq: number; width: number; height: number; at?: number };
 export type ScreenSize = Pick<Picture, "width" | "height">;
+/** A helper program gave no answer. The job pauses, and Continue tries again. */
+export class Silent extends Error {}
+/** So long one picture may take, in ms. */
+export const ANSWER = 30000;
+/** Waits for an answer, but not for ever. A second longer than `ms`: after the Mac has slept the time is over before an answer that is already there was read. */
+export async function answered<T>(answer: Promise<T>, why: string, ms = ANSWER): Promise<T> {
+  let t: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, no) => { t = setTimeout(() => { t = setTimeout(() => no(new Silent(why)), 1000); }, ms); });
+  try { return await Promise.race([answer, late]); } finally { clearTimeout(t); }
+}
 export interface Machine {
   frame(o?: { after?: number; waitMs?: number }): Promise<Picture>;
   input(events: HostInput[], size?: ScreenSize): Promise<void>;

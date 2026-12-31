@@ -15,9 +15,9 @@ const bin = mkdtempSync(join(tmpdir(), "remote-")), place = { bin } as Place, op
 const FILES = ["Line", "Here", "Rfb", "Hand", "main"].map((f) => `Sources/remote/${f}.swift`);
 before(() => { execFileSync("swiftc", ["-O", "-swift-version", "5", ...FILES, "-lz", "-o", join(bin, "hangardive-remote")]); });
 after(() => { for (const s of open) s.close(); rmSync(bin, { recursive: true, force: true }); });
-async function meet(o: FakeOptions & { with?: string; look?: Guard["check"]; patience?: number } = {}) {
+async function meet(o: FakeOptions & { with?: string; look?: Guard["check"]; patience?: number; limit?: number } = {}) {
   const server = await fakeVnc(o); open.push(server); let asked = 0;
-  const c = connectTo(place, async () => { asked++; return { host: "127.0.0.1", port: server.port, password: o.with ?? "secret12" }; }, () => ({ check: o.look ?? (async () => ""), end: () => {} }), o.patience); open.push({ close: c.end });
+  const c = connectTo(place, async () => { asked++; return { host: "127.0.0.1", port: server.port, password: o.with ?? "secret12" }; }, () => ({ check: o.look ?? (async () => ""), end: () => {} }), o.patience, o.limit); open.push({ close: c.end });
   return { server, c, asked: () => asked };
 }
 const until = async (f: () => boolean, ms = 3000) => { for (const end = Date.now() + ms; !f();) { if (Date.now() > end) throw new Error("it never came"); await new Promise((r) => setTimeout(r, 5)); } };
@@ -85,6 +85,21 @@ test("a new size of the screen comes with a new picture", async () => {
   const { server, c } = await meet(), p = await c.frame(); server.resize(400, 300);
   let q = p; for (let i = 0; i < 20 && q.width !== 400; i++) q = await c.frame({ after: q.seq, waitMs: 500 }); assert.deepEqual([q.width, q.height], [400, 300]);
   await assert.rejects(c.input([{ t: "text", text: "a" }], p), /screen size changed/); assert.equal(server.heard.length, 0, "keys count for a picture, too"); await c.input([{ t: "text", text: "a" }], q);
+});
+test("a picture says until when it is known to be the screen: not while a newer one or a new size is on its way", async () => {
+  const pause = (ms: number) => new Promise((r) => setTimeout(r, ms)), { server, c } = await meet(), p = await c.frame(); await c.link.checked; await pause(50);
+  const now = async (o?: object) => { const asked = performance.now(), q = await c.frame(o); return { q, asked, old: asked - q.at! }; };
+  const calm = await now({ after: p.seq, waitMs: 100 }); assert.equal(calm.q.seq, p.seq); assert.ok(calm.old <= 0, `nothing is on its way, and yet it is ${calm.old} ms old`);
+  for (const [begin, end] of [[() => { server.stuck(true); server.paint(0xff8800); }, () => server.stuck(false)], [() => { server.empty(true); server.resize(400, 300); }, () => server.empty(false)]]) {
+    const before = (await now()).q.seq, began = performance.now(); begin(); await pause(300);
+    for (let i = 0; i < 3; i++) { const { q } = await now({ after: before, waitMs: 60 }); assert.equal(q.seq, before); assert.ok(q.at! < began + 50, `known up to ${Math.round(q.at! - began)} ms after it began to change`); }
+    end(); const { q } = await now({ after: before, waitMs: 2000 }); assert.notEqual(q.seq, before); await pause(50); assert.ok((await now()).old <= 0, "known again");
+  }
+  c.end(); await c.gone;
+});
+test("a screen that never rests is still known up to shortly before", async () => {
+  const { server, c } = await meet({ width: 1280, height: 800 }), p = await c.frame(); await c.link.checked; let n = 0; const t = setInterval(() => server.paint(++n), 5);
+  try { await new Promise((r) => setTimeout(r, 200)); let seq = p.seq; for (let i = 0; i < 20; i++) { const asked = performance.now(), q = await c.frame({ after: seq, waitMs: 100 }); assert.ok(asked - q.at! < 500, `${asked - q.at!} ms old`); seq = q.seq; } } finally { clearInterval(t); } c.end(); await c.gone;
 });
 test("nothing goes out for a picture of another layout, also if both look equally large here", async () => {
   const { server, c } = await meet({ width: 3840, height: 2160, zrle: true }), p = await c.frame(); server.resize(2560, 1440); const q = await c.frame({ after: p.seq, waitMs: 3000 });
@@ -177,4 +192,11 @@ test("a computer that turns out to be this Mac is left before anything goes on",
 test("the password is in no argument of the helper", async () => {
   const { c } = await meet({ password: "quite53c", with: "quite53c" }); await c.frame(); const mine = execFileSync("ps", ["-axww", "-o", "args"], { maxBuffer: 1 << 26 }).toString().split("\n").filter((l) => l.startsWith(bin)); assert.ok(mine.length); assert.ok(!mine.some((l) => l.includes("quite53c"))); c.end();
 });
+});
+// By itself: it looks for the only helper that runs.
+test("a helper that no longer answers counts as a lost connection, and the next one works", async () => {
+  const { server, c } = await meet({ limit: 300 }), p = await c.frame(); await c.link.checked; const said: string[] = []; c.link.dropped((w) => said.push(w));
+  const pid = execFileSync("ps", ["-axww", "-o", "pid,ppid,args"]).toString().split("\n").map((l) => l.trim().split(/\s+/)).filter((l) => Number(l[1]) === process.pid && l[2].startsWith(bin)).map((l) => Number(l[0])).at(-1)!;
+  process.kill(pid, "SIGSTOP"); await assert.rejects(c.frame({ after: p.seq, waitMs: 100 })); assert.equal(said.length, 1); assert.match(said[0], /no picture/); await until(() => !server.open());
+  await c.link.again(); assert.ok((await c.frame()).seq > p.seq); c.end(); await c.gone;
 });

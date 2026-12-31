@@ -179,6 +179,10 @@ final class Rfb {
     private let unpacker: Unpacker
     /// Told at once when the size of the screen changes, before anything else is read.
     var resized: (Int, Int) -> Void = { _, _ in }
+    /// True: a message has begun to come, and nothing of it was read yet. False: it was none with a picture, and it is over. After a picture whoever called `update` knows that.
+    var receiving: (Bool) -> Void = { _ in }
+    /// When the last picture was asked for. The answer shows the screen as it was after that.
+    private(set) var asked = ContinuousClock.now
     private var cover = Cover(), wish = 0, serving = 0
     private let wishes = NSLock()
     /// Every wish up to this number has got its whole new screen.
@@ -232,8 +236,9 @@ final class Rfb {
         try line.write([2, 0] + big16(ways.count) + ways.flatMap { big32($0 & 0xffff_ffff) })
         try demand()
     }
+    private func next(all: Bool) throws { asked = .now; try ask(all: all, canvas.width, canvas.height) }
     func ask(all: Bool, _ w: Int, _ h: Int) throws { try line.write([3, all ? 0 : 1, 0, 0, 0, 0] + big16(w) + big16(h)) }
-    private func demand() throws { owed = true; coming = false; cover.begin(canvas.width, canvas.height); line.within(20, "The computer does not send its screen."); try ask(all: true, canvas.width, canvas.height) }
+    private func demand() throws { owed = true; coming = false; cover.begin(canvas.width, canvas.height); line.within(20, "The computer does not send its screen."); try next(all: true) }
     /// From another thread: the whole screen once more. Counts only what comes in updates that begin after this. The number goes into `granted` once all of it is there.
     func again(_ w: Int, _ h: Int) throws -> Int { wishes.lock(); wish += 1; let mine = wish; wishes.unlock(); try ask(all: true, w, h); return mine }
 
@@ -241,6 +246,7 @@ final class Rfb {
     func update() throws -> Bool {
         while true {
             if !owed { line.within(nil) }
+            _ = try line.read(1, MSG_PEEK); receiving(true)
             let kind = try line.u8()
             if !owed { line.within(30, "The computer stopped in the middle of a picture.") }
             if kind == 0 {
@@ -252,7 +258,7 @@ final class Rfb {
                 // Time for the whole screen, once. An answer without anything in it, or many small ones, win no more.
                 if owed && !coming && n > 0 { coming = true; line.within(30, "The computer stopped in the middle of a picture.") }
                 for _ in 0..<n { try rectangle() }
-                if resizedNow { try demand() } else { try ask(all: false, canvas.width, canvas.height) }
+                if resizedNow { try demand() } else { try next(all: false) }
                 if cover.left == 0 { owed = false; granted = serving; cover.end() }
                 let changed = canvas.changed
                 canvas.seen()
@@ -267,7 +273,7 @@ final class Rfb {
             }
             others.count += 1; others.bytes += size
             guard others.bytes <= 64 << 20, others.count <= 100_000 else { throw Fail("server", "The computer sent something that HangarDive does not know.") }
-            try line.skip(size)
+            try line.skip(size); receiving(false)
         }
     }
 

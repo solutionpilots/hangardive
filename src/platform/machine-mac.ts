@@ -4,7 +4,7 @@ import { copyFileSync, existsSync, mkdtempSync, readdirSync, rmSync, statSync } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Duplex } from "node:stream";
-import type { Machine, MachineOptions, Picture } from "../core/machine.ts";
+import { ANSWER, answered, type Machine, type MachineOptions, type Picture } from "../core/machine.ts";
 import { answer, Gate } from "../core/reach.ts";
 import { inUse } from "./owner.ts";
 import type { Place } from "./place.ts";
@@ -26,7 +26,7 @@ export function sweepHelpers(): boolean {
   return left;
 }
 
-export function startMachine(place: Place, o: MachineOptions): Machine {
+export function startMachine(place: Place, o: MachineOptions, limit = ANSWER): Machine {
   const args = ["--machine", "--disk", o.disk, "--cpus", String(o.cpus), "--memory-mb", String(o.memoryMb),
     "--width", String(o.width), "--height", String(o.height)];
   const net = o.net && o.net.mode !== "off" ? o.net : null, gate = net && new Gate(net, o.seen);
@@ -132,7 +132,7 @@ export function startMachine(place: Place, o: MachineOptions): Machine {
     const result = Promise.withResolvers<Picture | undefined>();
     pending.set(n, result);
     line!.write(packet);
-    return result.promise;
+    return command === "frame" ? answered(result.promise, "The machine sent no picture for half a minute.", limit + ((data as { waitMs?: number }).waitMs ?? 0)).finally(() => pending.delete(n)) : result.promise;
   }
 
   return {

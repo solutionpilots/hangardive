@@ -11,6 +11,8 @@
 - A job that runs is written down, so it is still in the list if HangarDive ends before it does, with the step that was on its way. Keys and tokens of common forms are replaced in what is kept and in results for other programs. A program can no longer reach a job that is no longer among those kept
 - On a busy Mac a picture of the machine that arrives late no longer counts as a still screen, so a password field that opens just after a key is not missed
 - You can speak a job or an instruction: a button at the field records, and the words appear there for you to send. Choose under Settings, Voice: Parakeet on this Mac (a 483 MB download), Apple's recognition (macOS 26), or a provider such as OpenAI or OpenRouter, after the app has asked. A list of words helps with names.
+- On a connected computer the agent no longer takes a text for still being there while the next picture is on its way
+- If a machine sends no picture any more, or the text recognition gives no answer, the job pauses after a while and says so. Before, it waited until you pressed Stop
 
 ## 0.4.0 (2026-12-31)
 

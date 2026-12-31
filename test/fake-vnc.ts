@@ -13,6 +13,7 @@ export function answer(challenge: Buffer, password: string) {
 }
 
 export async function fakeVnc(o: FakeOptions = {}) {
+  let stuck = false, finish = () => {};                     // `stuck`: only the first half of the next picture goes out, the rest once it is off again
   let empty = false, half = false, waiting = () => {};      // `empty`: a request for the whole screen gets an answer without anything in it. `half`: the upper half twice
   let width = o.width ?? 320, height = o.height ?? 200, colour = 0x336699, wake = () => {};
   const heard: Heard[] = [], sockets = new Set<Socket>(), said: string[] = []; let connections = 0, updates = 0, full = 0;
@@ -38,7 +39,10 @@ export async function fakeVnc(o: FakeOptions = {}) {
       if (empty) { asked = { all: true }; waiting = () => { void draw(); }; if (all) s.write(Buffer.from([0, 0, 0, 0])); return; }
       if (all && half) { const one = Buffer.concat([u16(0, 0, width, height / 2), u32(0), pixels(width, height / 2)]); return void s.write(Buffer.concat([Buffer.from([0, 0]), u16(2), one, one])); }
       drawn = colour; const w = o.badRectangle ? width + 1 : width;
-      if (!o.zrle) return void s.write(Buffer.concat([Buffer.from([0, 0]), u16(1), u16(0, 0, w, height), u32(0), pixels(w, height)]));
+      if (!o.zrle) {
+        const all = Buffer.concat([Buffer.from([0, 0]), u16(1), u16(0, 0, w, height), u32(0), pixels(w, height)]), n = stuck ? all.length >> 1 : all.length;
+        s.write(all.subarray(0, n)); if (stuck) finish = () => { s.write(all.subarray(n)); }; return;
+      }
       const c = Buffer.from([colour & 255, colour >> 8 & 255, colour >> 16 & 255]), tiles: Buffer[] = [];
       // Each kind of tile once: one colour, plain pixels, a palette, runs, runs with a palette.
       let n = 0; for (let y = 0; y < height; y += 64) for (let x = 0; x < width; x += 64) {
@@ -62,7 +66,7 @@ export async function fakeVnc(o: FakeOptions = {}) {
   return {
     port: (server.address() as AddressInfo).port, heard, said, connections: () => connections, updates: () => updates, full: () => full, quiet: (c: number) => { colour = c; }, open: () => sockets.size,
     paint: (c: number) => { colour = c; wake(); }, resize: (w: number, h: number) => { width = w; height = h; wake(); },
-    empty: (on: boolean) => { empty = on; if (!on) waiting(); }, half: () => { half = true; }, deaf: (on: boolean) => { for (const s of sockets) if (on) s.pause(); else s.resume(); },
+    empty: (on: boolean) => { empty = on; if (!on) waiting(); }, half: () => { half = true; }, stuck: (on: boolean) => { stuck = on; if (!on) { finish(); finish = () => {}; } }, deaf: (on: boolean) => { for (const s of sockets) if (on) s.pause(); else s.resume(); },
     write: (b: Buffer) => { for (const s of sockets) s.write(b); }, drop: () => { for (const s of sockets) s.destroy(); },
     close: () => { for (const s of sockets) s.destroy(); server.close(); },
   };

@@ -3,7 +3,7 @@
 import type { Input, Outcome, Screen } from "./guest.ts";
 import type { Extra, Judge } from "./job.ts";
 import { CUT, STALE, type Brain, type StartBrain } from "./loop.ts";
-import type { HostInput, Link, Machine, Picture, ScreenSize } from "./machine.ts";
+import { ANSWER, Silent, type HostInput, type Link, type Machine, type Picture, type ScreenSize } from "./machine.ts";
 import { cell, COMPOSED, composes, differs, find, hasPassword, judgeStep, keepsPassword, look, MODIFIERS, nearly, numbered, placed, presses, readStep, settles, shows, SHOWS, switched, terminal, TYPES, written, type Box, type Focus, type Looked, type Reader, type Seen, type Step } from "./screen.ts";
 import { typable, Work } from "./work.ts";
 import { CONTINUE } from "./models.ts";
@@ -23,6 +23,7 @@ const turned = (dx: number, dy: number) => [dy && `${dy > 0 ? "down" : "up"} ${M
 const LOOK = "The connection is back. This is how the screen looks now. Check it, then continue.";
 const wait = (ms: number, signal?: AbortSignal) => new Promise<void>((r) => { const done = () => { clearTimeout(t); signal?.removeEventListener("abort", done); r(); }, t = setTimeout(done, ms); signal?.addEventListener("abort", done); });
 const nobodyKnows = (did: string) => `Nobody knows whether this step arrived: ${did}. Please take over, check what it did, and give back.`;
+const retry = (e: Error) => `${e.message} Continue tries again.`;
 const short = (t: string, n = 80) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
 /** How long each part of a step took, for whoever measures it: event "time". */
 export type Times = { step: string; read: number; check: number; again: number; input: number };
@@ -86,7 +87,7 @@ export class DesktopJob extends Work {
   constructor(title: string, start: () => Machine, think: StartBrain, everyMs = 250, parkMs = 30 * 60000, second: Judge | null = null, reader: () => Reader, extra: Extra = {}) {
     super(title, parkMs, second, extra);
     this.everyMs = everyMs;
-    this.machine = start(); this.reader = reader(); this.brain = think((line, on) => { const p = this.step(line, on); this.doing = p.catch(() => {}); return p; });   // all at once: the machine needs longest
+    this.machine = start(); this.reader = reader(); this.brain = think((line, on) => { const { takes } = this, p = this.step(line, on).catch((e) => this.unanswered(e, takes)); this.doing = p.catch(() => {}); return p; });   // all at once: the machine needs longest
     this.gone = this.machine.gone; this.real = !!this.machine.link;
     if (this.machine.link) {
       this.state.real = true; this.state.mode = "ask"; this.machine.link.dropped((why) => this.dropped(why));
@@ -95,6 +96,12 @@ export class DesktopJob extends Work {
     this.lost = this.gone.then((why) => new Error(why === "shutdown" ? "The machine was shut down." : why || "The machine ended."));
     void this.lost.then(() => this.ended.abort());
     this.finished = this.main();
+  }
+  /** A step for which a helper program gave no answer: the job pauses. If a part of it is out already, nobody knows what that did, and the person looks first. */
+  private unanswered(e: Error, takes: number): string {
+    if (!(e instanceof Silent) || this.offline || this.over) throw e;
+    if (this.leaving && this.going) this.half ||= nobodyKnows(this.going);
+    if (takes === this.takes) this.pause(retry(e)); return "stopped";
   }
   protected cut() { this.brain.end(); }
   protected end() { this.brain.end(); this.reader.end(); this.machine.end(); }
@@ -207,7 +214,7 @@ export class DesktopJob extends Work {
       if (end.how === "unanswered") { this.pause(`${end.text} ${CONTINUE}`); known = -1; continue; }
       if (end.how === "done") { this.set({ answer: end.text.trim().slice(0, 4000) || "The agent says it is finished, but gave no answer." }); if (await this.stay()) continue; return { result: "done" }; }
       await this.askForHelp(end.how === "asked" ? /^\W*sign[ -]?in\W*$/i.test(end.text) ? SIGN_IN : end.text.slice(0, 300) || "The agent needs you." : short(`The agent stopped: ${end.text || "it does not know how to go on"}`, 300)); known = -1;
-     } catch (e) { if (!this.offline || this.over) throw e; await this.orLost(this.doing); if (!this.back && !this.wanted) this.pause(this.offline); known = -1; }      // only the connection is gone: paused
+     } catch (e) { const why = this.offline || (e instanceof Silent ? retry(e) : ""); if (!why || this.over) throw e; await this.orLost(this.doing); if (!this.back && !this.wanted) this.pause(why); known = -1; }      // only the connection is gone, or an answer: paused
     }
     return null;
   }
@@ -428,13 +435,16 @@ export class DesktopJob extends Work {
    *  Otherwise the model guesses how long something takes. Up to two seconds end early, once the screen has reacted to the last step and stood still for half a second. */
   private async rest(ms: number, gone: () => boolean, quiet = 500, there?: (p: Picture) => Promise<boolean>): Promise<Picture> {
     if (ms > 2000 && !there) { await wait(ms, AbortSignal.any([this.ended.signal, this.turn.signal])); return this.machine.frame(); }
-    const until = performance.now() + ms; let asked = performance.now(), last = await this.machine.frame(), still = performance.now(), moved = !!there || last.seq !== this.sent;
-    while (!gone() && performance.now() < until && !(there && asked - still > (last.seq === this.sent ? 3000 : 2000)) && !(moved && asked - still >= quiet && (!there || await there(last)))) {
-      const left = moved && asked - still < quiet ? still + quiet - performance.now() : 100;      // the last look is asked for when the quiet time is over
+    const until = performance.now() + ms; let asked = performance.now(), last = await this.machine.frame(), known = last.at ?? asked, still = performance.now(), moved = !!there || last.seq !== this.sent;
+    // While a newer picture of a connected computer is on its way, nobody knows how its screen looks. So that one is waited for, also after the time is over.
+    const behind = () => last.at !== undefined && last.at < until - 150;
+    while (!gone() && (performance.now() < until || behind()) && !(there && known - still > (last.seq === this.sent ? 3000 : 2000)) && !(moved && known - still >= quiet && (!there || await there(last)))) {
+      if (performance.now() > until + ANSWER) throw new Silent("The new screen of this computer did not arrive within half a minute.");
+      const left = moved && known - still < quiet ? Math.max(known < asked ? 30 : 0, still + quiet - performance.now()) : 100;      // the last look is asked for when the quiet time is over
       asked = performance.now();
-      const waitMs = Math.max(0, Math.ceil(Math.min(100, left, until - asked))); const p = await this.machine.frame({ after: last.seq, waitMs });
+      const waitMs = Math.max(0, Math.ceil(Math.min(100, left, asked < until ? until - asked : 100))); const p = await this.machine.frame({ after: last.seq, waitMs });
       if (p.seq !== last.seq && (await this.reader.changed(last.jpeg, p.jpeg, { x: 0, y: 0, w: 1, h: 1 })).all > 0.003) { still = performance.now(); moved = true; }
-      last = p;
+      last = p; known = p.at ?? asked;
       await wait(10);
     }
     return last;
