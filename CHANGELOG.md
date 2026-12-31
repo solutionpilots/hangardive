@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.5.0 (unreleased)
 
 - Schedules: a template can start once a week, while HangarDive is open and your Mac is awake. You confirm once what it may do without asking; nothing is approved because you are away, a missed time is skipped and shown, and a run without your answer ends after 24 hours. See [Schedules](docs/guide/jobs.md#schedules)
 - Templates: save a job with fields such as {provider} and start it again with its place and models. It can name the columns of a table as the result, and the app marks what is missing. Three examples come with the app.
