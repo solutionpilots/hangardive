@@ -46,6 +46,10 @@ One job runs at a time. `src/app/queue.ts` holds the jobs of the person that wai
 
 `src/core/receivers.ts` says who gets text by a step: the page of the field and where its form sends (`goes` and `texts`, which `guest/executor.py` adds only while the question is on, and `submits_to`), or the address that is opened. `mayGet` in `job.ts` asks before every other check, and `approve` in `work.ts` judges the step afterwards as if nobody had been asked. Right before the step, `still` looks again whether a website it relied on is still allowed. What the guest does not say counts as an unknown receiver.
 
+## Templates
+
+`src/core/templates.ts` turns a template and the entered values into the words of a job; `startTemplate` in `main.ts` starts it without the window. A value is the person's own word, as the rest of the instruction is: it is not marked or checked apart from it. So whatever starts a template by itself, such as a weekly start, must take the values from the person, never from a page, a model or another program.
+
 ## A model that does not answer
 
 `models.ts` turns every failure of a call into a `ModelError`, which says whether waiting may help (429, 408, 5xx, no answer in time, a lost connection, an answer that breaks off) and how long the provider asks to wait. `PATIENCE` holds the pauses. The SDKs do not repeat anything themselves (`maxRetries: 0`), so that Stop, a takeover and an instruction end the wait at once and a new choice of model counts at the next try.

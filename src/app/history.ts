@@ -6,9 +6,12 @@ import { basename, join } from "node:path";
 import type { State, Tally } from "../core/job.ts";
 import { readLog, type Logged } from "../core/log.ts";
 import { readProof } from "../core/proof.ts";
+import type { Role } from "../core/models.ts";
 import { ENDED } from "../core/work.ts";
 
-export type Listed = State & Logged & { machine?: { name: string; keep: boolean; trouble: string; real?: string }; space?: string; models?: { acts: string; checks: string }; archived?: boolean; cut?: string };
+/** Where a job of the person ran, by id, and with which models. `templated`: its words end with what a template added. */
+export type Origin = { place: string; acts: NonNullable<Role>; checks: NonNullable<Role>; templated: boolean };
+export type Listed = State & Logged & { machine?: { name: string; keep: boolean; trouble: string; real?: string }; space?: string; models?: { acts: string; checks: string }; archived?: boolean; cut?: string; origin?: Origin };
 export type Crypt = { ready: () => Promise<boolean>; seal: (text: string) => Promise<Buffer>; open: (sealed: Buffer) => Promise<string> };
 /** Common forms of keys and tokens. It does not find every secret. */
 const KEYS = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)|\bBearer [\w.~+/-]{20,}=*|\b(sk-[\w-]{20,}|[sr]k_(live|test)_[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{50,}|glpat-[\w-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[\w-]{35}|eyJ[\w-]{8,}\.eyJ[\w-]{8,}\.[\w-]{8,})/g;
@@ -35,8 +38,9 @@ function read(j: any): Listed[] {
   const whole = (n: unknown) => Number.isInteger(n) && (n as number) >= 0, tally = (x: any): Tally | null => (whole(x?.calls) && whole(x.tokens) && whole(x.unpriced) && whole(x.guessed) && typeof x.cost === "number" && x.cost >= 0 ? { calls: x.calls, tokens: x.tokens, cost: x.cost, unpriced: x.unpriced, guessed: x.guessed, ...(whole(x.most) && x.most ? { most: x.most } : {}) } : null);
   const spent = [tally(j.used?.acts), tally(j.used?.checks)], used = spent[0] && spent[1] ? { used: { acts: spent[0], checks: spent[1] } } : {};
   const steps = (Array.isArray(j.steps) ? j.steps : []).filter((s: any) => typeof s?.text === "string" && kinds.includes(s.kind)).slice(-300).map((s: any) => ({ text: s.text, kind: s.kind, ...(s.kind === "answer" ? proof(s.proof) : {}) }));
+  const role = (r: any) => (typeof r?.provider === "string" && typeof r.model === "string" ? { provider: r.provider, model: r.model } : null), from = role(j.origin?.acts), by = role(j.origin?.checks);
   const times = Object.fromEntries(["started", "answered", "ended"].flatMap((k) => (Number.isFinite(j.times?.[k]) ? [[k, j.times[k]]] : []))) as NonNullable<State["times"]>, { acts, checks } = j.models ?? {};
-  return [{ ...(j.archived === true ? { archived: true } : {}), ...(typeof j.cut === "string" && j.cut ? { cut: j.cut } : {}), ...(times.started ? { times } : {}), ...(typeof acts === "string" && typeof checks === "string" ? { models: { acts, checks } } : {}), id: j.id, title: text(j.title), status: j.status, page: "", ask: null, help: "", notice: "", why: text(j.why), allowed: [], hosts: [], answer: text(j.answer), ...(j.status === "unclear" ? { unclear: text(j.unclear) } : {}), ...proof(j.proof), ...used, client: text(j.client), added: [], mode: ["ask", "usual", "all"].includes(j.mode) ? j.mode : "usual", steps, ...readLog(j), space: text(j.space), ...(j.machine ? { machine: { name: text(j.machine.name), keep: j.machine.keep === true, trouble: text(j.machine.trouble), ...(["local", "open"].includes(j.machine.real) ? { real: j.machine.real } : {}) } } : {}) }];
+  return [{ ...(typeof j.origin?.place === "string" && from && by ? { origin: { place: j.origin.place, acts: from, checks: by, templated: j.origin.templated === true } } : {}), ...(j.archived === true ? { archived: true } : {}), ...(typeof j.cut === "string" && j.cut ? { cut: j.cut } : {}), ...(times.started ? { times } : {}), ...(typeof acts === "string" && typeof checks === "string" ? { models: { acts, checks } } : {}), id: j.id, title: text(j.title), status: j.status, page: "", ask: null, help: "", notice: "", why: text(j.why), allowed: [], hosts: [], answer: text(j.answer), ...(j.status === "unclear" ? { unclear: text(j.unclear) } : {}), ...proof(j.proof), ...used, client: text(j.client), added: [], mode: ["ask", "usual", "all"].includes(j.mode) ? j.mode : "usual", steps, ...readLog(j), space: text(j.space), ...(j.machine ? { machine: { name: text(j.machine.name), keep: j.machine.keep === true, trouble: text(j.machine.trouble), ...(["local", "open"].includes(j.machine.real) ? { real: j.machine.real } : {}) } } : {}) }];
 }
 /** What cannot be read is never taken as empty and never removed: the Keychain may only be out of reach for a moment. A list is put aside, an entry stays, and both are tried again at every start. */
 export function jobList(dir: string, crypt: Crypt, pause = 2000) {
