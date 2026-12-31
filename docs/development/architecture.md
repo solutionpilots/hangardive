@@ -50,6 +50,8 @@ One job runs at a time. `src/app/queue.ts` holds the jobs of the person that wai
 
 `src/core/templates.ts` turns a template and the entered values into the words of a job; `startTemplate` in `main.ts` starts it without the window. A value is the person's own word, as the rest of the instruction is: it is not marked or checked apart from it. So whatever starts a template by itself, such as a weekly start, must take the values from the person, never from a page, a model or another program.
 
+A schedule does that: `src/core/schedule.ts` says when its time is and what the person confirmed, `src/app/schedules.ts` keeps them and what happens to their runs. Both take the time from outside, so that sleep, missed times and clock changes are tried without waiting. A run lines up with `queue.add` and `requeued()` like a job of the person.
+
 ## A model that does not answer
 
 `models.ts` turns every failure of a call into a `ModelError`, which says whether waiting may help (429, 408, 5xx, no answer in time, a lost connection, an answer that breaks off) and how long the provider asks to wait. `PATIENCE` holds the pauses. The SDKs do not repeat anything themselves (`maxRetries: 0`), so that Stop, a takeover and an instruction end the wait at once and a new choice of model counts at the next try.

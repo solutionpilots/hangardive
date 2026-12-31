@@ -1045,3 +1045,9 @@ test("the same model name at another provider or address is another model: the l
     t.job.stop(); await t.job.finished;
   }
 });
+test("a job that a rule of the app ends says why", async () => {
+  const t = setup(); await t.until("waiting");
+  t.job.stop("No answer for 24 hours. Earlier steps may have run."); await t.job.finished;
+  assert.deepEqual([t.job.state.status, t.job.state.why], ["stopped", "No answer for 24 hours. Earlier steps may have run."]);
+  assert.equal(t.seen.filter((x) => x === "commit").length, 0);
+});

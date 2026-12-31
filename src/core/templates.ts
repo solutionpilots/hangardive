@@ -7,8 +7,8 @@ import type { Mode } from "./rules.ts";
 export type Template = { id: string; name: string; text: string; place: string; placeName: string; acts: Role; checks: Role; want: string; columns: string[] };
 /** How much a job asks, as the person saw it before Start. */
 export type Asks = { mode: Mode; newSites: boolean };
-/** A job from a template: the template as it was at Start, what was filled in, and how much it asks. `day`: only if the date is not that of the start. */
-export type From = { t: Template; values: Record<string, unknown>; asks: Asks; added: string; day?: Date };
+/** A job from a template: the template as it was at Start, what was filled in, and how much it asks. `day`: only if the date is not that of the start. `schedule`: the one that started it, nobody may be there then. */
+export type From = { t: Template; values: Record<string, unknown>; asks: Asks; added: string; day?: Date; schedule?: string };
 export const MOST = 100, LONGEST_JOB = 4000;
 /** A place that cannot be read. It never counts as the browser. */
 export const DAMAGED = "?";
@@ -98,6 +98,16 @@ export function missing(job: string, answer: string): string {
   const empty = want.map((c) => { const i = at(head, c), n = i < 0 ? 0 : rows.filter((r) => /^[-–—]*$/.test(r[i] ?? "")).length; return n ? `${n} in ${c}` : ""; }).filter(Boolean);
   const long = rows.filter((r) => r.length > head.length).length;
   return [cut || (found.t.broken ? "The answer was cut off: the last row of the table is not complete." : ""), long ? `Rows with more cells than columns: ${long}.` : "", gone.length ? `Missing ${gone.length === 1 ? "column" : "columns"}: ${gone.join(", ")}.` : "", empty.length ? `Empty cells: ${empty.join(", ")}.` : "", rows.length ? "" : "The table has no rows."].filter(Boolean).join(" ");
+}
+
+/** Whether two answers to a job say the same. A table counts row by row, in any order; anything else only word for word. */
+export function sameResult(job: string, before: string, after: string): boolean {
+  const want = columnsIn(job), rows = (answer: string) => {
+    const t = want.length ? tables(answer).find((t) => want.every((c) => t.head.some((h) => h.toLowerCase() === c.toLowerCase()))) : undefined;
+    return t && JSON.stringify([t.head.map((h) => h.toLowerCase()).sort(), t.rows.map((r) => JSON.stringify(t.head.map((h, i) => [h.toLowerCase(), r[i] ?? ""]).concat(r.slice(t.head.length).map((c) => ["", c])).sort())).sort()]);
+  };
+  const a = rows(before), b = rows(after);
+  return a !== undefined && b !== undefined ? a === b : before.trim() === after.trim();
 }
 
 /** Only the first answer is measured: a further question may ask for something else. */

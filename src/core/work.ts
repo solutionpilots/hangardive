@@ -183,7 +183,7 @@ export abstract class Work extends EventEmitter {
       if (last?.result === "unknown") { status = "unclear"; why = "it is unclear whether the last step happened"; unclear = last.step ?? ""; }
       if (last?.result === "refused") { status = "stopped"; why = "you refused the step"; }
     } catch (e) { status = "failed"; why = this.over ? "" : (e as Error).message; }
-    if (this.state.status === "stopping" && status !== "unclear") { status = "stopped"; why = ""; }
+    if (this.state.status === "stopping" && status !== "unclear") { status = "stopped"; why = this.ending; }
     this.answer = null;
     this.set({ status: "stopping", ask: null, help: "" });
     this.end();
@@ -485,10 +485,12 @@ export abstract class Work extends EventEmitter {
   }
   private met = { reached: new Set<string>(), refused: new Set<string>() }; private hosts: string[] = []; private unlisted: NonNullable<State["unlisted"]> = {}; private telling: ReturnType<typeof setTimeout> | null = null;
 
+  protected ending = "";                                       // why a rule of the app stops it
   /** Works at any time and never waits for the guest. */
-  stop() {
+  stop(why = "") {
     if (this.over) return;
     if (this.state.status === "open") return this.close?.();      // it has done what it should
+    this.ending = why;
     this.set({ status: "stopping", ask: null, help: "" });
     this.ended.abort();
     this.cut();

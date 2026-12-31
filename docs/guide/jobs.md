@@ -45,6 +45,22 @@ A word in braces is a field: “Get the invoice from {provider} for {month}.” 
 
 **Change**, **Duplicate** and **Delete** are beside each of your templates. Three examples come with the app: look something up on a website, compare a price, list open invoices. They use the models that are chosen when you start them. Templates are kept encrypted on your Mac. Other programs cannot see or start them.
 
+## Schedules
+
+A schedule starts a template once a week, on one day at one time. Open **Schedules** above the list of jobs, press **New Schedule**, choose a template and fill in its fields. You can have several. For now they run in the browser and its workspaces only, not on a machine.
+
+**HangarDive has to be open and your Mac awake.** It does not open at login. A time at which the app was closed or the Mac asleep, or that is more than five minutes past, is shown as skipped and not made up for. **Run Now** starts it when you want.
+
+**What you confirm.** Before you save, you see what a run does and what it may do without asking you. With saved logins that sign in without asking, or kept sign-ins, saving takes Touch ID. A run never does more than "Auto", also in a workspace that allows everything. If the template, the workspace, a model or one of these logins changes, or a model or its key is gone, the schedule stops with the reason and takes nothing else instead. **Change** it and save it again.
+
+**A run.** Nothing is approved because you are not there. A run asks as every job does, waits and tells you. If you do not answer within 24 hours, it ends, and earlier steps may have run. It is told the date of its scheduled day, so that “last month” works. It waits under **Next** like any job, and never closes a page you can still ask about. After the answer it ends at once.
+
+- **One at a time.** While a run waits or runs, the next one of the same schedule is skipped.
+- **Outcome unclear.** After [an unclear outcome](#outcome-unclear), or a run that was cut off because the app ended, the schedule starts no more until you press **Checked**.
+- **Last result.** If a run says the same as the last successful one, the list says "Nothing changed" and you get no notification. A table is compared row by row in any order, other text only word for word, so an answer in new words counts as new.
+
+**Pause**, **Change** and **Delete** also take a waiting run off the list. Schedules are kept encrypted on your Mac. If their file cannot be read, nothing starts by itself. Other programs cannot see, make or change them.
+
 ## What a job costs, and its limits
 
 Below the steps you see for each of the two models how often the job asked it, how many tokens that took and about what it cost. All amounts are estimates. What your provider bills can differ.

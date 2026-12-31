@@ -233,6 +233,41 @@ test("a template is saved, filled in and started with its own models, asks as us
   assert.equal(await win.locator("#result tr").nth(1).locator("td").count(), 2); assert.equal(await win.locator("#result tr").nth(2).locator("td").count(), 8); assert.equal(await win.locator("#result tr").nth(2).locator("td").last().textContent(), "… 895 more cells");
   await win.click("#copy"); assert.equal(await win.evaluate(() => (window as any).copied), answer.replace("\t", " "));
 });
+test("a schedule starts a template by itself, approves nothing, ends after 24 hours and stops when the template changed", async () => {
+  const d = win.locator("#schedules"), H = 3600000, h = () => win.evaluate(async () => (await (window as any).hangardive.schedules()).list[0]), job = () => win.evaluate(async () => (window as any).hangardive.state());
+  /** The clock of the app moves on, and the app looks, as it does when the Mac is unlocked. */
+  const later = (ahead: number) => app.evaluate(({ powerMonitor }, a) => { (globalThis as any).ahead = a; powerMonitor.emit("unlock-screen"); }, ahead);
+  // A workspace that allows everything: a scheduled run still asks as with Auto.
+  await answers(0); await s.evaluate(() => (window as any).settings.spaceAdd("Nightly")); assert.equal(await update("Nightly", { mode: "all" }), ""); assert.equal(space("Nightly").mode, "all");
+  await win.evaluate(async (place) => { const r = { provider: "local", model: "one" }; await (window as any).hangardive.templateSave({ id: "", name: "Weekly bill", text: "Pay the invoice of {provider}", place, acts: r, checks: r, want: "", columns: [] }); }, `space:${space("Nightly").id}`);
+  await win.evaluate(() => (document.getElementById("fresh") as HTMLElement).click()); await win.click("#open-schedules"); assert.match((await d.locator("#s-list").textContent())!, /only while HangarDive is open and your Mac is awake/);
+  await d.locator("#s-new").click(); await d.locator("#s-template").selectOption({ label: "Weekly bill" }); const day = (new Date().getDay() + 3) % 7; await d.locator("#s-day").selectOption(String(day)); await d.locator("#s-time").fill("09:00"); assert.equal(await d.locator("#s-save").isDisabled(), true);
+  await d.locator("#s-fields input").fill("Acme"); await until(() => d.locator("#s-save").isEnabled()); assert.match((await d.locator("#s-sees").textContent())!, /Runs in: Nightly\..*asks as with Auto.*waits 24 hours/); await shot(win, "schedule-new");
+  await d.locator("#s-save").click(); await d.locator("#s-own li").waitFor(); assert.match((await d.locator("#s-own li").textContent())!, /Weekly bill, .*at 09:00.*Acme.*Next:/); assert.doesNotMatch(readFileSync(join(data, "schedules"), "latin1"), /Acme|Weekly bill/); await shot(win, "schedule-list");
+  // Run Now: nobody is there, so it waits for an answer.
+  heard.length = 0; await d.getByRole("button", { name: "Run Now" }).click(); await status(/Waiting for approval/); assert.equal((await job()).mode, "usual"); assert.match(heard[0]!.job, /^Pay the invoice of Acme\n/);
+  await until(async () => !(await d.isVisible())); await win.click("#open-schedules"); await until(() => d.getByRole("button", { name: "Run Now" }).isDisabled()); await d.locator("#s-close").click();
+  assert.match(await win.evaluate(async (id) => (window as any).hangardive.scheduleRun(id).then(() => "started", (e: Error) => e.message), (await h()).id), /still waiting or running/);
+  await later(23 * H); await win.waitForTimeout(500); assert.equal((await job()).status, "waiting");
+  await later(24 * H + 60000); await status(/^Stopped/); await until(async () => (await h()).last?.how === "stopped"); assert.match((await h()).last.why, /24 hours/); assert.equal((await win.locator("#next [role=listitem]").count()), 0);
+  // Its time comes: it starts by itself, with the date of that day, and ends after the answer.
+  const due = async () => { const next = (await h()).next; heard.length = 0; await later(next - Date.now() + 60000); await status(/Waiting for approval/); await win.click("#yes"); await status(/^Done/); await until(async () => !(await h()).run); return next; };
+  const next = await due(), date = new Date(next), two = (n: number) => String(n).padStart(2, "0"); assert.equal(date.getDay(), day); assert.ok(heard[0]!.job.includes(`Today is ${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}.`)); assert.equal((await h()).last.how, "done");
+  await due(); assert.equal((await h()).last.how, "same");
+  // Long past: shown, not made up for.
+  const missed = (await h()).next; heard.length = 0; await later(missed - Date.now() + H); await until(async () => (await h()).skipped?.at === missed); await win.waitForTimeout(500); assert.equal(heard.length, 0);
+  // Behind a job of the person it waits its turn. Paused, it leaves the line; the template changed, it stops.
+  await win.evaluate(() => (document.getElementById("fresh") as HTMLElement).click()); await win.click("#machine"); await win.locator(".places button", { hasText: "Browser" }).first().click(); await win.fill("#what", "Pay the invoice"); await win.click("#go"); await status(/Waiting for approval/);
+  const id = (await h()).id, run = () => win.evaluate((id) => (window as any).hangardive.scheduleRun(id), id);
+  await run(); await until(async () => /Scheduled/.test((await win.locator("#next").textContent())!)); await win.evaluate((id) => (window as any).hangardive.schedulePause(id, true), id); await until(async () => await win.locator("#next [role=listitem]").count() === 0);
+  await win.evaluate((id) => (window as any).hangardive.schedulePause(id, false), id); await run(); await until(async () => await win.locator("#next [role=listitem]").count() === 1);
+  await win.evaluate(async () => { const a = (window as any).hangardive, t = (await a.templates()).list.find((x: any) => x.name === "Weekly bill"); await a.templateSave({ ...t, text: "Pay every invoice of {provider}" }); });
+  await until(async () => /changed since you confirmed/.test((await h()).stopped ?? "")); assert.equal(await win.locator("#next [role=listitem]").count(), 0);
+  heard.length = 0; await win.evaluate(() => (window as any).hangardive.stop()); await status(/^Stopped/); await later((await h()).skipped.at + 14 * 24 * H - Date.now()); await win.waitForTimeout(500); assert.ok(!heard.some((x) => x.job.includes("of Acme")));
+  await later(0); await win.click("#open-schedules"); const row = d.locator("#s-own li"); assert.equal(await row.getByRole("button", { name: "Run Now" }).isDisabled(), true);
+  await row.getByRole("button", { name: "Change" }).click(); await until(() => d.locator("#s-save").isEnabled()); await d.locator("#s-save").click(); await until(async () => !(await h()).stopped);
+  await row.getByRole("button", { name: "Delete" }).click(); await row.getByRole("button", { name: "Really Delete?" }).click(); await until(async () => await d.locator("#s-own li").count() === 0); await d.locator("#s-close").click();
+});
 test("what a broken-off request reports after the next job began is counted for its own job", async () => {
   // The report of the request that Stop breaks off is held back until the next job runs.
   await app.evaluate(() => { const g = globalThis as any, f = g.fetch; g.fetch = async (...a: any[]) => { try { return await f(...a); } catch (e) { await new Promise((r) => setTimeout(r, 15000)); throw e; } }; });

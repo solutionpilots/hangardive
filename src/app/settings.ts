@@ -181,6 +181,11 @@ export const extra = (space = "", at = spaceOf(space)!, given = releasedIn(space
   if (signal.aborted || !may()) return false;
   keep(l.id, secret); return true;
 } }; };
+/** For a schedule, which the person confirms once: the logins a job there uses without asking, and the words that always ask. */
+export const unasked = (space: string) => {
+  const at = spaceOf(space)!, released = releasedIn(space);
+  return { logins: more.logins.filter((l) => at.logins[l.id] === "alone" && released.some((r) => r.id === l.id)).map(({ id, name, sites }) => ({ id, name, sites })), words: [...more.words, ...at.words] };
+};
 const isClient = (who: Caller) => (c: More["clients"][number]) => c.name === who.name && (c.id ?? "") === who.id;
 /** Whether this program may use "Everything allowed", in this workspace. */
 export const mayAll = (who: Caller, agreed: string, space?: Workspace) => more.clients.some((c) => isClient(who)(c) && c.all === true && (space?.id ? granted(space, who.id, agreed) : c.agreed === agreed));
