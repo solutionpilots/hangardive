@@ -43,7 +43,7 @@ test("a copy is made when the file is chosen: encrypted, the original only read,
   const held = store.of(store.take([f!.id]));
   assert.ok((await content(held, f!.id)).equals(text));
   held.drop(); await until(() => !readdirSync(data).length);
-  await assert.rejects(content(held, f!.id));
+  await assert.rejects(content(held, f!.id), { message: "the kept copy of the file cannot be read" });      // no place on this Mac
 });
 
 test("links, folders, packages, aliases and special files are refused with clear words, and take no other file with them", async () => {
@@ -165,7 +165,7 @@ function job(plan: Planner, extra: Extra, site: Site = {}, judge: Judge | null =
   const vm = { line: host, gone: new Promise<void>((r) => (gone = r)), end: () => { host.destroy(); gone(); } };
   const made = new Job("upload the invoice", () => vm, plan, 5, undefined, judge, false, extra), asked: any[] = [];
   made.on("state", (s) => { if (s.ask && s.ask.id !== asked.at(-1)?.id) asked.push(s.ask); });
-  return { job: made, seen, asked, sent: (what: string) => seen.filter((b) => b.do === what) };
+  return { job: made, seen, asked, gone: () => vm.end(), sent: (what: string) => seen.filter((b) => b.do === what) };
 }
 const DATA = Buffer.concat([Buffer.from("the invoice"), Buffer.alloc(PART, 3)]);
 function memory() {
@@ -297,6 +297,12 @@ test("Stop while the person is asked, or while the file is on its way, attaches 
   await until(() => sending.asked.length); sending.job.reply(sending.asked[0].id, true, true);
   await until(() => sending.sent("give").length); sending.job.stop(); go(); await sending.job.finished;
   assert.deepEqual([sending.sent("give").length, sending.sent("commit").length, b.dropped.length], [1, 0, 1]);
+});
+
+test("if nobody knows whether the file arrived, the outcome names the website that gets it, once", async () => {
+  const m = memory(), t = job(times(1), { attached: m.attached, mode: "all" }, { facts: () => ({ page: "https://forms.other.example/x", top: "https://portal.example/upload", origin: "https://forms.other.example" }), commit: () => new Promise(() => {}) });
+  await until(() => t.asked.length); t.job.reply(t.asked[0].id, true, true); await until(() => t.sent("commit").length); t.gone(); await t.job.finished;
+  const s = t.job.state; assert.equal(s.status, "unclear", JSON.stringify(s)); assert.match(`${s.unclear} ${t.job.listed().log!.map((e) => e.text).join("\n")}`, /Attached “invoice\.pdf” to “Invoice” on forms\.other\.example(?! on )/);
 });
 
 // The models.

@@ -305,7 +305,8 @@ export class Job extends Work {
       const did = told(this.forPerson(act), this.forPerson(view.elements.find((e) => e.id === next.id)?.label ?? ""), this.forPerson(this.presses)) + (act.do === "attach" && handing ? on(this.veil.over(handing.site)) : ""), effect = this.effect as { sites: string[] | null } | null;
       // A page that did not open may have got the request all the same: that is a step nobody is certain of, not one that did not happen.
       const lost = last.result === "changed" && !!last.unsure && !!effect, but = lost ? ", but the page did not open" : last.why ? `, but ${this.forPerson(last.why)}` : "";
-      const what = act.do === "login" ? "login" : "step", full = did + (act.do === "login" ? ` “${this.forPerson(act.text)}”` : "") + (act.do === "open" || act.do === "attach" && handing ? "" : on(this.veil.over(view.page))) + but;      // for the log
+      const where = act.do === "open" || act.do === "attach" && handing ? "" : on(this.veil.over(view.page));      // a step with a file has named its website already
+      const what = act.do === "login" ? "login" : "step", full = did + (act.do === "login" ? ` “${this.forPerson(act.text)}”` : "") + where + but;      // for the log
       if (last.result === "done" || lost) { this.settle(lost ? did + but : ""); this.note(did + but, { what, text: full, by: this.by + (this.by && this.relies.length ? `. May receive text: ${this.relies.join(", ")}` : "") }); }
       else if (last.result === "changed") { this.jot(what, `Not carried out: ${full}`); if (effect) await this.keepStep(""); }
       if (last.result === "done") { tried.set(again, times + 1); if (act.do === "type") this.pages.wrote(this.forPerson(act.text)); }              // one that did not happen counts as a miss below
@@ -324,7 +325,7 @@ export class Job extends Work {
         last = { result: "changed", why: "the question was withdrawn" };
         continue;
       }
-      if (last.result === "unknown") return { ...last, step: did + (act.do === "open" ? "" : on(this.veil.over(view.page))) };      // never tried again
+      if (last.result === "unknown") return { ...last, step: did + where };      // never tried again
       if (last.result === "refused") return last;
       misses = last.result === "changed" ? misses + 1 : 0;
       if (misses >= 5 && takes === this.takes) await this.askForHelp("The step did not work five times in a row, because the page keeps changing or cannot be read.");

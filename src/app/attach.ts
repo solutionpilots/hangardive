@@ -110,7 +110,10 @@ export function attachments(dir: string, crypt: Crypt, free?: () => number, disk
     /** Back into the field: the job did not start, or waits no longer and is changed. */
     back(all: Attached[] = []) { for (const f of all) loose.set(f.id, f); },
     /** What a job holds of them. */
-    of: (list: Attached[]): Attachments => ({ list, read: (id, each) => store.read(id, each), drop: () => drop(list.map((f) => f.id)) }),
+    of: (list: Attached[]): Attachments => ({ list,
+      // What the system says about a file names its place on this Mac, and these words go into the job, its log and to a model.
+      read: async (id, each) => { try { return await store.read(id, each); } catch (e) { throw (e as NodeJS.ErrnoException).syscall ? new Error("the kept copy of the file cannot be read") : e; } },
+      drop: () => drop(list.map((f) => f.id)) }),
     drop,
     /** Taken out of the field by the person, also while it is still being copied. What a job holds by now stays with it. */
     remove(id: unknown) { cancel(String(id)); if (loose.has(String(id))) drop([String(id)]); },
