@@ -742,7 +742,9 @@ test("voice: a change, a lock, a new question or quitting throws the recording a
   // A dialog of the app, opened the usual way and closed again at once: `show` is the app's own, from before the stand-in.
   await record(); await app.evaluate(async ({ BrowserWindow }) => { const c = new AbortController(), box = (globalThis as any).show(BrowserWindow.getAllWindows()[0], { message: "A test", signal: c.signal }); setTimeout(() => c.abort(), 300); await box; }); await gone("a dialog");
   // Restart Now for an update.
-  await app.evaluate(({ autoUpdater }) => { autoUpdater.quitAndInstall = () => {}; autoUpdater.emit("update-downloaded"); });
+  await app.evaluate(({ autoUpdater }) => { autoUpdater.setFeedURL = autoUpdater.quitAndInstall = () => {}; autoUpdater.checkForUpdates = () => { autoUpdater.emit("update-downloaded"); }; });
+  const told = (r: RegExp) => win.waitForFunction((r) => new RegExp(r).test(document.querySelector("#update p")!.textContent!), r.source), had = asked;
+  await win.evaluate(() => (window as any).hangardive.updateLook()); await told(/is available$/); await win.click("#update-go"); for (const end = Date.now() + 10000; asked === had && Date.now() < end;) await win.waitForTimeout(50); more(); await told(/is ready$/);
   await record(); await win.evaluate(() => (window as any).hangardive.restart()); await gone("a restart for an update");
   await win.click("#mic"); await win.waitForTimeout(500); assert.equal(await win.textContent("#mic-to"), "Voice two");      // nothing is recorded while the app is closing
   await app.evaluate(({ autoUpdater }) => { autoUpdater.emit("error", new Error("disk full")); });
