@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 T=$(mktemp -d); on=
 # `on` is the disk behind the volume. It can still be there when macOS has taken the volume away already: then its folder is no name for it any more.
 into() { on=$(hdiutil attach -nobrowse -mountpoint "$T/volume" "$@" | grep -oE '^/dev/disk[0-9]+' | head -1); [ -n "$on" ]; }
-gone() { ! hdiutil info | grep -qE "^$on[[:space:]]"; }
+gone() { hdiutil info > "$T/disks" && ! grep -qE "^$on[[:space:]]" "$T/disks"; }
 out() { hdiutil detach -quiet "$@" "$on" || gone && on=; }
 # A volume that is still there is not deleted with the folder.
 trap '[ -z "$on" ] || out -force || true; mount | grep -qF "$T/volume " || rm -rf "$T"' EXIT

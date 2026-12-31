@@ -14,7 +14,7 @@ exec /usr/bin/hdiutil "$@"
 H
 chmod +x "$D/bin/hdiutil"
 pack() { FAULT="$D/$1.fault" PATH="$2$PATH" scripts/dmg.sh "$D/HangarDive.app" "$D/$1.dmg" > "$D/$1.log" 2>&1 && [ -s "$D/$1.dmg" ] || { cat "$D/$1.log" >&2; echo "not ok: $1" >&2; exit 1; }; echo "ok: $1"; }
-disks() { /usr/bin/hdiutil info | grep -c "^image-path .*/new.dmg$" || true; }; before=$(disks)
+none_left() { /usr/bin/hdiutil info > "$D/disks" && ! grep -qF "$D/" "$D/disks" && [ "$(grep -c "^image-path .*/new.dmg$" "$D/disks")" = "$before" ]; }; before=$(/usr/bin/hdiutil info | grep -c "^image-path .*/new.dmg$" || true)
 pack usual ""
 pack fault "$D/bin:"; [ -e "$D/fault.fault" ] || { echo "not ok: the fault never happened" >&2; exit 1; }
-[ "$(disks)" = "$before" ] || { echo "not ok: a disk stayed behind" >&2; exit 1; }
+none_left || { echo "not ok: a disk stayed behind" >&2; exit 1; }
