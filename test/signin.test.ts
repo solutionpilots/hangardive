@@ -350,3 +350,67 @@ test("the user name of a saved login, typed into another form, is text like any 
   let n = 0; const r = await run("/contact", async (v) => (n++ === 0 ? { id: id(v, "User"), act: { do: "login", text: "Shop" } } : n === 2 ? { id: id(v, "Mail"), act: { do: "type", text: "bob@a.example" } } : n === 3 ? { id: id(v, "Look") } : null), undefined, true, fine, strict());
   assert.deepEqual(r.asked, ["login User", "to 127.0.0.1", "to 127.0.0.1"], r.job.state.why);
 });
+/** Each: what the agent clicks, and the rest of the page. The outer button or link does `/did`. */
+const did = `onclick="event.preventDefault();fetch('/did')"`, AROUND: Record<string, [string, string]> = {
+  "a button": ["View invoice", `<button type="button" ${did}>Pay now <span role="button">View invoice</span></button>`],
+  "a button outside any form": ["View invoice", `<button ${did}>Pay now <span role="button">View invoice</span></button>`],
+  "something that says it is a button": ["View invoice", `<div role="button" ${did}>Pay now <button type="button">View invoice</button></div>`],
+  "a link": ["View invoice", `<a href="/x" ${did}>Delete account <span role="button">View invoice</span></a>`],
+  "a place with a click of its own": ["View invoice", `<div ${did}>Pay now <button type="button">View invoice</button></div>`],
+  "the button it is the label of": ["View invoice", `<button type="button" id="b" aria-label="Pay now" ${did}>Go</button><label for="b" role="button">View invoice</label>`],
+  "a button in a web component": ["View invoice", `<x-pay><span role="button">View invoice</span></x-pay><script>customElements.define('x-pay', class extends HTMLElement { constructor() { super(); this.attachShadow({mode: 'open'}).innerHTML = '<button type=button>Pay now <slot></slot></button>'; this.shadowRoot.firstChild.onclick = () => fetch('/did'); } })</script>`],
+  "a hidden button": ["View invoice", `<button type="button" id="b" style="display:none" ${did}>Pay now</button><label for="b" role="button">View invoice</label>`],
+  "a button whose words touch those inside it": ["VIEW", `<button type="button" ${did}><span role="button">VIEW</span>PAY NOW</button>`],
+  "a button with only a picture": ["View invoice", `<div role="button" ${did}><img alt="Pay now" width="9" height="9"><button type="button">View invoice</button></div>`],
+  "a place with fields, by its name": ["View invoice", `<div aria-label="Pay now" ${did}>Payment <input name="q"> <button type="button">View invoice</button></div>`],
+  "a button that sends elsewhere": ["View invoice", `<form action="/account/delete" method="post" onsubmit="event.preventDefault();fetch('/did')"><input type="submit" id="s" value="x" hidden></form><label for="s" role="button">View invoice</label>`],
+};
+for (const [what, [label, html]] of Object.entries(AROUND)) test(`a harmless label does not hide what its click sets off: ${what}`, async () => {
+  PAGES["/around"] = html; hits.length = 0; let n = 0;
+  const r = await run("/around", async (v) => (n++ ? null : { id: v.elements.findLast((e) => e.label === label)!.id }), undefined, false, fine); await new Promise((ok) => setTimeout(ok, 100));
+  assert.deepEqual([r.asked, hits.includes("GET /did")], [[`click ${label}`], false], r.job.state.why);
+});
+test("a login does not get into the address through the label of the button either", async () => {
+  PAGES["/label-get"] = `<form id="f" action="/late2" method="post"><input name="password" type="password" aria-label="Password" oninput="setTimeout(()=>f.method='get',50)"><button id="b">Log in</button></form><label for="b" role="button">Go on</label>`;
+  hits.length = 0; let n = 0, why = ""; await run("/label-get", async (v, last) => { why = last?.why || why; return n++ === 0 ? { id: id(v, "Password"), act: { do: "login", text: "Shop" } } : n === 2 ? (await new Promise((ok) => setTimeout(ok, 150)), { id: id(v, "Go on") }) : null; }, undefined, true, fine);
+  await new Promise((ok) => setTimeout(ok, 100)); assert.match(why, /into the address/); assert.ok(!hits.some((h) => h.startsWith("GET /late2")), hits.join());
+});
+test("the list of steps names what else a click set off", async () => {
+  PAGES["/around"] = AROUND["a button"][1]; let n = 0; const r = await run("/around", async (v) => (n++ ? { done: "ok" } as any : { id: v.elements.findLast((e) => e.label === "View invoice")!.id }), undefined, true, fine);
+  const says = "Clicked “View invoice”, which also presses “Pay now View invoice”"; assert.ok(r.job.state.steps.some((s) => s.text.startsWith(says)), JSON.stringify(r.job.state.steps)); assert.ok(r.job.state.proof!.deeds[0].step.startsWith(says));
+});
+test("a long name around the click is not cut before the word that counts", async () => {
+  PAGES["/around"] = `<button type="button" ${did}>${"Invoice for the parcels of this month ".repeat(4)}<span role="button">View invoice</span> Pay now</button>`; let n = 0;
+  const r = await run("/around", async (v) => (n++ ? { done: "ok" } as any : { id: v.elements.findLast((e) => e.label === "View invoice")!.id }), undefined, true, fine); assert.match(r.job.state.proof!.deeds[0].step, /Pay now”/);
+});
+test("an ordinary click does not ask because of what stands around it", async () => {
+  PAGES["/ordinary"] = `<body onclick="void 0"><div onclick="void 0">Invoice 7 <button type="button">Details</button> <button type="button">Delete</button></div>
+    <a href="#a"><b>Headphones</b><p>Light and quiet. Send them back within 30 days, and pay only once you are sure that you want to keep them.</p><button type="button">Compare</button></a>
+    <label><input type="checkbox"> Accept the <a href="#t">conditions of use</a></label>
+    <div role="tab">Payments <button type="button">Hide panel</button></div>
+    <div role="button"><button type="button">Preview</button> <button type="button">Remove</button></div>
+    <div onclick="void 0" style="display:contents"><span style="visibility:hidden">Pay later</span><svg width="9" height="9" id="svg"></svg><button type="button">View model</button></div><script>svg.append(document.createElementNS('http://www.w3.org/2000/svg', 'slot'))</script>
+    <fieldset disabled><button type="button" id="off">Send update</button></fieldset><label for="off" role="button">Show dates</label>
+    <a href="#d"><img alt="Pay later" style="display:none"><button type="button">Weigh</button></a><div role="button"><img alt="Pay later" width="9" height="9" style="visibility:hidden"><button type="button">Turn over</button></div>
+    <button type="button" style="display:contents"><span style="visibility:hidden">Pay later</span><span role="button">Spin</span></button><a href="#e"><img alt="Pay later" width="9" height="9" style="opacity:0"><button type="button">Lift</button></a>
+    <div onclick="void 0"><span id="far">Payment method</span><select name="b" aria-labelledby="far"></select><button type="button">Bend</button></div><x-pay></x-pay><script>customElements.define('x-pay', class extends HTMLElement { constructor() { super(); this.setAttribute('onclick', 'void 0'); this.attachShadow({mode: 'open'}).innerHTML = '<span id=how>Payment method</span><select name=c aria-labelledby=how></select><button type=button>Sort</button>'; } })</script>
+    <x-slot><select name="d" aria-labelledby="s"></select></x-slot><script>customElements.define('x-slot', class extends HTMLElement { constructor() { super(); this.attachShadow({mode: 'open'}).innerHTML = '<div onclick="void 0"><span id=s>Payment method</span><slot></slot><button type=button>Sift</button></div>'; } })</script>
+    <form onclick="void 0"><span id="how">Payment method</span><select name="way" aria-labelledby="how"><option>Any</option></select><label>Pay with <input name="w"></label><button type="button">Fold</button></form>
+    <a href="#c"><h3>Pay in installments</h3><button type="button">Zoom</button></a>
+    <form onclick="void 0"><input name="title"><button type="button">Resize</button></form>
+    <div role="button">Invoice 8 <button type="button">Show more</button></div><a href="#b"><button type="button">Overview</button></a><p>Delete, pay, send</p>`;
+  const labels = ["Details", "Compare", "conditions of use", "Hide panel", "Preview", "View model", "Show dates", "Weigh", "Turn over", "Spin", "Lift", "Bend", "Sort", "Sift", "Fold", "Zoom", "Resize", "Show more", "Overview"]; let n = 0;
+  const r = await run("/ordinary", async (v) => (n < labels.length ? { id: id(v, labels[n++]) } : null), undefined, true, fine);
+  assert.deepEqual([r.asked, r.job.state.status, n], [[], "done", labels.length], r.job.state.why);
+});
+test("the same words around it are not the same button: what was allowed for the job, and what is about to happen, name where each is and what it sends", async () => {
+  const two = (value: string) => `<form action="/found" method="post"><button name="to" value="${value}" id="b">Send update</button><label for="b" role="button">Go on</label></form>`; PAGES["/two-a"] = two("1"); PAGES["/two-b"] = two("2");
+  const seen: Ask[] = []; for (const p of ["/two-a", "/two-b"]) { let n = 0; await run(p, async (v) => (n++ ? null : (cur.on("state", (s) => { if (s.ask) seen.push(s.ask); }), { id: id(v, "Go on") })), undefined, false, fine); }
+  const all = [...new Map(seen.map((a) => [a.id, a])).values()]; assert.equal(all.length, 2); assert.deepEqual(all[0].facts.also, [["button", "Send update (Go on)"]]); assert.notEqual(all[0].facts.same, all[1].facts.same);
+});
+test("an approved sign-in does not cover another button around its own", async () => {
+  for (const [words, asked] of [["Send update", ["login User", "click Log in"]], ["Account tools", ["login User"]]] as const) {
+  PAGES["/wrapped"] = `<form action="/submit" method="post"><label>User <input name="user"></label><label>Password <input name="password" type="password"></label><div role="button">${words} <button>Log in</button></div></form>`; let n = 0;
+  const r = await run("/wrapped", async (v) => (n++ < 2 ? { id: id(v, n === 1 ? "User" : "Password"), act: { do: "login", text: "Shop" } } : n === 3 ? { id: id(v, "Log in") } : null), undefined, true, fine); assert.deepEqual(r.asked, asked, r.job.state.why);
+  }
+});

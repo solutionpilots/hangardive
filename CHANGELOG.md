@@ -2,8 +2,11 @@
 
 ## Unreleased
 
-- Schedules: a template can start once a week, while HangarDive is open and your Mac is awake. You confirm once what it may do without asking; nothing is approved because you are away, a missed time is skipped and shown, and a run without your answer ends after 24 hours. See [Schedules](docs/guide/jobs.md#schedules)
 - You can give a new job in the browser files with **+** or by dropping them onto the field, up to 10 and 100 MB. Before a website gets one, the app asks with the file name and the website. The browser machine is built again after this update
+
+## 0.5.0 (2026-12-31)
+
+- Schedules: a template can start once a week, while HangarDive is open and your Mac is awake. You confirm once what it may do without asking; nothing is approved because you are away, a missed time is skipped and shown, and a run without your answer ends after 24 hours. See [Schedules](docs/guide/jobs.md#schedules)
 - Templates: save a job with fields such as {provider} and start it again with its place and models. It can name the columns of a table as the result, and the app marks what is missing. Three examples come with the app.
 - A computer that exists already can be connected over VNC, under Settings, Machines: a real one, or a virtual machine that another program runs. It is not isolated and cannot be reset, so HangarDive says so before the first connection, every step of the agent asks you, and nothing is allowed for the rest of a job. If the connection is lost before the answer is there, the job pauses. It repeats nothing by itself. Connections that are not encrypted are named as that. Other programs cannot use such a computer. See [Connected computers](docs/guide/computers.md)
 - A job shows the tokens and the estimated cost of its two models, and pauses after 500 requests or at a limit in money that you set.
@@ -13,6 +16,10 @@
 - A job that runs is written down, so it is still in the list if HangarDive ends before it does, with the step that was on its way. Keys and tokens of common forms are replaced in what is kept and in results for other programs. A program can no longer reach a job that is no longer among those kept
 - On a busy Mac a picture of the machine that arrives late no longer counts as a still screen, so a password field that opens just after a key is not missed
 - You can speak a job or an instruction: a button at the field records, and the words appear there for you to send. Choose under Settings, Voice: Parakeet on this Mac (a 483 MB download), Apple's recognition (macOS 26), or a provider such as OpenAI or OpenRouter, after the app has asked. A list of words helps with names.
+
+Safety:
+
+- The rules that ask before paying, sending or deleting, and the check that keeps a login out of an address, also look at a button or link around the one that is clicked, and at the button it is the label of. The question names it under Also presses
 
 ## 0.4.0 (2026-12-31)
 
