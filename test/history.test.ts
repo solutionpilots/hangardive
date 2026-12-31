@@ -103,7 +103,7 @@ test("an entry left over because the app ended right after the list was written 
     await s.save([{ ...job("a"), answer: "the answer", archived: true }]); writeFileSync(entry(), left);      // as if it had not been removed
     const [a] = (await p.start().load()).jobs; assert.deepEqual([a!.status, a!.answer, a!.archived], ["done", "the answer", true]); assert.deepEqual(p.files(), ["jobs"]);
     // One written after the list counts: the job went on after its answer.
-    const on = p.start(); await on.save([job("b")]); await on.running(job("b")); assert.equal((await p.start().load()).jobs[0]!.status, "failed");
+    const open = { ...job("b"), times: { started: 1 } }, on = p.start(); await on.save([open]); await on.running(open);      // as the app writes an open job: no end yet assert.equal((await p.start().load()).jobs[0]!.status, "failed");
     // Also one that was read at a start whose list was written and then not cleaned up.
     const q = p.start(); await q.running(job("c")); const c = readFileSync(join(p.dir, "jobs.running-c")); await p.start().load(); writeFileSync(join(p.dir, "jobs.running-c"), c);
     await p.start().load(); assert.deepEqual(p.files(), ["jobs"]);
@@ -131,6 +131,42 @@ test("an open question about a website and what was allowed for the job never co
     // Also from a list that has all of it, however it got there.
     writeFileSync(join(p.dir, "jobs"), "sealed" + JSON.stringify([asks])); [a] = (await p.start().load()).jobs; assert.deepEqual([a!.ask, a!.allowed, "newSites" in a!], [null, [], false]);
   } finally { p.end(); }
+});
+test("whatever cannot be read at one start and can at the next, nothing is lost, replaced or brought back", { skip: process.getuid?.() === 0 }, async () => {
+  const files = ["jobs", "jobs.unreadable-1", "jobs.running-a", "jobs.running-e", "jobs.running-b", "jobs.deleted-d"];
+  const at = (id: string, more: object) => ({ ...job(id), times: { started: 1 }, ...more }), ended = { times: { started: 1, ended: 2 } };
+  for (let row = 0; row < 2 << files.length; row++) {      // and once more with the list unreadable at the second start too
+    const again = row >= 1 << files.length, shut = files.filter((_, i) => row & (1 << i)), p = place(), path = (n: string) => join(p.dir, n), note = `unreadable at the first start: ${shut.join(", ") || "nothing"}${again ? ", and the list at the second" : ""}`;
+    try {
+      // a: ended and archived, e: answered and still open. The app ended before the entries of both were removed. b went on after its answer. d is in an older list and deleted.
+      const s = p.start(); await s.running(at("a", { answer: "" })); await s.running(at("e", { answer: "" })); const left = ["jobs.running-a", "jobs.running-e"].map((n) => [n, readFileSync(path(n))] as const);
+      writeFileSync(path("jobs.unreadable-1"), "sealed" + JSON.stringify([job("d")]));
+      await s.save([{ ...job("a"), ...ended, answer: "final", archived: true }, at("e", { answer: "open answer" }), at("b", { answer: "first" }), { ...job("c"), ...ended }] as any, "d");
+      for (const [n, bytes] of left) writeFileSync(path(n), bytes);
+      await s.running(at("b", { answer: "" }));
+      for (const n of shut) chmodSync(path(n), 0);
+      const first = p.start(), shown = (await first.load()).jobs, has = shown.some((j) => j.id === "c"), mine = shown.some((j) => j.id === "b");
+      // What the person does meanwhile: a new job, b archived and c deleted, as far as they are shown.
+      await first.save([{ ...job("n"), ...ended } as any, ...shown.filter((j) => j.id !== "c").map((j) => (j.id === "b" ? { ...j, archived: true } : j))], has ? "c" : false);
+      for (const n of readdirSync(p.dir)) chmodSync(path(n), 0o600);
+      if (again && existsSync(path("jobs"))) { chmodSync(path("jobs"), 0); await p.start().load(); for (const n of readdirSync(p.dir)) chmodSync(path(n), 0o600); }
+      for (const start of ["next", "last"]) {
+        const jobs = (await p.start().load()).jobs, get = (id: string) => jobs.find((j) => j.id === id), where = `${start} start, ${note}`;
+        assert.deepEqual(jobs.map((j) => j.id).sort(), has ? ["a", "b", "e", "n"] : ["a", "b", "c", "e", "n"], where);
+        assert.deepEqual([get("a")!.status, get("a")!.answer, get("a")!.archived], ["done", "final", true], where);
+        assert.deepEqual([get("e")!.status, get("e")!.answer], ["done", "open answer"], where);
+        assert.deepEqual([get("b")!.status, get("b")!.answer, !!get("b")!.archived], ["failed", "", mine], where);
+        assert.deepEqual(p.files(), ["jobs"], where);
+      }
+    } finally { for (const n of readdirSync(p.dir)) chmodSync(path(n), 0o600); p.end(); }
+  }
+});
+test("a deleted job stays deleted also if what notes that cannot be read for a moment", { skip: process.getuid?.() === 0 }, async () => {
+  const p = place(), old = join(p.dir, "jobs.unreadable-1"), noted = () => p.files().filter((n) => n.startsWith("jobs.deleted")).map((n) => join(p.dir, n)); try {
+    await p.start().save([job("x"), job("b")]); writeFileSync(old, "nonsense"); const s = p.start(); await s.load(); await s.save([job("b")], "x");
+    writeFileSync(old, "sealed" + JSON.stringify([job("x"), job("a")])); for (const f of noted()) chmodSync(f, 0);
+    assert.deepEqual(ids(await p.start().load()), ["b", "a"]); assert.deepEqual(p.files(), ["jobs"]);
+  } finally { for (const f of noted()) chmodSync(f, 0o600); p.end(); }
 });
 test("archived jobs stay beside the last 30, however old", async () => {
   const p = place(); try {
@@ -161,7 +197,7 @@ test("a job that ran when the app ended is in the list, with the step that was o
 });
 test("a job that went on after its answer is not shown with that answer as its end", async () => {
   const p = place(); try {
-    await p.start().save([job("a"), job("b")]); await p.start().running({ ...job("a"), status: "running", answer: "" }, "");
+    const open = { ...job("a"), times: { started: 1 } }; await p.start().save([open, job("b")]); await p.start().running({ ...open, status: "running", answer: "" }, "");
     const { jobs } = await p.start().load(); assert.deepEqual(jobs.map((j) => [j.id, j.status, j.answer]), [["a", "failed", ""], ["b", "done", "a"]]);
   } finally { p.end(); }
 });

@@ -141,26 +141,37 @@ const listed = (j: Work): Listed => { const r = chose.get(j)?.roles, named = (m:
 /** The list outlives the app: written when a job gives an answer or ends, and when one is deleted. One write after the other, each with the list as it is by then. */
 let disk: Promise<unknown> = Promise.resolve(), saving: Promise<unknown> | null = null, written = "", noted: unknown;
 function inLine<T>(f: () => Promise<T>): Promise<T> { const p = disk.then(f), now: Promise<unknown> = p.catch(() => {}).then(() => { if (saving === now) saving = null; }); disk = saving = now; return p; }
+/** Jobs that are being archived: they have no place among the 30 any more, also while that still waits to be written. */
+const putting: unknown[] = [];
+/** The earlier jobs that are held: with the job of the moment the last 30, and every archived one. A job that has dropped out never comes back, and no program reaches it again. */
+const trim = (all: Listed[], taken = job ? 1 : 0) => newest(all, taken, (j) => putting.includes(j.id));
 /** `without`: a job that is being deleted. `away`: one that is being archived. */
-const toKeep = (without: unknown = "", away: unknown = "") => { const s = job?.state; return newest([...(job && s && (!busy() || s.status === "open") ? [{ ...listed(job), status: s.status === "open" ? "done" as const : s.status }] : []), ...past].filter((j) => j.id !== without).map((j) => (j.id === away ? { ...j, archived: true } : j))); };
+const toKeep = (without: unknown = "", away: unknown = "") => { const s = job?.state; return newest([...(job && s && (!busy() || s.status === "open") ? [{ ...listed(job), status: s.status === "open" ? "done" as const : s.status }] : []), ...past].filter((j) => j.id !== without).map((j) => (j.id === away ? { ...j, archived: true } : j)), 0, (j) => putting.includes(j.id)); };
 /** What the list has to say about itself: jobs that could not be read or saved, and once that they are kept at all. */
 let unread = "", unsaved = "", slow = "", news = "";
+/** Writes of the running job that are asked for and not done, and the job of which one failed. */
+let behind = 0, missing = "";
 const aboutList = () => unsaved || slow || unread || news;
 const tellKept = () => send("kept", aboutList());
 const store = () => (stored ??= jobList(app.getPath("userData"), { ready: () => safeStorage.isAsyncEncryptionAvailable(), seal: (text) => safeStorage.encryptStringAsync(text), open: async (sealed) => (await safeStorage.decryptStringAsync(sealed)).result })); let stored: ReturnType<typeof jobList> | undefined;
+/** Writes the list and gives back what is in it now. */
 const saveList = async (without?: unknown, away?: unknown) => {
   const all = toKeep(without, away); await store().save(all, without === undefined ? false : String(without));
   const told = join(app.getPath("userData"), "told-jobs-kept");
   if (all.length && !existsSync(told)) { writeFileSync(told, ""); news = "HangarDive keeps your jobs on this Mac, encrypted. You can delete them."; tellKept(); }
-  if (unsaved || slow) { unsaved = slow = ""; tellKept(); }
+  // The list does not have a job that still runs: what could not be written of that one is still missing.
+  if (unsaved && !(busy() && job!.state.status !== "open" && job!.state.id === missing)) { unsaved = missing = ""; tellKept(); }
+  return all;
 };
 const notKept = (e: Error) => { unsaved = `New jobs are only in memory for now, as they could not be saved: ${e.message}`; tellKept(); };
-const keepList = () => { void inLine(() => saveList()).catch(notKept); };
+const keepList = () => { void inLine(async () => { await saveList(); }).catch(notKept); };
 /** The job that runs is written down too, for the case that the app ends before it does, with the step that has no outcome yet. The job does not wait long for that, so the person is told when it takes long. */
 function keepRunning(j: Work) {
-  let over = false; const late = setTimeout(() => { over = true; slow = "Saving takes long. If HangarDive closes now, the latest step may be missing from the list."; tellKept(); }, 2000);
-  return inLine(async () => { if (j === job && busy() && j.state.status !== "open") await store().running(listed(j), j.openStep); })
-    .then(() => { if (!over && slow) { slow = ""; tellKept(); } }, notKept).finally(() => clearTimeout(late));
+  behind++; const late = setTimeout(() => { slow = "Saving takes long. If HangarDive closes now, the latest step may be missing from the list."; tellKept(); }, 2000);
+  return inLine(async () => { if (j !== job || !busy() || j.state.status === "open") return false; await store().running(listed(j), j.openStep); return true; })
+    .then((done) => { if (done && missing === j.state.id) { unsaved = missing = ""; tellKept(); } }, (e) => { missing = j.state.id; notKept(e); })
+    // Late or not, it is missing until every write that was asked for is done.
+    .finally(() => { clearTimeout(late); if (!--behind && slow) { slow = ""; tellKept(); } });
 }
 function changed() {
   const s = job?.state;
@@ -276,12 +287,17 @@ async function remove(id: unknown) {
 async function archive(id: unknown) {
   if (job?.state.id === id && busy()) throw new Error("This job still runs. Finish or stop it first.");
   // As with deleting: first on disk, then in the list, so that what is shown as archived stays archived.
-  await inLine(async () => {
-    try { await saveList(undefined, id); } catch (e) { throw new Error(`The job was not archived, as the list could not be saved: ${(e as Error).message}`); }
-    if (job?.state.id === id) { past = [listed(job!), ...past]; job = null; last = null; }
-    past = past.map((p) => (p.id === id ? { ...p, archived: true } : p));
-  });
-  send("past", past); changed();
+  putting.push(id);
+  try {
+    await inLine(async () => {
+      let all: Listed[];
+      try { all = await saveList(undefined, id); } catch (e) { throw new Error(`The job was not archived, as the list could not be saved: ${(e as Error).message}`); }
+      // It worked only if the job is in what was written: it can have been deleted meanwhile, or have dropped out before this was asked.
+      if (!all.some((j) => j.id === id && j.archived)) throw new Error("The job was not archived: it is no longer in the list.");
+      if (job?.state.id === id) { past = [listed(job!), ...past]; job = null; last = null; }
+      past = past.map((p) => (p.id === id ? { ...p, archived: true } : p));
+    });
+  } finally { putting.splice(putting.indexOf(id), 1); past = trim(past); send("past", past); changed(); }
 }
 let preparing = false;      // the one job slot is taken while the machine of a job is still being prepared
 const free = () => { if (closing) throw new Error("HangarDive is closing."); if (busy() || preparing) throw new Error("Another job is still running."); };
@@ -289,7 +305,7 @@ const free = () => { if (closing) throw new Error("HangarDive is closing."); if 
 function begin(make: () => Work): Work {
   free();
   const now = make();                                       // if this fails, the list stays as it is
-  if (job) { past = newest([listed(job), ...past]); }
+  past = trim(job ? [listed(job), ...past] : past, 1);      // the new job takes a place
   job = now; if (begins) fromQueue.add(now);
   now.on("state", changed);
   last = null; now.on("screen", (s) => { if (job === now) { last = s; panel.picture(s); } send("screen", s); });
@@ -506,7 +522,7 @@ else {
     tray = new Tray(drawn); tray.setToolTip("HangarDive");
     app.dock?.setIcon(join(root, "assets/icon.png"));
     const damaged = startSettings(); if (damaged === null) return app.quit();
-    void inLine(() => store().load()).then(({ jobs: l, lost }) => { past = newest([...past, ...l.filter((j) => !past.some((p) => p.id === j.id))]); send("past", past); if (lost) { unread = "Some earlier jobs could not be read. HangarDive tries again at the next start."; tellKept(); } }).catch(() => {});
+    void inLine(() => store().load()).then(({ jobs: l, lost }) => { past = trim([...past, ...l.filter((j) => !past.some((p) => p.id === j.id))]); send("past", past); if (lost) { unread = "Some earlier jobs could not be read. HangarDive tries again at the next start."; tellKept(); } }).catch(() => {});
     panel = new Panel(place.bin, { drawn: (id) => attention.drawn(id), click: clicked, lost: (id) => { attention.close(id); look(); } }); locked = powerMonitor.getSystemIdleState(3600) === "locked";
     settingsChannels(place, () => { send("models", null); send("machines", null); if (job) send("state", shown()); look(); });
     desk = machineDesk(place, app.getPath("userData"), { driver, window: () => settingsWindow() ?? win, changed: () => { send("machines", null); send("update", update()); tellSettings("machines"); }, progress: (now) => { send("far", now); tellSettings("far", now); } });
@@ -626,7 +642,7 @@ else {
     handle("forget", () => job?.forget());
     handle("instruct", (text: unknown, id: unknown) => job?.state.id === id && job!.instruct(String(text)));
     if (process.platform === "darwin") bridge = new Bridge(join(app.getPath("userData"), "mcp"), { allowed, known, check,
-      kept: (id) => newest<{ id: string; archived?: boolean }>([...(job ? [job.state] : []), ...past]).some((p) => p.id === id),
+      kept: (id) => job?.state.id === id || past.some((p) => p.id === id),
       mayAdd: (who, j) => mayAdd(who, on.get(j)?.spec.id, within.get(j)?.id, desk.store, spaceOf),
       mayAll: (who, agreed, j) => { const w = within.get(j), now = w?.id ? spaceOf(w.id) : undefined; return w?.id ? !!now && now.others.some((g) => g.id === who.id && mayAll(who, g.agreed, now)) : mayAll(who, agreed); }, start: async (task, client, agreed, machine, space, gone) => {
       const roles = await rolesForJob(), changed = CHANGED;
