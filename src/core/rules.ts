@@ -62,13 +62,14 @@ export const HEAVY = KINDS.filter(([, heavy]) => heavy).map(([name]) => name);
 /** Reads everything twice, as a person sees it (letters that look like ours as ours, a broken address piece by piece) and as it is written. What either finds counts: reading “ΝΑΙ” as “NAI” must not lose an own word in Greek, nor “Nο thanks” become a refusal that nobody checks. */
 export function judge(f: Facts, act: Action = { do: "click" }, own: string[] = [], stay = false): Verdict {
   const v = twice(f, act, own, stay);
-  // A click also sets off the buttons and links around the element. They can only add to what it says itself. Where a link leads counts already, so of its words only those that promise something do.
-  for (const [kind, label] of /^(click|enter|confirm)$/.test(act.do) ? f.also ?? [] : []) {
-    const means = kind === "link" ? promises(label) : [], w = kind === "link" ? { reasons: means, heavy: means.some((r) => HEAVY.includes(r)), repeat: true } : twice({ ...f, label, choice: "", role: "button", type: kind === "file" ? "file" : "button" }, act, own, stay);
-    if (w.reasons.length) { v.reasons = [...new Set([...v.reasons, ...w.reasons])]; v.heavy ||= w.heavy; v.repeat &&= w.repeat && !w.heavy; delete v.quiet; }
-  }
+  for (const w of around(f, act, own, stay)) if (w.reasons.length) { v.reasons = [...new Set([...v.reasons, ...w.reasons])]; v.heavy ||= w.heavy; v.repeat &&= w.repeat && !w.heavy; delete v.quiet; }
   return v;
 }
+/** What the rules say about each button and link that the step also sets off. They can only add to what it says itself. Where a link leads counts already, so of its words only those that promise something do. */
+export const around = (f: Facts, act: Action, own: string[] = [], stay = false): Verdict[] => (/^(click|enter|confirm)$/.test(act.do) ? f.also ?? [] : []).map(([kind, label]) => {
+  if (kind !== "link") return twice({ ...f, label, choice: "", role: "button", type: kind === "file" ? "file" : "button" }, act, own, stay);
+  const reasons = promises(label), heavy = reasons.some((r) => HEAVY.includes(r)); return { reasons, heavy, repeat: !heavy };
+});
 function twice(f: Facts, act: Action, own: string[], stay: boolean): Verdict {
   const a = once(f, act, own, stay); let b: Verdict;
   seen = false; try { b = once(f, act, own, stay); } finally { seen = true; }
