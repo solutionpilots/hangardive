@@ -207,12 +207,12 @@ export class Machines {
   }
   private point(id: string, at: number) { return join(this.folder, id, "restore", String(at)); }
   private points(id: string) { return entries(join(this.folder, id, "restore")).filter((f) => /^\d+$/.test(f)).map(Number).sort((a, b) => b - a); }
-  get(id: string): Listed {
-    const { state, shareIs: _, ...m } = this.read(id), used = this.used(id);
+  get(id: string, look = false): Listed {
+    const { state, shareIs: _, ...m } = this.read(id), used = this.used(id, look);
     return { ...m, used, unclean: !used && existsSync(join(this.folder, id, state, "open")), installing: existsSync(join(this.folder, id, "install.iso")), blank: blank(join(this.folder, id, state)), points: this.points(id) };
   }
   /** The ready desktop first, then by name. */
-  list(): Listed[] { return this.ids().flatMap((id) => { try { return [this.get(id)]; } catch { return []; } }).sort((a, b) => Number(b.ready) - Number(a.ready) || a.name.localeCompare(b.name)); }
+  list(look = false): Listed[] { return this.ids().flatMap((id) => { try { return [this.get(id, look)]; } catch { return []; } }).sort((a, b) => Number(b.ready) - Number(a.ready) || a.name.localeCompare(b.name)); }
   /** Folders that hold something and cannot be shown as a machine: damaged, or just not readable now. Their files are still there. */
   damaged(): string[] {
     return entries(this.folder).filter((id) => {
@@ -233,14 +233,10 @@ export class Machines {
     });
   }
   /** As a person or another program writes it. */
-  named(name: string): Listed | null { const n = name.trim().toLowerCase(); return this.list().find((m) => m.name.toLowerCase() === n) ?? null; }
+  named(name: string, look = false): Listed | null { const n = name.trim().toLowerCase(); return this.list(look).find((m) => m.name.toLowerCase() === n) ?? null; }
 
-  /** The machine with this name if other programs may use it. Only looks. */
-  shared(name: string): string | null {
-    const n = name.trim().toLowerCase();
-    for (const id of this.ids()) try { const m = this.read(id); if (m.name.toLowerCase() === n) return m.others ? id : null; } catch { /* damaged, so it has no name */ }
-    return null;
-  }
+  /** The machine `named` finds, if other programs may use it. Only looks. */
+  shared(name: string): string | null { const m = this.named(name, true); return m?.others ? m.id : null; }
 
   private name(x: unknown, own = ""): string {
     const name = String(x ?? "").replace(/[\p{Cc}\p{Cf}]/gu, "").trim();

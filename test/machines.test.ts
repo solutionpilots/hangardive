@@ -199,6 +199,11 @@ test("whether a job can have a machine now: a copy always, the original only one
   const lock = join(folder, m.id, "lock"); writeFileSync(lock, JSON.stringify({ what: "setup", owner: "999999 never" })); assert.equal(store.hinders(m.id), null);
   assert.equal(store.shared("work"), null); assert.equal(store.shared("Nothing"), null); assert.ok(existsSync(lock)); (await store.lease(m.id)).drop(); assert.ok(!existsSync(lock));
   store.update(m.id, { others: true }); assert.equal(store.shared(" work "), m.id);
+  // Two with one name, as after a damaged one came back: always the one that is found by its name elsewhere, too.
+  for (const ready of ["a", "z"]) {
+    for (const id of ["a", "z"]) { const dir = join(folder, id); mkdirSync(join(dir, "state-1"), { recursive: true }); writeFileSync(join(dir, "state-1", "disk.raw"), "disk"); writeFileSync(join(dir, "machine.json"), JSON.stringify({ name: "Twin", state: "state-1", ready: id === ready, others: id !== ready })); }
+    assert.equal(store.named("Twin")!.id, ready); assert.equal(store.shared("Twin"), null);
+  }
 });
 test("set up: the original in a window, a restore point before each, network only if switched on", async () => {
   const { folder, image, store } = setup();
