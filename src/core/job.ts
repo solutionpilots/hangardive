@@ -224,8 +224,8 @@ export class Job extends Work {
       }
       looks = 0;
       if ("scroll" in next) {
-        last = await this.scrollOn(view, next, takes); const went = last.result === "done" ? "Scrolled through the page" : `Tried to scroll the page${last.why ? `: ${this.forPerson(last.why)}` : ""}`;
-        if (!scrolls) this.note("Scrolled through the page", { text: went }); else if (last.result !== "done") this.jot("step", went); this.pages.moved(); // what a list loads now is older than the step before
+        if (!scrolls) this.scrolled = false;
+        last = await this.scrollOn(view, next, takes); this.pages.moved(); // what a list loads now is older than the step before
         if (++scrolls >= SCROLLS && takes === this.takes && !this.over) { scrolls = 0; await this.askForHelp(`The agent scrolled ${SCROLLS} times without doing anything else.`); }
         continue;
       }
@@ -277,6 +277,7 @@ export class Job extends Work {
     return same.length === 1 ? { ...act, text: same[0] } : null;
   }
 
+  private scrolled = false;                                // one line for a series
   /** Scrolls on until something shows up that the planner does not know yet, or the end. It has the whole text of the page, also below the window, and each call of a model takes seconds. */
   private async scrollOn(was: View, { scroll, id, part }: { scroll: "up" | "down"; id?: number; part?: boolean }, takes: number): Promise<Outcome> {
     const still = () => !this.over && takes === this.takes, parts = (v: View) => [v.text, ...(v.frames ?? []).map((f) => JSON.stringify(f)), ...v.elements.map((e) => JSON.stringify({ ...e, more: 0 }))], cut = (v: View) => v.cut || v.frames?.some((f) => f.text.length >= FRAME_TEXT);
@@ -284,7 +285,8 @@ export class Job extends Work {
     let last: Outcome = { result: "done" };
     for (let n = 0; n < SCROLLS && still(); n++) {
       const now = await this.guest.scroll(was.doc, scroll === "down", still, id);
-      if (now.result !== "done" && !n) return now;
+      if (now.result !== "done" && !n) { this.jot("step", `Tried to scroll the page${now.why ? `: ${this.forPerson(now.why)}` : ""}`); return now; }
+      if (!this.scrolled) { this.scrolled = true; this.note("Scrolled through the page"); }
       last = now;
       // Many lists load more only now. At the end, too.
       for (let t = 0; t < 4 && still(); t++) {

@@ -384,7 +384,7 @@ async function startNow(what: string, roles: Roles, client: Caller | null, machi
   if (job?.state.status === "open") {
     const last = job; last.stop("the next job"); await last.finished; await dropped;
   }
-  const at = spaceOf(space); if (!at) throw new Error("This workspace was deleted.");       // never another one instead
+  const at = spaceOf(space); if (!at) throw new Denied("This workspace was deleted.");       // never another one instead
   free(); turn(); let desktop: Desktop | undefined;
   if (machine) { preparing = true; try { desktop = await prepare(machine); } finally { preparing = false; } }
   // Making room and preparing take a moment. What another program was allowed must still be so, and the models must still be the chosen ones, at the same addresses.

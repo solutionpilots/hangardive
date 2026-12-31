@@ -74,6 +74,7 @@ test("taking over, giving back, instructions, other questions and Stop are in th
 test("scrolling is one line for a series, and one that did not happen says so", async () => {
   const run = async (scroll: object) => { let n = 0; const t = setup(async () => (n++ < 2 ? { scroll: "down" } : null), null, {}, { scroll }); await t.job.finished; return t.texts("step"); };
   assert.deepEqual(await run({ ok: false, why: "another page is open" }), Array(2).fill("Tried to scroll the page: another page is open")); assert.deepEqual(await run({}), ["Scrolled through the page"]);
+  let n = 0; assert.deepEqual(await run({ get ok() { return n++ > 0; }, why: "it moved" }), ["Tried to scroll the page: it moved", "Scrolled through the page"]);
 });
 test("a saved login is named with its website, and what it filled in is in no line, also not in one from before", async () => {
   const login = { id: "l", name: "Shop", sites: [SITE], source: "keychain" as const, ref: "r" }; let n = 0, clean = false, written = Infinity;
