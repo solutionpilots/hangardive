@@ -11,16 +11,16 @@ export type Style = keyof typeof STYLES;
 /** `decides`: those of the models that only answer typed questions with probabilities, such as Jev and Laya. They can check, but not act. With the style "systemone" that is all of them.
  *  `cloud`: those that Ollama on this Mac only passes on, and to which server, see `passedTo`.
  *  `listed`: the provider sent the list of its models itself. */
-export type Provider = { id: string; name: string; style: Style; url: string; models: string[]; decides?: string[]; cloud?: Record<string, string>; listed?: boolean; prices?: Record<string, [number, number]> };
-/** What one request took: tokens in and out, and the cost in USD if the provider says it. `guessed`: it did not say how many, so they are estimated from the text. */
-export type Usage = { input: number; output: number; cost?: number; guessed?: boolean };
+export type Provider = { id: string; name: string; style: Style; url: string; models: string[]; decides?: string[]; cloud?: Record<string, string>; listed?: boolean; prices?: Record<string, [number, number] | [number, number, number, number]> };
+/** What one request took: tokens in and out, and the cost in USD if the provider says it. `read` and `write`: the part of the input that came from or went into a cache, as Anthropic counts it. `guessed`: it did not say how many, so they are estimated from the text. */
+export type Usage = { input: number; output: number; cost?: number; guessed?: boolean; read?: number; write?: number };
 /** Called right before every request goes out, and throws if the job may make none. What it returns hears once what that request took. */
 export type Spend = () => ((u: Usage) => void) | void;
 /** About four characters are a token, and a picture of a screen about so many. Only for what the provider does not say. */
 const PICTURE_TOKENS = 1600, tokens = (chars: number) => Math.ceil(chars / 4);
 /** Counts the requests of one question, one after the other, and collects what each says about itself. */
 function meter(spend: Spend | undefined, text: number, picture: boolean) {
-  let report = spend?.(), input: number | undefined, output: number | undefined, cost: number | undefined, got = 0, refused = false;
+  let report = spend?.(), input: number | undefined, output: number | undefined, cost: number | undefined, read = 0, write = 0, got = 0, refused = false;
   const n = (x: unknown) => (typeof x === "number" && x >= 0 && Number.isFinite(x) ? x : undefined);
   const m = {
     add(t: string) { got += t.length; },
@@ -28,20 +28,20 @@ function meter(spend: Spend | undefined, text: number, picture: boolean) {
     read(u: any) {
       if (!u) return;
       const i = n(u.input_tokens ?? u.prompt_tokens ?? u.prompt_eval_count);
-      if (i !== undefined) input = i + (n(u.cache_creation_input_tokens) ?? 0) + (n(u.cache_read_input_tokens) ?? 0);
+      if (i !== undefined) { write = n(u.cache_creation_input_tokens) ?? 0; read = n(u.cache_read_input_tokens) ?? 0; input = i + write + read; }
       output = n(u.output_tokens ?? u.completion_tokens ?? u.eval_count) ?? output;
       const fee = n(u.cost); if (fee !== undefined) cost = fee + (u.is_byok ? n(u.cost_details?.upstream_inference_cost) ?? 0 : 0);
     },
-    /** A request the provider turned down cost nothing. */
-    failed(e: unknown) { refused = !!statusOf(e) && !got; },
+    /** A request the provider turned down cost nothing. Any other end without an answer may have cost all the same, also a 504: the request had gone out. */
+    failed(e: unknown) { const at = statusOf(e) ?? 0; refused = at >= 400 && at < 500 && at !== 408 && !got; },
     done() {
       if (!report) return;
       const guess = input === undefined || output === undefined;
-      report(refused && input === undefined ? { input: 0, output: 0 } : { input: input ?? tokens(text) + (picture ? PICTURE_TOKENS : 0), output: output ?? tokens(got), ...(cost === undefined ? {} : { cost }), ...(guess ? { guessed: true } : {}) });
+      report(refused && input === undefined ? { input: 0, output: 0 } : { input: input ?? tokens(text) + (picture ? PICTURE_TOKENS : 0), output: output ?? tokens(got), ...(read ? { read } : {}), ...(write ? { write } : {}), ...(cost === undefined ? {} : { cost }), ...(guess ? { guessed: true } : {}) });
       report = undefined;
     },
     /** Before a second request inside the same question. */
-    again() { m.done(); input = output = cost = undefined; got = 0; refused = false; report = spend?.(); },
+    again() { m.done(); input = output = cost = undefined; read = write = got = 0; refused = false; report = spend?.(); },
   };
   return m;
 }
@@ -73,12 +73,18 @@ const CLOUD = /:([^:/]*-)?cloud$/i, MAKER = "ollama.com";
 /** The server that Ollama on this Mac hands this model's requests to. It says so in its list, or the name does. "": none that the app knows of. */
 export const passedTo = (p: Provider, model: string) => (!isLocal(p.url) ? "" : p.cloud && Object.hasOwn(p.cloud, model) ? p.cloud[model] : p.style === "ollama" && CLOUD.test(model) ? MAKER : "");
 type At = { provider: Provider; model: string };
-/** OpenRouter says with every answer what it cost, in dollars. */
-export const sendsCost = (p: Provider) => /openrouter/i.test(p.url);
-/** USD per million tokens, in and out: what the person entered, else the provider's list, else nothing to pay if Ollama on this Mac runs it itself. Null: unknown. */
-export function priceOf(p: Provider, model: string, own?: [number, number]): { input: number; output: number } | null {
-  const at = own ?? (p.prices && Object.hasOwn(p.prices, model) ? p.prices[model] : p.style === "ollama" && !passedTo(p, model) ? [0, 0] : null);
-  return at ? { input: at[0], output: at[1] } : null;
+/** A provider itself, by its host. What it means by its amounts is known only then. */
+const hosted = (url: string, host: RegExp) => { try { const u = new URL(url); return u.protocol === "https:" && host.test(u.hostname); } catch { return false; } };
+/** The only provider known to say its amounts in US dollars. */
+const openRouter = (url: string) => hosted(url, /(^|\.)openrouter\.ai$/);
+/** It says with every answer what it cost. */
+export const sendsCost = (p: Provider) => openRouter(p.url);
+/** USD per million tokens, in and out, also from and into a cache where the list says: what the person entered, else the list of a provider whose unit is known. Null: unknown.
+ *  Anthropic itself takes a tenth of the input price for a read from its cache and a quarter more for a write. Some of its newer models read for less.
+ *  An address on this Mac is not free by itself: what answers there may pass the calls on. */
+export function priceOf(p: Provider, model: string, own?: [number, number]): { input: number; output: number; read?: number; write?: number } | null {
+  const at = own ?? (openRouter(p.url) && p.prices && Object.hasOwn(p.prices, model) ? p.prices[model] : null);
+  return at ? { input: at[0], output: at[1], ...(at.length === 4 ? { read: at[2], write: at[3] } : hosted(p.url, /^api\.anthropic\.com$/) ? { read: at[0] / 10, write: at[0] * 1.25 } : {}) } : null;
 }
 /** Who a model belongs to, for the person. */
 export const reaches = ({ provider: p, model }: At) => { const to = passedTo(p, model); return !to ? p.name : to === MAKER ? "Ollama’s cloud" : `${to} through Ollama`; };
@@ -119,8 +125,8 @@ export function readProvider(x: any): Provider {
   const decides = x.style === "systemone" ? models : Array.isArray(x.decides) ? models.filter((m) => x.decides.includes(m)) : [];
   const cloud = Object.entries(x.cloud && typeof x.cloud === "object" ? x.cloud : {}).filter(([m, to]) => models.includes(m) && typeof to === "string" && /^[\w.:[\]-]{1,253}$/.test(to));
   const listed = new Set(models), amount = (n: unknown) => typeof n === "number" && n >= 0 && n < 1e9;
-  const prices = Object.entries(x.prices && typeof x.prices === "object" ? x.prices : {}).filter(([m, v]) => listed.has(m) && Array.isArray(v) && v.length === 2 && v.every(amount));
-  return { id: text(x.id, "The id", 60), name: text(x.name, "The name", 60), style: x.style, url: readUrl(x.url), models, ...(prices.length ? { prices: Object.fromEntries(prices) as Record<string, [number, number]> } : {}), ...(decides.length ? { decides } : {}), ...(cloud.length ? { cloud: Object.fromEntries(cloud) as Record<string, string> } : {}), ...(x.listed === true ? { listed: true } : {}) };
+  const prices = Object.entries(x.prices && typeof x.prices === "object" ? x.prices : {}).filter(([m, v]) => listed.has(m) && Array.isArray(v) && (v.length === 2 || v.length === 4) && v.every(amount));
+  return { id: text(x.id, "The id", 60), name: text(x.name, "The name", 60), style: x.style, url: readUrl(x.url), models, ...(prices.length ? { prices: Object.fromEntries(prices) as Provider["prices"] } : {}), ...(decides.length ? { decides } : {}), ...(cloud.length ? { cloud: Object.fromEntries(cloud) as Record<string, string> } : {}), ...(x.listed === true ? { listed: true } : {}) };
 }
 /** The same for what a person typed or pasted, where the address may have an ending too many. */
 export function readTyped(x: any): Provider { const p = readProvider(x); return { ...p, url: readUrl(p.url.replace(ENDS[p.style], "")) }; }
@@ -175,7 +181,8 @@ export async function listModels(p: Provider, key: string, timeout = 10000): Pro
     const decides = names(data.filter((m) => gives(m, "decisions") && !gives(m, "text"))).sort();
     // A price per token, as OpenRouter writes it. One that varies is written as a negative number and left out.
     const per = (x: unknown) => { const n = typeof x === "string" && x ? Number(x) * 1e6 : NaN; return n >= 0 && n < 1e9 ? Math.round(n * 1e6) / 1e6 : null; };
-    const prices = Object.fromEntries(data.flatMap((m) => { const i = per(m?.pricing?.prompt), o = per(m?.pricing?.completion); return typeof m?.id === "string" && i !== null && o !== null ? [[m.id, [i, o] as [number, number]]] : []; }));
+    const price = (m: any) => { const p = m?.pricing, at = [per(p?.prompt), per(p?.completion)], cache = [per(p?.input_cache_read), per(p?.input_cache_write)]; return at.includes(null) ? null : [...at, ...(cache.includes(null) ? [] : cache)] as [number, number]; };
+    const prices = !openRouter(p.url) ? {} : Object.fromEntries(data.flatMap((m) => { const at = price(m); return typeof m?.id === "string" && at ? [[m.id, at]] : []; }));
     return { models: [...names(data.filter((m) => gives(m, "text") && m.supported_parameters?.includes("structured_outputs") && !/:batch$/.test(m.id))).sort().slice(0, MOST - decides.length), ...decides], decides, ...(Object.keys(prices).length ? { prices } : {}) };
   }
   // Others only send names. These words stand for models that do not write text.

@@ -1,11 +1,17 @@
 // The two models of a job: one proposes the next step, the other judges each step. Both only ever return data.
 import { ask, decide, hasForm, isLocal, isShare, modelError, type Provider, type Question, type Typed, type Spend } from "./models.ts";
 import type { Action, Facts, Outcome, View } from "./guest.ts";
+import type { Priced } from "./work.ts";
 import { HIDDEN, marked } from "./numbers.ts";
 import type { Judge, Opinion, Planner, Previous, Step } from "./job.ts";
 import type { Claim } from "./proof.ts";
 
 /** `spend`: every request to it is counted there first, see `Work.spend`. */
+/** A role as a model whose requests count. The request, its price and its count are of the choice of one moment; what a pause asks about later is the choice of then. */
+export function counted<M extends Omit<Model, "spend">>(role: () => M, priced: (m: M) => Priced, spend: (of: Priced) => ReturnType<Spend>): M & Pick<Model, "spend"> {
+  const m = role();
+  return { ...m, spend: () => spend({ ...priced(m), now: () => priced(role()) }) };
+}
 export type Model = { provider: Provider; model: string; key: string; spend?: Spend };
 export type Ask = (m: Model, q: Question, timeout: number, signal: AbortSignal) => Promise<unknown>;
 /** Asks the model itself. Whoever counts the calls wraps it. */

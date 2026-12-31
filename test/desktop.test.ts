@@ -106,17 +106,28 @@ describe("a job on a machine", { concurrency: true }, () => {
     const brain = loopWith(() => ({ spend: () => t.job.spend("acts") }) as any, undefined, async (m, _q, add) => { m.spend?.(); add(answers[sent++]!); });
     const judge: Judge = async () => { t.job.spend("checks"); return { level: "harmless", covered: true, why: "" }; };
     t = setup(null, { think: brain, judge, calls: 1 });
-    const stands = async (limit: number, calls: number) => {
+    const stands = async (limit: number, calls: number, out = /^$/) => {
       await t.until("paused");
       assert.equal(t.job.state.notice, `This job reached its limit of ${limit} model call${limit === 1 ? "" : "s"}. Continue allows 1 more.`);
       const went = new Set<Status>(), look = () => { went.add(t.job.state.status); }; t.job.on("state", look);
-      t.job.resume(); await sleep(300); assert.deepEqual([...went, t.job.state.status, sent, t.keys()], ["paused", calls, ""]); t.job.off("state", look);
+      t.job.resume(); await sleep(300); assert.deepEqual([...went, t.job.state.status, sent], ["paused", calls]); assert.match(t.keys(), out); t.job.off("state", look);
     };
     await stands(1, 1);                                     // the acting model wanted the second call
-    t.job.goOn(); await stands(2, 2);                       // the checker wanted the third: the click did not happen, and the job does not count it as refused
+    t.job.goOn(); await stands(2, 2);                       // the checker wanted the third: the step waits, and the job does not count it as refused
+    t.job.goOn(); await stands(3, 2, /^left@/);         // its check follows without planning again, and the click goes out
     t.job.goOn(); await t.job.finished;
-    assert.deepEqual([t.job.state.status, t.job.state.answer, sent], ["done", "ok", 3]); assert.deepEqual(t.job.state.used, { acts: { calls: 3, tokens: 0, cost: 0, unpriced: 0, guessed: 0 }, checks: { calls: 0, tokens: 0, cost: 0, unpriced: 0, guessed: 0 } });
+    assert.deepEqual([t.job.state.status, t.job.state.answer, sent], ["done", "ok", 3]); assert.deepEqual(t.job.state.used, { acts: { calls: 3, tokens: 0, cost: 0, unpriced: 0, guessed: 0 }, checks: { calls: 1, tokens: 0, cost: 0, unpriced: 0, guessed: 0 } });
   });
+test("a step on a machine that waited at a limit does not go out if the screen changed meanwhile, or the person took over", async () => {
+  for (const how of ["screen", "takeover"]) {
+    let t!: ReturnType<typeof setup>;
+    const judge: Judge = async () => { t.job.spend("checks"); return { level: "harmless", covered: true, why: "" }; };
+    t = setup([['click "File"', "done ok"], ["done ok"]], { judge, calls: 1 }); t.job.spend("acts");
+    await t.until("paused");
+    if (how === "screen") t.show(LOSE); else { t.job.take(); t.job.give(); await sleep(100); }
+    t.job.goOn(); await t.until("paused", "done", "waiting"); await sleep(100); assert.equal(t.keys(), "", how); t.job.stop(); await t.job.finished;
+  }
+});
 test("no more pictures while waiting for an answer or paused", async () => {
   const t = setup([["click 500 440", "done ok"]], { screen: LOSE });
   await t.until("waiting");
