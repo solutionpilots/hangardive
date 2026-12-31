@@ -152,6 +152,7 @@ export class Pages {
       if (!whole(t.folded, i, i + x.length)) continue;
       const from = place(t.units, i), to = place(t.units, i + x.length); if (from < 0 || to < 0) continue;
       const text = t.text.slice(from, to); if (this.ways(text).folded === x) return { text, low: x.toLowerCase() };
+      this.places += x.length;                               // looking for the numbers in it takes longer than the rest
     }
     return null;
   }

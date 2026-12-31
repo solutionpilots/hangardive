@@ -129,6 +129,10 @@ test("a quote never begins where the number in it would no longer be known as on
     for (const [quote, is] of [[`pay?to=${code}${name} to pay`, `pay?to=${code}${number} to pay`], [`${name} to pay`, `${number} to pay`]]) { const [q] = claim(quote).quotes; assert.equal(q.text, is); assert.ok(!n.over(q.text).includes(number)); }
   }
 });
+test("a page with endless places where a number would be cut does not hold up the app", () => {
+  const { p, see } = both(); for (let i = 0; i < 8; i++) see(page(`${i} ${`%20${CARD} `.repeat(550)}`, `https://shop.example/${i}`)); const text = `${"20<card number 1> %".repeat(40)}20<card number 1>`;
+  const start = performance.now(); assert.deepEqual(quotes(p, ...Array.from({ length: 25 }, () => text)), []); assert.ok(performance.now() - start < 1000, `${performance.now() - start} ms`);
+});
 test("a page that writes such a name itself is no source for the number, and hides nothing the model has not read", () => {
   const { p, see } = both(); see(page(`Pay to ${IBAN}`)); see(page("We confirm <IBAN 1> as paid", "https://shop.example/fake")); assert.deepEqual(quotes(p, "We confirm <IBAN 1>"), []);
   const cut = both(); cut.see(page(`${IBAN} and ${CARD} first. Then the rest`), (v) => ({ text: v.text.slice(0, v.text.indexOf(" Then")) })); assert.deepEqual(quotes(cut.p, "Then the rest", "<card number 1> first", "the rest").map((q) => q.text), [`${CARD} first`]);
