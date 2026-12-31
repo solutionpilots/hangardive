@@ -45,6 +45,22 @@ A word in braces is a field: “Get the invoice from {provider} for {month}.” 
 
 **Change**, **Duplicate** and **Delete** are beside each of your templates. Three examples come with the app: look something up on a website, compare a price, list open invoices. They use the models that are chosen when you start them. Templates are kept encrypted on your Mac. Other programs cannot see or start them.
 
+## Schedules
+
+A schedule starts a template once a week, on one day at one time. Open **Schedules** above the list of jobs, press **New Schedule**, choose a template and fill in its fields. You can have several. For now they run in the browser and its workspaces only, not on a machine.
+
+**HangarDive has to be open and your Mac awake.** It does not open at login. A time at which the app was closed or the Mac asleep, or that is more than five minutes past, is shown as skipped and not made up for. So is a run that falls asleep with the Mac while it gets ready, or that could not start within five minutes although no other job was in its way. **Run Now** starts it when you want.
+
+**What you confirm.** Before you save, you see what a run does, what it may do without asking you, both models, whether their price is known and which limits of [calls and money](#what-a-job-costs-and-its-limits) a run has. With saved logins that sign in without asking, or kept sign-ins, saving takes Touch ID. A run never does more than "Auto", also in a workspace that allows everything, and "Everything allowed" cannot be chosen for it while it runs. If the template, the workspace, a model or one of these logins changes, also only the password you saved for it (what you change inside 1Password itself is not seen), or a model or its key is gone, the schedule stops with the reason and takes nothing else instead. **Change** it and save it again.
+
+**A run.** Nothing is approved because you are not there. A run asks as every job does, waits and tells you. If you do not answer within 24 hours, it ends, and earlier steps may have run. Sleep and a locked Mac count, and an answer that comes later approves nothing. It is told the date of its scheduled day, so that “last month” works. It waits under **Next** like any job, and never closes a page you can still ask about. After the answer it ends at once.
+
+- **One at a time.** While a run waits or runs, the next one of the same schedule is skipped, and so is a planned time that fell into a run. No date runs twice by itself, also in another time zone or after a change.
+- **Outcome unclear.** After [an unclear outcome](#outcome-unclear) of its run, or a run that was cut off because the app ended, a schedule starts no more until you press **Checked**. And no schedule starts while any job in the list is unclear and not checked, also after you quit: open that job and press **Checked, Continue**. If some earlier jobs could not be read when HangarDive started, one of them may be unclear: no schedule starts until you have pressed **I Have Looked** under **Schedules**.
+- **Last result.** If a run says the same as the last successful one, the list says "Nothing changed" and you get no notification. A table is compared row by row in any order, other text only word for word, so an answer in new words counts as new.
+
+**Pause**, **Change** and **Delete** also take a waiting run off the list. A paused schedule has no **Run Now**. Schedules are kept encrypted on your Mac. If their file cannot be read, nothing starts by itself. Other programs cannot see, make or change them.
+
 ## What a job costs, and its limits
 
 Below the steps you see for each of the two models how often the job asked it, how many tokens that took and about what it cost. All amounts are estimates. What your provider bills can differ.
@@ -106,7 +122,7 @@ One job runs at a time. You can write the next ones meanwhile: press **New job**
 - **After an answer.** Below the list you choose what happens to the page of an answer while jobs wait. **Start the next job right away** closes it. **Keep the page open** leaves it there, so that you can ask more: the next job starts when you press **Finish**, or after 15 minutes without a question. A new job you write meanwhile lines up, too. HangarDive remembers the choice.
 - **Outcome unclear.** If nobody knows whether the last step of a job [happened](#outcome-unclear), no other job starts by itself, so that nothing is done twice. The list shows the step. Look whether it happened, then press **Checked, Continue**.
 
-The list, a pause and the stop after an unclear outcome last until you quit the app. After that a program can hand over jobs again, so check an unclear step before you quit; the job stays in the list with it. HangarDive asks before it quits if jobs are waiting. It does not ask when you log out or shut down the Mac.
+The list, a pause and the stop after an unclear outcome last until you quit the app. After that a program can hand over jobs again, so check an unclear step before you quit; the job stays in the list with it. Only [schedules](#schedules) go on waiting until you have checked it. HangarDive asks before it quits if jobs are waiting. It does not ask when you log out or shut down the Mac.
 
 ## Taking over
 
