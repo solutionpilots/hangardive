@@ -362,6 +362,7 @@ const did = `onclick="event.preventDefault();fetch('/did')"`, AROUND: Record<str
   "a hidden button": ["View invoice", `<button type="button" id="b" style="display:none" ${did}>Pay now</button><label for="b" role="button">View invoice</label>`],
   "a button whose words touch those inside it": ["VIEW", `<button type="button" ${did}><span role="button">VIEW</span>PAY NOW</button>`],
   "a button with only a picture": ["View invoice", `<div role="button" ${did}><img alt="Pay now" width="9" height="9"><button type="button">View invoice</button></div>`],
+  "a form with a click of its own": ["View invoice", `<form ${did}>Pay now <button type="button">View invoice</button></form>`],
   "a button that sends elsewhere": ["View invoice", `<form action="/account/delete" method="post" onsubmit="event.preventDefault();fetch('/did')"><input type="submit" id="s" value="x" hidden></form><label for="s" role="button">View invoice</label>`],
 };
 for (const [what, [label, html]] of Object.entries(AROUND)) test(`a harmless label does not hide what its click sets off: ${what}`, async () => {
@@ -382,10 +383,12 @@ test("an ordinary click does not ask because of what stands around it", async ()
     <div role="button"><button type="button">Preview</button> <button type="button">Remove</button></div>
     <div onclick="void 0" style="display:contents"><span style="visibility:hidden">Pay later</span><svg width="9" height="9" id="svg"></svg><button type="button">View model</button></div><script>svg.append(document.createElementNS('http://www.w3.org/2000/svg', 'slot'))</script>
     <fieldset disabled><button type="button" id="off">Send update</button></fieldset><label for="off" role="button">Show dates</label>
+    <a href="#d"><img alt="Pay later" style="display:none"><button type="button">Weigh</button></a><div role="button"><img alt="Pay later" width="9" height="9" style="visibility:hidden"><button type="button">Turn over</button></div>
+    <button type="button" style="display:contents"><span style="visibility:hidden">Pay later</span><span role="button">Spin</span></button><form onclick="void 0"><label>Pay with <input name="w"></label><button type="button">Fold</button></form>
     <a href="#c"><h3>Pay in installments</h3><button type="button">Zoom</button></a>
     <form onclick="void 0"><input name="title"><button type="button">Resize</button></form>
     <div role="button">Invoice 8 <button type="button">Show more</button></div><a href="#b"><button type="button">Overview</button></a><p>Delete, pay, send</p>`;
-  const labels = ["Details", "Compare", "conditions of use", "Hide panel", "Preview", "View model", "Show dates", "Zoom", "Resize", "Show more", "Overview"]; let n = 0;
+  const labels = ["Details", "Compare", "conditions of use", "Hide panel", "Preview", "View model", "Show dates", "Weigh", "Turn over", "Spin", "Fold", "Zoom", "Resize", "Show more", "Overview"]; let n = 0;
   const r = await run("/ordinary", async (v) => (n < labels.length ? { id: id(v, labels[n++]) } : null), undefined, true, fine);
   assert.deepEqual([r.asked, r.job.state.status, n], [[], "done", labels.length], r.job.state.why);
 });
@@ -395,6 +398,8 @@ test("the same words around it are not the same button: what was allowed for the
   const all = [...new Map(seen.map((a) => [a.id, a])).values()]; assert.equal(all.length, 2); assert.deepEqual(all[0].facts.also, [["button", "Send update (Go on)"]]); assert.notEqual(all[0].facts.same, all[1].facts.same);
 });
 test("an approved sign-in does not cover another button around its own", async () => {
-  PAGES["/wrapped"] = `<form action="/code" method="post"><label>User <input name="user"></label><label>Password <input name="password" type="password"></label><div role="button">Send update <button>Log in</button></div></form>`; let n = 0;
-  const r = await run("/wrapped", async (v) => (n++ < 2 ? { id: id(v, n === 1 ? "User" : "Password"), act: { do: "login", text: "Shop" } } : n === 3 ? { id: id(v, "Log in") } : null), undefined, true, fine); assert.deepEqual(r.asked, ["login User", "click Log in"], r.job.state.why);
+  for (const [words, asked] of [["Send update", ["login User", "click Log in"]], ["Account tools", ["login User"]]] as const) {
+  PAGES["/wrapped"] = `<form action="/submit" method="post"><label>User <input name="user"></label><label>Password <input name="password" type="password"></label><div role="button">${words} <button>Log in</button></div></form>`; let n = 0;
+  const r = await run("/wrapped", async (v) => (n++ < 2 ? { id: id(v, n === 1 ? "User" : "Password"), act: { do: "login", text: "Shop" } } : n === 3 ? { id: id(v, "Log in") } : null), undefined, true, fine); assert.deepEqual(r.asked, asked, r.job.state.why);
+  }
 });
