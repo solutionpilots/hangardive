@@ -6,7 +6,7 @@ import type { Action, Facts, Input, Outcome } from "./guest.ts";
 import type { Ask, Extra, Judge, Opinion, State, Status } from "./job.ts";
 import { Veil } from "./logins.ts";
 import type { Proof } from "./proof.ts";
-import { Numbers, WHOLE_NUMBERS } from "./numbers.ts";
+import { Numbers } from "./numbers.ts";
 import { MODES, sameAction, type Mode, type Verdict } from "./rules.ts";
 
 export const UNANSWERED = "Nobody answered for 30 minutes.";
@@ -125,7 +125,7 @@ export abstract class Work extends EventEmitter {
   protected forModels<T>(x: T): T { return this.veil.over(x, "", this.numbers ?? undefined); }
 
   /** What the app keeps of a page for the person, such as quotes: without what a saved login filled in, but with whole numbers, so that `forModels` still finds each one if a part of it goes to a model or another program. */
-  protected forPerson<T>(x: T): T { return this.veil.over(x, "", this.numbers ? WHOLE_NUMBERS : undefined); }
+  protected forPerson<T>(x: T): T { return this.veil.over(x, "", this.numbers ?? undefined, true); }
 
   /** For the list of earlier jobs, which is written to disk: without what a saved login filled in, also if a page or a model repeated it. */
   listed(): State { return this.kept ?? this.hidden(); }
