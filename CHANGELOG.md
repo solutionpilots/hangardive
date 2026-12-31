@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- Settings, Models has **Set Up** for local models with Ollama: it checks this Mac, suggests only a pair of models that did all of our test jobs right, shows the size of the download and sets both after loading them. So far no local pair has done that, and the app says so
+- A workspace can ask before text goes to a new website. The question shows the website and the whole text; allow it once, for the job, or for good in the list “May receive text”. It is off at first, under Settings, Workspaces. The app cannot see where scripts or redirects send a text
+- Settings, Models has **Set Up** for local models with Ollama: it checks this Mac, suggests only a pair of models that did all of our test jobs right, shows the size of the download and sets both after loading them. No pair of local models is suggested yet, and the app says so
 
 ## 0.4.0 (2026-12-31)
 

@@ -15,13 +15,15 @@ Add one in **Settings, Workspaces**, and choose it next to the job, under **On**
 | **Questions** | Ask about everything, Auto, or Everything allowed, see [Approvals](approvals.md) |
 | **Words that always ask** | In addition to those under Approvals |
 | **Logins** | For each one: off, asks each time, or signs in without asking. The last needs Touch ID. With “Ask about everything”, and with Auto in jobs from other programs, it asks all the same. A login you add later is off here until you switch it on. One you enter in a job of this workspace is on here at once, and in Default |
+| **Text to new websites** | Goes there like any other step, or asks you first, see [Approvals](approvals.md#text-to-new-websites). Off at first |
+| **May receive text** | Only with that question on: the websites that need no question, such as `example.com, www.example.com` |
 | **Bank and card numbers** | Hidden from the models unless you switch that off, see [below](#bank-and-card-numbers) |
 | **Models** | The same as everywhere, or two of its own. If one of its own is no longer available, no job starts here until you choose again |
 | **Other programs** | Which connected programs may hand over jobs here, see [Other programs](other-programs.md) |
 
 If you take away a workspace, the program can still read the results of its own jobs as long as it may use HangarDive.
 
-Default has the instructions, the two settings for staying signed in and the one for bank and card numbers on this page. The rest of it is under Machines, Approvals, Logins and Models. Saved machines have settings of their own and use no workspace.
+Default has the instructions, the two settings for staying signed in and those for text to new websites and for bank and card numbers on this page. The rest of it is under Machines, Approvals, Logins and Models. Saved machines have settings of their own and use no workspace.
 
 ## Staying signed in
 

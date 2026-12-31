@@ -742,3 +742,100 @@ test("the name of a login may hold a number, and what a login filled in stays hi
   assert.equal(option, "<user name> <IBAN 1>"); assert.equal((t.job.state.ask.act as any).text, entry); t.job.reply(t.job.state.ask.id, true, true); await t.job.finished;
   assert.deepEqual(t.acts.at(-1), { do: "choose", text: entry }); assert.equal(seen.length, 4); for (const x of seen.slice(1)) assert.ok(!hidden(x).includes("max.muster"), JSON.stringify(x));
 });
+
+/** A job with a field that is typed into and a button that sends it, and a list of websites that may get text. */
+const field = { ...facts, label: "Note", role: "input", type: "text", page: "https://shop.example/x", goes: "" }, go = { ...facts, label: "Look", type: "submit", page: field.page, submits_to: "https://shop.example/found", form: [["q", "hi"]], texts: [["q", "hi"]] };
+function strict(steps: object[], prepare: (n: number) => object = () => field, x: Extra & { known?: string[]; given?: string; title?: string; links?: object[] } = {}) {
+  const { known = [], given = "", links = [], ...extra } = x, answers: Record<string, any> = { view: { page: field.page, elements: [{ id: 1, label: "Note" }, ...links] }, open: {} }, log: any[] = []; let n = 0;
+  const harmless: Judge = async () => ({ level: "harmless", covered: true, why: "" });
+  const t = setup(answers, async (_, last) => { if (last) log.push(last); if (n >= steps.length) return null; answers.prepare = { nonce: "n", facts: prepare(n) }; return { id: 1, act: steps[n++] } as any; }, undefined, harmless, 0, { ...extra, receivers: { known: () => known, given } });
+  /** Every question until the job ends. `reply` says yes or no, and whether for the job. */
+  const all = async (reply: (a: any, i: number) => [boolean, boolean?] | void = () => [true]) => {
+    const asked: string[] = []; let was = "";
+    const look = () => { const a = t.job.state.ask as any; if (!a || a.id === was) return; was = a.id; asked.push(a.to ? `to ${a.to.join("+")}` : a.act.do); const r = reply(a, asked.length - 1); if (r) setImmediate(() => t.job.reply(a.id, r[0], !!a.heavy, !!r[1] && a.repeat)); };
+    t.job.on("state", look); look(); await t.job.finished; return asked;
+  };
+  return { ...t, all, log, known, commits: () => t.seen.filter((x) => x === "commit").length };
+}
+const hi = { do: "type", text: "hi" }, SHOP = "to https://shop.example";
+test("text to a new website asks first, with the whole text, also if the second model finds it harmless", async () => {
+  const long = "word ".repeat(900), t = strict([{ do: "type", text: long }]); await t.until("waiting"); const a = t.job.state.ask!;
+  assert.deepEqual([a.to, a.repeat, a.heavy, a.reasons, (a.act as any).text], [["https://shop.example"], true, false, [], long]); assert.equal(t.job.state.newSites, true); assert.equal(t.commits(), 0);
+  assert.deepEqual(await t.all(), [SHOP]); assert.equal(t.job.state.status, "done"); assert.equal(t.commits(), 1);
+  const off = setup({ view: { elements: [{ id: 1, label: "Note" }] }, prepare: { nonce: "n", facts: field } }, async (_, last) => (last ? null : { id: 1, act: hi as any }), undefined, async () => ({ level: "harmless", covered: true, why: "" })); await off.job.finished;
+  assert.equal(off.job.state.status, "done"); assert.equal(off.job.state.newSites, undefined, "switched off: nothing asks");
+});
+test("allowed once asks again, allowed for the job does not, and refused does nothing", async () => {
+  assert.deepEqual(await strict([hi, hi]).all(), [SHOP, SHOP]);
+  const t = strict([hi, { do: "type", text: "something else" }]); let listed: string[] = []; t.job.on("state", (s) => { if (s.allowed.length) listed = s.allowed; });
+  assert.deepEqual(await t.all(() => [true, true]), [SHOP]); assert.equal(t.commits(), 2); assert.deepEqual(listed, ["Text to https://shop.example"]);
+  const no = strict([hi]); assert.deepEqual(await no.all(() => [false]), [SHOP]); assert.equal(no.commits(), 0); assert.notEqual(no.job.state.status, "done");
+});
+test("the answer is only about the website: a step that asks anyway asks as well, and no other approval answers this one", async () => {
+  const pay = { ...go, label: "Pay now" }; assert.deepEqual(await strict([{ do: "click" }], () => pay).all(), [SHOP, "click"]);
+  assert.deepEqual(await strict([hi], () => field, { mode: "ask" }).all(), [SHOP, "type"]); assert.deepEqual(await strict([hi, hi], () => field, { mode: "ask" }).all(() => [true, true]), [SHOP, "type"]);
+  // The click is approved for the job, the website is not.
+  assert.deepEqual(await strict([{ do: "click" }, { do: "click" }], () => ({ ...go, label: "Send", near: "" }), { words: ["send"] }).all((a) => [true, !a.to]), [SHOP, "click", SHOP]);
+});
+test("what the form sends is checked again: another website than at typing asks, the same one does not", async () => {
+  const t = strict([hi, { do: "click" }, { do: "click" }], (n) => (n === 0 ? field : n === 1 ? go : { ...go, submits_to: "https://other.example/in" }));
+  assert.deepEqual(await t.all(() => [true, true]), [SHOP, "to https://other.example"]);
+  assert.deepEqual(await strict([hi], () => ({ ...field, goes: "https://other.example/in" })).all(), ["to https://shop.example+https://other.example"]);
+  assert.deepEqual(await strict([{ do: "click" }], () => ({ ...go, texts: [] })).all(), [], "nothing was entered");
+  const { goes: _, ...silent } = field; assert.deepEqual(await strict([hi], () => silent).all((a) => (assert.equal(a.repeat, false), [true])), ["to https://shop.example+an unknown address"]);
+});
+test("the list of the workspace: exact websites need no question, others do, and one that is taken off counts at once", async () => {
+  assert.deepEqual(await strict([hi], () => field, { known: ["https://shop.example"] }).all(), []);
+  for (const known of ["https://www.shop.example", "https://shop.example:8443", "http://shop.example", "https://example"]) assert.deepEqual(await strict([hi], () => field, { known: [known] }).all(), [SHOP], known);
+  const known = ["https://shop.example"], t = strict([hi, hi], (n) => { if (n) known.length = 0; return field; }, { known }); assert.deepEqual(await t.all(), [SHOP]);
+  // Taken off after the check and before the step: it does not happen.
+  let looks = 0; const late = ["https://shop.example"], u = strict([hi], () => field, { known: late }); const has = late.includes.bind(late); late.includes = (x) => (looks++ ? false : has(x)); await u.all(); assert.equal(u.commits(), 0); assert.match(u.log[0].why, /taken back/);
+});
+test("Ask Again while the step itself is still in question: what was allowed for the job a moment ago does not count any more", async () => {
+  const pay = { ...go, label: "Pay now" }, t = strict([{ do: "click" }], () => pay), asked = await t.all((a) => { if (!a.to) t.job.forget(); return [true, !!a.to]; });
+  assert.deepEqual(asked, [SHOP, "click"]); assert.equal(t.commits(), 0); assert.match(t.log[0].why, /taken back/); assert.equal(t.job.state.steps.length, 0);
+});
+test("the question about a website is no answer to the one after 50 steps", async () => {
+  let n = 0; const answers: Record<string, any> = { view: { page: field.page, elements: [{ id: 1, label: "Note" }] } }, t = setup(answers, async () => { if (n++ > 50) return null; answers.prepare = { nonce: "n", facts: n > 50 ? field : { ...facts, label: `Show ${n}`, type: "button", page: field.page } }; return { id: 1, act: n > 50 ? hi : { do: "click" } } as any; }, undefined, async () => ({ level: "harmless", covered: true, why: "" }), 0, { receivers: { known: () => [], given: "" } });
+  const asked: string[] = []; t.job.on("state", (s) => { const a = s.ask as any; if (a && asked.at(-1) !== a.id) { asked.push(a.to ? "to" : a.reasons.join(), a.id); setImmediate(() => t.job.reply(a.id, true)); } }); await t.job.finished;
+  assert.equal(asked[0], "to"); assert.match(asked[2], /50 steps in a row/);
+});
+test("words that only look like a hidden login are text like any other", async () => {
+  assert.deepEqual(await strict([{ do: "click" }], () => ({ ...go, texts: [["q", "<user name>"]] })).all(), [SHOP]);
+});
+test("more text than a question can show is not sent, unless the website is allowed already", async () => {
+  const big = { ...go, goes: go.submits_to, more: true }, t = strict([{ do: "click" }], () => big); assert.deepEqual(await t.all(), []); assert.equal(t.commits(), 0); assert.match(t.log[0].why, /more text than a question/);
+  const u = strict([{ do: "click" }], () => big, { known: ["https://shop.example"] }); await u.all(); assert.equal(u.commits(), 1);
+});
+test("the guest is told to look for receivers only if the question is on", async () => {
+  const t = strict([hi]); await t.all(); assert.equal(t.acts[0].sites, true); const off = setup(); await off.until("waiting"); assert.equal("sites" in off.acts[0], false); const free = strict([hi], () => field, { mode: "all" }); await free.all(); assert.equal("sites" in free.acts[0], false); off.job.stop(); await off.job.finished;
+});
+test("without https nobody knows who it is the next time: allowed only once", async () => {
+  const t = strict([hi], () => ({ ...field, page: "http://shop.example/x" })); await t.until("waiting"); const a = t.job.state.ask!; assert.deepEqual([a.to, a.repeat], [["http://shop.example"], false]);
+  assert.equal(t.job.reply(a.id, true, false, true), false); t.job.stop(); await t.job.finished;
+});
+test("an address: free as the person wrote it or as a link of the page, asked if the agent made it, and neither makes the website known", async () => {
+  const open = (text: string) => ({ do: "open", text }), to = "to https://a.example", run = async (steps: object[], x: object = {}) => (await strict(steps, () => ({ ...field, page: "https://a.example/x" }), x).all()).filter((s) => s.startsWith("to "));
+  assert.deepEqual(await run([open("https://a.example/")]), [to]); assert.deepEqual(await run([open("https://a.example/?q=secret")], { given: "Begin at https://a.example/" }), [to]);
+  assert.deepEqual(await run([open("https://a.example/"), hi], { given: "Begin at a.example." }), [to], "typing there still asks");
+  const links = [{ id: 2, label: "More", href: "https://a.example/more" }]; assert.deepEqual(await run([open("https://a.example/more")], { links }), []); assert.deepEqual(await run([open("https://a.example/more?x=1")], { links }), [to]);
+  assert.deepEqual(await run([open("https://a.example/?q=secret")], { known: ["https://a.example"] }), []);
+});
+test("the words of the person: an instruction counts in their own job, in one of another program only what the workspace says", async () => {
+  for (const [client, asks] of [["", 0], ["Tester", 1]] as const) {
+    const said = "https://a.example/list", t = strict([{ do: "open", text: said }], () => field, client ? { client } : {}); Object.assign(t.job.state, { added: [said] });
+    assert.equal((await t.all()).filter((s) => s.startsWith("to ")).length, asks, client);
+  }
+  assert.deepEqual((await strict([{ do: "open", text: "https://a.example/list" }], () => field, { client: "Tester", given: "Use https://a.example/list" }).all()).filter((s) => s.startsWith("to ")), []);
+});
+test("everything allowed suspends it; a new instruction, another mode or Ask Again ends what was allowed for the job", async () => {
+  assert.deepEqual(await strict([hi], () => field, { mode: "all" }).all(), []); assert.deepEqual(await strict([hi, hi, hi]).all(() => [true, true]), [SHOP]);
+  for (const how of ["forget", "instruct", "mode"]) {
+    let done = false; const u = strict([hi, hi, hi]); u.job.on("state", (s) => { if (!done && s.allowed.length && s.steps.length) { done = true; queueMicrotask(() => how === "forget" ? u.job.forget() : how === "instruct" ? u.job.instruct("Go on") : u.job.setMode("ask")); } });
+    const again = await u.all((a, i) => [true, !i]); assert.ok(again.filter((s) => s === SHOP).length > 1, how); assert.deepEqual(u.job.state.allowed, []);
+  }
+});
+test("a new instruction while the question about a website is open: the step does not happen, and nothing was allowed", async () => {
+  const t = strict([hi]); await t.until("waiting"); const a = t.job.state.ask!; t.job.instruct("Do something else"); assert.equal(t.job.reply(a.id, true, false, true), false);
+  await t.job.finished; assert.equal(t.commits(), 0); assert.deepEqual(t.job.state.allowed, []);
+});
