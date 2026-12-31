@@ -402,7 +402,7 @@ export const CONTINUE = "Continue tries again. You can choose another model firs
 /** The key as an answer may repeat it: JSON writes a sign with a backslash or as its number, and JSON inside JSON adds more of them. */
 const hidden = (key: string) => new RegExp(key.split("").map((c) => {
   const hex = c.charCodeAt(0).toString(16).padStart(4, "0").replace(/[a-f]/g, (h) => `[${h}${h.toUpperCase()}]`);
-  return `\\\\*(?:${/[a-z0-9]/i.test(c) ? c : `\\${c}`}|u${hex})`;
+  return `\\\\*(?:${/[a-z0-9]/i.test(c) ? c : `\\${c}`}${/[\t\b\f]/.test(c) ? `|${JSON.stringify(c).slice(2, -1)}` : ""}|u${hex})`;
 }).join(""), "g");
 /** One sentence for the person. Never contains the key, also when a server repeats it. */
 export function explain(e: unknown, key: string): string {

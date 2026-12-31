@@ -249,7 +249,8 @@ test("a failure inside an answer counts like any other, with its wait time and t
 });
 test("a key never gets into the reason, also not as it is written in JSON", () => {
   assert.equal(modelError("P", new Error(JSON.stringify({ detail: 'key a"b\\c is wrong' })), 'a"b\\c').message, 'P: {"detail":"key [key] is wrong"}.');
-const key = 'k/a"b\\c+$&', slash = JSON.stringify({ detail: JSON.stringify({ key }).replaceAll("/", "\\/") });
+  assert.equal(modelError("P", new Error('{"key":"k\\\\tx"}'), "k\tx").message, 'P: {"key":"[key]"}.');
+  const key = 'k/a"b\\c+$&', slash = JSON.stringify({ detail: JSON.stringify({ key }).replaceAll("/", "\\/") });
   for (const said of [key, JSON.stringify({ key }), JSON.stringify({ detail: JSON.stringify({ key }) }), slash, `{"key":"${key.replace("/", "\\u002F").replace(/["\\](?!u)/g, "\\$&")}"}`]) { const m = modelError("P", new Error(said), key).message; assert.ok(m.includes("[key]") && !/k\W+a|c\+/.test(m), m); }
 });
 test("the reason for a pause is a whole sentence, also in the words of a provider", () => {
