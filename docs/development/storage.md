@@ -48,7 +48,7 @@ What the machine says about a download is not trusted: names, types and addresse
 
 A program that runs with your own rights on this Mac could swap the folder or the file while a file is being saved. During a job, a download lies on the disk of its machine like everything else the browser keeps, and goes with it.
 
-An attached file (`src/app/attach.ts`) is held the same way, in a folder of its own. It is copied when it is chosen: looked at with `lstat` before it is opened, opened without following a link, and refused if it is not an ordinary file or changes while it is read. A copy belongs to the field, to a waiting job or to a running job, never to two, and goes when it is removed from the field or its job ends. No job outlives the app, so no copy does. The list of jobs keeps only names and sizes.
+An attached file (`src/app/attach.ts`) is held the same way, in a folder of its own. It is copied when it is chosen: looked at with `lstat` before it is opened, opened without following a link, and refused if it is not an ordinary file, if the file that was opened is not the one that was looked at, or if it changes or is saved anew while it is read. A copy belongs to the field, to a waiting job or to a running job, never to two, and goes when it is removed from the field or its job ends. No job outlives the app, so no copy does. The list of jobs keeps only names and sizes.
 
 Versions before 0.4.0 kept no list. Lists of 0.4.0 have no times and no models and are read as they are.
 

@@ -52,7 +52,7 @@ let cur = null, past = [], chosen = "", drawn = "", shownKept = "", shownModels 
 function state(s) {
   // A new job, or one that needs the person, also to check its last step, comes to the front. Not while they write the next one, else its words would go to this job, and not if it only moved up from the queue.
   if (s?.ask && s.ask.id !== cur?.ask?.id || s?.help && !cur?.help) hush();      // a new question ends a recording
-  if ((!voicing || voicing.dropped) && (sending === "job" || running() || !$("what").value.trim() && !chips.length) && (s && s.id !== cur?.id && !s.queued || s?.ask && s.ask.id !== cur?.ask?.id || s?.help && !cur?.help || s?.status === "unclear" && cur?.status !== "unclear")) view(s.id);
+  if ((!voicing || voicing.dropped) && (sending === "job" || running() || !$("what").value.trim() && !chips.length && !copying.has(chosen)) && (s && s.id !== cur?.id && !s.queued || s?.ask && s.ask.id !== cur?.ask?.id || s?.help && !cur?.help || s?.status === "unclear" && cur?.status !== "unclear")) view(s.id);
   const ended = cur && !over(cur) && over(s), before = shownModels, mode = cur?.mode;
   cur = s && { ...s }; draw(); if (ended || before !== (running() ? cur.id : "")) void models();      // a running job may have other models than the next one
   if (running() && mode !== cur.mode) tellAbout();
@@ -60,9 +60,10 @@ function state(s) {
 /** What is written for one page stays there when another one is shown. */
 const drafts = new Map(); let sending = "", meant = "";       // meant: the running job that the words in the field were written for
 let chips = [], heldShown = "";                               // the files in the field, for the job that is being written
+const copying = new Map();                                    // page → the copies under way for its field, one after the other
 function view(id) { if (id === chosen) return; hush(); drafts.set(chosen, [$("what").value, meant, chips]); chosen = id; [$("what").value, meant, chips = []] = drafts.get(id) ?? ["", ""]; showHeld(); }
 /** A page that is gone takes its files with it. */
-const forgetPage = (id) => { for (const f of drafts.get(id)?.[2] ?? []) void window.hangardive.attachRemove(f.id); drafts.delete(id); };
+const forgetPage = (id) => { for (const f of drafts.get(id)?.[2] ?? []) void window.hangardive.attachRemove(f.id); drafts.delete(id); copying.delete(id); };
 /** The job before has not given its answer yet: a new one waits for it. */
 const waits = () => !over(cur) && (cur.status !== "open" || ahead.keep) || ahead.paused || ahead.unclear.length > 0 || ahead.jobs.some((q) => !q.problem);
 let ahead = { jobs: [], paused: false, keep: false, unclear: [] };
@@ -81,7 +82,7 @@ function queue(now) {
     const d = document.createElement("div"), b = document.createElement("button"), t = document.createElement("span"), x = document.createElement("button"); d.role = "listitem";
     t.textContent = q.title; b.append(t); b.title = `${q.title.slice(0, 300)}\n\nClick to change it`; if (q.on || q.problem || q.files) { const s = document.createElement("small"); s.textContent = q.problem || [q.on && `On ${q.on}`, q.files && `With ${q.files} ${q.files === 1 ? "file" : "files"}`].filter(Boolean).join(" · "); s.className = q.problem ? "bad" : ""; t.append(s); }
     b.onclick = async () => { if (q.template) return window.templateAgain(q);      // filled in again: it keeps its models
-      if ($("what").readOnly) return; hush(); view(""); draw(); if ($("what").value.trim() || chips.length) return said(new Error("Send or delete the text here first. Then this job can be changed.")); $("what").readOnly = true; const was = await window.hangardive.unqueue(q.id, true).finally(() => { $("what").readOnly = false; }); if (!was) return; view(""); $("what").value = was.what; chips = was.files ?? []; showHeld(); chosenName = was.on; choosePlace(was.place); };
+      if ($("what").readOnly) return; hush(); view(""); draw(); if ($("what").value.trim() || chips.length || copying.has("")) return said(new Error("Send or delete the text here first. Then this job can be changed.")); $("what").readOnly = true; const was = await window.hangardive.unqueue(q.id, true).finally(() => { $("what").readOnly = false; }); if (!was) return; view(""); $("what").value = was.what; chips = was.files ?? []; showHeld(); chosenName = was.on; choosePlace(was.place); };
     x.className = "remove"; x.textContent = "×"; x.title = "Remove"; x.setAttribute("aria-label", `Remove ${q.title.slice(0, 80)}`); x.onclick = () => window.hangardive.unqueue(q.id);
     const order = document.createElement("div"); order.className = "order"; order.hidden = list.length < 2;
     for (const [up, sign] of [[true, "▴"], [false, "▾"]]) { const o = document.createElement("button"); o.textContent = sign; o.title = up ? "Move up" : "Move down"; o.setAttribute("aria-label", `${o.title}: ${q.title.slice(0, 80)}`); o.dataset.does = `${q.id} ${up}`; o.disabled = up ? !i : i === list.length - 1; o.onclick = () => window.hangardive.moveQueued(q.id, up); order.append(o); }
@@ -487,6 +488,7 @@ const said = (x) => { $("models").textContent = x.message.replace(/^.*?Error: /,
 $("new").onsubmit = async (e) => {
   e.preventDefault(); const t = $("what").value, id = running() ? cur.id : "", from = chosen;
   if (sending || !id && chosenMachine === null) return;
+  if (!id && copying.has(from)) return said(new Error("A file is still being copied. Press Start again when it is listed."));
   if (!id && meant) { meant = ""; return said(new Error("That job has ended. Send it again to start a new job with these words.")); }
   if (id && t.length > 4000) return said(new Error("An instruction can be at most 4,000 characters long."));
   sending = id ? "words" : "job"; const sent = id ? [] : chips.map((f) => f.id);
@@ -511,15 +513,21 @@ function showHeld() {
     li.append(name, size, x); return li;
   }));
 }
-/** `add` copies files. They go to the page that was on show when it was asked for. */
+/** `add` copies files. They belong to the page that was on show when it was asked for, and Start there waits for them. */
 async function attach(add) {
   const no = noFiles(); if (no) return said(new Error(no));
   const at = chosen;
-  try {
-    const { files, no: refused } = await add(chips.map((f) => f.id));
-    if (chosen === at) { chips = [...chips, ...files]; showHeld(); } else { const d = drafts.get(at) ?? ["", ""]; drafts.set(at, [d[0], d[1], [...(d[2] ?? []), ...files]]); }
-    if (refused.length) said(new Error(refused.join(" ")));
-  } catch (e) { said(e); }
+  // After the one before, so that the names and the limits count for all of them.
+  const run = (copying.get(at) ?? Promise.resolve()).then(async () => {
+    try {
+      const { files, no: refused } = await add((chosen === at ? chips : drafts.get(at)?.[2] ?? []).map((f) => f.id));
+      if (!copying.has(at)) for (const f of files) void window.hangardive.attachRemove(f.id);      // the page is gone
+      else if (chosen === at) { chips = [...chips, ...files]; showHeld(); }
+      else { const d = drafts.get(at) ?? ["", ""]; drafts.set(at, [d[0], d[1], [...(d[2] ?? []), ...files]]); }
+      if (refused.length) said(new Error(refused.join(" ")));
+    } catch (e) { said(e); }
+  });
+  copying.set(at, run); await run; if (copying.get(at) === run) copying.delete(at);
 }
 $("attach").onclick = () => attach((ids) => window.hangardive.attachPick(ids));
 // Files dropped on the field are attached. Dropped anywhere else they open nothing.

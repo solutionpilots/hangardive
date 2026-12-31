@@ -1,7 +1,7 @@
 // The files a person attaches to a job: copied when they are chosen, held encrypted, and gone when their job ends.
 // The originals are only read. No path of one is kept or handed on. See docs/development/storage.md.
 import { randomUUID } from "node:crypto";
-import { constants, rmSync } from "node:fs";
+import { constants, rmSync, type Stats } from "node:fs";
 import { lstat, open } from "node:fs/promises";
 import { basename } from "node:path";
 import { ATTACHED_BYTES, MOST_ATTACHED, PART, safeName, type Attached, type Attachments } from "../core/files.ts";
@@ -13,7 +13,10 @@ const ALIAS = Buffer.from("book\0\0\0\0mark\0\0\0\0", "latin1");
 const TOO_MANY = `At most ${MOST_ATTACHED} files can be attached to a job.`, TOO_BIG = `The files of a job can have ${ATTACHED_BYTES / 1e6} MB together.`;
 const GONE = "An attached file is no longer there. Attach it again.";
 
-export function attachments(dir: string, crypt: Crypt, free?: () => number) {
+/** The same file with the same content, as far as the disk says. A time that was set back on purpose is not seen. */
+const same = (a: Stats, b: Stats) => a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs;
+
+export function attachments(dir: string, crypt: Crypt, free?: () => number, disk = { lstat: (path: string) => lstat(path), open: (path: string, flags: number) => open(path, flags) }) {
   const store = fileStore(dir, crypt, async () => {}, free);
   /** Chosen and in the field, not yet part of a job. */
   const loose = new Map<string, Attached>();
@@ -27,19 +30,21 @@ export function attachments(dir: string, crypt: Crypt, free?: () => number) {
     return as;
   }
   async function copy(path: string, held: Attached[]): Promise<Attached> {
-    const name = apart(safeName(basename(path)), held), no = (why: string) => new Error(`“${name}” ${why}`);
+    // Apart from every file that is in a field, also from one whose copy the field has not heard of yet.
+    const name = apart(safeName(basename(path)), [...held, ...loose.values()]), no = (why: string) => new Error(`“${name}” ${why}`);
     const left = ATTACHED_BYTES - held.reduce((n, f) => n + f.size, 0);
     if (held.length >= MOST_ATTACHED) throw new Error(TOO_MANY);
     // Looked at before it is opened: opening a pipe waits for whoever writes into it.
-    const seen = await lstat(path).catch(() => { throw no("cannot be found."); });
+    const seen = await disk.lstat(path).catch(() => { throw no("cannot be found."); });
     if (seen.isSymbolicLink()) throw no("is a link. Choose the file it points to.");
     if (seen.isDirectory()) throw no("is a folder or a package. Only single files can be attached: compress it first.");
     if (!seen.isFile()) throw no("is not an ordinary file.");
-    const from = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => { throw no("cannot be read."); });
+    const from = await disk.open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => { throw no("cannot be read."); });
     const id = randomUUID();
     try {
       const was = await from.stat();
       if (!was.isFile()) throw no("is not an ordinary file.");
+      if (!same(seen, was)) throw no("changed while it was chosen. Attach it again.");      // saved anew in between, so another file has its name
       if (was.size > left) throw no(`is too big. ${TOO_BIG}`);
       const room = await store.room(was.size); if (room) throw no(`was not attached: ${room}.`);
       const into = await store.open(id); let size = 0;
@@ -51,8 +56,8 @@ export function attachments(dir: string, crypt: Crypt, free?: () => number) {
           if ((size += bytesRead) > was.size) break;
           await into.write(buffer.subarray(0, bytesRead));
         }
-        const now = await from.stat();
-        if (size !== was.size || now.size !== was.size || now.mtimeMs !== was.mtimeMs) throw no("changed while it was read. Attach it again.");
+        const now = await from.stat(), named = await disk.lstat(path).catch(() => null);
+        if (size !== was.size || !same(was, now) || !named || !same(was, named)) throw no("changed while it was read. Attach it again.");
         await into.close();
       } catch (e) { await into.drop(); throw e; }
       return { id, name, size };
@@ -81,7 +86,8 @@ export function attachments(dir: string, crypt: Crypt, free?: () => number) {
       if (all.length > MOST_ATTACHED) throw new Error(TOO_MANY);
       if (all.reduce((n, f) => n + f.size, 0) > ATTACHED_BYTES) throw new Error(TOO_BIG);
       for (const f of all) loose.delete(f.id);
-      return all;
+      // Names are what tells the files of one job apart.
+      return all.reduce<Attached[]>((named, f) => [...named, { ...f, name: apart(f.name, named) }], []);
     },
     /** Back into the field: the job did not start, or waits no longer and is changed. */
     back(all: Attached[] = []) { for (const f of all) loose.set(f.id, f); },

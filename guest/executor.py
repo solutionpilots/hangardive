@@ -146,6 +146,15 @@ JS = r"""
   const method = (f, b) => b && b.hasAttribute('formmethod') ? b.formMethod : formGet('method')(f), filled = new WeakSet();
   const target = (f, b) => b && b.hasAttribute('formaction') ? b.formAction : formAction(f);
   const cards = e => /(^|\s)cc-/.test(e.autocomplete || '') || /card|karte|cvv|cvc|iban/i.test([e.name, e.id, e.placeholder, e.title, ...texts(e)].map(s => clean(s, 5000)).join(' '));
+  // The files this app has put into fields. Only those stay when one more goes into a field that takes several.
+  const ours = new WeakSet(), stays = (e, name) => e.multiple ? [...e.files].filter(x => ours.has(x) && x.name !== name) : [];
+  // Everything that says where and how a form goes out, through whichever of its buttons.
+  const submitters = f => every('button,input').filter(b => b.form === f && (b.type === 'submit' || b.type === 'image'));
+  const route = f => f ? [formAction(f), formGet('method')(f), formGet('target')(f), formGet('enctype')(f), document.querySelector('base[target]')?.getAttribute('target') ?? '',
+    ...submitters(f).map(b => [...['formaction', 'formmethod', 'formtarget', 'formenctype'].map(n => b.getAttribute(n)), b.hasAttribute('formaction') ? b.formAction : ''])] : [];
+  // Other websites than this one that the form can send to.
+  const others = f => f ? [...new Set([formAction(f), ...submitters(f).filter(b => b.hasAttribute('formaction')).map(b => b.formAction)].filter(u => !/^javascript:/i.test(u))
+    .map(u => { let o = 'null'; try { o = new URL(u).origin; } catch {} return o === 'null' ? u.slice(0, 80) : o; }).filter(o => o !== self.origin))] : [];
   // The button that Enter presses in this field.
   const main = e => { const f = e.form; return f ? [...formFields(f)].find(x => x.type === 'submit' || x.type === 'image') || null : null; };
   // Why this step cannot be done with this element, or ''.
@@ -227,7 +236,9 @@ JS = r"""
       if (act.do === 'login') { f.choice = part(e); f.submits_to = e.form ? target(e.form, main(e)) : ''; f.signin = signin(e.form); }
       if (act.do === 'click' && main(e) === e) f.signin = signin(e.form);
       // Which files the field holds counts: a change between question and step is a change of the page.
-      if (act.do === 'attach') { f.submits_to = e.form && method(e.form, main(e)) !== 'dialog' ? target(e.form, main(e)) : ''; f.same = JSON.stringify([f.same, e.multiple, [...e.files].map(x => [x.name, x.size, x.lastModified])]); }
+      // `origin`: the website of this frame as the browser counts it, whatever its address is. "null" means none.
+      if (act.do === 'attach') { f.submits_to = e.form && method(e.form, main(e)) !== 'dialog' ? target(e.form, main(e)) : ''; f.origin = self.origin; f.sends_to = others(e.form).join(' '); f.stays = JSON.stringify(stays(e, act.text).map(x => x.name));
+        f.same = JSON.stringify([f.same, e.multiple, route(e.form), [...e.files].map(x => [x.name, x.size, x.lastModified])]); }
       if (act.do === 'enter') { const b = main(e); f.choice = b ? label(b) : ''; f.submits_to = e.form ? target(e.form, b) : ''; f.same = JSON.stringify([f.same, e.form ? JSON.parse(sends(e.form, b))[1] : '']); f.signin = signin(e.form); }
       if (f.signin) f.alone = alone(e.form);
       // Only for who wants to be asked before text goes to a new website: where it goes, and what.
@@ -249,9 +260,23 @@ JS = r"""
       if (f.gone) return f; if (f.disabled) return { gone: 'the element is disabled' };
       if (JSON.stringify(f) !== expected) return { gone: 'the page changed' };
       const e = nodes.get(id).deref();
-      // Only the browser can put a file into a field, see `choose_files`.
-      return act.do === 'attach' ? { into: { multiple: e.multiple, holds: [...e.files].map(x => x.name) } } : perform(e, act); },
-    node(id) { const e = nodes.get(id) && nodes.get(id).deref(); return e && e.isConnected ? e : null; } };
+      // A file needs the browser first, see `choose_files`.
+      return act.do === 'attach' ? { into: true } : perform(e, act); },
+    // A field of its own, on no page: the browser fills it, and `hand` moves the file on.
+    spare() { const s = document.createElement('input'); s.type = 'file'; return s; },
+    /** The last look and the file go into the field in one run of this script, so no script of the page comes between them. */
+    hand(spare, id, act, expected, until) { const f = this.look(id, act);
+      if (Date.now() > until) return { gone: 'the permission expired' };
+      if (f.gone) return f; if (f.disabled) return { gone: 'the element is disabled' };
+      if (JSON.stringify(f) !== expected) return { gone: 'the page changed' };
+      const e = nodes.get(id).deref(), form = e.form, aim = () => JSON.stringify([location.href, route(form)]), was = aim(), all = new DataTransfer();
+      for (const x of [...stays(e, act.text), ...spare.files]) all.items.add(x);
+      e.files = all.files; for (const x of e.files) ours.add(x);
+      // The page hears of it as if the person had chosen it. What its scripts do with that runs here and now.
+      e.dispatchEvent(new Event('input', { bubbles: true, composed: true })); e.dispatchEvent(new Event('change', { bubbles: true }));
+      if (aim() === was) return {};
+      e.value = '';                                       // the form now goes elsewhere, or the page is another one
+      return { moved: true }; } };
 })()
 """
 
@@ -463,12 +488,17 @@ class Browser:
             return out["result"].get("value"), doc
         except Exception as e: raise Unsure(str(e) or type(e).__name__)
 
-    def choose_files(self, id, files, session, context, expires):
-        """Puts files into a file field, the way the browser's own dialog does. Sent at most once."""
-        thing = self.call("Runtime.evaluate", {"expression": f"hangardive.node({id})", "contextId": context}, session)["result"].get("objectId")
-        if not thing: raise Refused("the element is no longer there")
+    def choose_files(self, id, act, files, session, context, expected, until, expires):
+        """Puts a file into a file field: the browser chooses it for a spare field, and the page script compares and moves it. Sent at most once."""
+        spare = self.call("Runtime.evaluate", {"expression": "hangardive.spare()", "contextId": context}, session)["result"].get("objectId")
+        if not spare: raise Refused("the element is no longer there")
+        self.call("DOM.setFileInputFiles", {"objectId": spare, "files": files}, session)      # on no page yet: nothing has happened if this fails
         if time.monotonic() > expires: raise Refused("the permission expired")
-        try: self.call("DOM.setFileInputFiles", {"objectId": thing, "files": files}, session)
+        try:
+            out = self.call("Runtime.callFunctionOn", {"objectId": spare, "functionDeclaration": "function(id, act, expected, until) { return hangardive.hand(this, id, act, expected, until) }",
+                "arguments": [{"value": v} for v in (id, act, expected, until)], "returnByValue": True, "userGesture": True}, session)
+            if "exceptionDetails" in out: raise Unsure("the page could not take the file")
+            return out["result"].get("value")
         except Refused as e:
             if str(e).startswith("browser: "): raise          # its own answer: nothing was put in
             raise Unsure(str(e))
@@ -578,7 +608,7 @@ class Executor:
     def __init__(self, browser, folder=None):
         self.b, self.ready, self.used, self.folder = browser, None, set(), folder
         self.followed = {}                               # (page, link) clicked, with the number of downloads there were before
-        self.uploads, self.given, self.fields = upload_folder(folder), {}, {}     # where attached files arrive, which is where, and what each field got
+        self.uploads, self.given = upload_folder(folder), {}     # where attached files arrive, and which is where
 
     def downloads(self):
         all = [{k: v for k, v in d.items() if k != "of"} for d in self.b.downloads.values()]      # `of` is for on_its_way only
@@ -607,15 +637,16 @@ class Executor:
         except OSError: raise Refused("the file cannot be written")
         return {"token": token}
 
-    def put(self, ready, path, out, expires):
-        """The second half of `attach`: the field was looked at and is as approved. What it holds already from here stays, if it takes several."""
+    def put(self, ready, act, path, expected, until, expires):
+        """The second half of `attach`, after the field was looked at and was as approved."""
         n, id = divmod(ready[1], SPAN)
         if n:
             row, _ = self.b.find(n, ready[2]); session, context = row[2], self.b.numbers[row[:2]][1]
         else: session, context = self.b.session, self.b.world[1]
-        keep = [p for p in self.fields.get((ready[2], ready[1]), []) if os.path.basename(p) in out["holds"] and os.path.basename(p) != os.path.basename(path)] if out["multiple"] else []
-        self.b.choose_files(id, keep + [path], session, context, expires)
-        self.fields[(ready[2], ready[1])] = keep + [path]
+        out = self.b.choose_files(id, act, [path], session, context, expected, until, expires)
+        if not isinstance(out, dict): raise Unsure("no answer from the step")
+        if "gone" in out: raise Refused(out["gone"])
+        return out
 
     def handle(self, m):
         do = m.get("do")
@@ -712,7 +743,7 @@ class Executor:
                 path = self.given.get(str(m["text"]))           # the upload that arrived for this step
                 if not path or os.path.basename(path) != act["text"]: raise Refused("the file has not arrived")
             self.b.asked, self.b.accept = [], (visible(act["text"]), time.monotonic() + 5) if act["do"] == "confirm" else None
-            expected = json.dumps(json.dumps(ready[3], ensure_ascii=False, separators=(",", ":")))
+            shown = json.dumps(ready[3], ensure_ascii=False, separators=(",", ":")); expected = json.dumps(shown)
             expires = min(ready[4] + COMMIT_S, time.monotonic() + float(m.get("within", 60000)) / 1000)      # an approved sign-in may end earlier
             until = int((time.time() + expires - time.monotonic()) * 1000)
             before = len(self.b.downloads)
@@ -723,10 +754,10 @@ class Executor:
             finally: self.b.accept = None                # an OK belongs to this step only
             if not isinstance(out, dict): raise Unsure("no answer from the step")
             if "gone" in out: raise Refused(out["gone"])
-            if path: self.put(ready, path, out["into"], expires)
+            moved = {"moved": True} if path and self.put(ready, act, path, shown, until, expires).get("moved") else {}
             if act["do"] == "click" and ready[3].get("href"): self.followed[(ready[2], ready[3]["href"])] = before
             if out.get("tab"): self.b.new_tab()          # or the next look would still show the old page
-            return {"done": action, "note": "the page did not ask this question" if unasked else str(out.get("note", ""))}
+            return {"done": action, "note": "the page did not ask this question" if unasked else str(out.get("note", "")), **moved}
         raise Refused("unknown request")
 
 

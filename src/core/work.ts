@@ -65,6 +65,7 @@ export abstract class Work extends EventEmitter {
   protected allowed = new Map<string, { label: string; left: number }>();
   protected receiving = new Set<string>();                 // websites that may get text for the rest of the job
   protected handed = new Map<string, string>();            // files that a website got with the person's yes, and the line that says so
+  protected yesses = 0;                                    // goes up when every earlier yes ends, so that a step still on its way cannot bring one back
   protected back: (() => void) | null = null;              // set while the person is in control
   protected handedBack: Promise<void> = Promise.resolve();
   protected taken: () => void = () => {};
@@ -369,8 +370,8 @@ export abstract class Work extends EventEmitter {
   }
 
   /** The one place that lets a step happen: approved for the job, harmless, or the person says yes. `here`: it stays where it is and sends nothing. `has`: a saved login, which always asks. `plain`: nothing a second model could say more about. */
-  /** `file`: the step gives a website a file of the person. `given`: that website has had it with their yes. */
-  protected async approve(facts: Facts, act: Action, takes: number, verdict: Verdict, { here, plain, file, ...login }: { here: boolean; plain?: boolean; has?: Ask["has"]; file?: NonNullable<Ask["file"]> & { given: boolean } }): Promise<boolean> {
+  /** `file`: the step gives a website a file of the person. `ask`: what the question shows of it. `given`: that website has had it with their yes. */
+  protected async approve(facts: Facts, act: Action, takes: number, verdict: Verdict, { here, plain, file, ...login }: { here: boolean; plain?: boolean; has?: Ask["has"]; file?: { ask: NonNullable<Ask["file"]>; given: boolean } }): Promise<boolean> {
     const first = !!file && !file.given;                   // asked whatever else is allowed
     this.needed = this.state.mode !== "all" || "has" in login || first; this.level = null;
     if (this.state.mode === "all" && !("has" in login) && !first) return (this.acting = true);
@@ -406,7 +407,7 @@ export abstract class Work extends EventEmitter {
     if (tired) verdict.reasons.push(`${MOST} steps in a row without a question`);
     this.free = 0;
     this.askedFor = same;
-    return (this.acting = await this.question({ facts: this.veil.over(facts), act, second: second?.why ?? "", ...login, ...(file ? { file: { name: file.name, size: file.size } } : {}), ...verdict }, takes));
+    return (this.acting = await this.question({ facts: this.veil.over(facts), act, second: second?.why ?? "", ...login, ...(file ? { file: file.ask } : {}), ...verdict }, takes));
   }
   /** Asks the person and waits for the answer. No, if the job went on without it. */
   protected async question(ask: Omit<Ask, "id">, takes: number): Promise<boolean> {
@@ -470,6 +471,7 @@ export abstract class Work extends EventEmitter {
   protected listAllowed() { this.set({ allowed: [...[...this.allowed.values()].map((a) => a.label), ...[...this.receiving].map((site) => `Text to ${site}`), ...this.handed.values()] }); }
   /** Takes back every approval for the rest of the job, also for a click that has not left yet. */
   forget() {
+    if (!this.over) this.yesses++;
     if (this.over || !this.allowed.size && !this.receiving.size && !this.handed.size) return;
     this.allowed.clear(); this.receiving.clear(); this.handed.clear();
     if (this.acting) this.recalled = true;

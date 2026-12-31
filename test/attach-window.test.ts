@@ -103,12 +103,34 @@ test("a waiting job that is changed brings its files back into the field, one th
 test("the question before a website gets a file names the file and the website of the frame that receives it", async () => {
   const win = await open();
   try {
-    const facts = { label: "Invoice", role: "input", type: "file", secret: false, disabled: false, page: "https://forms.other.example/x", top: "https://portal.example/upload", query: "", href: "", submits_to: "", form: [], dialog: "", near: "", same: "", choice: "" };
-    const a = { id: "1", act: { do: "attach", text: "invoice.pdf" }, file: { name: "invoice.pdf", size: 262155 }, facts, second: "", reasons: ["Uploading"], heavy: false, repeat: false };
+    const facts = { label: "Invoice", role: "input", type: "file", secret: false, disabled: false, page: "https://forms.<user name>.example/x", top: "https://<user name>.example/upload", query: "", href: "", submits_to: "", form: [], dialog: "", near: "", same: "", choice: "" };
+    const a = { id: "1", act: { do: "attach", text: "invoice.pdf" }, file: { name: "invoice.pdf", size: 262155, site: "https://forms.other.example", top: "https://portal.example", to: ["https://collect.example"] }, facts, second: "", reasons: ["Uploading"], heavy: false, repeat: false };
     await win.evaluate((a) => (window as any).sendState({ id: "1", title: "Pay", status: "waiting", allowed: [], hosts: [], steps: [], why: "", answer: "", mode: "all", ask: a }), a);
     assert.equal(await win.textContent("#question"), "Give “invoice.pdf” to forms.other.example?"); assert.equal(await win.textContent("#yes"), "Give File");
     const shown = (await win.textContent("#facts"))!; assert.match(shown, /invoice\.pdf/); assert.match(shown, /262 KB/); assert.match(shown, /forms\.other\.example, embedded in portal\.example/);
-    assert.equal(await win.textContent("#reasons"), "The website can read the whole file at once.");
+    assert.equal(await win.textContent("#reasons"), "The website can read the whole file at once. Its form can send to collect.example, which then gets the file, too."); assert.match(shown, /Form sends tocollect\.example/);
     assert.equal(await win.isVisible("#repeat"), false); assert.equal(await win.textContent("#counts"), "Counts for this website.");
+  } finally { await win.close(); }
+});
+
+test("a copy under way belongs to the field it was dropped on: Start waits for it, and it lands nowhere else", async () => {
+  const win = await open();
+  try {
+    // The app copies until the test says that it is done.
+    await win.evaluate(() => { const w = window as any; w.done = [] as (() => void)[];
+      w.hangardive = new Proxy(w.hangardive, { get: (t, k) => k !== "attachDrop" ? t[k] : (files: File[], held: string[]) => { w.said.push(["drop", files.map((f) => f.name), held]); return new Promise((r) => w.done.push(() => r({ files: files.map((f) => ({ id: `f${++w.next}`, name: f.name, size: 1 })), no: [] }))); } }); });
+    const done = async () => { await win.waitForFunction(() => (window as any).done.length); await win.evaluate(() => (window as any).done.shift()()); };
+    await win.fill("#what", "Upload it"); await drag(win, "#what", ["a.csv"]); await drag(win, "#what", ["b.csv"]);
+    await win.press("#what", "Enter");
+    assert.match((await win.textContent("#models"))!, /still being copied/); assert.equal(await win.inputValue("#what"), "Upload it");
+    await done(); await done(); await win.waitForFunction(() => document.querySelectorAll("#held li").length === 2);
+    assert.deepEqual(await said(win), [["drop", ["a.csv"], []], ["drop", ["b.csv"], ["f1"]]], "the second one after the first, which it has heard of; no job yet");
+    // The view goes to a job before the next copy is done: the file stays with the field it was dropped on.
+    await drag(win, "#what", ["c.csv"]);
+    await win.evaluate(() => (window as any).sendQueue({ jobs: [{ id: "next 1", title: "waiting words", on: "", problem: "", files: 1 }], paused: false, keep: false, unclear: [] }));
+    await win.click("#next [role=listitem] > button:first-child"); assert.deepEqual(await win.evaluate(() => (window as any).unqueued), [], "a waiting job does not take over the field meanwhile");
+    await done(); await win.waitForFunction(() => document.querySelectorAll("#held li").length === 3);
+    await said(win); await win.press("#what", "Enter"); await win.waitForFunction(() => !document.querySelector("#held li"));
+    assert.deepEqual(await said(win), [["job", "Upload it", "", ["f1", "f2", "f3"]]]);
   } finally { await win.close(); }
 });

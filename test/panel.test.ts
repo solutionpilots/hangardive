@@ -89,10 +89,14 @@ test("the question about a new website names every receiver and shows the whole 
   assert.equal(await allows({ ask: { ...one, act: { do: "type", text: text.repeat(3) } } }), false);
 });
 test("the small window names the file and the website before a file is given, and only the big one when not all of it fits", async () => {
-  const file = (name: string) => ({ ...ask({ type: "file", role: "input", label: "Invoice", page: "https://forms.other.example/x", top: "https://shop.example/upload" }, { do: "attach", text: name }), file: { name, size: 1500 }, reasons: ["Uploading"] });
+  // The rest of the question can carry the words for a saved login, the file's name and website never do.
+  const file = (name: string, more: object = {}) => ({ ...ask({ type: "file", role: "input", label: "Invoice", page: "https://forms.<user name>.example/x" }, { do: "attach", text: name }), file: { name, size: 1500, site: "https://forms.other.example", top: "https://shop.example", ...more }, reasons: ["Uploading"] });
   assert.equal(await allows({ ask: file("invoice.pdf") }), true);
   assert.equal(await page.textContent("#question"), "Give “invoice.pdf” to forms.other.example?"); assert.equal(await page.textContent("#yes"), "Give File");
   assert.match((await page.textContent("#facts"))!, /Fileinvoice\.pdfSize2 KBWebsiteforms\.other\.example, embedded in shop\.example/);
+  assert.equal(await allows({ ask: file("invoice.pdf", { to: ["https://collect.example"], also: ["terms.pdf"] }) }), true);
+  assert.match((await page.textContent("#why"))!, /form can send to collect\.example, which then gets the file, too/);
+  assert.match((await page.textContent("#facts"))!, /Form sends tocollect\.exampleAlso stays in the fieldterms\.pdf/);
   assert.equal(await allows({ ask: file(`${"long name ".repeat(60)}.pdf`) }), false);
 });
 test("the big window: allowed for the job says what that covers, and with everything allowed it says that nothing asks about new websites", async () => {

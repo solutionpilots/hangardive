@@ -9,6 +9,7 @@ export type Facts = {
   href: string; submits_to: string; form: [string, string][]; dialog: string; near: string; same: string;
   choice: string;                                          // the value behind the entry that is to be chosen from a list; for a login the part that belongs here; for Enter the button
   entry?: boolean;                                         // the address or title says that this page is for signing in
+  origin?: string; sends_to?: string; stays?: string;      // for a file field: the website of its frame as the browser counts it, other websites its form can send to, and the names of attached files that stay in the field (as a list in JSON)
   top?: string;                                            // set for an element of an embedded page: the address of the page around it. `page` is then the embedded one
   long?: boolean;                                          // the text that decides about this step goes on after what is shown here
   ticks?: number;                                          // how many real boxes around it are ticked. A hidden field can also say "true"
@@ -38,9 +39,9 @@ export type Input =
 /** Decides about one action. `true` means yes, a text says why it is not possible, anything else means no. */
 export type Decide = (facts: Facts) => Promise<boolean | string>;
 /** `step`: with "unknown", what may have happened, in words for the person. */
-export type Outcome = { result: "done" | "refused" | "changed" | "unknown"; why?: string; takeover?: boolean; unsure?: boolean; step?: string };
+export type Outcome = { result: "done" | "refused" | "changed" | "unknown"; why?: string; takeover?: boolean; unsure?: boolean; step?: string; moved?: boolean };   // moved: the page changed right as it got a file, and the field was emptied
 
-const TEXTS = ["label", "role", "type", "page", "query", "href", "submits_to", "dialog", "near", "same", "choice"] as const, FLAGS = ["secret", "disabled"] as const, MAYBE = { signin: "string", top: "string", entry: "boolean", alone: "boolean", long: "boolean", more: "boolean", goes: "string" } as const;
+const TEXTS = ["label", "role", "type", "page", "query", "href", "submits_to", "dialog", "near", "same", "choice"] as const, FLAGS = ["secret", "disabled"] as const, MAYBE = { signin: "string", top: "string", entry: "boolean", alone: "boolean", long: "boolean", more: "boolean", goes: "string", origin: "string", sends_to: "string", stays: "string" } as const;
 /** The VM is not trusted: what it says about an element is only used in exactly the expected shape. Anything else it adds is left out, such as the parts that only a machine known as a picture has. */
 function readFacts(f: any): Facts | null {
   if (!f || !TEXTS.every((k) => typeof f[k] === "string") || !FLAGS.every((k) => typeof f[k] === "boolean") || !Object.entries(MAYBE).every(([k, t]) => f[k] === undefined || typeof f[k] === t)) return null;
@@ -234,6 +235,7 @@ export class Guest {
     if (JSON.stringify(now.facts) !== JSON.stringify(first.facts)) return { result: "changed", why: "the page changed" };
     if (!still()) return { result: "changed", why: "the approval was taken back before the step" };
     const r = await this.once({ do: "commit", nonce: now.nonce, action: randomUUID(), ...(text === undefined ? {} : { text }), ...(left ? { within: Math.max(0, left()) } : {}) }, still);
+    if (r.ok && r.moved === true) return { result: "done", why: "the page changed while the file was put in, so the field was emptied", moved: true };
     if (r.ok) return r.note ? { result: "done", why: String(r.note).slice(0, 200) } : { result: "done" };
     return { result: r.unsure ? "unknown" : "changed", why: r.why };      // unknown: it may have happened, never try again by itself
   }

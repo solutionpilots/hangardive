@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHmac } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { lstat, open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { duplexPair, type Duplex } from "node:stream";
@@ -79,10 +80,37 @@ test("a file is taken for one job only, and only the field's own can be removed"
   store.clear(); assert.ok(!existsSync(data));
 });
 
+test("the file that is copied is the one that was looked at, and stays the same while it is copied", async () => {
+  const mine = folder(), path = join(mine, "invoice.pdf"), other = join(mine, "other.pdf");
+  const anew = () => { writeFileSync(other, "saved anew"); renameSync(other, path); };      // as programs save: another file takes the name
+  for (const [when, says] of [["before it is opened", /changed while it was chosen/], ["while it is read", /changed while it was read/]] as const) {
+    writeFileSync(path, "chosen");
+    const data = join(folder(), "attached"), real = { lstat: (p: string) => lstat(p), open: (p: string, flags: number) => open(p, flags) };
+    let looked = 0;
+    const store = attachments(data, crypt, when === "while it is read" ? () => { anew(); return 1e12; } : undefined,
+      when === "before it is opened" ? { ...real, lstat: async (p: string) => { const s = await lstat(p); if (!looked++) anew(); return s; } } : real);
+    const r = await store.add([path], []);
+    assert.equal(r.files.length, 0, when); assert.match(r.no.join(), says, when);
+    assert.ok(!existsSync(data) || !readdirSync(data).length, "nothing half stays");
+  }
+});
+
+test("no two files of one job have the same name, also when they are chosen at the same time", async () => {
+  const mine = folder(), data = join(folder(), "attached"), store = attachments(data, crypt);
+  for (const n of ["a", "b"]) { mkdirSync(join(mine, n)); writeFileSync(join(mine, n, "draft.pdf"), n); }
+  // Neither of the two has heard of the other yet.
+  const [one, two] = await Promise.all([store.add([join(mine, "a", "draft.pdf")], []), store.add([join(mine, "b", "draft.pdf")], [])]);
+  assert.deepEqual([one.files[0]!.name, two.files[0]!.name], ["draft.pdf", "draft 2.pdf"]);
+  // And whatever came into one field with the same name is apart for the job.
+  const held = store.take([one.files[0]!.id]); const three = await store.add([join(mine, "b", "draft.pdf")], []); store.back(held);
+  assert.deepEqual(store.take([one.files[0]!.id, three.files[0]!.id]).map((f) => f.name), ["draft.pdf", "draft 2.pdf"]);
+  store.clear();
+});
+
 // The job. The website is played: a page with a field for a file.
 type Sent = { do: string; [k: string]: unknown };
-const FACTS = { label: "Invoice", role: "input", type: "file", secret: false, disabled: false, page: "https://portal.example/upload", query: "", href: "", submits_to: "", form: [], dialog: "", near: "", same: "s", choice: "", signin: "", entry: false, alone: false };
-type Site = { facts?: () => object; give?: () => Promise<object> | object };
+const FACTS = { label: "Invoice", role: "input", type: "file", secret: false, disabled: false, page: "https://portal.example/upload", query: "", href: "", submits_to: "", form: [], dialog: "", near: "", same: "s", choice: "", signin: "", entry: false, alone: false, origin: "https://portal.example" };
+type Site = { facts?: () => object; give?: () => Promise<object> | object; commit?: () => Promise<object> | object };
 function job(plan: Planner, extra: Extra, site: Site = {}, judge: Judge | null = null) {
   const [host, far] = duplexPair() as [Duplex, Duplex];
   const seen: Sent[] = []; let key: Buffer, run = "", gone = () => {};
@@ -92,7 +120,7 @@ function job(plan: Planner, extra: Extra, site: Site = {}, judge: Judge | null =
     if (!run) { key = Buffer.from(m.key, "hex"); run = m.run; return; }
     const b = JSON.parse(m.body) as Sent; seen.push(b);
     const own: object = b.do === "view" ? { title: "", page: "https://portal.example/upload", doc: "d", text: `Upload, ${seen.filter((x) => x.do === "commit").length} done`, elements: [{ id: 1, label: "Invoice", role: "input", type: "file", href: "" }] }
-      : b.do === "prepare" ? { nonce: `n${seen.length}`, facts: { ...FACTS, ...site.facts?.() } } : b.do === "give" ? await (site.give?.() ?? { token: "t1" }) : b.do === "screen" ? { jpeg: "AAAA", point: null } : b.do === "files" ? { downloads: [], more: 0 } : {};
+      : b.do === "prepare" ? { nonce: `n${seen.length}`, facts: { ...FACTS, ...site.facts?.() } } : b.do === "give" ? await (site.give?.() ?? { token: "t1" }) : b.do === "screen" ? { jpeg: "AAAA", point: null } : b.do === "files" ? { downloads: [], more: 0 } : b.do === "commit" ? await (site.commit?.() ?? {}) : {};
     if (far.destroyed) return;
     const body = JSON.stringify({ ok: true, ...own });
     far.write(JSON.stringify({ run, seq: m.seq, body, mac: createHmac("sha256", key).update(`guest|${run}|${m.seq}|${body}`).digest("hex") }) + "\n");
@@ -116,7 +144,7 @@ for (const mode of ["usual", "all", "ask"] as const) test(`in the mode "${mode}"
   const m = memory(), harmless: Judge = async () => ({ level: "harmless", covered: true, why: "" }), t = job(times(1), { attached: m.attached, mode }, {}, harmless);
   await until(() => t.asked.length);
   const q = t.asked[0];
-  assert.deepEqual(q.file, { name: "invoice.pdf", size: DATA.length }); assert.equal(q.facts.page, "https://portal.example/upload"); assert.equal(q.repeat, false);
+  assert.deepEqual(q.file, { name: "invoice.pdf", size: DATA.length, site: "https://portal.example" }); assert.equal(q.facts.page, "https://portal.example/upload"); assert.equal(q.repeat, false);
   assert.equal(t.sent("give").length, 0, "nothing goes into the VM before the yes"); assert.equal(t.sent("commit").length, 0); assert.deepEqual(m.reads, []);
   assert.ok(!t.job.reply(q.id, true, q.heavy, true), "no yes for more than this file");
   t.job.reply(q.id, true, true); await t.job.finished;
@@ -140,12 +168,12 @@ test("a refusal hands over nothing", async () => {
 test("one yes for each file and website: the same website again needs none, another one does, the one of the frame counts", async () => {
   // Twice on the website of the job, then in a part of the page from another one.
   const m = memory(); let commits = () => 0;
-  const t = job(times(4), { attached: m.attached, mode: "all" }, { facts: () => (commits() < 2 ? {} : { page: "https://forms.other.example/x", top: "https://portal.example/upload" }) });
+  const t = job(times(4), { attached: m.attached, mode: "all" }, { facts: () => (commits() < 2 ? {} : { page: "https://forms.other.example/x", top: "https://portal.example/upload", origin: "https://forms.other.example" }) });
   commits = () => t.sent("commit").length;
   await until(() => t.asked.length === 1); t.job.reply(t.asked[0].id, true, true);
   await until(() => t.asked.length === 2);
   assert.equal(commits(), 2, "the second time on the same website there was no question");
-  assert.equal(t.asked[1].facts.page, "https://forms.other.example/x"); assert.equal(t.asked[1].facts.top, "https://portal.example/upload");
+  assert.equal(t.asked[1].file.site, "https://forms.other.example"); assert.equal(t.asked[1].file.top, "https://portal.example");
   assert.deepEqual(t.job.state.allowed, ["File “invoice.pdf” to portal.example"]);
   t.job.reply(t.asked[1].id, false); await t.job.finished;
   assert.equal(commits(), 2);
@@ -172,12 +200,86 @@ test("a second model that finds the upload does not fit asks again, also for a f
 });
 
 test("no file goes to a part of a page without a website of its own, and none that is not attached", async () => {
-  const m = memory(), blank = job(times(1), { attached: m.attached, mode: "all" }, { facts: () => ({ page: "about:blank", top: "https://portal.example/" }) });
-  await blank.job.finished;
-  assert.deepEqual([blank.asked.length, blank.sent("give").length, blank.sent("commit").length], [0, 0, 0]);
+  const m = memory();
+  // What the browser says the website is counts, not how the address reads: none, an opaque one, or nothing said at all.
+  for (const facts of [{ page: "about:blank", origin: "null" }, { page: "https://portal.example/upload", origin: undefined }, { page: "blob:x", origin: "blob:https://portal.example/1" }]) {
+    const t = job(times(1), { attached: m.attached, mode: "all" }, { facts: () => facts }); await t.job.finished;
+    assert.deepEqual([t.asked.length, t.sent("give").length, t.sent("commit").length], [0, 0, 0], JSON.stringify(facts));
+  }
   let n = 0; const other = job(async () => (n++ ? { done: "ok" } : { id: 1, act: { do: "attach", text: "other.pdf" } }), { attached: m.attached, mode: "all" });
   await other.job.finished;
   assert.deepEqual([other.asked.length, other.sent("give").length, other.sent("commit").length], [0, 0, 0]);
+});
+
+test("a frame is the website the browser says it is, whatever its address reads like", async () => {
+  const m = memory(), t = job(times(1), { attached: m.attached, mode: "all" }, { facts: () => ({ page: "https://portal.examplehttps://portal.example/123", origin: "https://portal.example", top: "https://portal.example/" }) });
+  await until(() => t.asked.length); assert.equal(t.asked[0].file.site, "https://portal.example");
+  let listed: string[] = []; t.job.on("state", (x) => { if (x.allowed.length) listed = x.allowed; });
+  t.job.reply(t.asked[0].id, true, true); await t.job.finished;
+  assert.deepEqual(listed, ["File “invoice.pdf” to portal.example"]); assert.ok(t.job.state.steps.some((s) => s.text.endsWith("on portal.example")));
+});
+
+for (const [how, site] of [
+  ["changed before the step", (n: () => number) => ({ facts: () => ({ submits_to: n() === 4 ? "https://portal.example/elsewhere" : "" }) })],
+  ["was refused by the browser", (_: () => number, c: () => number) => ({ commit: () => (c() === 2 ? { ok: false, why: "the page changed" } : {}) })],
+  ["ended without an answer", (_: () => number, c: () => number) => ({ commit: () => (c() === 2 ? { ok: false, unsure: true, why: "no answer" } : {}) })],
+] as const) test(`a yes counts no longer after a step that ${how}: the next one asks again`, async () => {
+  const m = memory(); let prepares = 0, commits = 0;
+  const played = site(() => prepares, () => commits) as Site;
+  const t = job(times(3), { attached: m.attached, mode: "all" }, { facts: () => { prepares++; return played.facts?.() ?? {}; }, commit: () => { commits++; return played.commit?.() ?? {}; } });
+  await until(() => t.asked.length === 1); t.job.reply(t.asked[0].id, true, true);
+  if (how !== "ended without an answer") { await until(() => t.asked.length === 2); t.job.reply(t.asked[1].id, false); await t.job.finished; }
+  else { await t.job.finished; assert.equal(t.job.state.status, "unclear"); assert.deepEqual(t.job.state.allowed, []); }
+});
+
+test("Ask Again ends every earlier yes, also of a step that is still on its way: its late answer brings none back", async () => {
+  const m = memory(); let commits = 0, answer = () => {};
+  const t = job(times(3), { attached: m.attached, mode: "all" }, { commit: () => (++commits === 2 ? new Promise((r) => { answer = () => r({}); }) : {}) });
+  await until(() => t.asked.length === 1); t.job.reply(t.asked[0].id, true, true);
+  await until(() => commits === 2); assert.equal(t.asked.length, 1);
+  t.job.forget(); answer();
+  await until(() => t.asked.length === 2); assert.deepEqual(t.job.state.allowed, []);
+  t.job.reply(t.asked[1].id, false); await t.job.finished;
+});
+
+test("a page that changes as it gets the file: the job says so and pauses, and the yes does not count again", async () => {
+  const m = memory(); let commits = 0;
+  const t = job(times(2), { attached: m.attached, mode: "all" }, { commit: () => (++commits === 1 ? { moved: true } : {}) });
+  await until(() => t.asked.length === 1); t.job.reply(t.asked[0].id, true, true);
+  await until(() => t.job.state.status === "paused");
+  assert.match(t.job.state.notice, /field was emptied.*read the file already/); assert.deepEqual(t.job.state.allowed, []);
+  assert.ok(t.job.state.steps.some((s) => /emptied/.test(s.text)), JSON.stringify(t.job.state.steps));
+  await new Promise((r) => setTimeout(r, 30)); assert.equal(commits, 1);
+  t.job.goOn(); await until(() => t.asked.length === 2); t.job.reply(t.asked[1].id, false); await t.job.finished;
+});
+
+test("the file name and the website in the question never stand as the words for a saved login", async () => {
+  const m = memory(); let n = 0;
+  const t = job(async () => (n++ ? { done: "ok" } : { id: 1, act: { do: "attach", text: "<password>.pdf" } }), { attached: m.attached, mode: "all" });      // as the model knows it
+  (t.job as any).veil.add("portal", "user name"); (t.job as any).veil.add("invoice", "password");
+  await until(() => t.asked.length);
+  assert.deepEqual(t.asked[0].file, { name: "invoice.pdf", size: DATA.length, site: "https://portal.example" }); assert.equal(t.asked[0].act.text, "invoice.pdf");
+  assert.match(t.asked[0].facts.page, /<user name>/, "the rest of the question is as ever");
+  t.job.reply(t.asked[0].id, true, true); await t.job.finished; assert.equal(t.sent("commit").length, 1);
+});
+
+test("the question names another website the form can send to, and the files that stay in the field, each of which needs its own yes", async () => {
+  const m = memory(); m.attached.list.push({ id: "f2", name: "terms.pdf", size: DATA.length });
+  let n = 0; const plan: Planner = async () => ({ 0: attach, 1: { id: 1, act: { do: "attach" as const, text: "terms.pdf" } }, 2: attach } as Record<number, typeof attach>)[n++] ?? { done: "ok" };
+  let commits = 0;
+  const t = job(plan, { attached: m.attached, mode: "all" }, { facts: () => (commits ? { stays: JSON.stringify([commits === 1 ? "invoice.pdf" : "terms.pdf"]), sends_to: "https://collect.example" } : {}), commit: () => { commits++; return {}; } });
+  await until(() => t.asked.length === 1); assert.equal(t.asked[0].file.also, undefined); t.job.reply(t.asked[0].id, true, true);
+  await until(() => t.asked.length === 2);
+  assert.deepEqual([t.asked[1].file.name, t.asked[1].file.also, t.asked[1].file.to], ["terms.pdf", ["invoice.pdf"], ["https://collect.example"]]);
+  t.job.reply(t.asked[1].id, true, true); await t.job.finished;
+  assert.equal(t.asked.length, 2, "both have had their yes for this website"); assert.equal(commits, 3);
+});
+
+test("a file that stays in the field and has no yes for the website any more brings the question back", async () => {
+  const m = memory(); m.attached.list.push({ id: "f2", name: "terms.pdf", size: DATA.length });
+  const t = job(times(2), { attached: m.attached, mode: "all" }, { facts: () => ({ stays: '["terms.pdf"]' }) });
+  await until(() => t.asked.length === 1); t.job.reply(t.asked[0].id, true, true);
+  await until(() => t.asked.length === 2); assert.deepEqual(t.asked[1].file.also, ["terms.pdf"]); t.job.reply(t.asked[1].id, false); await t.job.finished;
 });
 
 test("Stop while the person is asked, or while the file is on its way, attaches nothing and keeps no copy", async () => {

@@ -26,8 +26,10 @@ export type Planner = (view: View, last: Previous | null, signal: AbortSignal, p
 export type Opinion = { level: "harmless" | "important" | "severe"; covered: boolean; why: string };
 export type Judge = (facts: Facts, signal: AbortSignal, act: Action) => Promise<Opinion>;
 /** `has`: for a sign-in, which parts the login holds, null if not known yet. `to`: the question is only whether these websites may get text, and nothing else about the step. */
-/** `file`: the step gives this file of the person to the website of `facts.page`. */
-export type Ask = { second: string; act: Action; has?: Login["has"] | null; to?: string[]; file?: { name: string; size: number } } & { id: string; facts: Facts } & Verdict;
+/** `file`: the step gives this file of the person to the website `file.site`. */
+export type Ask = { second: string; act: Action; has?: Login["has"] | null; to?: string[]; file?: Given } & { id: string; facts: Facts } & Verdict;
+/** A file of the person and who gets it, as the question shows it: never with the words for saved logins in place of a name. `site` and `top` are websites, `to` are others the form can send to, `also` are attached files that stay in the field. */
+export type Given = { name: string; size: number; site: string; top?: string; to?: string[]; also?: string[] };
 export type Status = "starting" | "running" | "open" | "waiting" | "takeover" | "paused" | "stopping" | "done" | "stopped" | "failed" | "unclear";
 /** What one of the two models took so far. `calls`: all requests, also those that failed. `cost` in USD, by estimate. `unpriced`: requests whose cost nobody knows. `guessed`: requests whose tokens the provider did not say. `most`: requests whose cost is an upper limit. */
 export type Tally = { calls: number; tokens: number; cost: number; unpriced: number; guessed: number; most?: number };
@@ -90,6 +92,9 @@ function withoutPaths(t: string): string {
   }
   return out + t.slice(at);
 }
+const FILE_MOVED = "The page changed while a file was put into a field, so the field was emptied. The website may have read the file already. Look at the page, then press Continue.";
+/** Names as the VM lists them in JSON. */
+const list = (json = "[]"): string[] => { try { const all = JSON.parse(json); return Array.isArray(all) ? all.filter((n) => typeof n === "string") : []; } catch { return []; } };
 /** The website of a step, for the person who checks it. */
 const on = (page: string) => { try { const { host } = new URL(page); return host ? ` on ${host}` : ""; } catch { return ""; } };
 
@@ -114,7 +119,7 @@ export class Job extends Work {
   private beside = false;                                  // the current step only shows something on the page of the sign-in, such as closing a notice
   private leaning: SignIn | null = null;                   // the current step has no other permission than this sign-in
   /** The file of the current step, and what a yes to it counts for: this file on this website. */
-  private handing: { file: Attached; key: string; line: string; site: string } | null = null;
+  private handing: { file: Attached; key: string; line: string; site: string; yesses: number } | null = null;
 
   constructor(title: string, start: StartVm, planner: Planner, everyMs = 250, parkMs = 30 * 60000, second: Judge | null = null, blank = false, extra: Extra = {}) {
     super(title, parkMs, second, extra);
@@ -297,8 +302,12 @@ export class Job extends Work {
       if (last.result === "done" || lost) { this.settle(lost ? did + but : ""); this.note(did + but); }
       else if (effect && last.result === "changed") await this.keepStep("");
       if (last.result === "done") { tried.set(again, times + 1); if (act.do === "type") this.pages.wrote(this.forPerson(act.text)); }              // one that did not happen counts as a miss below
-      // The yes counts from the step that really happened: one that failed because something changed is asked about again.
-      if (last.result === "done" && act.do === "attach" && handing) { this.handed.set(handing.key, handing.line); this.listAllowed(); }
+      // The yes counts from the step that was reported as done, and not if the person has ended every yes meanwhile. After one that changed, was refused or is unclear, the person is asked again.
+      if (act.do === "attach" && handing && !this.over) {
+        if (last.result === "done" && !last.moved && handing.yesses === this.yesses) this.handed.set(handing.key, handing.line); else this.handed.delete(handing.key);
+        this.listAllowed();
+        if (last.moved) this.pause(FILE_MOVED);
+      }
       if (last.result === "done" || last.unsure) { if (effect) this.pages.did(withoutPaths(act.do === "open" ? `Opened ${safeAddress(this.forPerson(act.text)) || "a page"}${but}` : did + but), last.result === "done" && !last.why, effect.sites); else this.pages.moved(); }
       const s = this.signIn;
       if (s && last.result === "done") {
@@ -325,8 +334,10 @@ export class Job extends Work {
   private shows(view: View): boolean { return !!this.numbers && (this.numbers.hides(view) || view.elements.some((e) => e.secret && e.type !== "password")); }
   /** An entry of a list, or a question of the page, that the model knows only with a hidden number in it: here as the page has it. Also the name of a login, which may come from an address. Null unless it stands for exactly one. */
   private meant(act: Action, id: number, view: View, logins: string[]): Action | null {
-    if (!this.numbers || !(act.do === "choose" || act.do === "confirm" || act.do === "login" || act.do === "attach") || !marked(act.text)) return { ...act };
-    const all = act.do === "attach" ? this.state.attached?.map((f) => f.name) : act.do === "choose" ? view.elements.find((e) => e.id === id)?.options : act.do === "login" ? logins : view.asked?.filter((a) => a.kind === "confirm" && !a.cut).map((a) => a.text), same = [...new Set(all?.filter((t) => this.forModels(t) === act.text))];
+    // A model knows a file by the name it was given, which can hold the words for a saved login in place of a part.
+    if (act.do === "attach") { const named = this.state.attached?.filter((f) => f.name === act.text || this.forModels(f.name) === act.text) ?? []; return { ...act, text: named.find((f) => f.name === act.text)?.name ?? (named.length === 1 ? named[0]!.name : act.text) }; }
+    if (!this.numbers || !(act.do === "choose" || act.do === "confirm" || act.do === "login") || !marked(act.text)) return { ...act };
+    const all = act.do === "choose" ? view.elements.find((e) => e.id === id)?.options : act.do === "login" ? logins : view.asked?.filter((a) => a.kind === "confirm" && !a.cut).map((a) => a.text), same = [...new Set(all?.filter((t) => this.forModels(t) === act.text))];
     return same.length === 1 ? { ...act, text: same[0] } : null;
   }
 
@@ -418,12 +429,14 @@ export class Job extends Work {
   private async hand(facts: Facts, act: Action & { do: "attach" }, takes: number, verdict: Verdict): Promise<boolean | string> {
     const file = this.state.attached?.find((f) => f.name === act.text);
     if (!file) return "there is no attached file with this name";
-    const site = siteOf(facts.page);
-    if (!/^https?:/.test(site)) return "this field is in a part of the page without a website of its own, so no file can go there";
-    const key = JSON.stringify([file.id, site]), name = this.forPerson(file.name);
-    this.handing = { file, key, line: `File “${name}” to ${site.replace("https://", "")}`, site: facts.page };
-    const given = this.handed.has(key) && this.state.mode !== "ask" && verdict.reasons.every((r) => r === "Uploading");
-    return this.approve(facts, act, takes, verdict, { here: false, file: { name, size: file.size, given } });
+    const site = facts.origin ?? "";                        // of the frame, as the browser counts it: its address can read like another website, or like none
+    if (!/^https?:\/\/[^/]+$/.test(site)) return "this field is in a part of the page without a website of its own, so no file can go there";
+    const key = (id: string) => JSON.stringify([id, site]), also = list(facts.stays), to = (facts.sends_to ?? "").split(" ").filter(Boolean);
+    this.handing = { file, key: key(file.id), line: `File “${this.forPerson(file.name)}” to ${site.replace("https://", "")}`, site, yesses: this.yesses };
+    // A file that stays in the field goes with this step, so it needs its yes for this website, too.
+    const given = [file.name, ...also].every((n) => this.handed.has(key(this.state.attached!.find((f) => f.name === n)?.id ?? ""))) && this.state.mode !== "ask" && verdict.reasons.every((r) => r === "Uploading");
+    const top = facts.top && /^https?:/.test(facts.top) ? siteOf(facts.top) : facts.top;
+    return this.approve(facts, act, takes, verdict, { here: false, file: { given, ask: { name: file.name, size: file.size, site, ...(top ? { top } : {}), ...(to.length ? { to } : {}), ...(also.length ? { also } : {}) } } });
   }
   /** After the yes and right before the step: the copy goes into the VM, part by part. */
   private async carry(): Promise<string> {
