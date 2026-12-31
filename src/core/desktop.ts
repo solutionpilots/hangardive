@@ -245,7 +245,7 @@ export class DesktopJob extends Work {
       for (const [n, run] of runs(part).entries()) {
         if (n && gone()) return stop("stopped"); if (n && this.recalled) return cut("The approvals keep changing.");
         if (COMPOSED.test(run)) {
-          const { why, sent: some } = await this.compose(run, async (e) => { const ok = await this.out(e, before); if (ok) this.leaving = true; return ok; }, () => gone() || this.recalled, gone), says = `“${run}” cannot be typed here: ${why}.`; if (!this.over) this.leaving = false;
+          const { why, sent: some } = await this.compose(run, async (e) => { const ok = await this.out(e, before); if (ok) this.leaving = true; return ok; }, () => gone() || this.recalled, gone, before), says = `“${run}” cannot be typed here: ${why}.`; if (!this.over) this.leaving = false;
           if (why && some && !this.over) {                 // the letter is known to be out only in part
             this.note(`Began to type “${run}”, and did not finish it`);
             if (risky) { this.half = `Only a part of a step went out: ${this.going}. It stopped in the middle of “${run}”, and a marked u or its number may stand there: Escape removes it. Please take over, check what the step did, and give back.`; this.brain.halt(); return stop("stopped"); }
@@ -282,9 +282,10 @@ export class DesktopJob extends Work {
     return p;
   }
   /** Types one character that a US keyboard lacks: Ctrl+Shift+U, its number and Space. A program that does not know these keys would take the number for text or shortcuts, and Space for a click. So the number goes out only once the u is on the screen, and Space once the number is there behind it, and neither after another window has opened.
-   *  Says why not, or "". `sent`: some of the keys went out. `off`: it is no longer wanted. `left`: also not the rest of it, once the first keys are out. */
-  private async compose(c: string, put: (events: HostInput[]) => Promise<boolean>, off: () => boolean, left = off): Promise<{ why: string; sent: boolean }> {
+   *  Says why not, or "". `sent`: some of the keys went out. `off`: it is no longer wanted. `left`: also not the rest of it, once the first keys are out. `size`: of the screen the text is meant for. The helper program only looks at it for the pointer. */
+  private async compose(c: string, put: (events: HostInput[]) => Promise<boolean>, off: () => boolean, left = off, size?: ScreenSize): Promise<{ why: string; sent: boolean }> {
     const no = (why: string, sent = false) => ({ why, sent }), p = await this.still(); if (!p) return no("the screen does not stand still, so nobody can see whether it arrives");
+    const { width, height } = size ?? p, same = async () => { const now = await this.machine.frame(); return now.width === width && now.height === height; }; if (!await same() || p.width !== width || p.height !== height) return no(RESIZED);
     const seen = await this.text(p), why = composes(seen); if (why) return no(why);
     if (off()) return no("stopped");
     if (!await put(["ctrl", "shift"].reduceRight((inner, key) => [{ t: "key", down: true, key }, ...inner, { t: "key", down: false, key }], tap("u")))) return no(RESIZED);
@@ -299,11 +300,11 @@ export class DesktopJob extends Work {
       if (left()) return no("stopped", true);
       last = now; near = false;
       if (first) { const u = marked; if (await numbered(read, number, [seen, first], async (box) => (await this.reader.changed(u.jpeg, now.jpeg, box)).columns > 1)) break; continue; }      // the digits come up one by one
-      if (!await put([{ t: "text", text: number }])) return no(`the screen size changed${after}`, true);
+      if (!await same() || !await put([{ t: "text", text: number }])) return no(`the screen size changed${after}`, true);
       first = read; marked = now; until = performance.now() + 2500;
     }
     if (left()) return no("stopped", true);
-    return await put(tap("space")) ? no("", true) : no(`the screen size changed${after}`, true);
+    return await same() && await put(tap("space")) ? no("", true) : no(`the screen size changed${after}`, true);
   }
   /** Looks for the number once more, only at the places that have changed since the u: on the whole picture the text recognition leaves out a word now and then. */
   private async closer(u: Picture, d: Picture, number: string): Promise<boolean> {
