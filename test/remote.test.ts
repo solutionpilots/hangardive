@@ -9,15 +9,20 @@ import { promisify } from "node:util";
 import { constants, deflateRawSync } from "node:zlib";
 import { connectTo, type Guard } from "../src/platform/remote-mac.ts";
 import type { Place } from "../src/platform/place.ts";
+import { asText, look, readQuery } from "../src/app/activity.ts";
+import type { Listed } from "../src/app/history.ts";
+import { DesktopJob } from "../src/core/desktop.ts";
+import type { StartBrain } from "../src/core/loop.ts";
+import type { Reader } from "../src/core/screen.ts";
 import { fakeVnc, type FakeOptions } from "./fake-vnc.ts";
 
 const bin = mkdtempSync(join(tmpdir(), "remote-")), place = { bin } as Place, open: { close: () => void }[] = [];
 const FILES = ["Line", "Here", "Rfb", "Hand", "main"].map((f) => `Sources/remote/${f}.swift`);
 before(() => { execFileSync("swiftc", ["-O", "-swift-version", "5", ...FILES, "-lz", "-o", join(bin, "hangardive-remote")]); });
 after(() => { for (const s of open) s.close(); rmSync(bin, { recursive: true, force: true }); });
-async function meet(o: FakeOptions & { with?: string; look?: Guard["check"]; patience?: number } = {}) {
+async function meet(o: FakeOptions & { with?: string; look?: Guard["check"]; patience?: number; limit?: number } = {}) {
   const server = await fakeVnc(o); open.push(server); let asked = 0;
-  const c = connectTo(place, async () => { asked++; return { host: "127.0.0.1", port: server.port, password: o.with ?? "secret12" }; }, () => ({ check: o.look ?? (async () => ""), end: () => {} }), o.patience); open.push({ close: c.end });
+  const c = connectTo(place, async () => { asked++; return { host: "127.0.0.1", port: server.port, password: o.with ?? "secret12" }; }, () => ({ check: o.look ?? (async () => ""), end: () => {} }), o.patience, o.limit); open.push({ close: c.end });
   return { server, c, asked: () => asked };
 }
 const until = async (f: () => boolean, ms = 3000) => { for (const end = Date.now() + ms; !f();) { if (Date.now() > end) throw new Error("it never came"); await new Promise((r) => setTimeout(r, 5)); } };
@@ -36,12 +41,36 @@ test("says what is wrong, and never sends the password to a computer that wants 
   await fails({ with: "wrong" }, /password is wrong.*8th character/);
   await fails({ version: "RFB 003.003\n", with: "wrong" }, /password is wrong/);
   await fails({ kinds: [1] }, /without a password/);
-  await fails({ kinds: [30, 33, 99] }, /classic VNC password.*a Mac account \(30\), a Mac account \(33\), number 99/);
-  await fails({ refuse: "Too many \u001b[31mtries\u202e" }, /refused the connection. It says: “Too many \[31mtries”/);
+  await fails({ kinds: [30, 33, 99] }, /classic VNC password.*It offers: a Mac account, one that HangarDive does not know\.$/);
+  await fails({ refuse: "Too many \u001b[31mtries\u202e" }, /refused the connection, because there were too many tries/);
+  await fails({ with: "wrong", denied: "Too many authentication failures" }, /too many tries. Wait a little/);
   await fails({ greeting: Buffer.from("HTTP/1.1 400 Bad\r\n\r\n") }, /not a VNC server/);
   const s = await fakeVnc({ kinds: [1, 19] }), c = connectTo(place, async () => ({ host: "127.0.0.1", port: s.port, password: "secret12" }), () => ({ check: async () => "", end: () => {} })); await assert.rejects(c.frame()); assert.deepEqual(s.said, ["version 8"]); s.close();
   const { port } = s, d = connectTo(place, async () => ({ host: "127.0.0.1", port, password: "x" }), () => ({ check: async () => "", end: () => {} })); await assert.rejects(d.frame(), /Nothing answers on port/);
   const e = connectTo(place, async () => ({ host: "no-such-computer.invalid", port: 5900, password: "x" }), () => ({ check: async () => "", end: () => {} })); await assert.rejects(e.frame(), /no computer with this name/);
+});
+test("what a computer writes when it refuses is not passed on: it may hold a password", async () => {
+  // The one that was typed, the one the computer expects, and both in the words that are looked for.
+  for (const version of ["RFB 003.003\n", "RFB 003.007\n", "RFB 003.008\n"]) for (const o of [{ refuse: "secret12 is not allowed" }, { refuse: "Too many tries with secret12" }, { with: "typed-it", denied: "typed-it is wrong, it is secret12" }, { with: "typed-it", denied: "Too many failures: typed-it, not secret12" }]) {
+    const { c } = await meet({ version, ...o }), said = [await c.frame().then(() => "", (e) => e.message), await c.link.checked.then(() => "", (e) => e.message), await c.gone];
+    for (const s of said) { assert.match(s, /refused|password is wrong/); assert.doesNotMatch(s, /secret|typed/, version); }
+  }
+  // A password of digits could stand in any number the computer sends.
+  for (const o of [{ version: "RFB 003.003\n", kinds: [19283746] }, { kinds: [192, 83, 74, 30] }, { encoding: 19283746 }, { width: 19283, height: 7465 }]) {
+    const { c } = await meet(o); for (const s of [await c.frame().then(() => "", (e) => e.message), await c.gone]) { assert.match(s, /does not know|cannot use/); assert.doesNotMatch(s, /\d/); }
+  }
+});
+test("no password gets into the outcome of a job, its Activity or the saved text, also when the connection is lost and then refused", async () => {
+  const reader = { words: async () => ({ words: [], lines: [], width: 320, height: 200 }), changed: async () => ({ columns: 0, all: 0 }), cut: async () => "", end: () => {} } as unknown as Reader, brain = (() => new Proxy({ run: () => new Promise(() => {}) }, { get: (x: any, k) => x[k] ?? (() => new Promise(() => {})) })) as unknown as StartBrain;
+  const begin = async (o: FakeOptions & { with?: string }) => { const { c, server } = await meet(o); return { server, job: new DesktopJob("Look at the screen", () => c, brain, undefined, undefined, null, () => reader) }; };
+  // Everything that is kept, shown in the window or written into a file.
+  const clean = (job: DesktopJob, why: RegExp) => { const j = job.listed() as Listed, all = [JSON.stringify(job.state), JSON.stringify(j), JSON.stringify(look([j], { lines: [], lost: 0, lostAt: 0, unread: false, trouble: "" }, readQuery({}))), asText(j)]; for (const t of all) assert.doesNotMatch(t, /secret12|typed-it|19283746/); assert.match(all[3]!, why); };
+  for (const [o, why] of [[{ refuse: "The password secret12 is needed" }, /refused the connection/], [{ with: "typed-it", denied: "typed-it is wrong, it is secret12" }, /password is wrong/], [{ version: "RFB 003.003\n", kinds: [19283746] }, /classic VNC password/]] as [FakeOptions, RegExp][]) {
+    const { job } = await begin(o); await job.finished; assert.equal(job.state.status, "failed"); clean(job, why);
+  }
+  const o: FakeOptions = {}, { server, job } = await begin(o); await until(() => job.state.status === "running");
+  o.refuse = "Too many tries with secret12"; server.drop(); await until(() => job.state.status === "paused"); job.resume(); await until(() => /too many tries/.test(job.state.notice)); clean(job, /Paused: .*Continue connects again/);
+  job.stop(); await job.finished; clean(job, /Outcome: stopped/);
 });
 test("the program that listens on this Mac is found by address, port and kind, so that a tunnel is not taken for the Mac's own screen", async () => {
   // As netstat writes them, with a name that has a space in it.
@@ -59,7 +88,7 @@ test("a password with more than 8 characters counts as its first 8", async () =>
 test("a computer that sends nonsense is left, without a crash", async () => {
   await fails({ badRectangle: true }, /outside its screen/);
   await fails({ width: 60000, height: 60000 }, /size that HangarDive cannot use/);
-  for (const [bytes, why] of [[[9], /does not know/], [[3, 0, 0, 0, 255, 255, 255, 255], /does not know/], [[0, 0, 0, 1, 0, 0, 0, 0, 0, 10, 0, 10, 0, 0, 0, 16, 0, 0, 0, 4, 1, 2, 3, 4], /cannot be read/], [[0, 0, 0, 1, 0, 0, 0, 0, 0, 10, 0, 10, 0, 0, 0, 7], /way that HangarDive does not know \(7\)/]] as [number[], RegExp][]) {
+  for (const [bytes, why] of [[[9], /does not know/], [[3, 0, 0, 0, 255, 255, 255, 255], /does not know/], [[0, 0, 0, 1, 0, 0, 0, 0, 0, 10, 0, 10, 0, 0, 0, 16, 0, 0, 0, 4, 1, 2, 3, 4], /cannot be read/], [[0, 0, 0, 1, 0, 0, 0, 0, 0, 10, 0, 10, 0, 0, 0, 7], /way that HangarDive does not know\.$/]] as [number[], RegExp][]) {
     const { server, c } = await meet(); await c.link.checked; let said = ""; c.link.dropped((w) => { said = w; });
     server.write(Buffer.from(bytes)); await until(() => !!said); assert.match(said, why); c.end(); await c.gone;
   }
@@ -85,6 +114,21 @@ test("a new size of the screen comes with a new picture", async () => {
   const { server, c } = await meet(), p = await c.frame(); server.resize(400, 300);
   let q = p; for (let i = 0; i < 20 && q.width !== 400; i++) q = await c.frame({ after: q.seq, waitMs: 500 }); assert.deepEqual([q.width, q.height], [400, 300]);
   await assert.rejects(c.input([{ t: "text", text: "a" }], p), /screen size changed/); assert.equal(server.heard.length, 0, "keys count for a picture, too"); await c.input([{ t: "text", text: "a" }], q);
+});
+test("a picture says until when it is known to be the screen: not while a newer one or a new size is on its way", async () => {
+  const pause = (ms: number) => new Promise((r) => setTimeout(r, ms)), { server, c } = await meet(), p = await c.frame(); await c.link.checked; await pause(50);
+  const now = async (o?: object) => { const asked = performance.now(), q = await c.frame(o); return { q, asked, old: asked - q.at! }; };
+  const calm = await now({ after: p.seq, waitMs: 100 }); assert.equal(calm.q.seq, p.seq); assert.ok(calm.old <= 0, `nothing is on its way, and yet it is ${calm.old} ms old`);
+  for (const [begin, end] of [[() => { server.stuck(true); server.paint(0xff8800); }, () => server.stuck(false)], [() => { server.empty(true); server.resize(400, 300); }, () => server.empty(false)]]) {
+    const before = (await now()).q.seq, began = performance.now(); begin(); await pause(300);
+    for (let i = 0; i < 3; i++) { const { q } = await now({ after: before, waitMs: 60 }); assert.equal(q.seq, before); assert.ok(q.at! < began + 50, `known up to ${Math.round(q.at! - began)} ms after it began to change`); }
+    end(); const { q } = await now({ after: before, waitMs: 2000 }); assert.notEqual(q.seq, before); await pause(50); assert.ok((await now()).old <= 0, "known again");
+  }
+  c.end(); await c.gone;
+});
+test("a screen that never rests is still known up to shortly before", async () => {
+  const { server, c } = await meet({ width: 1280, height: 800 }), p = await c.frame(); await c.link.checked; let n = 0; const t = setInterval(() => server.paint(++n), 5);
+  try { await new Promise((r) => setTimeout(r, 200)); let seq = p.seq; for (let i = 0; i < 20; i++) { const asked = performance.now(), q = await c.frame({ after: seq, waitMs: 100 }); assert.ok(asked - q.at! < 500, `${asked - q.at!} ms old`); seq = q.seq; } } finally { clearInterval(t); } c.end(); await c.gone;
 });
 test("nothing goes out for a picture of another layout, also if both look equally large here", async () => {
   const { server, c } = await meet({ width: 3840, height: 2160, zrle: true }), p = await c.frame(); server.resize(2560, 1440); const q = await c.frame({ after: p.seq, waitMs: 3000 });
@@ -177,4 +221,23 @@ test("a computer that turns out to be this Mac is left before anything goes on",
 test("the password is in no argument of the helper", async () => {
   const { c } = await meet({ password: "quite53c", with: "quite53c" }); await c.frame(); const mine = execFileSync("ps", ["-axww", "-o", "args"], { maxBuffer: 1 << 26 }).toString().split("\n").filter((l) => l.startsWith(bin)); assert.ok(mine.length); assert.ok(!mine.some((l) => l.includes("quite53c"))); c.end();
 });
+});
+// By itself: it looks for the only helper that runs.
+const helper = () => execFileSync("ps", ["-axww", "-o", "pid,ppid,args"]).toString().split("\n").map((l) => l.trim().split(/\s+/)).filter((l) => Number(l[1]) === process.pid && l[2].startsWith(bin)).map((l) => Number(l[0])).at(-1)!;
+test("a press without an answer is let go where it was, whatever should have come after it", async () => {
+  const { server, c } = await meet({ limit: 300 }), p = await c.frame(); await c.link.checked;
+  const going = c.input([{ t: "down", x: 50, y: 40, button: "left" }, { t: "pause", ms: 20000 }, { t: "wheel", x: 220, y: 140, dx: 0, dy: 1 }, { t: "up", x: 220, y: 140, button: "left" }], p); going.catch(() => {}); await until(() => server.heard.length === 1); server.heard.length = 0;
+  process.kill(helper(), "SIGSTOP"); await assert.rejects(c.frame());
+  // The line breaks again before the next helper knows that its release has arrived: what is let go of once more is not pressed for that either.
+  await c.link.again(); await until(() => server.heard.length > 0); assert.equal(server.heard.length, 1); const wheel = c.input([{ t: "down", x: 50, y: 40, button: "left" }, { t: "wheel", x: 50, y: 40, dx: 0, dy: 900 }], await c.frame()); wheel.catch(() => {}); await until(() => server.heard.length > 6); let lost = false; c.link.dropped(() => { lost = true; }); server.drop(); await until(() => lost); await assert.rejects(wheel); server.heard.length = 0;
+  await c.link.again(); await until(() => server.heard.length > 0); assert.equal(server.heard.length, 1); assert.ok(server.heard.every((h) => "x" in h && h.x === 50 && h.y === 40 && !h.mask), JSON.stringify(server.heard)); c.end(); await c.gone;
+});
+test("a helper that no longer answers counts as a lost connection, and the next one works", async () => {
+  const { server, c } = await meet({ limit: 300 }), p = await c.frame(); await c.link.checked; const said: string[] = []; c.link.dropped((w) => said.push(w));
+  await c.input([{ t: "key", down: true, key: "shift" }, { t: "key", down: true, key: "x" }, { t: "key", down: true, key: "alt" }, { t: "down", x: 9, y: 8, button: "left" }], p);
+  // What moves with the button down counts for the place. A batch that is refused lets go of nothing, and nobody knows how far one without an answer got.
+  await c.input([{ t: "move", x: 130, y: 80 }], p); await assert.rejects(c.input([{ t: "key", down: false, key: "alt" }, { t: "text", text: "ü" }], p), /US keyboard/); const going = c.input([{ t: "pause", ms: 20000 }, { t: "move", x: 220, y: 140 }, { t: "key", down: false, key: "shift" }], p); going.catch(() => {}); await until(() => server.heard.length === 5); server.heard.length = 0;
+  process.kill(helper(), "SIGSTOP"); await assert.rejects(c.frame({ after: p.seq, waitMs: 100 })); assert.equal(said.length, 1); assert.match(said[0], /no answer/); await until(() => !server.open());
+  await c.link.again(); assert.deepEqual([0xffe1, 0xffe9, 0x78, 0x58].map((key) => server.heard.some((h) => "key" in h && !h.down && h.key === key)), [true, true, true, true], "Shift, Alt and the key are let go, with either sign"); assert.deepEqual(server.heard.filter((h) => "mask" in h), [{ mask: 0, x: 130, y: 80 }]); assert.ok(!server.heard.some((h) => "key" in h && h.down));
+  assert.ok((await c.frame()).seq > p.seq); c.end(); await c.gone;
 });

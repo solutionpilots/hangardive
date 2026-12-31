@@ -84,6 +84,7 @@ test("a finished download comes over the signed channel in parts, under a clean 
   assert.deepEqual(t.job.listed().files, t.job.state.files);                          // and it is in what the app keeps
   t.job.savedFile(f.id);                                                            // also after the job has ended
   assert.deepEqual([t.job.listed().files![0].saved, t.job.state.files![0].saved, t.job.filesForPrograms()[0].saved], [true, true, true]);
+  const log = t.job.listed().log!.map((l) => l.text); assert.ok(log.includes("Downloaded “_invoice.pdf” from files.shop.example")); assert.equal(log.at(-1), "You saved “_invoice.pdf”");
 });
 
 test("the job waits for a download that still runs, so that it arrives with the answer", async () => {
@@ -202,6 +203,12 @@ test("website and type are hidden like the name", async () => {
   await t.job.finished;
   for (const where of [t.job.state, t.job.listed()]) assert.doesNotMatch(JSON.stringify([where.files, where.steps]), /hunter2secret/);
   assert.doesNotMatch(JSON.stringify(t.job.filesForPrograms()), /41111111/);
+});
+
+test("a name with what a saved login filled in only later is hidden in the log, too, also when the file is saved after the end", async () => {
+  const t = job((b) => (b.do === "view" || b.do === "files" ? { downloads: [download("g1", "hunter2secret.pdf", 0)] } : b.do === "fetch" ? { data: "" } : {}), async () => { (t.job as any).veil.add("hunter2secret", "password"); await (t.job as any).veiled(); return { done: "ok" }; }, { files: memory().keep, hide: { given: "" } });
+  await t.job.finished; t.job.savedFile(t.job.state.files![0].id);
+  const log = t.job.listed().log!.map((l) => l.text); assert.match(log.at(-1)!, /^You saved “.*\.pdf”$/); assert.doesNotMatch(log.join("\n"), /hunter2secret/);
 });
 
 test("the models are told what arrived, from which website, and whether it is complete", async () => {

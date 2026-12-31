@@ -41,6 +41,7 @@ Only the classic VNC password works so far. A server without a password, or one 
 | Nothing answers on this port | start the VNC server there, check the port and the firewall |
 | The computer cannot be reached | check the address and that both are in the same network or VPN. macOS may have asked whether HangarDive may reach devices in your network: System Settings, Privacy & Security, Local Network |
 | The password is wrong | enter it again, some servers count only the first 8 characters |
+| The computer refused the connection | look at its VNC settings or its log. HangarDive does not show what the computer gives as the reason, as it could hold a password. After too many tries, wait a little |
 | What answers there is not a VNC server | another program uses this port |
 
 ## The Mac HangarDive runs on

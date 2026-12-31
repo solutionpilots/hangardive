@@ -9,7 +9,7 @@ import { gunzipSync } from "node:zlib";
 import { DesktopJob, SIGN_IN } from "../src/core/desktop.ts";
 import { loopWith, type Brain, type End, type Hands } from "../src/core/loop.ts";
 import type { Judge, Opinion, Status } from "../src/core/job.ts";
-import type { HostInput, Machine, Picture } from "../src/core/machine.ts";
+import { answered, Silent, type HostInput, type Machine, type Picture } from "../src/core/machine.ts";
 import { startMachine } from "../src/platform/machine-mac.ts";
 import { later } from "../src/platform/machines.ts";
 import { startReader } from "../src/platform/read-mac.ts";
@@ -870,6 +870,34 @@ s.on("end", () => process.exit());\n`, { mode: 0o755 });
   const m = startMachine({ bin } as any, { disk: "x", cpus: 1, memoryMb: 1, width: 10, height: 10, net: false, share: null });
   try { assert.equal((await m.frame()).seq, 7); await assert.rejects(m.frame(), /No pixels/); } finally { m.end(); await m.gone; rmSync(bin, { recursive: true, force: true }); }
 });
+/** From now on nothing answers any more, as when a helper program hangs, until `off`. */
+const hangs = (t: ReturnType<typeof setup>, of: "machine" | "reader", what: "frame" | "words") => { const o = (t.job as any)[of], was = o[what]; o[what] = () => answered(new Promise(() => {}), "Nothing came.", 50); return () => { o[what] = was; }; };
+test("a machine that sends no picture any more pauses the job, and Continue tries again", async () => {
+  const t = setup([["wait 300", 'type "a"'], ['done "ok"']]); await t.until("running"); while (!t.runs.length) await new Promise((r) => setTimeout(r, 5)); const off = hangs(t, "machine", "frame");
+  for (let i = 0; i < 2; i++) { await t.until("paused"); assert.equal(t.job.state.notice, "Nothing came. Continue tries again."); assert.equal(t.keys(), ""); if (i) off(); t.job.resume(); }
+  await t.job.finished; assert.equal(t.job.state.status, "done");
+});
+test("a picture that never came before the person took over does not pause what goes on after it", async () => {
+  const t = setup([['done "ok"']]); const m = (t.job as any).machine, { frame } = m; await t.until("starting", "running"); let fail = (_: Error) => {}; const ready = (t.job as any).turns.bind(t.job);
+  (t.job as any).turns = () => { m.frame = (o: unknown) => { m.frame = frame; void o; return new Promise((_, no) => (fail = no)); }; return ready(); };
+  await t.until("running"); t.job.take(); await t.until("takeover"); t.job.give(); await t.until("running"); fail(new Silent("Too old.")); await t.job.finished; assert.equal(t.job.state.status, "done"); assert.equal(t.job.state.notice, "");
+});
+test("no answer from the text recognition in the middle of a text: the job pauses, and the person looks at what went out", async () => {
+  let off = () => {}; const t: ReturnType<typeof setup> = setup([['type "a\\nb\\n"'], ['done "ok"']], { onInput: (_, show) => { if (t.sent.length === 1) { show({ ...EDITOR, "Another window": [600, 300], a: [40, 90] }); off = hangs(t, "reader", "words"); } } });
+  await t.until("paused"); assert.match(t.job.state.notice, /Continue tries again/); assert.equal(t.keys(), '"a"');
+  // It is in the log and in what is on disk before anybody has looked: the app may end now.
+  const log = () => t.job.listed().log!.map((e) => e.text), half = () => log().filter((l) => /^Nobody knows whether all of this happened: Typed “a/.test(l)).length; assert.equal(half(), 1); assert.match(log().at(-1)!, /^Paused: Nothing came/); assert.match(t.job.openStep, /^Typed “a/);
+  off(); t.job.resume(); await t.until("waiting"); assert.match(t.job.state.help, /Nobody knows whether this step arrived: Typed “a/);
+  t.job.take(); await t.until("takeover"); t.job.give(); await t.job.finished; assert.equal(t.job.state.status, "done"); assert.equal(t.keys(), '"a"'); assert.equal(half(), 1); assert.equal(t.job.openStep, "");
+});
+test("a helper program that hangs is given up after its time: the machine's fails that picture, the text recognition gets a new one", async () => {
+  const bin = mkdtempSync(join(tmpdir(), "hangs-")), jpeg = Buffer.from("x"), runs = join(bin, "runs"); writeFileSync(runs, "");
+  writeFileSync(join(bin, "hangardive-vm"), `#!${process.execPath}\nconst s = new (require("net").Socket)({ fd: 3 }), b = Buffer.from("J" + JSON.stringify({ event: "started" })), h = Buffer.alloc(4); h.writeUInt32BE(b.length); s.write(Buffer.concat([h, b])); s.resume(); s.on("end", () => process.exit());\n`, { mode: 0o755 });
+  writeFileSync(join(bin, "hangardive-read"), `#!${process.execPath}\nconst fs = require("fs"); fs.appendFileSync(${JSON.stringify(runs)}, "x"); const first = fs.readFileSync(${JSON.stringify(runs)}, "utf8").length === 1; process.stdin.on("data", () => { if (!first) console.log('{"width":1,"height":1,"words":[]}'); });\n`, { mode: 0o755 });
+  const m = startMachine({ bin } as any, { disk: "x", cpus: 1, memoryMb: 1, width: 10, height: 10, net: false, share: null }, 200), r = startReader({ bin }, 1500);
+  try { await assert.rejects(m.frame({ waitMs: 50 }), /sent no picture/); await assert.rejects(r.words(jpeg), /gave no answer/); assert.deepEqual((await r.words(jpeg)).words, []); assert.equal(readFileSync(runs, "utf8"), "xx"); }
+  finally { r.end(); m.end(); await m.gone; rmSync(bin, { recursive: true, force: true }); }
+});
 
 // What a step means, what is known about it, and when it asks.
 const NOTHING: Focus = { label: "", near: "", typed: "" };
@@ -1358,6 +1386,14 @@ describe("a connected computer", { concurrency: true }, () => {
     t.job.resume(); await sleep(50); assert.equal(t.job.state.status, "paused", "a second click right after the first does not count"); await sleep(1000);
     t.job.resume(); await t.until("waiting"); assert.equal(t.job.state.ask!.facts.label, "Edit"); say(t); await t.job.finished; assert.equal(t.job.state.status, "done"); assert.equal(t.sent.length, 1);
   });
+  test("the log says where the wheel was turned and who allowed it, and when the connection was lost and came back, also while the person is in control", async () => {
+    const t = real([["scroll 640 400 0 240", 'click "File"'], ['done "ok"']]), log = () => t.job.listed().log!.map((l) => l.text + (l.by ? ` [${l.by}]` : ""));
+    await t.until("waiting"); say(t); await once(t.job, "state"); await t.until("waiting"); const l = log(), at = l.findIndex((x) => x.startsWith("Asked: Turn the wheel at the marked place: “down 2”. Reasons: ") || x.startsWith("Asked: Turn the wheel at “")); assert.ok(at >= 0, l.join("\n")); assert.match(l[at], /real computer/);
+    assert.ok(l.slice(at).some((x) => /^Scrolled down 2 at .* \[You/.test(x)), l.join("\n"));
+    t.job.take(); await t.until("takeover"); t.drop(); assert.equal(t.job.state.status, "paused"); assert.match(log().at(-1)!, /^Paused: The connection was lost\. The computer keeps running/);
+    t.job.resume(); while (!/connection is back/.test(t.job.state.notice)) await once(t.job, "state"); assert.equal(log().at(-1), "Connected again"); t.job.stop(); await t.job.finished;
+    const u = real([['done "ok"']], { linger: 60000 }); await u.until("open"); u.drop(); await u.job.finished; assert.ok(u.job.listed().log!.some((l) => l.text === "Told to finish by HangarDive, because the connection was lost"));
+  });
   test("a step on its way when the connection goes is unclear and never sent again: the person has to look", async () => {
     const t = real([['click "File"', 'click "Edit"'], ['done "ok"']], { onInput: () => { setTimeout(() => t.drop()); return new Promise(() => {}); } });
     await t.until("waiting"); say(t); await t.until("paused"); assert.equal(t.sent.length, 1);
@@ -1399,6 +1435,20 @@ describe("a connected computer", { concurrency: true }, () => {
     for (let i = 0; i < 4; i++) { await t.until("waiting"); const { act } = t.job.state.ask!; asked.push("text" in act ? act.text! : act.do); assert.equal(t.sent.length, i); say(t); await once(t.job, "state"); }
     await t.job.finished; assert.equal(t.job.state.status, "done"); assert.deepEqual(asked, ['a "b"', "tab", "c", "enter"]); assert.equal(t.keys(), '"a "b"" tab "c" enter');
     const u = real([['type "a\\nü"'], ['done "ok"']], { screen: WRITER }); await u.job.finished; assert.equal(u.sent.length, 0); assert.match(u.answers[0], /US keyboard/);
+  });
+  /** Another screen comes, and its picture is there only `ms` later. Until then the last whole picture is all there is. */
+  const onItsWay = (t: ReturnType<typeof setup>, ms: number, then: Words) => { const m = (t.job as any).machine, frame = m.frame, began = performance.now(); let there = false; setTimeout(() => { there = true; t.show(then); }, ms); m.frame = async (o: any) => { const asked = performance.now(); await sleep(Math.min(o?.waitMs ?? 0, 20)); return { ...await frame(o), at: there ? asked : Math.min(asked, began) }; }; };
+  test("a text counts as there or gone only for a screen that is known, not while the next one is still on its way", async () => {
+    const t = real([["ask help"]], { screen: LOSE }), SAVED = { ...EDITOR, Saved: [640, 400] } as Words, job = t.job as any; await t.until("waiting");
+    const step = async (line: string, ms: number, from: Words, to: Words) => { t.show(from); const { frame } = job.machine; job.state.status = "running"; onItsWay(t, ms, to); try { return await job.step(line); } finally { job.machine.frame = frame; } };
+    assert.match(await step('expect "Cancel" 1000', 500, LOSE, SAVED), /did not appear/); assert.match(await step('expect "Cancel" 300', 900, LOSE, SAVED), /did not appear/, "also when it comes after the time is over");
+    assert.match(await step('expect "Cancel" 100', 400, LOSE, SAVED), /did not appear/, "also a short one");
+    assert.equal(await step('expect "Saved" 1000', 500, LOSE, SAVED), ""); assert.match(await step('gone "Saved"', 500, EDITOR, SAVED), /still on the screen/); t.job.stop(); await t.job.finished;
+  });
+  test("a screen that stood still long enough does not count either, if a newer picture was on its way at the last look", async () => {
+    const t = real([["ask help"]]), job = t.job as any; await t.until("waiting"); const { frame } = job.machine; let n = 0;
+    job.machine.frame = async () => { const asked = performance.now(); if (++n === 2) await sleep(200); if (n === 4) t.show(LOSE); return { ...await frame(), at: n === 3 ? asked - 50 : asked }; };
+    const p = await job.rest(1000, () => false, 60, async () => true); job.machine.frame = frame; assert.match((await job.text(p)).words.map((w: any) => w[0]).join(" "), /Cancel/); t.job.stop(); await t.job.finished;
   });
   test("Continue counts only once the new picture is there, and a connection lost again meanwhile does not look like one", async () => {
     let come = () => {}; const t = real([['click "File"'], ['done "ok"']], { link: { again: () => new Promise<void>((r) => (come = r)) } }); await t.until("waiting"); t.drop(); t.job.resume(); await sleep(20); t.job.resume(); t.job.take(); await sleep(20); assert.equal(t.job.state.status, "paused");

@@ -1,0 +1,2 @@
+const { contextBridge, ipcRenderer } = require("electron");
+contextBridge.exposeInMainWorld("activity", { first: () => ipcRenderer.invoke("activity:first"), get: (query) => ipcRenderer.invoke("activity:get", query), save: (job) => ipcRenderer.invoke("activity:save", job), onChanged: (f) => ipcRenderer.on("activity:changed", (_, now) => f(now === true)), onJob: (f) => ipcRenderer.on("activity:job", (_, id) => f(id)) });

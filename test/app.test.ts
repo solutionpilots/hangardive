@@ -679,6 +679,34 @@ test("a job killed while it was paused is kept with the calls it made, also thos
   assert.equal(await win.textContent("#used"), used); assert.ok(await win.isHidden("#paused"));
   const last = await openSettings(); await last.evaluate(async () => { await (window as any).settings.remove("local"); }); await last.close(); server.closeAllConnections(); server.close();
 });
+test("Activity: what happened in a job and what another program did, with who decided, kept encrypted, and gone with the job", async () => {
+  await app.evaluate(() => { (globalThis as any).confirm = true; });
+  await start("pay"); await status(/Waiting for approval/); await win.click("#yes"); await status(/^Done/); const id = (await win.evaluate(() => (window as any).hangardive.state())).id;
+  const s = await openSettings(); await s.evaluate(async () => { const w = (window as any).settings, r = { provider: "local", model: "fake" }; await w.save({ id: "local", name: "Local", style: "chat", url: "http://127.0.0.1:9/v1", models: ["fake"] }, ""); await w.role("acts", r); await w.role("checks", r); }); await s.close();      // nobody asks them anything
+  // A program that is not allowed yet only looks, and it says what it likes: that is not in the log.
+  const line = await new Promise<string>((ok, no) => { const p = spawn("scripts/hangardive-mcp", { env: { ...process.env, HANGARDIVE_SOCKET: join(data, "mcp/app.sock") }, stdio: ["pipe", "pipe", "inherit"] }); createInterface({ input: p.stdout }).on("line", (l) => { if (JSON.parse(l).id === 2) { p.kill(); ok(l); } }); p.once("error", no);
+    for (const m of [{ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", clientInfo: { name: "Looker" } } }, { id: 2, method: "tools/call", params: { name: "get_result", arguments: { job: "private-words" } } }]) p.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\n");
+    void panel().then(async () => { await press("#no"); }); });
+  assert.match(line, /did not allow/);
+  const open = async (button: string) => { const opened = app.waitForEvent("window"); await win.click(button); const a = await opened; await a.waitForSelector("#rows li"); return a; }, words = (a: Page) => a.locator("#rows li p").allTextContents();
+  let a = await open("#job-activity"); assert.equal(await a.inputValue("#job"), id); const own = (await words(a)).reverse(); if (pictures) await a.screenshot({ path: `${pictures}/activity-job.png` });
+  assert.equal(own[0], "Started by you"); assert.equal(own[1], "Pay the invoice on the test page"); assert.equal(own.at(-1), "Ended: done"); assert.ok(own.some((t) => /^Asked: Click “Pay invoice”.*Reasons: Paying/.test(t)), own.join("\n")); assert.ok(own.includes("You allowed it, with Touch ID or your password"));
+  assert.match((await a.locator("#rows li.step", { hasText: "Clicked “Pay invoice”" }).textContent())!, /You allowed it/);
+  // The window has no way to anything else, and the file is written only where the person says.
+  assert.deepEqual(await a.evaluate(() => [typeof (globalThis as any).require, Object.keys((window as any).activity).sort().join()]), ["undefined", "first,get,onChanged,onJob,save"]);
+  const file = join(data, "log.txt"); await app.evaluate(({ dialog }, f) => { dialog.showSaveDialog = (async (_: unknown, o: any) => { (globalThis as any).said = o.message; return { canceled: false, filePath: f }; }) as any; }, file);
+  await a.click("#save"); await a.waitForFunction(() => document.getElementById("result")!.textContent === "Saved."); assert.match(await app.evaluate(() => (globalThis as any).said), /plain text and not encrypted/); assert.match(readFileSync(file, "utf8"), /Started by you[^]*You allowed it[^]*Ended: done/); assert.equal(statSync(file).mode & 0o777, 0o600);
+  // The same window from the list on the left shows everything.
+  await win.click("#open-activity"); await a.waitForFunction(() => (document.getElementById("job") as HTMLSelectElement).value === "" && /Looker/.test(document.getElementById("rows")!.textContent!)); if (pictures) await a.screenshot({ path: `${pictures}/activity.png` });
+  assert.ok((await words(a)).includes("“Looker”, which only gives itself this name: get_result not allowed")); assert.ok(!(await a.textContent("#rows"))!.includes("private-words"));
+  // After a restart it is all there again, and nobody reads it on the disk.
+  await app.close(); for (const f of ["jobs", "activity"]) assert.doesNotMatch(readFileSync(join(data, f), "latin1"), /Looker|get_result|invoice|Started/); await launch(); await win.waitForSelector("#jobs > div");
+  a = await open("#open-activity"); await a.waitForFunction(() => /Looker/.test(document.getElementById("rows")!.textContent!)); const again = await words(a); for (const t of own) assert.ok(again.includes(t), t);
+  // Deleted with the job. What stays says when and who had started it, not what it was.
+  await win.evaluate((id) => (window as any).hangardive.remove(id), id); await a.waitForFunction(() => !/invoice/.test(document.getElementById("rows")!.textContent!)); assert.ok((await words(a)).includes("A job was deleted, with its log. You had started it")); await a.close();
+  await app.close(); await launch(); a = await open("#open-activity"); await a.waitForFunction(() => /A job was deleted/.test(document.getElementById("rows")!.textContent!)); assert.doesNotMatch((await a.textContent("#rows"))!, /invoice/); await a.close();
+});
+
 
 test("voice: a question before the first recording goes to a provider, both ways put text into the field, cancel does not, and no page gets the microphone", async () => {
   // Asked, not opened: this never touches the microphone.

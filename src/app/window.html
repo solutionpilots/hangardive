@@ -20,11 +20,12 @@
   <details id="archive-box" hidden><summary></summary><input id="find" type="search" placeholder="Search the archive" aria-label="Search the archive" spellcheck="false"><div id="archived"></div></details>
   <p id="kept" role="status" hidden></p>
   <div id="update" hidden><p role="status"></p><progress aria-label="Progress of this step" hidden></progress><small hidden></small><div><button id="update-skip" hidden>Skip</button><button id="update-go" class="go">Restart</button></div></div>
+  <button id="open-activity" class="item"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 4.5V8l2.5 1.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="8" cy="8" r="5.7" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>Activity</button>
   <button id="open-settings" class="item"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 5h6M12 5h2M2 11h2M8 11h6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="10" cy="5" r="1.9" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="6" cy="11" r="1.9" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>Settings</button>
 </nav>
 <div id="content">
   <header>
-    <h1 id="title">HangarDive</h1><p id="status" role="status">No job yet</p><span id="from"></span><select id="mode" aria-label="Questions in this job" hidden><option value="ask">Asks about everything</option><option value="usual">Auto</option><option value="all">Everything allowed</option></select>
+    <h1 id="title">HangarDive</h1><p id="status" role="status">No job yet</p><span id="from"></span><button id="job-activity" title="What happened in this job, with times" hidden>Activity</button><select id="mode" aria-label="Questions in this job" hidden><option value="ask">Asks about everything</option><option value="usual">Auto</option><option value="all">Everything allowed</option></select>
   </header>
   <main>
     <section id="chat" aria-label="Job">

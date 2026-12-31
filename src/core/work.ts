@@ -5,6 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import type { Action, Facts, Input, Outcome } from "./guest.ts";
 import type { Ask, Extra, Judge, Opinion, State, Status, Tally } from "./job.ts";
+import { JobLog, savedLine, type Entry, type Kind, type Logged } from "./log.ts";
 import type { Usage } from "./models.ts";
 import { Veil } from "./logins.ts";
 import type { Proof } from "./proof.ts";
@@ -44,6 +45,22 @@ export const PASTE_LIMIT = 4000;
 /** Text from the clipboard of the Mac as it can be typed: a tab would leave the field, and a line break at the end would only send something. */
 export const typable = (text: string) => text.replace(/\r\n?|[\u2028\u2029]/g, "\n").replace(/\t/g, " ").replace(/[^\P{Cc}\n]/gu, "").replace(/\n+$/, "");
 const key = (key: string, code: string, vk: number, text: string, mods = 0): Input[] => [true, false].map((down) => ({ t: "key", down, key, code, vk, text: down ? text : "", repeat: false, mods }));
+
+export const RULE = "A rule of the app allows it without a question";
+const ASKS: Record<Action["do"], string> = { click: "Click", type: "Type into", choose: "Choose in", enter: "Press Enter in", confirm: "Answer with OK:", open: "Open", login: "Fill in", press: "Press keys in", drag: "Drag", scroll: "Turn the wheel at", move: "Move the pointer to" };
+const cutTo = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
+/** Which buttons a step presses besides what it names: the one that Enter sends a form with, and what else is set off. Nothing of it is cut. */
+export function presses(act: Action, f: Partial<Pick<Facts, "choice" | "also">>): string {
+  if (!/^(click|enter|confirm)$/.test(act.do)) return "";
+  const more = (f.also ?? []).map(([, t]) => `“${t}”`).join(" and "), sends = act.do === "enter" && f.choice ? `, which presses “${f.choice}”` : "";
+  return sends + (more && `${sends ? " and" : ", which"} also ${sends ? "" : "presses "}${more}`);
+}
+/** A question to the person, for the log. */
+function asks({ act, facts: f, to, reasons, second }: Omit<Ask, "id">): string {
+  const host = (() => { try { return new URL(f.page).host; } catch { return ""; } })(), text = "text" in act && act.do !== "login" && !f.secret ? cutTo(act.text, 200) : "";
+  const what = `${ASKS[act.do]} ${f.label ? `“${cutTo(f.label, 80)}”` : "the marked place"}${text && act.do !== "open" ? `: “${text}”` : ""}${act.do === "login" ? ` from the saved login “${act.text}”` : ""}${presses(act, f)}${host && act.do !== "open" ? ` on ${host}` : ""}`;
+  return `Asked: ${to ? `May ${to.join(" and ")} receive text? ` : ""}${what}${reasons.length ? `. Reasons: ${reasons.join(", ")}` : ""}${second ? `. The second model said: ${cutTo(second, 300)}` : ""}`;
+}
 
 /** Events: "state" after every change, "screen" for every picture. */
 export abstract class Work extends EventEmitter {
@@ -111,6 +128,8 @@ export abstract class Work extends EventEmitter {
     this.parkMs = parkMs;
     this.limit = extra.calls ?? CALLS;
     this.money = extra.money ?? null;
+    this.jot("control", extra.client ? `Handed over by “${extra.client}”, ${extra.connected ? "a connected program" : "which only gives itself this name"}` : extra.noAll ? "Started by a schedule that you confirmed" : "Started by you");
+    this.jot("instruction", title); this.jot("control", `Questions: ${MODES[this.state.mode]}`);
   }
 
   private limit: number;                                   // of model calls, raised only by `goOn`
@@ -154,21 +173,34 @@ export abstract class Work extends EventEmitter {
     if (this.kept) this.kept = { ...this.kept, used: this.state.used };       // a request may end after the job
   }
 
-  /** What happened so far, for the person. */
-  protected note(text: string) { this.set({ steps: [...this.state.steps, { text, kind: "step" as const }].slice(-300) }); }
+  private journal = new JobLog();
+  /** Goes up with every line that should be written down soon. */
+  get logged() { return this.journal.marks; }
+  /** One line for the log of the job. What a saved login filled in is never in it. */
+  jot(what: Kind, text: string, by = "") { try { this.journal.add({ at: Date.now(), what, text: this.veil.over(text), ...(by ? { by: this.veil.over(by) } : {}) }); } catch (e) { console.error("a line of the log is missing:", (e as Error).message); } }      // never a reason to hold up a job
+  /** A login filled something in: it goes out of the lines before, too, and out of what is already written down. */
+  protected async veiled() { const n = this.logged; this.journal.hide((t) => this.veil.over(t)); if (this.logged !== n) await this.writeDown(); }
+  /** Why the step on its way may run, for the log. */
+  protected by = "";
+  /** What happened so far, for the person. `more`: what the log says in place of that, and who decided it. */
+  protected note(text: string, more: Partial<Entry> = {}) { this.jot(more.what ?? "step", more.text ?? text, more.by); this.set({ steps: [...this.state.steps, { text, kind: "step" as const }].slice(-300) }); }
   protected get over() { return this.state.status === "stopping" || ENDED.includes(this.state.status); }
   protected set(change: Partial<State>) {
+    if (change.answer) this.jot("answer", change.answer);
     if (change.answer !== undefined) this.state.times = { started: this.state.times!.started, ...(change.answer ? { answered: Date.now() } : {}) };
     Object.assign(this.state, change); this.emit("state", this.state);
   }
   private onWay = ""; private doubt = "";
   /** A step with an effect of which nobody knows the outcome yet, or ever will. Each time the job is written down, this goes with it. */
-  get openStep() { return this.onWay || this.doubt; }
+  get openStep() { return this.veil.over(this.onWay || this.doubt); }
   /** The step on its way has its outcome. `doubtful`: the job goes on, but nobody knows whether that step happened. */
   protected settle(doubtful = "") { this.onWay = ""; if (doubtful) this.doubt = doubtful; }
   /** Before a step with an effect goes out, it is written down, for the case that the app ends now. No job waits long for that, and Stop not at all. */
   protected async keepStep(step: string) {
-    this.onWay = this.forPerson(step); if (!this.extra.keepStep) return; const done = new AbortController();
+    this.onWay = this.forPerson(step); await this.writeDown();
+  }
+  private async writeDown() {
+    if (!this.extra.keepStep) return; const done = new AbortController();
     try { await Promise.race([this.extra.keepStep(this.openStep), sleep(2000, undefined, { signal: AbortSignal.any([done.signal, this.ended.signal]) })]); }
     catch { /* the job goes on; the app says that it cannot save */ } finally { done.abort(); }
   }
@@ -191,6 +223,7 @@ export abstract class Work extends EventEmitter {
     this.end();
     await this.gone;
     this.allowed.clear(); this.receiving.clear(); this.letGo();
+    this.jot("control", { done: "Ended: done", stopped: "Ended: stopped", failed: "Ended: failed", unclear: "Ended: outcome unclear" }[status as "done"] + (unclear ? `, ${unclear}` : why ? `, ${why}` : ""), unclear && this.by);
     this.set({ status, why, allowed: [], times: { ...this.state.times!, ended: Date.now() }, ...(unclear === undefined ? {} : { unclear }) });
     this.outside = this.state.proof && this.forModels(this.state.proof); this.outsideNames = new Map((this.state.files ?? []).map((f) => [f.id, this.forModels(f.name)])); this.kept = this.hidden();
     this.numbers?.clear(); this.veil.clear();              // others may keep a finished job for its result, but not what it filled in
@@ -203,8 +236,8 @@ export abstract class Work extends EventEmitter {
   protected forPerson<T>(x: T): T { return this.veil.over(x, "", this.numbers ?? undefined, true); }
 
   /** For the list of earlier jobs, which is written to disk: without what a saved login filled in, also if a page or a model repeated it. */
-  listed(): State { return this.kept ?? this.hidden(); }
-  private kept: State | null = null;
+  listed(): State & Logged { return this.kept ?? this.hidden(); }
+  private kept: State & Logged | null = null;
   /** What the app can show for the answer, for another program. That is often a model itself, so bank and card numbers are hidden from it as from the models of the job. */
   forPrograms(): Proof | undefined { return this.kept ? this.outside : this.state.proof && this.forModels(this.state.proof); }
   private outside: Proof | undefined;
@@ -212,13 +245,15 @@ export abstract class Work extends EventEmitter {
   /** The person has saved a file, also after the job has ended. */
   savedFile(id: string) {
     for (const s of [this.state, ...(this.kept ? [this.kept] : [])]) s.files = s.files?.map((f) => (f.id === id ? { ...f, saved: true } : f));
+    // After the end nothing hides any more what a saved login filled in: the name is then the one that is kept.
+    const line = savedLine((this.kept ?? this.state).files?.find((f) => f.id === id)?.name); if (this.kept) this.kept.log = [...(this.kept.log ?? []), line]; else this.jot(line.what, line.text);
     this.emit("state", this.state);
   }
   /** What another program learns of the files that arrived: never their content, their website or a path on this Mac. */
   filesForPrograms() {
     return (this.state.files ?? []).filter((f) => !f.why).map((f) => { const name = this.kept ? this.outsideNames.get(f.id) ?? "" : this.forModels(f.name); return { name, type: /\.([^. <>]{1,16})$/.exec(name)?.[1]?.toLowerCase() ?? "", bytes: f.size, saved: !!f.saved }; });     // the type is read from the name as it goes out
   }
-  private hidden(): State { const s = this.state, v = (t: string) => this.veil.over(t); return structuredClone({ ...s, title: v(s.title), why: v(s.why), answer: v(s.answer), ...(s.unclear === undefined ? {} : { unclear: v(s.unclear) }), ...(s.proof ? { proof: this.veil.over(s.proof) } : {}), ...(s.files ? { files: s.files.map((f) => ({ ...f, name: v(f.name), site: v(f.site) })) } : {}), steps: s.steps.map((x) => ({ ...x, text: v(x.text), ...(x.proof ? { proof: this.veil.over(x.proof) } : {}) })) }); }
+  private hidden(): State & Logged { const s = this.state, v = (t: string) => this.veil.over(t); return Object.assign(this.journal.read(), structuredClone({ ...s, title: v(s.title), client: v(s.client), why: v(s.why), answer: v(s.answer), ...(s.unclear === undefined ? {} : { unclear: v(s.unclear) }), ...(s.proof ? { proof: this.veil.over(s.proof) } : {}), ...(s.files ? { files: s.files.map((f) => ({ ...f, name: v(f.name), site: v(f.site) })) } : {}), steps: s.steps.map((x) => ({ ...x, text: v(x.text), ...(x.proof ? { proof: this.veil.over(x.proof) } : {}) })) })); }
 
   /** A model may take long. A lost VM or Stop does not wait for it. */
   protected orLost<T>(p: Promise<T>): Promise<T> { return Promise.race([p, this.lost.then((e) => { throw e; })]); }
@@ -232,7 +267,7 @@ export abstract class Work extends EventEmitter {
 
   protected async askForHelp(help: string, login = "") {
     const taken = new Promise<void>((r) => (this.taken = r));
-    this.set({ status: "waiting", help, login });
+    this.jot("control", `The agent asked you for help: ${help}`); this.set({ status: "waiting", help, login });
     const park = this.parkLater();
     try { await Promise.race([taken, this.lost.then((e) => { throw e; })]); } finally { clearTimeout(park); }
   }
@@ -258,7 +293,7 @@ export abstract class Work extends EventEmitter {
     if (this.atLimit) return;                              // waking up, unlocking and the like do not end this one
     if (this.wanted === "paused") this.wanted = null;
     if (this.over || this.state.status !== "paused") return;
-    const back = this.back!;
+    this.jot("control", "Continued"); const back = this.back!;
     this.back = null;
     this.set({ status: "running", notice: "" });
     back();
@@ -275,6 +310,7 @@ export abstract class Work extends EventEmitter {
     if (this.checking && how === "paused" && why === this.full) this.waits = true;      // the step is not thrown away
     if (this.state.status === "paused" && how === "takeover") {
       if (this.waits) this.newTurn(TAKEN); else this.why = TAKEN;
+      this.jot("control", "You took over");
       return this.set({ status: "takeover", notice: "" });
     }
     this.letGo();
@@ -288,7 +324,7 @@ export abstract class Work extends EventEmitter {
     if (!this.waits) this.newTurn(how === "takeover" ? TAKEN : "the job was paused");
     this.handedBack = new Promise((r) => (this.back = r));
     this.quiet();
-    this.missed = 0;
+    this.missed = 0; this.jot("control", how === "takeover" ? "You took over" : `Paused: ${why}`);
     this.set({ ...this.turned(), status: how, ask: null, help: "", notice: why, ...(how === "paused" ? { pause: ++this.pauses } : {}) });
     this.taken();
     const answer = this.answer; this.answer = null; answer?.(false);
@@ -308,7 +344,7 @@ export abstract class Work extends EventEmitter {
       if (round !== this.round || this.over || !back || this.state.status !== "takeover") return;      // a connection that was lost meanwhile has paused the job
       // They think it arrived. So they stay in control, see the notice, and hand back again.
       if (this.missed) { this.missed = 0; return this.set({ status: "takeover" }); }
-      const { openStep } = this; this.back = null; this.onWay = this.doubt = ""; this.looked();
+      const { openStep } = this; this.back = null; this.onWay = this.doubt = ""; this.looked(); this.jot("control", "You gave back");
       this.set({ status: "running", notice: "" });
       if (openStep) void this.keepStep("");                // they have looked at it: that is written down, too
       if (this.wanted) this.hold(this.wanted, this.wantedWhy);      // a pause that came while they were handing back
@@ -372,9 +408,10 @@ export abstract class Work extends EventEmitter {
   /** The one place that lets a step happen: approved for the job, harmless, or the person says yes. `here`: it stays where it is and sends nothing. `has`: a saved login, which always asks. `plain`: nothing a second model could say more about. */
   protected async approve(facts: Facts, act: Action, takes: number, verdict: Verdict, { here, plain, ...login }: { here: boolean; plain?: boolean; has?: Ask["has"] }): Promise<boolean> {
     this.needed = this.state.mode !== "all" || "has" in login; this.level = null;
-    if (this.state.mode === "all" && !("has" in login)) return (this.acting = true);
+    this.by = ""; const go = (by: string) => { this.by = by; return (this.acting = true); };
+    if (this.state.mode === "all" && !("has" in login)) return go("Everything was allowed");
     if (this.state.mode === "ask" && !verdict.reasons.length) verdict.reasons.push("You want to be asked about every step");
-    if (verdict.quiet && this.state.mode === "usual" && !("has" in login)) { this.needed = false; return (this.acting = true); }
+    if (verdict.quiet && this.state.mode === "usual" && !("has" in login)) { this.needed = false; return go(RULE); }
     const same = verdict.group ?? sameAction(facts, act), known = verdict.repeat ? this.allowed.get(same) : undefined;
     let second: Opinion | null = null;
     if (this.judge && !plain && !("has" in login)) {
@@ -396,22 +433,24 @@ export abstract class Work extends EventEmitter {
     const shows = (act.do === "click" || facts.screen !== undefined) && second?.level === "harmless" && !verdict.reasons.length && here;
     const fits = !second || (second.covered && second.level !== "severe");
     // Level 2, approved for the job: runs if the second model finds that it still fits. Taken back meanwhile: asks.
-    if (known && fits && this.allowed.get(same) === known && known.left-- > 0) return (this.acting = true);
+    if (known && fits && this.allowed.get(same) === known && known.left-- > 0) return go("You had allowed this for the rest of the job");
     // Level 1: no rule objects, and the second model finds it harmless and, unless it only shows something, part of the job.
     const tired = this.free >= MOST;
-    if (second?.level === "harmless" && (second.covered || shows) && !verdict.reasons.length && !tired) { this.free++; this.needed = false; return (this.acting = true); }
+    if (second?.level === "harmless" && (second.covered || shows) && !verdict.reasons.length && !tired) { this.free++; this.needed = false; return go("The second model found it harmless"); }
     if (second?.level === "severe") { verdict.heavy = true; verdict.repeat = false; }
     if (tired) verdict.reasons.push(`${MOST} steps in a row without a question`);
     this.free = 0;
     this.askedFor = same;
-    return (this.acting = await this.question({ facts: this.veil.over(facts), act, second: second?.why ?? "", ...login, ...verdict }, takes));
+    if (!await this.question({ facts: this.veil.over(facts), act, second: second?.why ?? "", ...login, ...verdict }, takes)) return (this.acting = false);
+    return go("You allowed it");
   }
   /** Asks the person and waits for the answer. No, if the job went on without it. */
   protected async question(ask: Omit<Ask, "id">, takes: number): Promise<boolean> {
-    const park = this.parkLater();
+    const park = this.parkLater(); this.jot("approval", asks(ask)); let open = true;
     const yes = await new Promise<boolean>((resolve, reject) => {
-      this.answer = resolve;
-      void this.lost.then(reject);                         // nobody is left to click: the question goes away
+      const shut = () => { if (open && !this.told) this.jot("approval", "The question went away without an answer"); open = this.told = false; };
+      this.answer = (yes) => { shut(); resolve(yes); };
+      void this.lost.then((e) => { if (open) shut(); reject(e); });                         // nobody is left to click: the question goes away
       this.set({ status: "waiting", ask: { id: randomUUID(), ...ask } });
     }).finally(() => clearTimeout(park));
     if (this.over || takes !== this.takes) return false;
@@ -431,16 +470,18 @@ export abstract class Work extends EventEmitter {
       else this.allowed.set(this.askedFor, { label: group ?? facts.label, left: MOST - 1 });
       this.listAllowed();
     }
-    const answer = this.answer;
+    const answer = this.answer; this.told = true;
+    this.jot("approval", yes === true ? `You allowed it${forJob ? " for the rest of the job" : ""}${this.state.ask.heavy ? ", with Touch ID or your password" : ""}` : "You refused");
     this.answer = null;                                    // one answer per question
     this.acting = yes === true && !this.state.ask.to;      // from here on a takeover or pause waits for the result. Who may get text is no approval of the step yet
     answer(yes === true);
     return true;
   }
 
+  private told = false;                                    // the answer to the open question is in the log
   protected askedFor = "";
   /** A later instruction. Both models see it together with the job; nothing already approved for the job stays approved. */
-  instruct(text: string) {
+  instruct(text: string, from = "") {
     const t = text.trim();
     if (this.over || !t || text.length > INSTRUCTION_LIMIT || this.state.added.length >= 20) return false;
     this.forget(); this.letGo();
@@ -448,7 +489,7 @@ export abstract class Work extends EventEmitter {
     // An open question and a step still being planned belong to the old job. The agent looks again.
     this.newTurn(this.state.status === "takeover" ? TAKEN : "there is a new instruction");
     const answer = this.answer; this.answer = null;
-    const so = this.turned();
+    const so = this.turned(); this.jot("instruction", t, from && `From “${from}”`);
     this.set({ ...so, steps: [...(so.steps ?? this.state.steps), { text: this.veil.over(t), kind: "person" as const }].slice(-300), added: [...this.state.added, t], ask: null, help: "", ...(["waiting", "open"].includes(this.state.status) ? { status: "running" as const } : {}) });
     answer?.(false); this.taken();
     return true;
@@ -459,7 +500,7 @@ export abstract class Work extends EventEmitter {
     this.forget(); this.letGo();
     if (this.acting) this.recalled = true;
     if (!this.back || this.waits) this.newTurn("the person changed what they want to be asked");
-    const answer = this.answer; this.answer = null;
+    const answer = this.answer; this.answer = null; this.jot("control", `Questions: ${MODES[mode]}${why && `, because ${why}`}`);
     this.set({ mode, steps: [...this.state.steps, { text: MODES[mode] + (why && `: ${why}`), kind: why ? "step" as const : "person" as const }].slice(-300), ...(this.state.ask ? { ask: null, status: "running" as const } : {}) });
     answer?.(false);
   }
@@ -470,7 +511,7 @@ export abstract class Work extends EventEmitter {
   forget() {
     if (this.over || !this.allowed.size && !this.receiving.size) return;
     this.allowed.clear(); this.receiving.clear();
-    if (this.acting) this.recalled = true;
+    if (this.acting) this.recalled = true; this.jot("control", "What was allowed for the rest of the job was taken back");
     this.listAllowed();
   }
 
@@ -479,8 +520,8 @@ export abstract class Work extends EventEmitter {
     const kind = allowed ? "reached" : "refused", known = this.met[kind], line = allowed ? host : `${host} (blocked)`;
     if (this.over || known.has(line) || this.unlisted[kind]) return;
     // Counted apart: a program that has itself refused a thousand times cannot hide what it reached.
-    if (known.size >= 500) this.unlisted = { ...this.unlisted, [kind]: true };
-    else { known.add(line); this.hosts.push(line); }
+    if (known.size >= 500) { this.unlisted = { ...this.unlisted, [kind]: true }; this.jot("site", `More sites were ${kind}. From here on they are not listed`); }
+    else { known.add(line); this.hosts.push(line); this.jot("site", allowed ? `Contacted ${host}` : `Refused ${host}`); }
     if (this.telling) return;
     const tell = () => { if (!this.over && (this.state.hosts.length !== this.hosts.length || this.state.unlisted !== this.unlisted)) this.set({ hosts: [...this.hosts], unlisted: this.unlisted }); };
     tell(); this.telling = setTimeout(() => { this.telling = null; tell(); }, 200); this.telling.unref();      // a flood of them does not redraw the window each time
@@ -488,9 +529,10 @@ export abstract class Work extends EventEmitter {
   private met = { reached: new Set<string>(), refused: new Set<string>() }; private hosts: string[] = []; private unlisted: NonNullable<State["unlisted"]> = {}; private telling: ReturnType<typeof setTimeout> | null = null;
 
   protected ending = "";                                       // why a rule of the app stops it
-  /** Works at any time and never waits for the guest. */
-  stop(why = "") {
+  /** Works at any time and never waits for the guest. `why`: a rule of the app does it, said to the person. `who`: for the log. */
+  stop(why = "", who = why && "HangarDive") {
     if (this.over) return;
+    this.jot("control", `${this.state.status === "open" ? "Told to finish" : "Told to stop"}${who && ` by ${who}`}`);
     if (this.state.status === "open") return this.close?.();      // it has done what it should
     this.ending = why;
     this.set({ status: "stopping", ask: null, help: "" });

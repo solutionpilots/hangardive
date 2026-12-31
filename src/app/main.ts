@@ -16,7 +16,7 @@ import { limits } from "../core/reach.ts";
 import { Attention } from "./attention.ts";
 import { Panel, type Click, type Shown } from "./panel.ts";
 import { readInput } from "./input.ts";
-import { BOTH, Bridge, mayAdd, type Caller } from "./bridge.ts";
+import { BOTH, Bridge, Denied, mayAdd, type Caller } from "./bridge.ts";
 import { Queue, wordsOf, type Waiting } from "./queue.ts";
 import type { Check } from "../mcp/tools.ts";
 import { granted, jobText, type Workspace } from "../core/workspaces.ts";
@@ -27,9 +27,12 @@ import { LOCAL_MODELS, localModels, SpeechStore } from "../core/speech-model.ts"
 import { guardDialogs, onPrompt } from "../platform/prompts.ts";
 import { Updates } from "./updates.ts";
 import { jobList, newest, type Crypt, type Listed, type Origin } from "./history.ts";
+import { activityFile } from "./activity.ts";
+import { openActivity, startActivity, tellActivity } from "./activity-window.ts";
 import { fileStore } from "./files.ts";
 import { quarantine } from "../platform/quarantine.ts";
 import { risky, safeName, type JobFile } from "../core/files.ts";
+import { savedLine } from "../core/log.ts";
 import { openReport, startReport } from "./report.ts";
 import { templateList } from "./templates.ts";
 import { scheduler, type Doors } from "./schedules.ts";
@@ -69,7 +72,6 @@ const where = (j: Work) => { const m = on.get(j), c = linked.get(j); return c ? 
 /** Unclear jobs the person has looked at since the app started. */
 const seen = new Set<string>();
 const shown = () => (job ? { ...job.state, ...(seen.has(job.state.id) ? { checked: true } : {}), machine: where(job), space: spaceName(job), queued: fromQueue.has(job), offers: offered(job), missing: missingIn(job.state) } : null);
-const pastShown = () => past.map((j) => ({ ...j, missing: missingIn(j) }));
 /** What the browser was refused and the person could add. The names come from pages: only the window sees them, no model and no other program. */
 const REFUSED = " (blocked)", offered = (j: Work) => { const w = within.get(j); return w ? offers(w, j.state.hosts.filter((h) => h.endsWith(REFUSED)).map((h) => h.slice(0, -REFUSED.length))) : []; };
 const spaceName = (j: Work) => { const w = within.get(j); return w?.id ? w.name : ""; };
@@ -175,12 +177,12 @@ const listed = (j: Work): Listed => { const r = chose.get(j)?.roles, named = (m:
 const ran = new WeakMap<Work, { place: string; using: { roles: Roles }; templated: boolean; schedule?: string }>();
 const origin = (j: Work): { origin?: Origin } => { const r = ran.get(j), role = (m: Roles["acts"]) => ({ provider: m.provider.id, model: m.model }); return r ? { origin: { place: r.place, acts: role(r.using.roles.acts), checks: role(r.using.roles.checks), templated: r.templated } } : {}; };
 /** The list outlives the app: written when a job gives an answer or ends, and when one is deleted. One write after the other, each with the list as it is by then. */
-let disk: Promise<unknown> = Promise.resolve(), saving: Promise<unknown> | null = null, written = "", noted: unknown, spent: unknown;
+let disk: Promise<unknown> = Promise.resolve(), saving: Promise<unknown> | null = null, written = "", noted: unknown, spent: unknown, marked: unknown;
 function inLine<T>(f: () => Promise<T>): Promise<T> { const p = disk.then(f), now: Promise<unknown> = p.catch(() => {}).then(() => { if (saving === now) saving = null; }); disk = saving = now; return p; }
 /** Jobs that are being archived: they have no place among the 30 any more, also while that still waits to be written. */
 const putting: unknown[] = [];
 /** The earlier jobs that are held: with the job of the moment the last 30, and every archived one. A job that has dropped out never comes back, and no program reaches it again. */
-const trim = (all: Listed[], taken = job ? 1 : 0) => newest(all, taken, (j) => putting.includes(j.id));
+const trim = (all: Listed[], taken = job ? 1 : 0) => { const kept = newest(all, taken, (j) => putting.includes(j.id)); for (const j of all) if (!kept.includes(j)) others().gone(j, "full"); return kept; };
 /** `without`: a job that is being deleted. `away`: one that is being archived. */
 const toKeep = (without: unknown = "", away: unknown = "") => { const s = job?.state; return newest([...(job && s && (!busy() || s.status === "open") ? [{ ...listed(job), status: s.status === "open" ? "done" as const : s.status }] : []), ...past].filter((j) => j.id !== without).map((j) => (j.id === away ? { ...j, archived: true } : j)), 0, (j) => putting.includes(j.id)); };
 /** What the list has to say about itself: jobs that could not be read or saved, and once that they are kept at all. */
@@ -191,6 +193,10 @@ const aboutList = () => unsaved || slow || stuck || unread || news;
 const tellKept = () => send("kept", aboutList());
 const crypt: Crypt = { ready: () => safeStorage.isAsyncEncryptionAvailable(), seal: (text) => safeStorage.encryptStringAsync(text), open: async (sealed) => (await safeStorage.decryptStringAsync(sealed)).result };
 const store = () => (stored ??= jobList(app.getPath("userData"), crypt)); let stored: ReturnType<typeof jobList> | undefined;
+/** What "Activity" shows besides the jobs: calls of other programs, and jobs that are gone. It has its own line for writing, so that no step of a job waits for it. */
+const others = () => (noticed ??= activityFile(app.getPath("userData"), crypt, tellActivity)); let noticed: ReturnType<typeof activityFile> | undefined;
+/** The logs stay here: the window of the jobs does not need them, "Activity" asks for its lines itself. */
+const pastShown = () => past.map(({ log, lost, ...j }) => ({ ...j, missing: missingIn(j) })), tellPast = () => { send("past", pastShown()); tellActivity(); };
 /** What browser jobs downloaded, held until the person saves it. */
 const files = () => (filed ??= fileStore(join(app.getPath("userData"), "files"), crypt, quarantine)); let filed: ReturnType<typeof fileStore> | undefined, loaded = false;
 /** Copies that no job in the list has any more, or that are too old, go. Only once the list is read, and only by age while a part of it cannot be read. */
@@ -213,31 +219,34 @@ const saveList = async (without?: unknown, away?: unknown) => {
   return all;
 };
 const notKept = (e: Error) => { unsaved = `New jobs are only in memory for now, as they could not be saved: ${e.message}`; tellKept(); };
-/** True once the list is on disk. */
-const onDisk = () => owed(() => saveList()).then(() => { tidy(); return true; }, (e: Error) => { notKept(e); return false; });
+/** What the list on disk has now, or null if it could not be written. */
+const onDisk = () => owed(() => saveList()).then((all) => { tidy(); return all; }, (e: Error) => { notKept(e); return null; });
 const keepList = () => { void onDisk(); };
-/** The job that runs is written down too, for the case that the app ends before it does, with the step that has no outcome yet. The job does not wait long for that, so the person is told when it takes long. */
+/** True if it was written: false also for a job that is not running, as the list has that one. The job that runs is written down too, for the case that the app ends before it does, with the step that has no outcome yet. The job does not wait long for that, so the person is told when it takes long. */
 function keepRunning(j: Work) {
-  return owed(async () => { if (j !== job || !busy() || j.state.status === "open") return false; await store().running(listed(j), j.openStep); return true; })
-    .then((done) => { if (done && missing === j.state.id) { unsaved = missing = ""; tellKept(); } }, (e) => { missing = j.state.id; notKept(e); });
+  if (unbegun?.job === j) return unbegun.done;               // that one has not begun and takes the job as it is by then
+  const done = owed(async () => { if (unbegun?.job === j) unbegun = null; if (j !== job || !busy() || j.state.status === "open") return false; await store().running(listed(j), j.openStep); return true; })
+    .then((done) => { if (done && missing === j.state.id) { unsaved = missing = ""; tellKept(); } return done; }, (e) => { missing = j.state.id; notKept(e); return false; });
+  unbegun = { job: j, done }; return done;
 }
 /** A write in line with the others. While one takes long the person is told, and until all that was asked for is written: also the end of a job whose VM is still going. */
 function owed<T>(write: () => Promise<T>): Promise<T> {
   behind++; const late = setTimeout(() => { slow = "Saving takes long. If HangarDive closes now, the latest step may be missing from the list."; tellKept(); }, 2000);
   return inLine(write).finally(() => { clearTimeout(late); if (!--behind && slow && job?.state.status !== "stopping") { slow = ""; tellKept(); } });
 }
+let unbegun: { job: Work; done: Promise<boolean> } | null = null;
 function changed() {
   expire();
   // A scheduled run that waits behind another job may start late.
   if (busy() || preparing || queue.unclear.length) for (const q of queue.list) if (q.tpl?.schedule) schedules.behind(q.tpl.schedule);
   // A request may say late what it took, also after the job has ended.
   const s = job?.state;
-  if (s && (!busy() || s.status === "open")) { const at = `${s.id} ${s.status} ${s.steps.length} ${(s.used?.acts.tokens ?? 0) + (s.used?.checks.tokens ?? 0)}`; if (at !== written) { written = at; keepList(); } }
-  else if (s && (s.steps !== noted || s.used !== spent)) { noted = s.steps; spent = s.used; written = ""; void keepRunning(job!); }      // at the start, after each step and request to a model, and when it goes on after an answer
+  if (s && (!busy() || s.status === "open")) { const at = `${s.id} ${s.status} ${s.steps.length} ${(s.used?.acts.tokens ?? 0) + (s.used?.checks.tokens ?? 0)} ${job!.logged}`; if (at !== written) { written = at; keepList(); } }
+  else if (s && (s.steps !== noted || s.used !== spent || job!.logged !== marked)) { noted = s.steps; spent = s.used; marked = job!.logged; written = ""; void keepRunning(job!); }      // at the start, after each step and request to a model, when the person was asked or took over, and when it goes on after an answer
   if (checking && job?.state.ask?.id !== checking.ask) checking.end.abort();              // the question is gone
   if (!busy() || job?.state.status === "open") lock();
   keepAwake();
-  send("state", shown()); send("update", update());
+  send("state", shown()); send("update", update()); tellActivity();
   tray.setTitle(program || job?.state.ask || job?.state.help || queue.waits && queue.unclear.length ? " 1" : "");
   void next();
   const mine = job, pause = job?.state.pause;                // an open menu stays with the job and the pause it was made for
@@ -249,7 +258,7 @@ function changed() {
     // At a limit the window says what Continue allows, so the menu leads there.
     job?.atLimit ? { label: "Review Limit…", click: show }
       : { label: "Continue", enabled: job?.state.status === "paused", click: () => { if (job === mine && mine?.state.real) show(); else if (job === mine) { answers(); mine?.goOn(pause); } } },
-    { label: job?.state.status === "open" ? "Finish Job" : "Stop Job", enabled: busy(), click: () => { if (job === mine) mine?.stop(); } },
+    { label: job?.state.status === "open" ? "Finish Job" : "Stop Job", enabled: busy(), click: () => { if (job === mine) mine?.stop("", "you"); } },
     { type: "separator" },
     { label: "Quit HangarDive", role: "quit" },
   ]));
@@ -355,21 +364,23 @@ let bridge: Bridge | null = null;
 async function remove(id: unknown) {
   if (job?.state.id === id && busy()) throw new Error("This job still runs. Stop it first.");
   // First on disk, then in the list: what is no longer shown is really gone, also if the app is closed at once.
+  const was = job?.state.id === id ? listed(job!) : past.find((p) => p.id === id);
   await inLine(async () => {
     try { await saveList(id); } catch (e) { throw new Error(`The job was not deleted, as the list could not be saved: ${(e as Error).message}`); }
     const had = (job?.state.id === id ? job!.state : past.find((p) => p.id === id))?.files ?? [];
     if (job?.state.id === id) { job = null; last = null; } past = past.filter((p) => p.id !== id); bridge?.forget(String(id));
+    if (was) { others().gone(was, "deleted"); void others().flush(); }      // at once: its files may take a while
     // First the entry, then its files. They go also when a part of the list cannot be read and no file is swept by it.
     if ((await Promise.all(had.map((f) => files().drop(f.id)))).includes(false)) { stuck = "A file of a deleted job could not be removed. HangarDive tries again at the next start."; tellKept(); }
   });
-  tidy(); send("past", pastShown()); changed();
+  tellActivity(true); tidy(); tellPast(); changed();
 }
 async function savedFile(id: unknown, file: string) {
-  let running: Promise<unknown> | undefined;
-  if (job?.state.id === id) { job!.savedFile(file); running = keepRunning(job!); } else past = past.map((p) => (p.id === id ? { ...p, files: p.files?.map((f) => (f.id === file ? { ...f, saved: true } : f)) } : p));
-  send("past", pastShown());
+  let running: Promise<boolean> | undefined;
+  if (job?.state.id === id) { job!.savedFile(file); running = keepRunning(job!); } else past = past.map((p) => (p.id === id ? { ...p, files: p.files?.map((f) => (f.id === file ? { ...f, saved: true } : f)), ...(p.log ? { log: [...p.log, savedLine(p.files?.find((f) => f.id === file)?.name)] } : {}) } : p));
+  tellPast();
   // First the entry, then the file: if the app ends in between, the list still says what is true.
-  await running; if (await onDisk()) void files().drop(file);
+  const kept = await running, list = await onDisk(); if (list && (kept || list.some((j) => j.id === id))) void files().drop(file);
 }
 let handing = false;                                        // one question about files at a time
 /** Saves files of a job into a folder the person chooses: nothing there is replaced, and nothing is opened. Returns what to tell them, or "". */
@@ -405,7 +416,7 @@ async function archive(id: unknown) {
       if (job?.state.id === id) { past = [listed(job!), ...past]; job = null; last = null; }
       past = past.map((p) => (p.id === id ? { ...p, archived: true } : p));
     });
-  } finally { putting.splice(putting.indexOf(id), 1); past = trim(past); send("past", pastShown()); changed(); }
+  } finally { putting.splice(putting.indexOf(id), 1); past = trim(past); tellPast(); changed(); }
 }
 let preparing = false;      // the one job slot is taken while the machine of a job is still being prepared
 const free = () => { if (closing) throw new Error("HangarDive is closing."); if (busy() || preparing) throw new Error("Another job is still running."); };
@@ -414,7 +425,7 @@ const from = new WeakMap<Work, Caller>();
 /** A request that was broken off may say what it took when the next job has already begun. It counts in the entry of its own job, unless that one was deleted. */
 function tookLate(j: Work) {
   const { id, used } = j.state; if (!past.some((p) => p.id === id && p.used !== used)) return;
-  past = past.map((p) => (p.id === id ? { ...p, used } : p)); send("past", pastShown()); keepList();
+  past = past.map((p) => (p.id === id ? { ...p, used } : p)); tellPast(); keepList();
 }
 /** The one job of the moment takes its place; `make` creates it. */
 function begin(make: () => Work): Work {
@@ -425,7 +436,7 @@ function begin(make: () => Work): Work {
   now.on("state", () => { if (now.state.status === "unclear") { const l = now.listed(); queue.ended({ id: l.id, title: l.title, step: l.unclear ?? "", by: from.get(now) ?? null }); tellQueue(); } if (job !== now) tookLate(now); if (ENDED.includes(now.state.status)) runEnded(now); changed(); });
   last = null; now.on("screen", (s) => { if (job === now) { last = s; panel.picture(s); } send("screen", s); });
   // It runs from here on. If a window cannot be told, that must not look as if no job had started: a program would start it again.
-  try { send("past", pastShown()); changed(); } catch (e) { console.error("a window was not told about the new job:", (e as Error).message); }
+  try { tellPast(); changed(); } catch (e) { console.error("a window was not told about the new job:", (e as Error).message); }
   return now;
 }
 const noImage = () => (!renewing && imageState(place) !== "ready" ? "The VM is not set up yet. The person can do this in the app." : "");
@@ -439,11 +450,11 @@ function full(client: Caller): string {
 }
 /** Jobs in words begin with an empty page and may use the network. The two test jobs, and jobs in the app's own tests, stay on the test page without any. */
 /** `unattended`: from a schedule. The question stays for the 24 hours it may take, and after the answer the job ends. */
-function start(title: string, plan: Planner, second: Judge | null = null, online = false, client = "", mode: Mode = "usual", space = spaceOf("")!, unattended = false): Work {
+function start(title: string, plan: Planner, second: Judge | null = null, online = false, client = "", mode: Mode = "usual", space = spaceOf("")!, unattended = false, connected = false): Work {
   free(); const missing = noImage(); if (missing) throw new Error(missing);
   const dial = dialFor(space.browser);                      // as it is now, for the whole job
   return begin(() => {
-    const made: Job = new Job(title, () => startVm(place, online ? new Relay((h, ok, port) => made.contacted(ok ? h : `${h.includes(":") ? `[${h}]` : h}:${port}`, ok), dial) : undefined), plan, undefined, unattended ? 2 * ANSWER : undefined, second, online, { ...extra(space.id, space), client, mode, linger: unattended ? 0 : linger(), noAll: unattended, still: expire, keepStep: () => keepRunning(made), files: files() }); within.set(made, space);
+    const made: Job = new Job(title, () => startVm(place, online ? new Relay((h, ok, port) => made.contacted(ok ? h : `${h.includes(":") ? `[${h}]` : h}:${port}`, ok), dial) : undefined), plan, undefined, unattended ? 2 * ANSWER : undefined, second, online, { ...extra(space.id, space), client, connected, mode, linger: unattended ? 0 : linger(), noAll: unattended, still: expire, keepStep: () => keepRunning(made), files: files() }); within.set(made, space);
     // A frozen VM is rare and hard to provoke. Its kernel's last words are kept; pages are never in there.
     made.on("frozen", () => { try { copyFileSync(join(place.work, "console.log"), join(place.work, `frozen-${Date.now()}.log`)); } catch { /* no log */ } });
     return made;
@@ -485,13 +496,13 @@ async function startNow(what: string, roles: Roles, client: Caller | null, machi
   /** The person may have paused the queue, changed its order or taken this job out meanwhile. Asked before the page of the last job goes away, and again right before the start. */
   const turn = () => { if (waited && queue.first !== waited) throw new Later(); };
   turn(); if (waited && (working() || heldByPage(waited))) throw new Later();
-  if (client && isComputer(machine)) throw new Error("Other programs cannot use a connected computer.");
+  if (client && isComputer(machine)) throw new Denied("Other programs cannot use a connected computer.");
   if (isComputer(machine)) agreedOn(machine, to);           // before the last job has to make room for one that cannot start
   // A job that has given its answer makes room.
   if (job?.state.status === "open") {
-    const last = job; last.stop(); await last.finished; await dropped;
+    const last = job; last.stop("", "the next job"); await last.finished; await dropped;
   }
-  const at = spaceOf(space); if (!at) throw new Error("This workspace was deleted.");       // never another one instead
+  const at = spaceOf(space); if (!at) throw new Denied("This workspace was deleted.");       // never another one instead
   free(); turn(); let desktop: Desktop | undefined, far: Far | undefined;
   if (isComputer(machine)) { preparing = true; try { far = await reachFar(machine, to); } finally { preparing = false; } }
   else if (machine) { preparing = true; try { desktop = await prepare(machine); } finally { preparing = false; } }
@@ -499,7 +510,7 @@ async function startNow(what: string, roles: Roles, client: Caller | null, machi
   // Reading the keys does, too: a provider that is removed or gets another key meanwhile is not used any more.
   const stored = () => JSON.stringify([roles.acts, roles.checks].map((m) => accountOf(m.provider.id))), were = stored();
   try {
-    const chosen = await rolesOf(space, tpl?.t), now = spaceOf(space); if (!now || !still(now) || terms(chosen) !== terms(roles)) throw new Error(CHANGED);
+    const chosen = await rolesOf(space, tpl?.t), now = spaceOf(space); if (client && (!now || !still(now))) throw new Denied(CHANGED); if (!now || !still(now) || terms(chosen) !== terms(roles)) throw new Error(CHANGED);
     // Compared after the last wait: nothing comes between this and the job, which takes its words from the workspace as it is now.
     if (tpl && tpl.added !== addedBy(space, machine)) throw new Error("What the workspace adds to a job changed since you filled this in. Open the job to look again.");
     if (loggingOut) throw new Error("The Mac is shutting down."); turn(); const no = client ? queue.refuses(client) : ""; if (no) throw new Error(no);
@@ -683,12 +694,12 @@ function scheduleChannels() {
     catch (e) { return { list: [], problem: (e as Error).message }; }
   });
   handle("schedule-preview", async (x: unknown) => { const { job, text, shown } = await preview(x); return { job, text, shown }; });
-  handle("schedule-save", async (x: unknown, shown: unknown) => {
+  handle("schedule-save", (x: unknown, shown: unknown) => schedules.track((async () => {
     const p = await preview(x);
     if (p.shown !== shown) throw new Error("The template, the models or what the job may do changed meanwhile. Look at it again.");
     if (p.unasked && !(await present(place, "confirm what a schedule does without asking", AbortSignal.timeout(120000)))) throw new Error("Not confirmed, so nothing was saved.");
     await schedules.save(p.entry, p.agreed);
-  });
+  })()));
   handle("schedule-pause", (id: unknown, on: unknown) => schedules.pause(String(id), on === true));
   handle("schedule-remove", (id: unknown) => schedules.remove(String(id)));
   handle("schedule-run", (id: unknown) => schedules.runNow(String(id)));
@@ -699,6 +710,7 @@ function scheduleChannels() {
 /** The models of the running job. The person can choose others in the window meanwhile; they count from the next step on. */
 let current: { job: Work; using: { roles: Roles } } | null = null;
 const active = () => (current && current.job === job && busy() ? current.using.roles : null);
+const modelsOf = (r: Roles) => { const named = (m: Roles["acts"]) => `${m.provider.name}: ${m.model}`; return `${named(r.acts)} acts, ${named(r.checks)} checks`; };
 /** For the agent, with the job on a connected computer. */
 const ON_REAL = "This is a real computer that belongs to the person, not a machine that can be reset. The person confirms each of your steps one by one, also moving the pointer and scrolling. So take the shortest way and no step that is not needed. Each Enter and each Tab in a text is asked about on its own. Press one key at a time, with ctrl, alt, shift or super where needed. Only the characters of a US keyboard can be typed.";
 /** A job in words for these two models. What the person or the program adds later belongs to the job from then on. */
@@ -720,10 +732,12 @@ function startWords(what: string, roles: Roles, by: Caller | null, at_: Workspac
     const { lease, parts, spec, stop } = desktop;
     let machine: Machine | undefined, refused = false, got: Lease | undefined; void lease.then((l) => { got = l; }, () => {});
     const run: Start = (o) => desktop.start({ ...o, seen: (target, ok) => { refused ||= !ok; now?.contacted(target, ok); } });
-    try { now = begin(() => { const made = new parts.DesktopJob(what, () => (machine = later(lease.then((l) => { if (stop.signal.aborted) { l.drop(); throw new Error("stopped"); } return l.start(run); }), () => stop.abort())), parts.loopWith(() => counts("acts"), () => limits(spec.network, refused)), undefined, undefined, second, () => parts.startReader(place), { words: extra().words, calls: extra().calls, money: extra().money, client, mode, linger: linger(), keepStep: () => keepRunning(made) }); on.set(made, { spec, name: spec.name, keep: spec.after === "keep", trouble: () => got?.trouble() ?? "" }); return made; }); }
+    try { now = begin(() => { const made = new parts.DesktopJob(what, () => (machine = later(lease.then((l) => { if (stop.signal.aborted) { l.drop(); throw new Error("stopped"); } return l.start(run); }), () => stop.abort())), parts.loopWith(() => counts("acts"), () => limits(spec.network, refused)), undefined, undefined, second, () => parts.startReader(place), { words: extra().words, calls: extra().calls, money: extra().money, client, connected: !!by?.id, mode, linger: linger(), keepStep: () => keepRunning(made) }); on.set(made, { spec, name: spec.name, keep: spec.after === "keep", trouble: () => got?.trouble() ?? "" }); return made; }); }
     catch (e) { machine?.end(); stop.abort(); void lease.then((l) => l.drop(), () => {}); throw e; }
     dropped = now.finished.then(() => lease.then((l) => l.drop(), () => {})).then(keepList);                // a job that never started its machine. Then whether the copy is gone is written down
-  } else now = start(what, plan, second, !process.env.HANGARDIVE_TEST_PAGE, client, tpl?.schedule ? atMost(mode) : mode, space, !!tpl?.schedule);      // nobody is there: never "Everything allowed"
+  } else now = start(what, plan, second, !process.env.HANGARDIVE_TEST_PAGE, client, tpl?.schedule ? atMost(mode) : mode, space, !!tpl?.schedule, !!by?.id);      // nobody is there: never "Everything allowed"
+  now.jot("control", `Runs ${far ? `on “${far.computer.name}”, a real computer` : desktop ? `on “${desktop.spec.name}”` : `in the browser${space.id ? `, workspace “${space.name}”` : ""}`}`); now.jot("model", modelsOf(roles));
+  if (tpl) now.jot("control", `Written with the template “${tpl.t.name}”`);
   current = { job: now, using }; chose.set(now, using); if (by) from.set(now, by);
   ran.set(now, { place: desktop ? desktop.spec.id : far ? far.computer.id : space.id ? `space:${space.id}` : "", using, templated: !!tpl, schedule: tpl?.schedule });
   if (tpl?.schedule) void schedules.started(tpl.schedule, now.state.id).catch(() => {});
@@ -765,12 +779,12 @@ async function permitted(who: Caller, id: string, gone: AbortSignal): Promise<st
 function named(client: Caller, machine: string, space: string): { machine?: string; space: string } {
   if (space && space.toLowerCase() !== "default") {
     const w = spaceNamed(space), open = client.id ? spacesShown().filter((s) => spaceOf(s.id)!.others.some((g) => g.id === client.id)).map((s) => `“${s.name}”`) : [];
-    if (!w?.others.some((g) => client.id && g.id === client.id)) throw new Error(`There is no workspace with this name that you may use. ${open.length ? `You may use ${open.join(", ")}.` : client.id ? "The person can allow one in the app, under Settings, Workspaces." : "For that, the person connects your program with the button in the app, under Settings, Other programs."}`);
+    if (!w?.others.some((g) => client.id && g.id === client.id)) throw new Denied(`There is no workspace with this name that you may use. ${open.length ? `You may use ${open.join(", ")}.` : client.id ? "The person can allow one in the app, under Settings, Workspaces." : "For that, the person connects your program with the button in the app, under Settings, Other programs."}`);
     return { space: w.id };
   }
   // By name only. "Browser" is the engine that needs no machine. A machine takes jobs from other programs only if the person said so for it.
   if (!machine || machine.toLowerCase() === "browser") return { space: "" };
-  const own = desk.store.shared(machine); if (!own) throw new Error("There is no machine with this name that other programs may use. The person can allow one in the app, under Settings, Machines.");
+  const own = desk.store.shared(machine); if (!own) throw new Denied("There is no machine with this name that other programs may use. The person can allow one in the app, under Settings, Machines.");
   return { machine: own, space: "" };
 }
 /** Whether a job of this program could start now, in the order in which `start` finds out. It only looks: no question, no key, no machine. Who is not allowed yet learns that and nothing else. */
@@ -852,17 +866,19 @@ else {
   const stayed = () => { leaving = false; if (loggingOut) { loggingOut = false; void next(); } };
   app.on("browser-window-focus", stayed);
   app.on("will-quit", () => { void stopBuilding(); bridge?.close(); });
+  /** Also what is asked for while it waits. The lines about other programs are not tried again and again if they cannot be written. */
+  const written = async () => { do await Promise.all([saving, schedules.idle(), others().flush()]); while (saving || schedules.writing() || others().open() && !others().view().trouble); };
   app.on("before-quit", (e) => {
     voice?.cancel();      // nothing is sent once the app is on its way out
     if (!leaving && !closing && queue.list.length) { e.preventDefault(); void sureToQuit(); return; }
     if (!leaving) shut();
-    if (leaving || done || (!quitting && !busy() && !desk?.pending() && !isBuilding() && !saving)) return;
+    if (leaving || done || (!quitting && !busy() && !desk?.pending() && !isBuilding() && !saving && !schedules.writing() && !others().open())) return;
     e.preventDefault();
     if (quitting) return;                                    // asked again: it still waits
     quitting = true;
     const running = busy() ? job : null;
-    running?.stop(); computers?.close();
-    void Promise.all([running?.finished, desk.close(), stopBuilding()]).then(() => Promise.race([Promise.all([saving, schedules.idle()]), new Promise((r) => setTimeout(r, 3000))])).finally(() => { done = true; app.quit(); });
+    running?.stop("", "HangarDive, which was quit"); computers?.close();
+    void Promise.all([running?.finished, desk.close(), stopBuilding()]).then(() => Promise.race([written(), new Promise((r) => setTimeout(r, 3000))])).finally(() => { done = true; app.quit(); });
   });
   void app.whenReady().then(() => {
     const drawn = nativeImage.createFromPath(join(root, "assets/menuTemplate.png")); drawn.setTemplateImage(true);     // black on clear, macOS colours it
@@ -872,7 +888,8 @@ else {
     guardDialogs(dialog); onPrompt(() => voice?.interrupt());      // before any dialog of the app
     const damaged = startSettings(); if (damaged === null) return app.quit();
     try { files().recover(); } catch (e) { console.error("old copies of files were not removed:", (e as Error).message); }
-    void inLine(() => store().load()).then(({ jobs: l, lost }) => { past = trim([...past, ...l.filter((j) => !past.some((p) => p.id === j.id))]); send("past", pastShown()); if (lost) { gap = true; send("schedules", null); unread = "Some earlier jobs could not be read. HangarDive tries again at the next start."; tellKept(); } loaded = true; tidy(); setInterval(tidy, 3600000).unref(); void schedules.settle((id) => past.find((p) => p.id === id)).catch(() => {}); }).catch(() => {});
+    void inLine(() => store().load()).then(({ jobs: l, lost, out }) => { for (const j of out ?? []) others().gone(j, "full"); past = trim([...past, ...l.filter((j) => !past.some((p) => p.id === j.id))]); tellPast(); if (lost) { gap = true; send("schedules", null); unread = "Some earlier jobs could not be read. HangarDive tries again at the next start."; tellKept(); } loaded = true; tidy(); setInterval(tidy, 3600000).unref(); void schedules.settle((id) => past.find((p) => p.id === id)).catch(() => {}); }).catch(() => {});
+    void others().load(); startActivity(() => [...(job ? [listed(job)] : []), ...past], others);
     panel = new Panel(place.bin, { drawn: (id) => attention.drawn(id), click: clicked, lost: (id) => { attention.close(id); look(); } }); locked = powerMonitor.getSystemIdleState(3600) === "locked";
     settingsChannels(place, () => { send("models", null); send("machines", null); if (job) send("state", shown()); look(); });
     desk = machineDesk(place, app.getPath("userData"), { driver, window: () => settingsWindow() ?? win, changed: () => { send("machines", null); send("update", update()); tellSettings("machines"); }, progress: (now) => { send("far", now); tellSettings("far", now); } });
@@ -924,7 +941,7 @@ else {
     schedules = scheduler(app.getPath("userData"), crypt, doors, clock); scheduleChannels();
     // What was due while the app was closed is only shown. Then twice a minute, which costs a job nothing.
     void schedules.tick(); setInterval(() => { expire(); void schedules.tick(); }, 30000).unref();
-    handle("past", pastShown); handle("kept", aboutList); handle("remove", remove); handle("archive", archive); handle("save-files", saveFiles);
+    handle("activity", (id: unknown) => openActivity(typeof id === "string" ? id : "")); handle("past", pastShown); handle("kept", aboutList); handle("remove", remove); handle("archive", archive); handle("save-files", saveFiles);
     // Jobs without a model, for the app's own tests.
     if (process.env.HANGARDIVE_TEST_PAGE) handle("start", (kind: unknown) => { kind === "upload" ? start("Upload three invoices on the test page", uploads) : kind === "report" ? start("Fetch the report on the test page", reports) : start("Pay the invoice on the test page", planner); });
     finishImage(place); setup.state = imageState(place);
@@ -964,7 +981,7 @@ else {
           if (r.response !== 0) return;
         }
         if (current !== at || !active() || at.using.roles !== running) throw new Error("The job or its models changed meanwhile. Try again.");
-        at.using.roles = next;
+        at.using.roles = next; at.job.jot("model", `You chose other models. From the next step on ${modelsOf(next)}`); changed();
       }
       const home = running && at ? within.get(at.job)?.id ?? "" : spaceIn(place); if (!running || spaceOf(home)) await chooseRole(which, role, home);      // of a deleted workspace only the job goes on
     });
@@ -972,9 +989,9 @@ else {
     handle("settings", openSettings);
     handle("offer", offer);
     handle("answer-offer", async (id: unknown) => { try { await answerOffer(id); return ""; } catch (e) { return (e as Error).message; } });
-    handle("stop", (id: unknown) => { if (id === undefined || job?.state.id === id) job?.stop(); });      // a late press never ends the job after it
+    handle("stop", (id: unknown) => { if (id === undefined || job?.state.id === id) job?.stop("", "you"); });      // a late press never ends the job after it
     powerMonitor.on("suspend", () => { schedules.sleep(); voice?.cancel(); leave(); }); powerMonitor.on("resume", () => { schedules.wake(); expire(); comeBack(); void schedules.tick(); });      // 24 hours are looked at before the job goes on
-    powerMonitor.on("shutdown", () => { voice?.cancel(); leaving = loggingOut = true; quits?.abort(); job?.stop(); setTimeout(stayed, 60000); });      // logging out: a machine that keeps its disk is shut down by its own program, macOS waits for that
+    powerMonitor.on("shutdown", () => { voice?.cancel(); leaving = loggingOut = true; quits?.abort(); job?.stop("", "the Mac, which shuts down"); setTimeout(stayed, 60000); });      // logging out: a machine that keeps its disk is shut down by its own program, macOS waits for that
     powerMonitor.on("lock-screen", () => { voice?.cancel(); locked = true; checking?.end.abort(); if (program?.box) { program.box.abort(); program.box = null; } look(); });
     powerMonitor.on("unlock-screen", () => { locked = false; attention.again(); expire(); unlocked(); look(); void schedules.tick(); });
     handle("resume", (id: unknown, pause: unknown) => { if (job && job.state.id === id) { answers(); job.goOn(Number(pause)); } });
@@ -1017,16 +1034,16 @@ else {
     });
     handle("forget", () => job?.forget());
     handle("instruct", (text: unknown, id: unknown) => { if (job?.state.id !== id) return false; answers(); return job!.instruct(String(text)); });
-    if (process.platform === "darwin") bridge = new Bridge(join(app.getPath("userData"), "mcp"), { allowed, known, check,
+    if (process.platform === "darwin") bridge = new Bridge(join(app.getPath("userData"), "mcp"), { allowed, known, check, called: (who, tool, how, at) => others().called(titled(who), !!who.id, tool, how, at),
       kept: (id) => job?.state.id === id || past.some((p) => p.id === id),
       mayAdd: (who, j) => mayAdd(who, on.get(j)?.spec.id, within.get(j)?.id, desk.store, spaceOf),
       mayAll: (who, agreed, j) => { const w = within.get(j), now = w?.id ? spaceOf(w.id) : undefined; return w?.id ? !!now && now.others.some((g) => g.id === who.id && mayAll(who, g.agreed, now)) : mayAll(who, agreed); }, start: async (task, client, agreed, machine, space, gone) => {
       const roles = await rolesForJob(), changed = CHANGED;
-      if (deal(roles, spaceOf("")!) !== agreed || !isAllowed(client, agreed)) throw new Error(changed);
+      if (!isAllowed(client, agreed)) throw new Denied(changed); if (deal(roles, spaceOf("")!) !== agreed) throw new Error(changed);
       const to = named(client, machine, space);
       if (to.space) {
-        const yes = await permitted(client, to.space, gone); if (!yes || gone.aborted) throw new Error("The person did not allow this program to use this workspace.");
-        const mine = await rolesForJob(to.space), now = spaceOf(to.space); if (!now || !granted(now, client.id, yes) || deal(mine, now) !== yes) throw new Error(changed);
+        const yes = await permitted(client, to.space, gone); if (gone.aborted) throw new Error("The program is gone."); if (!yes) throw new Denied("The person did not allow this program to use this workspace.");
+        const mine = await rolesForJob(to.space), now = spaceOf(to.space); if (!now || !granted(now, client.id, yes)) throw new Denied(changed); if (deal(mine, now) !== yes) throw new Error(changed);
         return startOn(task, mine, client, undefined, to.space, (at) => granted(at, client.id, yes) && deal(mine, at) === yes);
       }
       return startOn(task, roles, client, to.machine, "", (at) => isAllowed(client, agreed) && deal(roles, at) === agreed && (!to.machine || desk.store.shared(machine) === to.machine));

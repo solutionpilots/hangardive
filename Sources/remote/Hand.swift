@@ -110,8 +110,29 @@ final class Hand {
     private func wheelUp() throws { loose.wheel = true; try pointer(); held.wheel = false }
     func release() throws {
         for k in held.keys.reversed() { try letGo(k) }
-        if held.wheel { try wheelUp() }
-        if !held.buttons.isEmpty { let was = held.buttons; loose.buttons += was.filter { !loose.buttons.contains($0) }; held.buttons = []; do { try pointer() } catch { held.buttons = was; throw error } }
+        guard held.wheel || !held.buttons.isEmpty else { return }
+        // One message without any button is enough for all of them. None goes out with one: it would press again what is up, or what never arrived.
+        let was = held
+        loose.buttons += was.buttons.filter { !loose.buttons.contains($0) }; loose.wheel = loose.wheel || was.wheel
+        held.buttons = []; held.wheel = false
+        do { try pointer() } catch { held.buttons = was.buttons; held.wheel = was.wheel; throw error }
+    }
+    /// Lets go of everything that these events may have left pressed. For a key that is up already that does nothing. With Shift another sign may have gone out, so both are let go.
+    func free(_ events: [Action], _ sx: Double, _ sy: Double) throws {
+        var names: [String] = [], all = Held()
+        for e in events {
+            if let x = e.x, let y = e.y { all.x = Int((Double(x) + 0.5) * sx); all.y = Int((Double(y) + 0.5) * sy) }
+            switch e.t {
+            case "text": for c in e.text ?? "" { if let (name, _) = Self.stroke(c) { names += [name, "shift"] } }
+            case "key": if e.down == true, let k = e.key { names.append(k.lowercased()) }
+            case "down": if let b = e.button, Self.bits[b] != nil, !all.buttons.contains(b) { all.buttons.append(b) }
+            case "wheel": all.wheel = true
+            default: break
+            }
+        }
+        for name in Set(names) { for code in [Self.codes[name], Self.upper[name]] { if let code { all.keys.append(Pressed(name: name, code: code)) } } }
+        held = all
+        try release()
     }
     func take(_ from: Held) throws {
         held = from; held.keys = from.keys.filter { Self.codes[$0.name] == $0.code || Self.upper[$0.name] == $0.code }; held.buttons = from.buttons.filter { Self.bits[$0] != nil }
