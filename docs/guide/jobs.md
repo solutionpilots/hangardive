@@ -36,7 +36,7 @@ If the agent did something with an effect, such as sending, ordering or deleting
 - **Confirmed by the website:** the website said something new right after the step, and the agent names it as the confirmation. You see these words, with their address.
 - **Open:** no such words, or it is not certain that the step was carried out. Look at the website before you do it again.
 
-The app is strict here, so a step can be open although it worked: words that stood on a page before the step do not count, nor do words that came after any further step or after you clicked or typed yourself, words with something the agent typed, or those of an embedded page of another website. On a very long page the app cannot tell what is new.
+The app is strict here, so a step can be open although it worked: words that stood on a page before the step do not count, nor do words that came after any further step or after you clicked or typed yourself, words with something the agent typed, or those of another website than the one the step was on or leads to. On a very long page the app cannot tell what is new.
 
 Signing in and refusing or accepting cookies are not listed. Jobs on a machine have no quotes, because there is only a picture.
 

@@ -42,7 +42,7 @@ test("several steps in one answer run one by one, only while the page stays the 
   const v = { ...view, query: "", elements: [e(1, "A"), e(2, "B"), e(3, "Send")] } as View, filled = { ...v, elements: [e(1, "A", "x"), e(2, "B"), e(3, "Send")] } as View, ok = { result: "done" } as const;
   answer = { step: "type", id: 1, text: "x", note: "", more: [{ step: "type", id: 2, text: "y" }, { step: "click", id: 3, text: "" }] };
   const all = async (second: View, last: any = ok) => { calls = 0; await plan(v, null, none); const n = await plan(second, last, none); return [calls, n]; };
-  assert.deepEqual(await all(filled), [1, { id: 2, act: { do: "type", text: "y" }, got: 0 }]); assert.deepEqual(await plan(filled, ok, none), { id: 3, got: 0 }); assert.equal(calls, 1); await plan(filled, ok, none); assert.equal(calls, 2); assert.match(log.join(), /Type "y" in "B": Done/);
+  assert.deepEqual(await all(filled), [1, { id: 2, act: { do: "type", text: "y" }, got: {} }]); assert.deepEqual(await plan(filled, ok, none), { id: 3, got: {} }); assert.equal(calls, 1); await plan(filled, ok, none); assert.equal(calls, 2); assert.match(log.join(), /Type "y" in "B": Done/);
   for (const [w, last] of [[{ ...v, doc: "other" }, ok], [{ ...v, elements: v.elements.slice(1) }, ok], [{ ...v, elements: [e(1, "A"), e(2, "Delete"), e(3, "Send")] }, ok], [{ ...v, asked: [{}] }, ok], [v, { result: "changed" }], [v, { result: "done", why: "x" }], [v, { result: "done", takeover: true }]] as any[]) assert.equal((await all(w, last))[0], 2);
   for (const more of [[{ step: "open", id: 0, text: "https://evil.example/" }], [{ step: "type", id: 2 }], [{ step: "click", id: 9, text: "" }]]) { answer = { ...answer, more }; assert.equal((await all(v))[0], 2); }
   answer = { ...answer, more: "x" }; assert.match((await plan({ ...v, doc: "n" } as View, null, none) as any).help, /requested form/);
@@ -66,8 +66,10 @@ test("quotes come with the answer, and the steps with an effect go to the planne
 });
 test("the planner says how much of the page the model got", async () => {
   let q!: Question; const answer = { step: "done", id: 0, text: "", note: "ok" }, ask = async (_: any, x: Question) => { q = x; return answer; }, near = { ...m, provider: { ...m.provider, url: "http://127.0.0.1:11434" } }, long = { ...view, text: "word ".repeat(2000) } as View;
-  assert.deepEqual(await planWith(near, "Do it", [], ask)(long, null, none), { done: "ok", got: 6000 }); assert.equal(JSON.parse(q.text).page.text.length, 6000); assert.equal(JSON.parse(q.text).page.text_goes_on, true);
+  assert.deepEqual(await planWith(near, "Do it", [], ask)(long, null, none), { done: "ok", got: { text: long.text.slice(0, 6000) } }); assert.equal(JSON.parse(q.text).page.text.length, 6000); assert.equal(JSON.parse(q.text).page.text_goes_on, true);
   assert.deepEqual(await planWith(m, "Do it", [], ask)(long, null, none), { done: "ok" }); assert.equal(JSON.parse(q.text).page.text.length, 10000);
+  const sight = { ...long, sight: "On the screen" } as View; assert.deepEqual(await planWith(m, "Do it", [], ask)(sight, null, none), { done: "ok", got: { text: long.text } }); assert.equal(JSON.parse(q.text).page.on_screen, undefined);
+  assert.deepEqual((await planWith(m, "Do it", [], ask)({ ...sight, cut: true }, null, none) as any).got.sight, "On the screen");
 });
 test("the second model sees what is typed", async () => {
   let q!: Question; await judgeWith(m, "Do it", [], async (_, x) => { q = x; return null; })(facts, none, { do: "type", text: "Hello" });

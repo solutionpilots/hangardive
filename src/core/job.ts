@@ -5,7 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { declinesStay, judge, matters, type Mode, type Verdict } from "./rules.ts";
 import { loginsAt, matchLogin, PARTS, readSite, siteOf, type Login, type Part, type ReadPart } from "./logins.ts";
 import { Guest, type Action, type Facts, type Input, type Outcome, type Screen, type View } from "./guest.ts";
-import { Pages, safeAddress, type Claim, type Proof } from "./proof.ts";
+import { Pages, safeAddress, type Claim, type Got, type Proof } from "./proof.ts";
 import { TAKEN, Work } from "./work.ts";
 import { CONTINUE, ModelError, pauseFor, type Patience } from "./models.ts";
 
@@ -17,8 +17,8 @@ export type StartVm = () => Vm;
 export type Step = { id: number; act?: Action } | { scroll: "up" | "down"; id?: number; part?: boolean } | { look: true } | { wait: true } | { help: string };
 export type Previous = Outcome & { before?: Outcome | null };
 /** Proposes the next step, or says that the job is finished: null, or with an answer for the person and quotes for it, which the job checks.
-*  `got`: so many signs of the text of the page the model read for this, 0 for a step it had planned before. Without it, all. */
-export type Planner = (view: View, last: Previous | null, signal: AbortSignal, picture?: string) => Promise<(Step | { done: string; quotes?: Claim[] }) & { got?: number } | null>;
+*  `got`: what the model read of the page for this, {} for a step it had planned before. Without it, all. */
+export type Planner = (view: View, last: Previous | null, signal: AbortSignal, picture?: string) => Promise<(Step | { done: string; quotes?: Claim[] }) & { got?: Got } | null>;
 /** What the second model thinks of one step. It can add a question or make it stricter, never remove a rule's question. */
 export type Opinion = { level: "harmless" | "important" | "severe"; covered: boolean; why: string };
 export type Judge = (facts: Facts, signal: AbortSignal, act: Action) => Promise<Opinion>;
@@ -86,7 +86,7 @@ export class Job extends Work {
   private within = false;                                  // the current step chooses something on the sign-in pages, such as how to verify
   private offered = "";                                    // the page where skipping "stay signed in" was refused once
   private pages = new Pages();
-  private effect: { site: string | null } | null = null;   // the current step is one whose outcome matters. site: where it is, or null if the page could not be read right before
+  private effect: { sites: string[] | null } | null = null;   // the current step is one whose outcome matters. sites: where it is and where it leads, or null if the page could not be read right before
   private leaning: SignIn | null = null;                   // the current step has no other permission than this sign-in
 
   constructor(title: string, start: StartVm, planner: Planner, everyMs = 250, parkMs = 30 * 60000, second: Judge | null = null, blank = false, extra: Extra = {}) {
@@ -100,7 +100,7 @@ export class Job extends Work {
   }
   protected get lost() { return this.guest.lost; }
   protected get gone() { return this.vm.gone; }
-  protected pass(events: Input[]) { if (events.some((e) => e.t === "down" || e.t === "key")) this.pages.moved(); return this.guest.input(events).then(() => {}); }
+  protected pass(events: Input[]) { if (events.some((e) => e.t !== "move" && e.t !== "up")) this.pages.moved(); return this.guest.input(events).then(() => {}); }
   protected cut() { this.guest.close("stopped"); }
   protected end() { this.vm.end(); }
   protected letGo() { this.endSignIn(); }
@@ -213,8 +213,8 @@ export class Job extends Work {
       last = await this.guest.act(view.doc, next.id, act, (f) => this.decide(f, act, takes), () => !this.recalled && takes === this.takes && (!this.leaning || this.valid(this.leaning)), (f) => this.fill(f, act), this.leaves);
       if (last.result === "done") {
         const did = told(this.veil.over(act), this.veil.over(view.elements.find((e) => e.id === next.id)?.label ?? "")) + (last.why ? `, but ${this.veil.over(last.why)}` : "");
-        tried.set(again, times + 1); this.note(did); if (act.do === "type") this.pages.wrote(this.veil.over(act.text)); 
-        const e = this.effect as { site: string | null } | null; if (e) this.pages.did(withoutPaths(act.do === "open" ? `Opened ${safeAddress(this.veil.over(act.text)) || "a page"}` : did), !last.why, e.site); else this.pages.moved();
+        tried.set(again, times + 1); this.note(did); if (act.do === "type") this.pages.wrote(this.veil.over(act.text));
+        const e = this.effect as { sites: string[] | null } | null; if (e) this.pages.did(withoutPaths(act.do === "open" ? `Opened ${safeAddress(this.veil.over(act.text)) || "a page"}` : did), !last.why, e.sites); else this.pages.moved();
       }              // one that did not happen counts as a miss below
       const s = this.signIn;
       if (s && last.result === "done") {
@@ -327,7 +327,9 @@ export class Job extends Work {
     const value = await this.orLost(this.extra.read(s.login, part, AbortSignal.any([this.ended.signal, s.end.signal, AbortSignal.timeout(Math.max(0, s.until - Date.now()))])));
     if (!this.valid(s) || this.recalled) throw new Error(gone);
     if (!value) throw new Error("the saved login has no such part");
-    this.veil.add(value, { user: "user name", password: "password", code: "one-time code" }[part]); this.pages.cover((t) => this.veil.over(t));
+    this.veil.add(value, { user: "user name", password: "password", code: "one-time code" }[part]);
+    // A quote below an earlier answer can be a piece of it, too.
+    if (this.pages.cover((t) => this.veil.over(t))) this.set({ ...(this.state.proof ? { proof: this.pages.still(this.state.proof) } : {}), steps: this.state.steps.map((x) => (x.proof ? { ...x, proof: this.pages.still(x.proof) } : x)) });
     return value;
   }
   private async decide(facts: Facts, act: Action, takes: number): Promise<boolean | string> {
@@ -364,8 +366,8 @@ export class Job extends Work {
     if (yes && login) { this.endSignIn(); this.leaning = this.signIn = { login, site: siteOf(facts.page), until: now ? entered!.until : Date.now() + LOGIN_MS, used: new Set(), form: facts.signin ?? "", to: facts.submits_to, top, sent: false, filled: false, end: new AbortController() }; }
     if (yes && !login && matters(facts, act, reasons, this.level)) {
       // While the question was open the page can have changed: what it says by now is not the answer to this step.
-      this.effect = { site: null };
-      try { const v = await this.guest.view(); this.pages.saw(this.veil.over(v), FRAME_TEXT, v); this.effect.site = siteOf(act.do === "open" ? act.text : facts.page); } catch { /* then nobody can say what is new after the step */ }
+      this.effect = { sites: null };
+      try { const v = await this.guest.view(); this.pages.saw(this.veil.over(v), FRAME_TEXT, v); this.effect.sites = (act.do === "open" ? [act.text] : [facts.page, facts.top ?? "", facts.submits_to, facts.href]).map(siteOf).filter(Boolean); } catch { /* then nobody can say what is new after the step */ }
     }
     return yes;
   }

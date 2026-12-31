@@ -558,8 +558,8 @@ test("what goes to disk is without what a login filled in, also if the answer re
 });
 /** A page that says something else after the click. */
 function shop(after: string, planner: Planner, extra: Extra = {}, linger = 0) {
-  const view: any = { page: "https://shop.example/cart", text: "Your cart: 2 tickets, 30 €" }, t = setup({ view }, planner, undefined, async () => ({ level: "important", covered: true, why: "" }), linger, extra);
-  t.job.on("state", (s) => { if (s.steps.some((x: any) => x.text === "Clicked “Pay”")) Object.assign(view, { page: "https://shop.example/orders/8812345678", text: after }); }); return { ...t, view };
+  const view: any = { page: "https://shop.example/cart", text: "Your cart: 2 tickets, 30 €" }, t = setup({ view, prepare: { facts: { ...facts, page: "https://shop.example/cart" } } }, planner, undefined, async () => ({ level: "important", covered: true, why: "" }), linger, extra);
+  let once = false; t.job.on("state", (s) => { if (!once && s.steps.some((x: any) => x.text === "Clicked “Pay”")) once = true, Object.assign(view, { page: "https://shop.example/orders/8812345678", text: after }); }); return { ...t, view };
 }
 test("an answer has the quotes that stood on a page, and says which step the website confirmed", async () => {
   const given: any[] = [], t = shop("Thank you, your order was placed", async (v, last) => { given.push(v.actions); return last ? { done: "Two tickets are ordered.", quotes: [{ text: "2 tickets, 30 €", action: 0 }, { text: "Delivery is free", action: 0 }, { text: "your order was placed", action: 1 }] } : { id: 1 }; });
@@ -577,11 +577,11 @@ test("a step that went out with a reservation is open, and a harmless one is not
   assert.deepEqual((await run({ note: "the form was not sent" }, "important", "Go there")).map((d) => [d.step, d.sure]), [["Clicked “Pay”, but the form was not sent", false]]);
   assert.deepEqual(await run({}, "harmless", "More about us"), []);
 });
-test("after the person did something themself, new words no longer confirm the step before", async () => {
+for (const [how, did] of [["clicked", [{ t: "down", x: 0.5, y: 0.5, button: 0, buttons: 1, clicks: 1, mods: 0 }, { t: "up", x: 0.5, y: 0.5, button: 0, buttons: 0, clicks: 1, mods: 0 }]], ["scrolled", [{ t: "wheel", x: 0.5, y: 0.5, dx: 0, dy: 300, mods: 0 }]], ["only moved the pointer", [{ t: "move", x: 0.5, y: 0.5, button: 0, buttons: 0, clicks: 0, mods: 0 }]]] as [string, any[]][]) test(`after the person ${how}, new words ${how.startsWith("only") ? "still" : "no longer"} confirm the step before`, async () => {
   let ready = false; const t = shop("Your cart", async (_, last) => (!last ? { id: 1 } : ready ? { done: "Ordered.", quotes: [{ text: "your order was placed", action: 1 }] } : { help: "Please solve the puzzle" }));
   await t.until("waiting"); t.job.reply(t.job.state.ask!.id, true, true); while (!t.job.state.help) await once(t.job, "state");
-  t.job.take(); t.job.input([{ t: "down", x: 0.5, y: 0.5, button: 0, buttons: 1, clicks: 1, mods: 0 }, { t: "up", x: 0.5, y: 0.5, button: 0, buttons: 0, clicks: 1, mods: 0 }]); ready = true; Object.assign(t.view, { text: "your order was placed" }); while (!t.inputs.length) await new Promise((r) => setTimeout(r, 2)); t.job.give();
-  await t.job.finished; assert.equal(t.job.state.proof!.deeds[0].confirmed, null);
+  t.job.take(); t.job.input(did); ready = true; Object.assign(t.view, { text: "your order was placed" }); while (!t.inputs.length) await new Promise((r) => setTimeout(r, 2)); t.job.give();
+  await t.job.finished; assert.equal(!!t.job.state.proof!.deeds[0].confirmed, how.startsWith("only"));
 });
 const placed = { done: "Ordered.", quotes: [{ text: "your order was placed", action: 1 }] };
 test("words that came while the question was open do not confirm the step", async () => {
@@ -599,8 +599,8 @@ test("a step that opens an address shows only its safe parts", async () => {
   await t.job.finished; assert.deepEqual(t.job.state.proof!.deeds.map((d) => d.step), ["Opened shop.example/delete/…"]);
 });
 test("a page the model did not read for an answer is no source for it", async () => {
-  const run = async (got?: number) => { const t = setup({ view: { page: "https://shop.example/", text: "Open on Sunday. Only outside the visible part" } }, async () => ({ done: "ok", quotes: [{ text: "Only outside the visible part", action: 0 }], ...(got === undefined ? {} : { got }) })); await t.job.finished; return t.job.state.proof!.quotes.length; };
-  assert.deepEqual([await run(), await run(15), await run(0)], [1, 0, 0]);
+  const run = async (got?: object) => { const t = setup({ view: { page: "https://shop.example/", text: "Open on Sunday. Only outside the visible part" } }, async () => ({ done: "ok", quotes: [{ text: "Only outside the visible part", action: 0 }], ...(got === undefined ? {} : { got }) })); await t.job.finished; return t.job.state.proof!.quotes.length; };
+  assert.deepEqual([await run(), await run({ text: "Open on Sunday. " }), await run({})], [1, 0, 0]);
 });
 test("each answer keeps its own quotes when the person asks more", async () => {
   let n = 0; const t = shop("", async () => ({ done: `Answer ${++n}`, quotes: n === 1 ? [{ text: "2 tickets, 30 €", action: 0 }] : [] }), {}, 60000);
