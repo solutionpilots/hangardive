@@ -149,9 +149,10 @@ private final class Remote {
     }
 
     private func isEnding() -> Bool { state.lock(); defer { state.unlock() }; return ending }
-    /// Waits until the other side has everything. Stop does not wait for that, and it is no lost connection either: `end` still needs it, to let go of the keys.
+    private func isLost() -> Bool { state.lock(); defer { state.unlock() }; return lost }
+    /// Waits until the other side has everything. A line that is lost has nothing left to send either, so that alone says nothing. Stop does not wait for that, and it is no lost connection either: `end` still needs it, to let go of the keys.
     private func land() throws {
-        guard rfb.line.arrived(within: 5000, unless: isEnding) else { throw isEnding() ? Cancelled() : Fail("lost", "The connection to the computer was lost.") }
+        guard rfb.line.arrived(within: 5000, unless: { isEnding() || isLost() }), !isLost() else { throw isEnding() ? Cancelled() : Fail("lost", "The connection to the computer was lost.") }
         hand.landed()
     }
 
@@ -263,7 +264,7 @@ private final class Remote {
     func end() -> Never {
         state.lock(); ending = true; let dead = lost; state.broadcast(); state.unlock()
         let done = DispatchSemaphore(value: 0)
-        inputs.async { if !dead { try? self.hand.release(); _ = self.rfb.line.arrived(within: 1000) }; done.signal() }      // over a lost connection nothing can be let go
+        inputs.async { if !dead { try? self.hand.release(); _ = self.rfb.line.arrived(within: 1000, unless: self.isLost) }; done.signal() }      // over a lost connection nothing can be let go
         _ = done.wait(timeout: .now() + 7)                   // also a write that is stuck may still come through
         rfb.line.close()
         exit(0)
