@@ -71,6 +71,10 @@ test("taking over, giving back, instructions, other questions and Stop are in th
   const all = JSON.stringify(t.job.listed().log); for (const x of ["You took over", "You gave back", "Questions: Ask about everything", "Told to stop by you", "Ended: stopped"]) assert.ok(all.includes(x), x); assert.ok(!all.includes("hunter2"));
   assert.deepEqual(t.job.listed().log!.filter((e) => e.what === "instruction").map((e) => [e.text, e.by]), [["Pay the bill", undefined], ["Only the first one", "From “Claude Code”"]]);
 });
+test("scrolling is one line for a series, and one that did not happen says so", async () => {
+  const run = async (scroll: object) => { let n = 0; const t = setup(async () => (n++ < 2 ? { scroll: "down" } : null), null, {}, { scroll }); await t.job.finished; return t.texts("step"); };
+  assert.deepEqual(await run({ ok: false, why: "another page is open" }), Array(2).fill("Tried to scroll the page: another page is open")); assert.deepEqual(await run({}), ["Scrolled through the page"]);
+});
 test("a saved login is named with its website, and what it filled in is in no line, also not in one from before", async () => {
   const login = { id: "l", name: "Shop", sites: [SITE], source: "keychain" as const, ref: "r" }; let n = 0, clean = false, written = Infinity;
   const field = { label: "Password", role: "input", type: "password", secret: true, choice: "password", signin: "d:f", submits_to: `${SITE}/in`, alone: true, form: [["Password", "<secret>"]] };
@@ -114,6 +118,7 @@ test("lines go after 90 days, and too many of them leave a gap that is said", as
     const s = p.start(); await s.load(); s.gone({ id: "a", client: "" }, "full"); s.gone({ id: "a", client: "" }, "deleted"); s.gone({ id: "a", client: "" }, "full");      // one that came back and was deleted then
     p.clock.now += 50 * DAY; s.gone({ id: "b", client: "Codex" }, "full"); await s.flush();
     const texts = () => look([], s.view(), readQuery({ what: "gone" })).rows.map((r) => r.text); assert.deepEqual(texts(), ["A job and its log are gone, as only the last 30 jobs are kept. “Codex” had started it", "A job was deleted, with its log. You had started it"]);
+    const early = p.start(), opening = early.load(); early.gone({ id: "b", client: "Codex" }, "deleted"); await opening; assert.deepEqual(early.view().lines.flatMap((l) => (l.kind === "gone" && l.id === "b" ? [l.why] : [])), ["deleted"]);      // while the file is still being read
     p.clock.now += 41 * DAY; assert.equal(texts().length, 1); await s.flush(); assert.ok(!readFileSync(join(p.dir, "activity"), "utf8").includes('"id":"a"')); const next = p.start(); await next.load(); assert.equal(next.view().lines.length, 1); assert.ok(!readFileSync(join(p.dir, "activity"), "utf8").includes('"id":"a"'));      // from the disk, too
     for (let i = 0; i < 5010; i++) next.called(`p${i}`, false, "list_jobs", "done"); const v = next.view(); assert.equal(v.lines.length, 5000); assert.equal(v.lost, 11); assert.ok(look([], v, readQuery({ what: "gap" })).rows[0]!.text.startsWith("11 earlier lines"));
   } finally { p.end(); }

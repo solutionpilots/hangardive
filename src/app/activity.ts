@@ -61,6 +61,8 @@ export function activityFile(dir: string, crypt: Crypt, tell: () => void = () =>
     try { names = readdirSync(dir); } catch { /* nothing there */ }
     const aside = await Promise.all(names.filter((n) => ASIDE.test(n)).map(async (n) => ({ n, old: Number(ASIDE.exec(n)![1]) < now() - DAYS, x: await open(join(dir, n)) }))); for (const { x } of aside) took.push(...(x?.took ?? []));
     for (const { n, old, x } of aside) { const path = join(dir, n); if (old || took.includes(n)) { try { rmSync(path, { force: true }); } catch { /* next time */ } } else if (x) { take(x); back.push(path); } else unread = true; }
+    // A job can be deleted while the files are still being read: that counts, not that it had been one too many before.
+    const deleted = new Set(lines.flatMap((l) => (l.kind === "gone" && l.why === "deleted" ? [l.id] : []))); lines = lines.filter((l) => l.kind !== "gone" || l.why === "deleted" || !deleted.has(l.id));
     lines.sort((a, b) => a.at - b.at);
     if (fresh() || back.length) { dirty = true; await write(); }
     tell();

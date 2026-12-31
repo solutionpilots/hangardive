@@ -389,7 +389,7 @@ async function startNow(what: string, roles: Roles, client: Caller | null, machi
   if (machine) { preparing = true; try { desktop = await prepare(machine); } finally { preparing = false; } }
   // Making room and preparing take a moment. What another program was allowed must still be so, and the models must still be the chosen ones, at the same addresses.
   try {
-    const chosen = await rolesForJob(space), now = spaceOf(space); if (now && client && !still(now)) throw new Denied(CHANGED); if (!now || !still(now) || terms(chosen) !== terms(roles)) throw new Error(CHANGED);
+    const chosen = await rolesForJob(space), now = spaceOf(space); if (client && (!now || !still(now))) throw new Denied(CHANGED); if (!now || !still(now) || terms(chosen) !== terms(roles)) throw new Error(CHANGED);
     if (loggingOut) throw new Error("The Mac is shutting down."); turn(); const no = client ? queue.refuses(client) : ""; if (no) throw new Error(no);
     begins = !!waited; try { return startWords(what, chosen, client, now, desktop); } finally { begins = false; }
   } catch (e) { desktop?.stop.abort(); await desktop?.lease.then((l) => l.drop(), () => {}); throw e; }      // given back before another job may ask for the same machine

@@ -224,8 +224,8 @@ export class Job extends Work {
       }
       looks = 0;
       if ("scroll" in next) {
-        if (!scrolls) this.note("Scrolled through the page");
-        last = await this.scrollOn(view, next, takes); if (!scrolls && last.result === "changed") this.jot("step", `It did not scroll${last.why ? `: ${this.forPerson(last.why)}` : ""}`); this.pages.moved(); // what a list loads now is older than the step before
+        last = await this.scrollOn(view, next, takes); const went = last.result === "done" ? "Scrolled through the page" : `Tried to scroll the page${last.why ? `: ${this.forPerson(last.why)}` : ""}`;
+        if (!scrolls) this.note("Scrolled through the page", { text: went }); else if (last.result !== "done") this.jot("step", went); this.pages.moved(); // what a list loads now is older than the step before
         if (++scrolls >= SCROLLS && takes === this.takes && !this.over) { scrolls = 0; await this.askForHelp(`The agent scrolled ${SCROLLS} times without doing anything else.`); }
         continue;
       }
