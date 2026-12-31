@@ -41,6 +41,7 @@ section summary:hover { background: var(--hover); } section summary:focus-visibl
 .targets + .row { border-top: 1px solid var(--line); } .targets .row { padding-left: 24px; } .targets b { font-weight: 500; overflow-wrap: anywhere; } .targets input[name=target] { flex: 1; }
 .targets .inside { display: flex; align-items: center; gap: 6px; font-size: 12px; } .targets .inside[hidden] { display: none; } .inside input { flex: none; height: auto; margin: 0; accent-color: var(--go); }
 #machine-status { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; } #machine-status progress { width: 120px; accent-color: var(--go); }
+[data-page=updates] progress { display: block; width: 260px; margin-top: 6px; accent-color: var(--go); } [data-page=updates] progress[hidden] { display: none; } #update-far, #browser-far { font-variant-numeric: tabular-nums; }
 #own { margin-top: 18px; } #own section { margin-top: 8px; }
 #storage > p { margin: 0 0 8px; } #storage b { font-weight: 500; font-size: 12px; white-space: nowrap; } #storage small.warn { color: var(--warn); }
 #logins select, #clients select { flex: 0 1 200px; }

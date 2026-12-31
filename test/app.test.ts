@@ -25,14 +25,17 @@ const press = async (button: string) => { const p = await panel(); await p.waitF
 /** In place of the speech model: one small file from the fake server of the voice test. */
 const WEIGHTS = "w".repeat(3000);
 let modelAt = "";
+/** In place of a new version: the feed sends a third and then the rest once `more` is called. */
+const VERSION = Buffer.alloc(3e6, "v"); let more = () => {}, asked = 0;
 let feed: ReturnType<typeof createServer>; const feedAt = () => `http://127.0.0.1:${(feed.address() as any).port}/update.json`;
 /** What the app hears in place of the microphone. */
 const spoken = join(data, "spoken.wav");
 before(async () => {
   execFileSync("say", ["-v", "Samantha", "-o", spoken, "--data-format=LEI16@16000", "Open the orders page."]);
-  feed = createServer((q, r) => { if (q.url === "/model/weights.bin") return r.end(WEIGHTS); r.end(JSON.stringify({ currentRelease: "9.8.7", releases: [{ version: "9.8.7", updateTo: { version: "9.8.7", url: feedAt().replace("update.json", "v9/HangarDive.zip"), minimumSystemVersion: "15.0", sha256: "a".repeat(64) } }] })); });
+  feed = createServer((q, r) => { if (q.url === "/model/weights.bin") return r.end(WEIGHTS); if (q.url === "/v9/HangarDive.zip") { asked++; r.writeHead(200, { "content-length": VERSION.length }); r.write(VERSION.subarray(0, 1e6)); more = () => r.end(VERSION.subarray(1e6)); return; } r.end(JSON.stringify({ currentRelease: "9.8.7", releases: [{ version: "9.8.7", updateTo: { version: "9.8.7", url: feedAt().replace("update.json", "v9/HangarDive.zip"), minimumSystemVersion: "15.0", sha256: createHash("sha256").update(VERSION).digest("hex") } }] })); });
   await new Promise<void>((ok) => feed.listen(0, "127.0.0.1", ok)); feed.unref();
   writeFileSync(join(data, "speech.json"), JSON.stringify({ id: "tiny", folder: "tiny", program: "tiny", words: true, name: "Tiny", license: "none", about: "", from: feedAt().replace("update.json", "model/"), files: [{ path: "weights.bin", size: WEIGHTS.length, sha256: createHash("sha256").update(WEIGHTS).digest("hex") }] }));
+  writeFileSync(join(data, "last-version"), "0.1.0");      // as if this start came after an update
   await launch();
 });
 async function launch() {
@@ -155,6 +158,14 @@ test("1Password: what is missing is shown step by step, and only known links ope
   await app.evaluate(() => { process.env.HANGARDIVE_OP = (globalThis as any).realOp; }); await s.click("#op-again"); await s.waitForSelector("#vault", { state: "visible" }); assert.equal(await s.isVisible("#op-help"), false);
   await s.close();
 });
+test("after an update: the new version is there, and how far the browser is that it brings", async () => {
+  const told = (t: string) => win.waitForFunction((t) => document.querySelector("#update p")!.textContent === t, t), { version } = JSON.parse(readFileSync("package.json", "utf8")), done = `HangarDive was updated to version ${version}.`;
+  await told(done); assert.equal(await win.isVisible("#update progress"), false); assert.equal(readFileSync(join(data, "last-version"), "utf8"), version);
+  const step = "Step 3 of 3: Installing the browser", tell = (channel: string, x: object) => app.evaluate(({ BrowserWindow }, [c, x]) => { BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith("/window.html"))!.webContents.send(c as string, x); }, [channel, x] as const);
+  await tell("image", { state: "building", text: step }); await told(`${done} The browser is set up again. ${step}.`); await tell("far", { step, part: 0.5, more: "20 of 60 packages set up" });
+  await win.waitForFunction(() => document.querySelector("#update small")!.textContent === "20 of 60 packages set up" && document.querySelector<HTMLProgressElement>("#update progress")!.value === 0.5); await shot("updated");
+  await tell("image", { state: "ready", text: "" }); await told(done); assert.equal(await win.isVisible("#update progress"), false); await win.click("#update-go"); await win.waitForSelector("#update", { state: "hidden" });
+});
 test("updates: told in the window, never in the middle of a job, and by choice", async () => {
   // Electron's own part is played by the test: this copy is not signed for release.
   await app.evaluate(({ autoUpdater }) => { const g = globalThis as any; g.up = []; autoUpdater.setFeedURL = ((o: any) => g.up.push(o.url)) as any; autoUpdater.checkForUpdates = () => g.up.push("check"); autoUpdater.quitAndInstall = () => g.up.push("install"); });
@@ -163,8 +174,14 @@ test("updates: told in the window, never in the middle of a job, and by choice",
   const s = await opened, says = (t: string) => s.waitForFunction((t) => document.getElementById("update-text")!.textContent!.includes(t), t);
   await says("Version 9.8.7 is available"); assert.deepEqual(await up(), []); if (pictures) await s.screenshot({ path: `${pictures}/update-found.png` });
   await s.click("#update-skip"); await says("9.8.7 is skipped"); assert.equal(await s.isVisible("#update-skip"), false);
-  await s.click("#update-go"); await says("is available"); assert.equal(await s.textContent("#update-go"), "Download & Install"); await s.click("#update-go"); await says("Loading version 9.8.7");
-  assert.equal(await s.isVisible("[data-page=updates]"), true); assert.deepEqual(await up(), [feedAt().replace("update.json", "v9/update.json"), "check"]); await win.waitForFunction(() => /Loading version 9\.8\.7/.test(document.querySelector("#update p")!.textContent!)); assert.equal(await win.isVisible("#update-go"), false);
+  await s.click("#update-go"); await says("is available"); assert.equal(await s.textContent("#update-go"), "Download & Install"); await s.dblclick("#update-go"); await says("Loading version 9.8.7");
+  // How far it is, in both windows, and Cancel in both. The double click has not called it off again.
+  const far = (p: Page, id: string) => p.waitForFunction((id) => { const e = document.querySelector(id)!; return e.textContent === "33 %, 1 of 3 MB" && (e.previousElementSibling as HTMLProgressElement).value === 1 / 3; }, id), told = (r: RegExp) => win.waitForFunction((r) => new RegExp(r).test(document.querySelector("#update p")!.textContent!), r.source);
+  await far(s, "#update-far"); await told(/^Loading version 9\.8\.7$/); await far(win, "#update small"); assert.equal(await win.isVisible("#update-go"), false); assert.equal(await s.isVisible("#update-go"), false); if (pictures) await s.screenshot({ path: `${pictures}/update-loading.png` }); await shot("update-loading");
+  await win.waitForTimeout(600); await says("Loading version 9.8.7"); assert.equal(await s.textContent("#update-skip"), "Cancel"); await s.click("#update-skip"); await says("is available"); assert.equal(await s.isVisible("#update-bar"), false); assert.equal(await s.isVisible("#update-far"), false);
+  await win.waitForSelector("#update-go", { state: "visible" }); await win.click("#update-go"); await far(win, "#update small"); await win.waitForTimeout(600); await win.click("#update-skip"); await told(/is available$/); assert.equal(await win.isVisible("#update progress"), false); assert.deepEqual(await up(), []);
+  await win.waitForTimeout(600); await win.click("#update-go"); await far(win, "#update small"); assert.equal(asked, 3); more(); await says("Checking version 9.8.7"); await told(/^Checking version 9\.8\.7\.$/); assert.equal(await win.isVisible("#update-skip"), false); assert.equal(await win.isVisible("#update-go"), false); assert.equal(await win.isVisible("#update progress"), true);
+  assert.equal(await s.isVisible("[data-page=updates]"), true); const [from, then] = await up(); assert.match(from, /^file:\/\/.*\/update\/[\w-]+\/update\.json$/); assert.equal(then, "check");
   await start("pay"); await app.evaluate(({ autoUpdater }) => { autoUpdater.emit("update-downloaded"); }); assert.equal((await up()).includes("install"), false);      // a job runs, so it waits
   await win.evaluate(() => (window as any).hangardive.stop()); await status(/^Stopped/);
   await win.waitForSelector("#update", { state: "visible" }); assert.match((await win.textContent("#update p"))!, /9\.8\.7 is ready$/); await shot("update"); if (pictures) await s.screenshot({ path: `${pictures}/updates.png` });

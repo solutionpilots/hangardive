@@ -1,7 +1,7 @@
 // The desktop app. This process owns the job and every decision; the window only shows and sends clicks.
 import "./packaged.ts";
 import { app, autoUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, powerSaveBlocker, safeStorage, session, shell, Tray, type IpcMainInvokeEvent } from "electron";
-import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { accessSync, constants, copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { randomUUID } from "node:crypto";
@@ -131,7 +131,7 @@ const busy = () => !!job && !ENDED.includes(job.state.status);
 const feed = () => { const f = join(root, "update-feed"); return process.env.HANGARDIVE_TEST_FEED ?? (app.isPackaged && existsSync(f) ? readFileSync(f, "utf8").trim() : ""); };
 /** While a job runs, a machine is open or something is being built, nothing restarts the app. */
 const occupied = () => busy() || preparing || queue.list.length > 0 || setup.state === "building" || renewing || !!desk?.pending();
-const update = () => ({ phase: updates?.state.phase ?? "off", version: updates?.state.version ?? "", text: updates?.state.text ?? "", trouble: updates?.trouble ?? false, waits: occupied() });
+const update = () => ({ phase: updates?.state.phase ?? "off", version: updates?.state.version ?? "", text: updates?.state.text ?? "", trouble: updates?.trouble ?? false, waits: occupied(), far: updates?.state.far, updated: updates?.updated ? app.getVersion() : "" });
 function restart() { if (closing || updates.state.phase !== "ready") return; if (occupied()) throw new Error("Something is still running. The new version is installed when you quit HangarDive."); shut(); updates.install(); }
 /** From the moment the app is on its way out no new job begins, also none from another program, and nothing is recorded or sent. */
 let closing = false;
@@ -797,7 +797,7 @@ type Setup = { state: ReturnType<typeof imageState> | "building"; text: string; 
 let setup: Setup = { state: "ready", text: "" };
 function setUp() {
   if (closing || setup.state === "building") return;
-  const tell = (state: Setup["state"], text: string, far?: Progress, log = false) => { const same = setup.state === state && setup.text === text; setup = { state, text, ...(far ? { far } : {}), ...(log ? { log } : {}) }; if (same) return send("far", far); send("image", setup); send("update", update()); tellSettings("updates"); };
+  const tell = (state: Setup["state"], text: string, far?: Progress, log = false) => { const same = setup.state === state && setup.text === text; setup = { state, text, ...(far ? { far } : {}), ...(log ? { log } : {}) }; if (same) { send("far", far); return tellSettings("updates"); } send("image", setup); send("update", update()); tellSettings("updates"); };
   tell("building", "Preparing");
   buildImage(place, (now) => tell("building", now.step, now)).then(() => { const now = imageState(place); tell(now, now === "ready" ? "" : "The app changed meanwhile. Set it up again."); }, (e) => tell(imageState(place), (e as Error).message, undefined, !!setupLog(place)));
 }
@@ -898,9 +898,12 @@ else {
     void lookForModels();
     updates = new Updates({ version: app.getVersion(), system: process.getSystemVersion(), feed: feed(), updater: autoUpdater, wanted: autoUpdate, file: join(app.getPath("userData"), "last-look"), skip: join(app.getPath("userData"), "skipped-version"), movable: () => app.isPackaged && !app.isInApplicationsFolder(),
       get: async (url) => { const r = await net.fetch(url, { cache: "no-store", credentials: "omit", signal: AbortSignal.timeout(30000) }); if (!r.ok) throw new Error(`the server answered ${r.status}`); return r.json(); },
-      tell: () => { changed(); tellSettings("updates"); } });
-    updateChannels(updates, restart, browserAge);
-    handle("update", update); handle("update-load", (v) => { void updates.load(v); }); handle("update-skip", (v) => updates.skip(v)); handle("update-look", () => { void updates.look(true); }); handle("restart", () => { try { restart(); } catch { send("update", update()); } });
+      dir: join(app.getPath("userData"), "update"), seen: join(app.getPath("userData"), "last-version"), load: (url, signal) => net.fetch(url, { signal, credentials: "omit", cache: "no-store" }),
+      fixed: () => { try { accessSync(process.execPath, constants.W_OK); return false; } catch (e) { return (e as NodeJS.ErrnoException).code === "EROFS"; } },
+      // Not `changed`: that would build the menu anew twice a second, also while it is open.
+      far: () => { send("update", update()); tellSettings("updates"); }, tell: () => { changed(); tellSettings("updates"); } });
+    updateChannels(updates, restart, browserAge, () => (setup.state === "building" ? setup.far ?? null : undefined));
+    handle("update", update); handle("update-load", (v) => { void updates.load(v); }); handle("update-cancel", () => updates.cancel()); handle("update-seen", () => { updates.updated = false; send("update", update()); }); handle("update-skip", (v) => updates.skip(v)); handle("update-look", () => { void updates.look(true); }); handle("restart", () => { try { restart(); } catch { send("update", update()); } });
     updates.stuck = () => { closing = false; show(); };      // the windows are closed by then
     if (!process.env.HANGARDIVE_TEST_FEED) { setTimeout(() => updates.tick(), 15000); setInterval(() => updates.tick(), 600000); }
     if (app.isPackaged) { setTimeout(renew, 60000); setInterval(renew, 600000); }      // while developing, the image is the developer's

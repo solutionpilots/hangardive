@@ -8,7 +8,7 @@
 - **The job is paused, and the reason names your provider:** the model did not answer, also not when it was asked again. The page or the screen is still there. Wait a little, or do what the message says, then press **Continue**. If the key is refused, correct it in the settings and choose the model again below the text field, because a job keeps the key it started with. Or choose a model of another provider there.
 - **A page does not react to typing or clicking:** lists with several choices and some closed page components are not supported yet. Take over for that step.
 - **The sign-in is embedded from another website:** the agent does not fill logins in there. Take over for that step.
-- **An update does not arrive:** Settings, Updates says why. HangarDive has to be where it can replace itself, best in the Applications folder and not in the DMG. A copy you built yourself does not update itself.
+- **An update does not arrive:** Settings, Updates says why. If nothing arrives for 30 seconds, HangarDive stops loading; **Try Again** starts from the beginning. HangarDive has to be where it can replace itself, best in the Applications folder and not in the DMG. A copy you built yourself does not update itself.
 - **“1Password: …”:** the text after the colon comes from 1Password. Usually the app is locked or the command line integration is off.
 - **A machine does not start for lack of space:** the message says how much is needed. Delete a machine you no longer use and empty the Trash.
 - **Start over:** quit HangarDive and delete `~/Library/Application Support/HangarDive`. Remove Keychain logins in the settings first. This also deletes your machines, so copy out what you still need.

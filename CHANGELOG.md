@@ -1,5 +1,9 @@
 # Changes
 
+## Unreleased
+
+- While a new version loads, a bar shows how much is there and about how long it still takes, in Settings, Updates and in the window, and Cancel stops it. If nothing arrives for 30 seconds, HangarDive says so and offers Try Again. After the restart a note says that the new version is there, and how far the browser is if it is set up again. The bar is there from the next update on, as this one is still loaded by the version you have
+
 ## 0.5.0 (2026-12-31)
 
 - Schedules: a template can start once a week, while HangarDive is open and your Mac is awake. You confirm once what it may do without asking; nothing is approved because you are away, a missed time is skipped and shown, and a run without your answer ends after 24 hours. See [Schedules](docs/guide/jobs.md#schedules)
