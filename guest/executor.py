@@ -94,7 +94,7 @@ JS = r"""
   const sender = e => { const q = above(e, 'button,input,label'), b = q && q.matches('label') ? q.control : q; return b && b.form && (b.type === 'submit' || b.type === 'image') ? b : null; };
   // What else a click on it sets off, as clicks go up through the page: the buttons and links around it, and the button or box it is the label of, with what is around that.
   // Not a label around something that takes the click for itself, such as a link.
-  const press = 'button,[role=button],[role=menuitem],[role=checkbox]', lead = 'a[href],area[href],[role=link],[onclick]:not(html,body)';
+  const press = 'button,[role=button],[role=menuitem],[role=checkbox]', lead = 'a[href],area[href],[role=link],[onclick]:not(html,body,form)';
   const reached = e => { const out = [], go = from => { let free = true;
       for (let q = from; q; q = q.assignedSlot || parent(q)) {
         if (q !== e && !out.includes(q) && (q === from || q.matches(press + ',' + lead))) out.push(q);
@@ -107,10 +107,10 @@ JS = r"""
     const t = [...(e.shadowRoot || (e instanceof HTMLSlotElement && e.assignedNodes().length ? { childNodes: e.assignedNodes() } : e)).childNodes].map(c => c.nodeType === 3 ? css.visibility === 'visible' ? c.data : '' : c.nodeType !== 1 || c.matches('style,script,template') ? '' : c.matches('br') || skip && c.matches(skip) ? ' ' : solo(c, skip)).join('');
     return /^(inline|contents)/.test(css.display) && !e.matches(sel) ? t : ` ${t} `; };
   // Kind and words of each. A real button counts with all it says, also a hidden one that has a label. Anything else around it can be a row or a card with buttons of its own in it: those are left out,
-  // and of a link or a place with a click of its own also headings, paragraphs, names of fields and longer texts. If nothing is left, its title or its picture says what it is.
+  // and of a link or a place with a click of its own also headings, paragraphs and longer texts. With fields in it, such a place counts only by its name. If nothing is left, its title or its picture says what it is.
   const also = (e, all) => all.flatMap(q => { if (q.matches('button,input')) return [[q.type === 'file' ? 'file' : 'button', label(q, LABEL, !q.matches('button') ? undefined : solo(q).trim() || seen(q) || getComputedStyle(q).display === 'contents' ? solo(q) : q.textContent)]];
-    const b = q.matches(press), names = every(inputs, q).flatMap(x => (x.getAttribute('aria-labelledby') || '').split(/\s+/)).filter(Boolean).map(i => ',#' + CSS.escape(i)).join('');
-    const own = solo(q, b ? sel : sel + ',label,legend,p,h1,h2,h3,h4,h5,h6,ul,ol,dl,table,blockquote,figcaption' + names), pic = every('img[alt]', q).find(i => closest(i, sel) === q && seen(i));
+    const b = q.matches(press), holds = !b && [q, q.shadowRoot].some(r => r && every(inputs, r).length);
+    const own = holds ? '' : solo(q, b ? sel : sel + ',label,p,h1,h2,h3,h4,h5,h6,ul,ol,dl,table,blockquote,figcaption'), pic = !holds && every('img[alt]', q).find(i => closest(i, sel) === q && seen(i));
     const says = !told(q, own)[0] ? [clean(q.getAttribute('title') || pic && pic.alt)] : b ? [label(q, LABEL, own)] : told(q, own);
     return says.filter(t => b || t.length <= 80).map(t => [b ? 'button' : 'link', t]); }).filter(([kind, t]) => t && (kind === 'file' || t !== label(e)));
   const filledIn = (e, f) => fields(e, f).map(x => [named(x), secret(x) ? (!x.value ? '' : x.type === 'hidden' ? '<hidden>' : '<secret>') : clean(x.type === 'checkbox' || x.type === 'radio' ? String(x.checked) : val(x))]);
@@ -245,7 +245,7 @@ JS = r"""
       if (act.do === 'login') { f.choice = part(e); f.submits_to = e.form ? target(e.form, main(e)) : ''; f.signin = signin(e.form); }
       const from = act.do === 'enter' ? main(e) : act.do === 'click' || act.do === 'confirm' ? e : null, all = from ? reached(from) : [], sent = from && from === e && sentBy(e);
       // An approval counts only for exactly these: where they are and lead, and what the one that sends the form sends with it.
-      if (all.length) { f.also = also(from, all); f.same = JSON.stringify([...JSON.parse(f.same), JSON.stringify([all.map(q => [place(q), String(q.href || ''), q.getAttribute('target')]), (document.querySelector('base[target]') || {}).target || '', sent ? [same(sent, sent.form), method(sent.form, sent), target(sent.form, sent), sent.getAttribute('formtarget'), sent.form.getAttribute('target')] : ''])]); if (f.also.some(([kind, t]) => kind !== 'link' && t.includes('…'))) f.long = true; }
+      if (all.length) { f.also = also(from, all); f.same = JSON.stringify([...JSON.parse(f.same), JSON.stringify([all.map(q => [place(q), String((q.href && q.href.baseVal) ?? q.href ?? ''), q.getAttribute('target')]), (document.querySelector('base[target]') || {}).target || '', sent ? [same(sent, sent.form), method(sent.form, sent), target(sent.form, sent), sent.getAttribute('formtarget'), sent.form.getAttribute('target')] : ''])]); if (f.also.some(([kind, t]) => kind !== 'link' && t.includes('…'))) f.long = true; }
       // The form that goes out through a button elsewhere, as if that one had been clicked.
       if (sent && sent !== e) { if (!f.submits_to) f.submits_to = target(sent.form, sent); if (sent.form !== (e.form || closest(e, 'form'))) f.form.push(...filledIn(sent, sent.form)); }
       if (from === e && !submits(e) && !f.href) f.href = all.map(q => q.href).find(h => h && typeof h === 'string') || '';
