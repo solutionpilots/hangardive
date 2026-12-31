@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A workspace can ask before text goes to a new website. The question shows the website and the whole text; allow it once, for the job, or for good in the list “May receive text”. It is off at first, under Settings, Workspaces. The app cannot see where scripts or redirects send a text
 - A job shows the tokens and the estimated cost of its two models, and pauses after 500 requests or at a limit in money that you set.
 
 ## 0.4.0 (2026-12-31)

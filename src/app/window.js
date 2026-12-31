@@ -199,15 +199,16 @@ function question(a) {
   if (!a) return;
   const { do: what } = a.act;
   $("question").textContent = headline(a); $("yes").textContent = consent(a); $("yes").disabled = false;
+  $("yes").parentElement.classList.toggle("wide", !!a.to);     // “Allow for This Job” needs the room
   $("second").textContent = a.second && `Second model: ${brief(a.second, 140)}`;
   $("reasons").textContent = because(a);
-  $("repeat").hidden = !a.repeat; $("repeat").lastChild.textContent = ` Allow ${a.group ?? "this"} for the rest of the job`; $("for-job").checked = false; $("for-job").onchange();
+  $("repeat").hidden = !a.repeat; $("repeat").lastChild.textContent = ` Allow ${a.to ? `any text to ${sitesOf(a)}` : a.group ?? "this"} for the rest of the job`; $("for-job").checked = false; $("for-job").onchange();
   if (a.heavy) $("counts").textContent = "Needs Touch ID or your password.";
   const list = (x) => x.map(([k, v]) => {
     const d = document.createElement("div"), t = document.createElement("dt"), b = document.createElement("dd");
     t.textContent = k; b.textContent = v; d.append(t, b); return d;
   });
-  $("facts").replaceChildren(...list(glance(a.facts, a.act, a.reasons, a.has))); $("all").replaceChildren(...list(rows(a.facts, a.act, a.has)));
+  $("facts").replaceChildren(...list(a.to ? entering(a) : glance(a.facts, a.act, a.reasons, a.has))); $("all").replaceChildren(...list(rows(a.facts, a.act, a.has)));
 }
 /** Puts the agent's pointer on the target, wherever the picture sits in the stage. */
 function place() {
@@ -294,16 +295,16 @@ const free = () => { const m = machine(); return m ? !m.installing && !m.blank &
 const go = () => { $("go").disabled = !$("what").value.trim() || (running() ? cur.status === "stopping" : !ready || !free()); $("go").title = running() ? "Send" : waits() ? "Start after the others" : "Start"; $("go").setAttribute("aria-label", $("go").title); };
 const pick = (which) => (r) => window.hangardive.role(which, r, !running(), chosenMachine ?? "").then(() => models(), async (e) => { await models(); said(e); });
 const acts = picker($("acts"), pick("acts")), checks = picker($("checks"), pick("checks"));
-let about = "", browserMode = "usual";
+let about = "", browserMode = "usual", browserNew = false;
 /** Who gets what the agent sees, and what the job asks if that is not as usual. */
-const tellAbout = () => { const mode = running() ? cur.mode : machine()?.mode ?? browserMode, on = running() ? cur.machine : machine(); $("models").textContent = `${about}${mode === "all" ? ` Everything is allowed.${on ? "" : " Saved logins may still ask."}` : mode === "ask" ? " The job asks about every step." : ""}${lasts()}`; };
+const tellAbout = () => { const mode = running() ? cur.mode : machine()?.mode ?? browserMode, on = running() ? cur.machine : machine(), sends = !on && (running() ? cur.newSites : browserNew); $("models").textContent = `${about}${mode === "all" ? ` Everything is allowed${sends ? ", text to new websites too" : ""}.${on ? "" : " Saved logins may still ask."}` : mode === "ask" ? " The job asks about every step." : ""}${lasts()}`; };
 /** A first job can start without the settings having been seen. */
 const lasts = () => { const m = machine(); return !running() && m?.after === "reset" ? ` Files saved inside “${m.name}” are gone after the job.` : ""; };
 let asking = 0;                                           // only the last answer counts
 const models = async () => {
   shownModels = running() ? cur.id : ""; const turn = ++asking, m = await window.hangardive.models(!running(), chosenMachine ?? ""); if (turn !== asking) return;
   acts(m.providers, m.acts, false); checks(m.providers, m.checks, true);
-  about = m.text; browserMode = m.mode; agreed = m.agreed; ready = !m.missing; tellAbout(); go();
+  about = m.text; browserMode = m.mode; browserNew = m.newSites; agreed = m.agreed; ready = !m.missing; tellAbout(); go();
 };
 let browser = { state: "ready", text: "" };
 const image = (s) => { browser = s; vm = s.state; setup(); offer(); };
@@ -391,7 +392,7 @@ addEventListener("focus", () => window.hangardive.look());   // Ollama may have 
 void models();
 $("mode").onchange = async () => { try { await window.hangardive.mode($("mode").value, cur.id); } finally { draw(); } };   // back to what counts, if the person did not confirm
 $("forget").onclick = () => window.hangardive.forget();
-$("for-job").onchange = () => { $("counts").textContent = $("for-job").checked ? `The same step${cur?.machine ? "" : " on the same page"} then works without asking, also with other files, texts or recipients.` : "Counts for this one time only."; };
+$("for-job").onchange = () => { const to = cur?.ask?.to; if (to) $("yes").textContent = $("for-job").checked ? "Allow for This Job" : "Allow Once"; $("counts").textContent = $("for-job").checked && to ? "Text from other websites is included. The usual questions stay." : $("for-job").checked ? `The same step${cur?.machine ? "" : " on the same page"} then works without asking, also with other files, texts or recipients.` : "Counts for this one time only."; };
 // The job that was shown when the button went down: another one may have come forward since.
 let pressedFor = "";
 $("finish").onpointerdown = $("stop").onpointerdown = () => { pressedFor = cur?.id ?? ""; };

@@ -8,6 +8,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import { edited, oneTimeCode, PARTS, readLogin, readSite, siteOf, type Login, type Part } from "../core/logins.ts";
 import type { Extra } from "../core/job.ts";
 import { readMode } from "../core/rules.ts";
+import { readReceivers } from "../core/receivers.ts";
 import { fitModels, granted, loginsIn, MOST_SPACES, readInstructions, readName, type Workspace } from "../core/workspaces.ts";
 import { clearSignIns, forgetSignIns, hasSignIns, signIns } from "./sessions.ts";
 import type { Caller } from "./bridge.ts";
@@ -58,11 +59,14 @@ export function startSettings(): string | null {
     if (press !== 0) return null;
   }
 }
+/** When a website was taken off a list of those that may receive text, so that a running job does not get it back. */
+const off = new Map<string, number>(); let offs = 0;
 function save(next: Settings, nextKeys: Record<string, Stored>, nextMore = more) {
   nextMore = { ...nextMore, spaces: nextMore.spaces.map((w) => fitModels(w, next.providers)) };
   // Written next to it first, so that a crash leaves the old file whole.
   writeFileSync(`${file()}.new`, JSON.stringify({ settings: next, keys: nextKeys, more: nextMore }, null, 1), { mode: 0o600 });
   renameSync(`${file()}.new`, file());
+  for (const [id, was, now] of [["", more.base, nextMore.base] as const, ...more.spaces.map((w) => [w.id, w, nextMore.spaces.find((n) => n.id === w.id)] as const)]) for (const s of was.receivers) if (!now?.receivers.includes(s)) off.set(`${id} ${s}`, ++offs);
   settings = next; keys = nextKeys; more = nextMore; notice = ""; changed();
 }
 const hasKey = (p: Provider, by = keys) => !!by[p.id] && sameServer(by[p.id].url, p.url);
@@ -141,6 +145,7 @@ const releasedIn = (space: string) => (space ? more.opened : more.released);
 export const extra = (space = "", at = spaceOf(space)!, given = releasedIn(space)): Extra => {
   // The permission from the start of the job. Taken away and given again, it counts from the next job on.
   const free = (id: string) => releasedIn(space).some((o) => o.id === id && given.includes(o)) && at.logins[id] === "alone" && spaceOf(space)?.logins[id] === "alone";
+  const since = offs;
   /** Logins the person saved while this job waited for them. */
   const added = new Set<string>();
   return { calls: more.calls, money: more.money ?? undefined, logins: () => { const now = spaceOf(space); return more.logins.filter((l) => added.has(l.id) && !!now && Object.hasOwn(now.logins, l.id)).concat(loginsIn(more.logins, at, now)); }, add: {
@@ -157,7 +162,9 @@ export const extra = (space = "", at = spaceOf(space)!, given = releasedIn(space
       save(settings, keys, { ...more, logins: [...more.logins, login], ...(w ? { spaces: more.spaces.map((o) => (o.id === w.id ? { ...o, logins: { ...o.logins, [login.id]: "ask" as const } } : o)) } : {}) });
     } catch (e) { await deleteKeychain(place, login.ref).catch(() => {}); throw e; }
     added.add(login.id); keep(login.id, secret); return login.id;
-  })() as Promise<string> }, remember: at.remember, ...(at.hide ? { hide: { given: at.instructions } } : {}), ...(at.stay ? { kept: signIns(space, () => spaceOf(space)?.stay === true) } : {}), read: async (l, part, signal) => {
+  })() as Promise<string> }, remember: at.remember, ...(at.hide ? { hide: { given: at.instructions } } : {}),
+  // A website taken off the list is gone at once, also if it comes back. One that is added counts from the next job on.
+  ...(at.newSites ? { receivers: { given: at.instructions, known: () => { const now = spaceOf(space)?.receivers ?? []; return at.receivers.filter((s) => now.includes(s) && (off.get(`${space} ${s}`) ?? 0) <= since); } } } : {}), ...(at.stay ? { kept: signIns(space, () => spaceOf(space)?.stay === true) } : {}), read: async (l, part, signal) => {
   const mine = opened?.id === l.id && Date.now() <= opened.until;
   if (l.source === "1password" && (!mine || part === "code" && !opened!.secret.code)) return readOnePassword(l, part, await token(), signal);
   if (!opened || opened.id !== l.id || Date.now() > opened.until) throw new Error("the login has to be confirmed again");
@@ -401,7 +408,7 @@ export async function settle(what: string[], plan: () => { asks: Ask[]; save: (g
     got.set(open[0], r);
   }
 }
-const allBrowser = (b: Reach, stay: boolean): Ask => [`all ${JSON.stringify([b, stay])}`, () => allowAll(place, win, "in the browser", web(b, stay))];
+const allBrowser = (b: Reach, stay: boolean): Ask => [`all ${JSON.stringify([b, stay])}`, () => allowAll(place, win, "in the browser", web(b, stay, more.base.newSites))];
 /** What a job in the browser was refused, as far as the person can add it to the workspace of the job, and whether it is there by now. `start`: the workspace as the job got it. */
 export function offers(start: Workspace, refused: string[]): { what: string; added: boolean }[] {
   const now = spaceOf(start.id)?.browser; if (now?.mode !== "only") return [];
@@ -426,7 +433,7 @@ export async function addRefused(start: Workspace, what: string, over: BrowserWi
     const q = { type: "question" as const, message: `Add ${rule.to}:${rule.ports} to “${w.name}”?`, buttons: ["Add", "Cancel"], defaultId: 1, cancelId: 1,
       detail: `Jobs in this workspace can then reach ${rule.to} on port ${rule.ports}. This counts from the next job on.\n\n${programsWith(w, next)}\n\nWebsites often call addresses that nobody needs, for example for advertising or tracking. Add this one only if you know what it is for.` };
     const asks: Ask[] = [[`add ${JSON.stringify([q.message, q.detail])}`, async () => { questions++; return (await (over ? dialog.showMessageBox(over, q) : dialog.showMessageBox(q))).response === 0; }]];
-    if (w.mode === "all") asks.push([`all ${JSON.stringify([w.name, next, w.stay])}`, () => { questions++; return allowAll(place, over, id ? `in “${w.name}”` : "in the browser", web(next, w.stay)); }]);
+    if (w.mode === "all") asks.push([`all ${JSON.stringify([w.name, next, w.stay])}`, () => { questions++; return allowAll(place, over, id ? `in “${w.name}”` : "in the browser", web(next, w.stay, w.newSites)); }]);
     asks.push([`public ${questions}`, async () => { await mustBePublic(rule, find); return true; }]);
     return { asks, save: () => { save(settings, keys, id ? withSpace({ ...w, browser: next }) : { ...more, browser: next }); tellSettings(id ? "spaces" : "machines"); } };
   });
@@ -480,7 +487,7 @@ function spaceChannels() {
   const store = (w: Workspace, opened: More["opened"]) => { const next = withSpace(w), alone = new Set(next.spaces.flatMap((o) => Object.keys(o.logins).filter((l) => o.logins[l] === "alone"))); save(settings, keys, { ...next, opened: opened.filter((o) => alone.has(o.id)) }); };
   handle("space-add", inTurn((name) => {
     if (more.spaces.length >= MOST_SPACES) throw new Error(`There can be at most ${MOST_SPACES} workspaces.`);
-    const w: Workspace = { id: randomUUID(), name: free(readName(name)), browser: savedReach({ more: {} }), mode: "usual", words: [], instructions: "", logins: Object.fromEntries(more.logins.map((l) => [l.id, "ask" as const])), stay: false, remember: false, hide: true, models: null, others: [] };
+    const w: Workspace = { id: randomUUID(), name: free(readName(name)), browser: savedReach({ more: {} }), mode: "usual", words: [], instructions: "", logins: Object.fromEntries(more.logins.map((l) => [l.id, "ask" as const])), stay: false, remember: false, hide: true, newSites: false, receivers: [], models: null, others: [] };
     save(settings, keys, { ...more, spaces: [...more.spaces, w] }); return { ...shown(), added: w.id };
   }));
   handle("space-remove", async (id) => { await settle([`${id} remove`], () => {
@@ -494,6 +501,8 @@ function spaceChannels() {
     if (x?.instructions !== undefined) next.instructions = readInstructions(x.instructions);
     if (x?.remember !== undefined) next.remember = x.remember === true;
     if (x?.hide !== undefined) next.hide = x.hide !== false;
+    if (x?.newSites !== undefined) next.newSites = x.newSites !== false;
+    if (x?.receivers !== undefined) next.receivers = readReceivers(x.receivers);
     if (x?.stay !== undefined) {
       next.stay = x.stay === true;
       // From then on jobs can be signed in without a question, like with a released login.
@@ -502,13 +511,13 @@ function spaceChannels() {
       // What is left from damaged settings counts again, what should have been deleted does not.
       forget ||= !next.stay || !w.stay && (!!unclean || !copied());
     }
-    if (!w.id) return { asks, save: () => { if (forget) forgetSignIns(w.id); save(settings, keys, { ...more, base: { instructions: next.instructions, stay: next.stay, remember: next.remember, hide: next.hide } }); } };
+    if (!w.id) return { asks, save: () => { if (forget) forgetSignIns(w.id); save(settings, keys, { ...more, base: { instructions: next.instructions, stay: next.stay, remember: next.remember, hide: next.hide, newSites: next.newSites, receivers: next.receivers } }); } };
     if (x?.name !== undefined) next.name = free(readName(x.name), w.id);
     if (x?.words !== undefined) next.words = readWords(x.words);
     if (x?.network !== undefined) { if (!forBrowser(x.network)) throw new Error("There is no such choice for the browser."); next.browser = { ...next.browser, mode: x.network }; }
     if (x?.targets !== undefined) { if (!Array.isArray(x.targets) || x.targets.length > MOST) throw new Error(`A workspace can have at most ${MOST} targets.`); next.browser = { ...next.browser, only: changedList(next.browser.only, x.seen, readTargets(x.targets.map(readTarget))) }; }
     if (x?.mode !== undefined) next.mode = readMode(x.mode);
-    if (next.mode === "all" && (w.mode !== "all" || widens(w.browser, next.browser, true))) asks.push([`all ${JSON.stringify([w.name, next.browser, next.stay])}`, () => allowAll(place, win, `in “${w.name}”`, web(next.browser, next.stay))]);
+    if (next.mode === "all" && (w.mode !== "all" || widens(w.browser, next.browser, true))) asks.push([`all ${JSON.stringify([w.name, next.browser, next.stay])}`, () => allowAll(place, win, `in “${w.name}”`, web(next.browser, next.stay, next.newSites))]);
     if (x?.own !== undefined) next.models = x.own === true ? w.models ?? { acts: settings.acts, checks: settings.checks } : null;
     if (next.models && !w.models && !(next.models.acts && next.models.checks)) throw new Error("Choose both models under Models first.");
     if (x?.other !== undefined) {
