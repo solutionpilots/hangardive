@@ -797,7 +797,7 @@ type Setup = { state: ReturnType<typeof imageState> | "building"; text: string; 
 let setup: Setup = { state: "ready", text: "" };
 function setUp() {
   if (closing || setup.state === "building") return;
-  const tell = (state: Setup["state"], text: string, far?: Progress, log = false) => { const same = setup.state === state && setup.text === text; setup = { state, text, ...(far ? { far } : {}), ...(log ? { log } : {}) }; if (same) { send("far", far); return tellSettings("updates"); } send("image", setup); send("update", update()); tellSettings("updates"); };
+  const tell = (state: Setup["state"], text: string, far?: Progress, log = false) => { const same = setup.state === state && setup.text === text; setup = { state, text, ...(far ? { far } : {}), ...(log ? { log } : {}) }; if (same) { send("far", far); return tellSettings("browser-far", far); } send("image", setup); send("update", update()); tellSettings("updates"); };
   tell("building", "Preparing");
   buildImage(place, (now) => tell("building", now.step, now)).then(() => { const now = imageState(place); tell(now, now === "ready" ? "" : "The app changed meanwhile. Set it up again."); }, (e) => tell(imageState(place), (e as Error).message, undefined, !!setupLog(place)));
 }
@@ -870,7 +870,7 @@ else {
     app.dock?.setIcon(join(root, "assets/icon.png"));
     refuseMedia(session.defaultSession);
     guardDialogs(dialog); onPrompt(() => voice?.interrupt());      // before any dialog of the app
-    const damaged = startSettings(); if (damaged === null) return app.quit();
+    const before = existsSync(join(app.getPath("userData"), "settings.json")), damaged = startSettings(); if (damaged === null) return app.quit();
     try { files().recover(); } catch (e) { console.error("old copies of files were not removed:", (e as Error).message); }
     void inLine(() => store().load()).then(({ jobs: l, lost }) => { past = trim([...past, ...l.filter((j) => !past.some((p) => p.id === j.id))]); send("past", pastShown()); if (lost) { gap = true; send("schedules", null); unread = "Some earlier jobs could not be read. HangarDive tries again at the next start."; tellKept(); } loaded = true; tidy(); setInterval(tidy, 3600000).unref(); void schedules.settle((id) => past.find((p) => p.id === id)).catch(() => {}); }).catch(() => {});
     panel = new Panel(place.bin, { drawn: (id) => attention.drawn(id), click: clicked, lost: (id) => { attention.close(id); look(); } }); locked = powerMonitor.getSystemIdleState(3600) === "locked";
@@ -897,8 +897,8 @@ else {
     setTimeout(async () => { if ((await desk.view()).machines.length || computers.places().length) warm(); }, 5000);
     void lookForModels();
     updates = new Updates({ version: app.getVersion(), system: process.getSystemVersion(), feed: feed(), updater: autoUpdater, wanted: autoUpdate, file: join(app.getPath("userData"), "last-look"), skip: join(app.getPath("userData"), "skipped-version"), movable: () => app.isPackaged && !app.isInApplicationsFolder(),
-      get: async (url) => { const r = await net.fetch(url, { cache: "no-store", credentials: "omit", signal: AbortSignal.timeout(30000) }); if (!r.ok) throw new Error(`the server answered ${r.status}`); return r.json(); },
-      dir: join(app.getPath("userData"), "update"), seen: join(app.getPath("userData"), "last-version"), load: (url, signal) => net.fetch(url, { signal, credentials: "omit", cache: "no-store" }),
+      get: async (url, signal) => { const r = await net.fetch(url, { cache: "no-store", credentials: "omit", signal: AbortSignal.any([AbortSignal.timeout(30000), ...(signal ? [signal] : [])]) }); if (!r.ok) throw new Error(`the server answered ${r.status}`); return r.json(); },
+      dir: join(app.getPath("userData"), "update"), seen: join(app.getPath("userData"), "last-version"), before, load: (url, signal) => net.fetch(url, { signal, credentials: "omit", cache: "no-store" }),
       fixed: () => { try { accessSync(process.execPath, constants.W_OK); return false; } catch (e) { return (e as NodeJS.ErrnoException).code === "EROFS"; } },
       // Not `changed`: that would build the menu anew twice a second, also while it is open.
       far: () => { send("update", update()); tellSettings("updates"); }, tell: () => { changed(); tellSettings("updates"); } });

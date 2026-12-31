@@ -2,6 +2,7 @@
 // Run: node test/update.mjs OLD/dist/test NEW/dist/test      Both are test builds, as the test drives the app through --inspect, with another bundle ID and name than the installed app.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { createReadStream, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -13,9 +14,9 @@ const old = plist("CFBundleShortVersionString", join(from, "release/HangarDive.a
 assert.notEqual(plist("CFBundleIdentifier", join(from, "release/HangarDive.app")), "com.solutionpilots.hangardive");
 // An old version from before the progress is only tried with what it can do.
 const shows = readFileSync(join(from, "release/HangarDive.app/Contents/Resources/app/src/app/settings.html"), "utf8").includes("update-bar");
-let zip = join(to, "HangarDive.zip"), app, hold = false;
+let zip = join(to, "HangarDive.zip"), info = join(to, "update.json"), app, hold = false;
 const server = createServer((q, r) => {
-  if (q.url.startsWith("/file/")) { const f = q.url.endsWith(".zip") ? zip : join(to, "update.json"), size = statSync(f).size, half = hold && f === zip; r.writeHead(200, { "content-type": "application/octet-stream", "content-length": size }); createReadStream(f, half ? { end: Math.floor(size / 2) - 1 } : {}).pipe(r, { end: !half }); }
+  if (q.url.startsWith("/file/")) { const f = q.url.endsWith(".zip") ? zip : info, size = statSync(f).size, half = hold && f === zip; r.writeHead(200, { "content-type": "application/octet-stream", "content-length": size }); createReadStream(f, half ? { end: Math.floor(size / 2) - 1 } : {}).pipe(r, { end: !half }); }
   else if (q.url.startsWith("/old/")) { r.writeHead(404); r.end(); }
   else { r.writeHead(302, { location: `/file/${q.url.split("/").pop()}` }); r.end(); }
 });
@@ -35,7 +36,10 @@ try {
   { const { win, settings } = await fresh(); await text(settings, "is ready"); await win.waitForSelector("#update-go", { state: "visible", timeout: 90000 }); await win.click("#update-go").catch(() => {});
     await until(() => version() === next, 60000, "installed after Restart"); const pid = (await until(() => running().length && running(), 30000, "opened again"))[0]; await new Promise((r) => setTimeout(r, 3000)); assert.ok(running().includes(pid)); say(`restart: ${next} runs by itself`); for (const p of running()) process.kill(p); await until(() => !running().length, 10000, "closed"); }
   { const bad = join(dir, "bad"); execFileSync("ditto", [join(to, "release/HangarDive.app"), join(bad, "HangarDive.app")]); execFileSync("codesign", ["-f", "-s", "-", join(bad, "HangarDive.app")], { stdio: "ignore" }); zip = join(dir, "bad.zip"); execFileSync("ditto", ["-c", "-k", "--keepParent", join(bad, "HangarDive.app"), zip]);
-    const { win, settings } = await fresh(); await text(settings, "was not installed: "); say(`other signature refused: ${await settings.textContent("#update-text")}`); assert.match(await win.textContent("#update p"), /was not installed/); assert.equal(await win.textContent("#update-go"), "Try Again"); await app.close(); await new Promise((r) => setTimeout(r, 4000)); assert.equal(version(), old); assert.deepEqual(running(), []); }
+    // With its own checksum, or that would stop it before macOS looks at the signature.
+    info = join(dir, "bad.json"); writeFileSync(info, readFileSync(join(to, "update.json"), "utf8").replace(/"sha256":"\w+"/, `"sha256":"${createHash("sha256").update(readFileSync(zip)).digest("hex")}"`));
+    const { win, settings } = await fresh(); await text(settings, "was not installed: "); assert.match(await settings.textContent("#update-text"), /signature|requirement/i); say(`other signature refused: ${await settings.textContent("#update-text")}`); assert.match(await win.textContent("#update p"), /was not installed/); assert.equal(await win.textContent("#update-go"), "Try Again"); await app.close(); await new Promise((r) => setTimeout(r, 4000)); assert.equal(version(), old); assert.deepEqual(running(), []); }
+  info = join(to, "update.json");
   if (shows) { const b = readFileSync(join(to, "HangarDive.zip")); b[b.length >> 1] ^= 1; zip = join(dir, "damaged.zip"); writeFileSync(zip, b); const { settings } = await fresh(); await text(settings, "damaged"); say(`one changed bit refused: ${await settings.textContent("#update-text")}`); assert.deepEqual(await kept(), []); await app.close(); await new Promise((r) => setTimeout(r, 4000)); assert.equal(version(), old); }
   say("all good");
 } finally { await app?.close().catch(() => {}); for (const p of running()) process.kill(p); server.close(); server.closeAllConnections(); rmSync(dir, { recursive: true, force: true }); }

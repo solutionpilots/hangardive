@@ -1,7 +1,7 @@
 // Updates: looks once a day and tells the person, who decides. The app loads the file itself, as Electron's updater would not say how far it is, and compares it with its checksum. The updater then gets it from the disk, and macOS checks that the new version is signed by the same team. It is installed by a restart, or when the app is next closed.
 import { createHash, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { closeSync, createReadStream, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, createReadStream, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { left } from "../platform/image-mac.ts";
@@ -10,9 +10,9 @@ import { left } from "../platform/image-mac.ts";
 export type State = { phase: "off" | "idle" | "looking" | "found" | "loading" | "checking" | "ready" | "installing" | "latest" | "failed"; version: string; text: string; far?: { part: number | null; more: string } };
 type Found = { version: string; next: { url: string; sha256: string; minimumSystemVersion: string } };
 type Updater = Pick<EventEmitter, "on"> & { setFeedURL(o: { url: string; serverType: "json" }): void; checkForUpdates(): void; quitAndInstall(): void };
-type Parts = { version: string; system: string; feed: string; updater: Updater; get: (url: string) => Promise<any>; wanted: () => boolean; tell: () => void; movable: () => boolean; now?: () => number; file?: string; skip?: string;
-  /** Where the file is kept while it is loaded and checked. The folder belongs to this alone and is emptied at every start. */ dir: string;
-  load: (url: string, signal: AbortSignal) => Promise<Response>; far: () => void; fixed?: () => boolean; seen?: string; idle?: number };
+type Parts = { version: string; system: string; feed: string; updater: Updater; get: (url: string, signal?: AbortSignal) => Promise<any>; wanted: () => boolean; tell: () => void; movable: () => boolean; now?: () => number; file?: string; skip?: string;
+  /** Where the file is kept while it is loaded and checked. What is left of it goes at every start. */ dir: string;
+  load: (url: string, signal: AbortSignal) => Promise<Response>; far: () => void; fixed?: () => boolean; seen?: string; before?: boolean; idle?: number };
 
 const DAY = 24 * 3600000, HOUR = 3600000, MOST = 2e9;      // MOST: bytes, many times the size of the app. An answer without an end must not fill the disk
 const mb = (n: number) => Math.round(n / 1e6);
@@ -36,20 +36,20 @@ export class Updates {
   private found: Found | null = null;
   private asked = false;                                   // the person pressed Check Now, maybe while the app was looking by itself
   private p: Parts;
-  /** `file`: when it last looked and found nothing to load, so that a restart does not make it look again. `skip`: the version the person does not want. `seen`: the version that ran last. `fixed`: the app lies where nothing can be changed. `idle`: so many ms without a sign of life end the loading. */
+  /** `file`: when it last looked and found nothing to load, so that a restart does not make it look again. `skip`: the version the person does not want. `seen`: the version that ran last. `before`: the app was started here before. `fixed`: the app lies where nothing can be changed. `idle`: so many ms without a sign of life end the loading. */
   constructor(p: Parts) {
     this.p = p;
     if (!p.feed) { this.state = { phase: "off", version: "", text: "This copy was built from the source and does not update itself." }; return; }
-    try { rmSync(p.dir, { recursive: true, force: true }); } catch { /* the next start tries again */ }
+    try { for (const name of readdirSync(p.dir)) if (/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(name)) this.clean(join(p.dir, name)); } catch { /* nothing was ever loaded */ }
     const last = this.last(); if (last) { this.due = last + DAY; this.state.text = `Last looked on ${new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" }).format(last)}.`; }
     if (p.seen) this.compare(p.seen);
     p.updater.on("update-downloaded", () => { if (this.state.phase !== "checking") return; this.clean(); this.set("ready", `Version ${this.state.version} is ready. It is installed when you quit HangarDive.`); });
     p.updater.on("update-not-available", () => { this.clean(); this.latest("This is the latest version."); });
     p.updater.on("error", (e: Error) => this.failed(e));
   }
-  /** Whether this version is newer than the one that ran last. Versions up to 0.5.0 did not write that down, but when they last looked. */
+  /** Whether this version is newer than the one that ran last. Versions up to 0.5.0 did not write that down. */
   private compare(seen: string) {
-    let before = ""; try { before = readFileSync(seen, "utf8").trim(); } catch { if (this.p.file && existsSync(this.p.file)) before = "0.0.0"; }
+    let before = ""; try { before = readFileSync(seen, "utf8").trim(); } catch { if (this.p.before) before = "0.0.0"; }
     if (before === this.p.version) return;
     if (newer(this.p.version, before)) { this.updated = true; this.state.text = "HangarDive was updated to this version."; }
     try { writeFileSync(seen, this.p.version, { mode: 0o600 }); } catch { /* it is said once more */ }
@@ -105,13 +105,14 @@ export class Updates {
       this.set("loading", `Loading version ${version}.`, version);
       if (this.p.fixed?.()) throw new Error("the app is on a read-only volume");      // the updater would say so only after the whole download
       // From here on only the file that belongs to this version. The address above may name another one a moment later, and the updater looks at neither the system nor the version.
-      const own = new URL("update.json", next.url).href, same = await this.read(own); end.signal.throwIfAborted();
+      const own = new URL("update.json", next.url).href, same = await this.read(own, end.signal); end.signal.throwIfAborted();
       if (same.version !== version || same.next.minimumSystemVersion !== next.minimumSystemVersion || same.next.sha256 !== next.sha256) throw new Error("the release is not complete yet");
       mkdirSync(dir, { recursive: true, mode: 0o700 }); await this.save(next.url, zip, end);
       this.set("checking", `Checking version ${version}.`);
       const sum = createHash("sha256"); for await (const d of createReadStream(zip)) sum.update(d);
       if (sum.digest("hex") !== next.sha256) throw new Error("the file is damaged or not the published one. Try again.");
-      writeFileSync(feed, JSON.stringify({ currentRelease: version, releases: [{ version, updateTo: { ...next, url: pathToFileURL(zip).href } }] }), { mode: 0o600 });
+      // Nothing else of what the server said: with a `delta` the updater would load another file by itself, which nobody has compared.
+      writeFileSync(feed, JSON.stringify({ currentRelease: version, releases: [{ version, updateTo: { version, url: pathToFileURL(zip).href, sha256: next.sha256 } }] }), { mode: 0o600 });
       this.p.updater.setFeedURL({ url: pathToFileURL(feed).href, serverType: "json" }); this.p.updater.checkForUpdates();
       const { state } = this; setTimeout(() => { if (this.state === state && state.phase === "checking") this.set("checking", `Checking version ${version} takes longer than usual. If nothing changes, quit HangarDive, open it again and load it once more.`); }, 120000).unref();
     } catch (e) { if (end.signal.aborted) this.clean(dir); else { this.failed(e as Error); end.abort(); } }
@@ -134,8 +135,8 @@ export class Updates {
       end.signal.throwIfAborted();
     } finally { clearTimeout(quiet); clearInterval(show); if (out !== undefined) closeSync(out); }
   }
-  private async read(url: string) {
-    const x = await this.p.get(url), version = String(x?.currentRelease), next = x?.releases?.find?.((r: any) => r?.version === version)?.updateTo;
+  private async read(url: string, signal?: AbortSignal) {
+    const x = await this.p.get(url, signal), version = String(x?.currentRelease), next = x?.releases?.find?.((r: any) => r?.version === version)?.updateTo;
     if (!numbers(version) || next?.version !== version || !numbers(next.minimumSystemVersion) || !/^[0-9a-f]{64}$/.test(next.sha256) || !URL.canParse(next.url)) throw new Error("the answer makes no sense");
     return { version, next: next as { url: string; sha256: string; minimumSystemVersion: string } };
   }

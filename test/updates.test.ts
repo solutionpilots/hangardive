@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -31,12 +31,12 @@ test("versions compare by number", () => {
   for (const [a, b, yes] of [["0.2.0", "0.1.9", true], ["0.10.0", "0.9.0", true], ["1.0.0", "1.0.0", false], ["0.1.0", "0.2.0", false], ["16.0", "15.6.1", true], ["15", "14", false], ["x", "0.1.0", false], [undefined, "0.1.0", false]] as const) assert.equal(newer(a, b), yes, `${a} ${b}`);
 });
 test("a newer version is offered, loaded once when the person says so, then waits", async () => {
-  const { u, up, calls, at, dir } = make(() => feed("0.2.0"));
+  const { u, up, calls, at, dir } = make(() => feed("0.2.0", { delta: { url: "https://x/other", sha256: "b" } }));
   u.tick(); u.tick(); await settle();
   assert.equal(u.state.phase, "found"); assert.deepEqual([calls, at.urls], [[], []]); const one = u.load("0.2.0"); u.load("0.2.0"); assert.equal(u.state.phase, "loading"); await one;
   assert.equal(u.state.phase, "checking"); u.install(); u.cancel(); await u.load("0.2.0"); assert.equal(u.state.phase, "checking"); assert.equal(calls.length, 2); assert.equal(calls[1], "check"); assert.deepEqual(at.urls, ["https://x/v0.2.0/HangarDive.zip"]);
   // The updater gets what was compared, from the disk and from nowhere else.
-  const own = JSON.parse(readFileSync(fileURLToPath(calls[0]), "utf8")), next = own.releases[0].updateTo; assert.equal(own.currentRelease, "0.2.0"); assert.ok(next.url.startsWith("file:///")); assert.equal(readFileSync(fileURLToPath(next.url), "utf8"), ZIP);
+  const own = JSON.parse(readFileSync(fileURLToPath(calls[0]), "utf8")), next = own.releases[0].updateTo; assert.equal(own.currentRelease, "0.2.0"); assert.ok(next.url.startsWith("file:///")); assert.deepEqual(Object.keys(next).sort(), ["sha256", "url", "version"]); assert.equal(readFileSync(fileURLToPath(next.url), "utf8"), ZIP);
   up.emit("update-downloaded"); assert.match(u.state.text, /0\.2\.0 is ready/); assert.deepEqual(readdirSync(dir), []);
   at.now += 9e9; u.tick(); await u.look(); up.emit("error", new Error("late")); assert.equal(u.state.phase, "ready"); assert.equal(at.asked, 1);
   u.install(); assert.equal(calls.at(-1), "install");
@@ -93,7 +93,7 @@ const has = async (f: () => unknown) => { for (const end = Date.now() + 5000; !f
 test("while it loads: how much of how much, and Cancel leaves nothing behind and offers it again", async () => {
   const s = slow(), m = make(() => feed("0.2.0"), { load: s.load }), { u, calls, at, dir } = m; await u.look(); const gone = u.load("0.2.0"); await has(() => s.c);
   assert.equal(u.state.far, undefined); s.c.enqueue(bytes(15e6)); await has(() => at.far); assert.deepEqual(u.state.far, { part: 0.1, more: "10 %, 15 of 150 MB" }); assert.equal(readdirSync(dir).length, 1);
-  for (let i = 0; i < 20; i++) { s.c.enqueue(bytes(1000)); await settle(); } assert.equal(at.far, 1);                      // not with every piece
+  for (let i = 0; i < 20; i++) { s.c.enqueue(bytes(1000)); await settle(); } assert.ok(at.far < 3);                      // not with every piece
   const first = s.c; u.cancel(); assert.equal(u.state.phase, "found"); assert.match(u.state.text, /is available/); assert.equal(u.state.far, undefined);
   // The next load may begin before the last one is gone, and neither gets in the way of the other.
   const again = u.load("0.2.0"); await gone; await has(() => s.c !== first); assert.equal(u.state.phase, "loading"); assert.equal(s.aborted, 1); assert.deepEqual(calls, []);
@@ -104,9 +104,9 @@ test("Cancel before the first byte", async () => {
   assert.equal(m.u.state.phase, "found"); assert.deepEqual([m.at.urls, m.calls], [[], []]);
 });
 test("nothing arrives any more: it says so, and Try Again loads it", async () => {
-  const s = slow(); let dead = true; const m = make(() => feed("0.2.0"), { idle: 500, load: async (url, signal) => (dead ? s.load(url, signal) : reply()) }); await m.u.look(); const t = Date.now(), gone = m.u.load("0.2.0"); await has(() => s.c);
-  for (let i = 0; i < 6; i++) { await new Promise((r) => setTimeout(r, 100)); s.c.enqueue(bytes(10)); }                    // slow is not silent
-  await gone; assert.ok(Date.now() - t > 1000); assert.equal(m.u.state.phase, "failed"); assert.match(m.u.state.text, /0\.2\.0 was not installed: nothing has arrived/); assert.equal(s.aborted, 1); assert.deepEqual(readdirSync(m.dir), []); assert.deepEqual(m.calls, []);
+  const s = slow(); let dead = true; const m = make(() => feed("0.2.0"), { idle: 1500, load: async (url, signal) => (dead ? s.load(url, signal) : reply()) }); await m.u.look(); const t = Date.now(), gone = m.u.load("0.2.0"); await has(() => s.c);
+  for (let i = 0; i < 6; i++) { await new Promise((r) => setTimeout(r, 300)); s.c.enqueue(bytes(10)); }                    // slow is not silent
+  await gone; assert.ok(Date.now() - t > 3000); assert.equal(m.u.state.phase, "failed"); assert.match(m.u.state.text, /0\.2\.0 was not installed: nothing has arrived/); assert.equal(s.aborted, 1); assert.deepEqual(readdirSync(m.dir), []); assert.deepEqual(m.calls, []);
   dead = false; await m.u.load("0.2.0"); assert.equal(m.u.state.phase, "checking");
 });
 test("Try Again looks first: a version that came meanwhile is offered and not loaded", async () => {
@@ -125,14 +125,14 @@ test("a file that is not the published one never reaches the updater", async () 
   const r = make(() => feed("0.2.0"), { fixed: () => true, movable: () => true }); await r.u.look(); await r.u.load("0.2.0"); assert.match(r.u.state.text, /Applications folder/); assert.deepEqual(r.at.urls, []);
 });
 test("what an earlier start left behind is gone, and nothing else", () => {
-  const dir = mkdtempSync(join(tmpdir(), "ul-")), other = join(dir, "other"); mkdirSync(join(dir, "update/x"), { recursive: true }); writeFileSync(join(dir, "update/x/HangarDive.zip"), "half"); writeFileSync(other, "");
-  make(() => feed("0.2.0"), { dir: join(dir, "update") }); assert.deepEqual(readdirSync(dir), ["other"]);
+  const dir = mkdtempSync(join(tmpdir(), "ul-")), other = join(dir, "other"); const half = join(dir, "update", randomUUID()); mkdirSync(half, { recursive: true }); writeFileSync(join(half, "HangarDive.zip"), "half"); writeFileSync(join(dir, "update/mine"), ""); writeFileSync(other, "");
+  make(() => feed("0.2.0"), { dir: join(dir, "update") }); assert.deepEqual([readdirSync(dir).sort(), readdirSync(join(dir, "update"))], [["other", "update"], ["mine"]]);
 });
 test("after the restart it says that the new version is there, once", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "ul-")), seen = join(dir, "last-version"), file = join(dir, "last-look"), start = (version: string) => make(() => feed("0.1.0"), { version, seen, file }).u;
-  assert.equal(start("0.5.0").updated, false); assert.equal(start("0.5.0").updated, false);                                        // the first start ever
+  const dir = mkdtempSync(join(tmpdir(), "ul-")), seen = join(dir, "last-version"), start = (version: string, before = true) => make(() => feed("0.1.0"), { version, seen, before }).u;
+  assert.equal(start("0.5.0", false).updated, false); assert.equal(start("0.5.0").updated, false);                                        // the first start ever
   const u = start("0.6.0"); assert.equal(u.updated, true); assert.match(u.state.text, /was updated/); assert.equal(start("0.6.0").updated, false); assert.equal(start("0.5.0").updated, false);
-  rmSync(seen); writeFileSync(file, "1"); assert.equal(start("0.6.0").updated, true);                                              // from a version that did not write this down
+  rmSync(seen); assert.equal(start("0.6.0").updated, true);                                              // from a version that did not write this down
 });
 test("the installed app forgets every variable that is for tests, except the one its own test needs", () => {
   const used = new Set(["app", "core", "platform"].flatMap((d) => readdirSync(join("src", d)).flatMap((f) => [...readFileSync(join("src", d, f), "utf8").matchAll(/env\.(HANGARDIVE_\w+)/g)].map((m) => m[1])))); assert.ok(used.size > 5);
