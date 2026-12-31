@@ -51,6 +51,7 @@ export abstract class Work extends EventEmitter {
   protected free = 0;                                      // clicks in a row that nobody was asked about
   protected ended = new AbortController();                 // stops model calls together with the job
   protected allowed = new Map<string, { label: string; left: number }>();
+  protected receiving = new Set<string>();                 // websites that may get text for the rest of the job
   protected back: (() => void) | null = null;              // set while the person is in control
   protected handedBack: Promise<void> = Promise.resolve();
   protected taken: () => void = () => {};
@@ -115,7 +116,7 @@ export abstract class Work extends EventEmitter {
     this.set({ status: "stopping", ask: null, help: "" });
     this.end();
     await this.gone;
-    this.allowed.clear(); this.letGo();
+    this.allowed.clear(); this.receiving.clear(); this.letGo();
     this.set({ status, why, allowed: [], ...(unclear === undefined ? {} : { unclear }) });
     this.outside = this.state.proof && this.forModels(this.state.proof); this.kept = this.hidden();
     this.numbers?.clear(); this.veil.clear();              // others may keep a finished job for its result, but not what it filled in
@@ -289,16 +290,19 @@ export abstract class Work extends EventEmitter {
     if (second?.level === "harmless" && (second.covered || shows) && !verdict.reasons.length && !tired) { this.free++; this.needed = false; return (this.acting = true); }
     if (second?.level === "severe") { verdict.heavy = true; verdict.repeat = false; }
     if (tired) verdict.reasons.push(`${MOST} steps in a row without a question`);
-    this.free = 0;
     this.askedFor = same;
+    return (this.acting = await this.question({ facts: this.veil.over(facts), act, second: second?.why ?? "", ...login, ...verdict }, takes));
+  }
+  /** Asks the person and waits for the answer. No, if the job went on without it. */
+  protected async question(ask: Omit<Ask, "id">, takes: number): Promise<boolean> {
+    this.free = 0;
     const park = this.parkLater();
     const yes = await new Promise<boolean>((resolve, reject) => {
       this.answer = resolve;
       void this.lost.then(reject);                         // nobody is left to click: the question goes away
-      this.set({ status: "waiting", ask: { id: randomUUID(), facts: this.veil.over(facts), act, second: second?.why ?? "", ...login, ...verdict } });
+      this.set({ status: "waiting", ask: { id: randomUUID(), ...ask } });
     }).finally(() => clearTimeout(park));
     if (this.over || takes !== this.takes) return false;
-    this.acting = yes;
     this.set({ status: "running", ask: null });
     return yes;
   }
@@ -310,13 +314,14 @@ export abstract class Work extends EventEmitter {
     if (yes && this.state.ask.heavy && !present) return false;
     if (yes && forJob) {
       if (!this.state.ask.repeat) return false;
-      const { facts, group } = this.state.ask;
-      this.allowed.set(this.askedFor, { label: group ?? facts.label, left: MOST - 1 });
+      const { facts, group, to } = this.state.ask;
+      if (to) for (const site of to) this.receiving.add(site);
+      else this.allowed.set(this.askedFor, { label: group ?? facts.label, left: MOST - 1 });
       this.listAllowed();
     }
     const answer = this.answer;
     this.answer = null;                                    // one answer per question
-    this.acting = yes === true;                            // from here on a takeover or pause waits for the result
+    this.acting = yes === true && !this.state.ask.to;      // from here on a takeover or pause waits for the result. Who may get text is no approval of the step yet
     answer(yes === true);
     return true;
   }
@@ -348,11 +353,11 @@ export abstract class Work extends EventEmitter {
   }
   /** Passwords and codes that were filled in, taken out of what the person wrote and of what was done before a model gets it. */
   hide<T>(x: T): T { return this.veil.own(x); }
-  protected listAllowed() { this.set({ allowed: [...this.allowed.values()].map((a) => a.label) }); }
+  protected listAllowed() { this.set({ allowed: [...[...this.allowed.values()].map((a) => a.label), ...[...this.receiving].map((site) => `Text to ${site}`)] }); }
   /** Takes back every approval for the rest of the job, also for a click that has not left yet. */
   forget() {
-    if (this.over || !this.allowed.size) return;
-    this.allowed.clear();
+    if (this.over || !this.allowed.size && !this.receiving.size) return;
+    this.allowed.clear(); this.receiving.clear();
     if (this.acting) this.recalled = true;
     this.listAllowed();
   }

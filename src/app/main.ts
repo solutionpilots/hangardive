@@ -518,8 +518,8 @@ else {
       const space = spaceIn(place), at = spaceOf(space) ?? spaceOf("")!;
       try { const r = (fresh === true ? null : active()) ?? (await rolesForJob(space)), as = (m: Roles["acts"]) => ({ provider: m.provider.id, model: m.model });
         const all = choices({ acts: as(r.acts), checks: as(r.checks) });
-        return { ...all, acts: as(r.acts), checks: as(r.checks), mode: at.mode, agreed: terms(r), text: [sees(r.acts, r.checks), ...all.warnings].join(" ") }; }
-      catch (e) { return { ...choices(null, space), missing: true, mode: at.mode, agreed: "", text: (e as Error).message }; }
+        return { ...all, acts: as(r.acts), checks: as(r.checks), mode: at.mode, newSites: at.newSites, agreed: terms(r), text: [sees(r.acts, r.checks), ...all.warnings].join(" ") }; }
+      catch (e) { return { ...choices(null, space), missing: true, mode: at.mode, newSites: at.newSites, agreed: "", text: (e as Error).message }; }
     });
     handle("job", async (text: unknown, agreed: unknown, machine: unknown) => {
       const space = spaceIn(machine);
@@ -590,7 +590,7 @@ else {
       const at = job, mode = readMode(m), order = ["ask", "usual", "all"]; if (!at || at.state.id !== id || !busy()) return;
       const mine = ++choice, added = at.state.added.length;
       const machine = on.get(at), now = at.state.mode;
-      const yes = order.indexOf(mode) <= order.indexOf(now) || (mode === "all" ? await allowAll(place, win, "for the rest of this job", machine ? reach(machine.spec) : ((w) => web(w.browser, w.stay))(within.get(at) ?? spaceOf("")!)) : await present(place, "be asked less in this job", AbortSignal.timeout(120000)));
+      const yes = order.indexOf(mode) <= order.indexOf(now) || (mode === "all" ? await allowAll(place, win, "for the rest of this job", machine ? reach(machine.spec) : ((w) => web(w.browser, w.stay, w.newSites))(within.get(at) ?? spaceOf("")!)) : await present(place, "be asked less in this job", AbortSignal.timeout(120000)));
       if (yes && mine === choice && job === at && at.state.mode === now && at.state.added.length === added) at.setMode(mode);
     });
     handle("forget", () => job?.forget());

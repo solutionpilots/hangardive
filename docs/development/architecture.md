@@ -32,6 +32,10 @@ A job sets no time limit for its VM. The VM ends when the line to the app closes
 
 `src/core/numbers.ts` finds IBANs and card numbers and gives each a name for the job, such as `<IBAN 1>`. What a page says goes to a model through `forModels` in `work.ts`: first `Veil` hides what a saved login filled in, then `Numbers` the rest. The agent's own notes, answers and the list of its steps pass it again before a model gets them back. The page, the questions and the live view keep the real text. If the agent chooses an entry of a list, answers a question of the page or names a login, `meant` in `job.ts` turns the name back into the own text, if exactly one fits. Neither a name nor a hidden number is typed or put into an address.
 
+## Text to new websites
+
+`src/core/receivers.ts` says who gets text by a step: the page of the field and where its form sends (`goes` for typing and choosing, `submits_to` and `texts` for sending, all from `guest/executor.py`), or the address that is opened. `mayGet` in `job.ts` asks before every other check, and `approve` in `work.ts` judges the step afterwards as if nobody had been asked. Right before the step, `still` looks again whether a website it relied on is still allowed. What the guest does not say counts as an unknown receiver.
+
 ## A model that does not answer
 
 `models.ts` turns every failure of a call into a `ModelError`, which says whether waiting may help (429, 408, 5xx, no answer in time, a lost connection, an answer that breaks off) and how long the provider asks to wait. `PATIENCE` holds the pauses. The SDKs do not repeat anything themselves (`maxRetries: 0`), so that Stop, a takeover and an instruction end the wait at once and a new choice of model counts at the next try.

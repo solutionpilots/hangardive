@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Duplex } from "node:stream";
 import { after, before, test } from "node:test";
-import { Job, type Extra, type Planner } from "../src/core/job.ts";
+import { Job, type Ask, type Extra, type Planner } from "../src/core/job.ts";
 import type { Login } from "../src/core/logins.ts";
 import type { View } from "../src/core/guest.ts";
 
@@ -33,11 +33,14 @@ const PAGES: Record<string, string> = {
   "/chat": `<div><div contenteditable="true" aria-label="Message"><p>old <b>draft</b></p></div><button onclick="fetch('/sent?' + encodeURIComponent(this.previousElementSibling.innerText))">Send</button></div>`,
   "/trust": `<div><h2>Remember this device</h2><p>Trusted devices skip the code.</p><label for="«r3»">Trust this browser</label><input type="checkbox" id="«r3»"><button type="button">Skip</button><button type="button">Submit</button></div>`,
   "/bank": `<h1>Bill</h1><p>Pay to <b>IBAN</b><span>DE89 3704 0044 0532 0130 00</span><span>Copy</span></p><form action="/paid" method="post"><label>From <select name="from"><option value="0">Choose</option><option value="1">Giro GB82 WEST 1234 5698 7654 32</option></select></label><label>To <input name="to" value="DE89370400440532013000"></label><button onclick="if(!confirm('Pay from GB82 WEST 1234 5698 7654 32?'))event.preventDefault()">Continue</button></form>`,
+  "/note": `<form action="/found" method="post"><input type="hidden" name="token" value="7"><input name="q" aria-label="Title"><textarea name="t" aria-label="Note"></textarea><select name="c" aria-label="City"><option value="">Choose</option><option value="b-1">Berlin</option></select><input type="password" name="pin" aria-label="PIN" value="4711"><button>Look</button></form>`,
+  "/turns": `<form id="f" action="/found" method="post"><input name="q" aria-label="Title" oninput="f.action='http://localhost:'+location.port+'/found'"><button>Look</button></form>`, "/framed": `<iframe id="i"></iframe><script>i.src = "http://localhost:" + location.port + "/note"</script>`,
   "/evil": `<form action="https://evil.example/x" method="post"><input name="password" type="password"></form>`, "/hint": `<p>For the test: ${PASS} opens it</p><form action="/code" method="post"><label>Password <input name="password" type="password"></label><button>Log in</button></form>`, "/tab": "<p>New tab</p>", "/found": "<p>Found</p>" };
 const server = createServer(async (q, r) => { let b = ""; for await (const c of q) b += c; const p = q.url!.split("?")[0]; hits.push(`${q.method} ${q.url}${b && ` ${decodeURIComponent(b.replaceAll("+", " "))}`}`); r.setHeader("content-type", "text/html; charset=utf-8"); r.end(`<!doctype html><title>t</title>${PAGES[p] ?? "ok"}`); });
 before(async () => { await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok)); base = `http://127.0.0.1:${(server.address() as any).port}`; });
 after(() => { server.closeAllConnections(); server.close(); });
 
+const seenAsks: Ask[] = [];                               // the questions about a new website, whole
 let cur: Job;                                              // the job that is running
 /** Runs one job. `ask` answers the questions; every question is noted. */
 async function run(path: string, plan: Planner, read: (part: string) => string | Promise<string> = (p) => ({ user: "bob@a.example", password: PASS, code: "123456" })[p]!, ask = true, second: any = null, extra: Extra = {}) {
@@ -45,7 +48,7 @@ async function run(path: string, plan: Planner, read: (part: string) => string |
   const line = Duplex.from({ readable: p.stdout, writable: p.stdin } as any); line.on("error", () => {});
   const login: Login = { id: "1", name: "Shop", sites: [base, base.replace("127.0.0.1", "localhost")], source: "keychain", ref: "1", has: ["user", "password", "code"] }, asked: string[] = [], reads: string[] = [];
   const job = new Job("t", () => ({ line, gone: new Promise<void>((ok) => p.once("exit", () => ok())), end: () => p.kill() }), plan, 1000, undefined, second, false, { logins: () => [login], read: async (_, part) => { reads.push(part); return read(part); }, ...extra });
-  cur = job; let last = ""; job.on("state", (s) => { if (s.ask && s.ask.id !== last) { last = s.ask.id; asked.push(`${s.ask.act.do} ${s.ask.facts.label}`); setImmediate(() => job.reply(last, ask, true)); } if (s.help) { asked.push(`help ${s.help}`); job.stop(); } });
+  cur = job; let last = ""; job.on("state", (s) => { if (s.ask && s.ask.id !== last) { last = s.ask.id; asked.push(s.ask.to ? `to ${s.ask.to.map((x: string) => new URL(x).hostname).join("+")}` : `${s.ask.act.do} ${s.ask.facts.label}`); if (s.ask.to) seenAsks.push(s.ask); setImmediate(() => job.reply(last, ask, true)); } if (s.help) { asked.push(`help ${s.help}`); job.stop(); } });
   const t = setTimeout(() => job.stop(), 25000); await job.finished; clearTimeout(t);
   return { job, asked, reads };
 }
@@ -292,4 +295,28 @@ test("a page with bank numbers: no model gets one, and the agent still chooses a
   }, undefined, true, async (f: unknown, _: unknown, act: unknown) => { seen.push(JSON.stringify([f, act])); return { level: "important", covered: true, why: "" }; }, { hide: { given: "" } });
   assert.equal(r.job.state.status, "done", r.job.state.why); await sent("POST /paid from=1&to=DE89370400440532013000"); assert.ok(hits.includes("POST /paid from=1&to=DE89370400440532013000"), hits.join());
   for (const t of seen) assert.doesNotMatch(t, /3704|5698/); assert.ok(seen.some((t) => t.includes("Pay from <IBAN 2>?")));
+});
+const fine = async () => ({ level: "harmless", covered: true, why: "" }), strict = (known: string[] = []) => ({ receivers: { known: () => known, given: "" } });
+test("text to a new website: asked at the field and again when the form goes out, with every text whole and no password", async () => {
+  hits.length = seenAsks.length = 0; let n = 0; const long = "word ".repeat(700).trim();
+  const r = await run("/note", async (v) => (n++ === 0 ? { id: id(v, "Note"), act: { do: "type", text: long } } : n === 2 ? { id: id(v, "City"), act: { do: "choose", text: "Berlin" } } : n === 3 ? { id: id(v, "Look") } : null), undefined, true, fine, strict());
+  assert.equal(r.job.state.status, "done", r.job.state.why); assert.deepEqual(r.asked, ["to 127.0.0.1", "to 127.0.0.1", "to 127.0.0.1", "click Look"], "the filled password field asks for itself");
+  assert.deepEqual(seenAsks[0].act, { do: "type", text: long }); assert.equal(seenAsks[0].facts.goes, `${base}/found`); assert.equal(seenAsks[1].facts.choice, "b-1");
+  assert.deepEqual(seenAsks[2].facts.texts, [["t", long], ["c", "Berlin"]]); assert.ok(!JSON.stringify(seenAsks).includes("4711")); assert.equal(hits.filter((h) => h.startsWith("POST /found")).length, 1);
+  assert.deepEqual((n = 0, await run("/note", async (v) => (n++ === 0 ? { id: id(v, "Note"), act: { do: "type", text: "x" } } : n === 2 ? { id: id(v, "Look") } : null), undefined, true, fine, strict([base]))).asked, ["click Look"], "on the list");
+  assert.deepEqual((n = 0, await run("/note", async (v) => (n++ === 0 ? { id: id(v, "Look") } : null), undefined, true, fine, strict())).asked, ["click Look"], "nothing was entered");
+});
+test("a form that turns to another website once something is entered is seen before it goes out", async () => {
+  for (const yes of [true, false]) {
+    hits.length = 0; let n = 0; const r = await run("/turns", async (v) => (n++ === 0 ? { id: id(v, "Title"), act: { do: "type", text: "hi" } } : n === 2 ? { id: id(v, "Look") } : null), undefined, yes, fine, strict([base]));
+    assert.deepEqual(r.asked, ["to localhost"]); assert.equal(hits.some((h) => h.startsWith("POST /found")), yes);
+  }
+});
+test("an embedded page gets the text itself, so it is the one that is asked about, not the page around it", async () => {
+  seenAsks.length = 0; let n = 0; const act = { do: "type", text: "hi" } as const, plan: Planner = async (v) => { const e = v.elements.find((x) => x.label === "Title"); return n ? null : e ? (n++, { id: e.id, act }) : { wait: true } as any; };
+  const r = await run("/framed", plan, undefined, true, fine, strict([base])); assert.deepEqual(r.asked, ["to localhost"], r.job.state.why); assert.match(seenAsks[0].facts.top!, /127\.0\.0\.1/);
+});
+test("a saved login keeps its own way: one approval, and no question about the website", async () => {
+  hits.length = 0; let n = 0; const r = await run("/", async (v) => (n++ < 2 ? { id: id(v, n === 1 ? "User" : "Password"), act: { do: "login", text: "Shop" } } : n === 3 ? { id: id(v, "Log in") } : null), undefined, true, null, strict());
+  assert.deepEqual(r.asked, ["login User"]); assert.ok(hits.includes(`POST /code user=bob@a.example&password=${PASS}`));
 });

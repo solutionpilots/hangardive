@@ -47,8 +47,20 @@ function glance(f, act, reasons, has) {
   if (f.near && !f.dialog && reasons.some((r) => /^(A button|Enter in)/.test(r))) out.push(["Nearby", brief(f.near, 160)]);
   return out;
 }
+/** Websites that may get text, as the question names them. Only one without https shows how it begins. */
+const sitesOf = (a) => a.to.map((s) => s.replace("https://", "")).join(" and ");
+/** Everything a website would get, never shortened: that is what the question is about. */
+function entering({ facts: f, act }) {
+  if (act.do === "open") return [["Address", f.href]];
+  const enters = act.do === "type" || act.do === "choose", to = (enters ? f.goes : f.submits_to) ?? "", out = [["Site", f.top && site(f.top) !== site(f.page) ? `${host(f.page)}, embedded in ${host(f.top)}` : host(f.page)]];
+  if (to && site(to) !== site(f.page) && !/^javascript:/i.test(to)) out.push(["Form sends to", /^https?:/.test(to) ? host(to) : to]);
+  if (enters) return [...out, [act.do === "type" ? "Text" : "Choice", act.text], ...(f.choice && f.choice !== act.text ? [["Value", f.choice]] : []), ["Field", f.label]];
+  const hidden = f.form.filter(([, v]) => v === "<hidden>").length, texts = f.texts?.length ? f.texts : f.form.filter(([, v]) => v && v !== "false" && v !== "<hidden>");
+  return [...out, ...texts, ...(hidden ? [["Form", `${hidden} hidden secret field${hidden === 1 ? "" : "s"}`]] : []), ["Button", act.do === "enter" ? f.choice || "Enter" : f.label]];
+}
 /** The question itself. */
 function headline(a) {
+  if (a.to) return `Let ${sitesOf(a)} receive this ${a.act.do === "open" ? "address" : "text"}?`;
   const { do: what } = a.act, name = a.facts.label, kind = clicks(a.facts, a.act) || "click", click = kind[0].toUpperCase() + kind.slice(1);
   if (what === "type" && a.facts.screen !== undefined) return `Type ${name ? `into “${name}”` : "this text"}${a.act.text.includes("\n") ? " and press Enter" : ""}?`;
   if (a.facts.screen !== undefined && (what === "press" || what === "drag" || !name)) return what === "press" ? `Press ${a.act.text}?` : what === "drag" ? `Drag ${name ? `“${name}”` : "from the marked place"}?` : what === "enter" ? "Press Enter?" : `${click} the marked place?`;
@@ -56,5 +68,5 @@ function headline(a) {
   return what === "login" ? `Sign in to ${host(a.facts.page)}?` : what === "enter" ? `Press Enter in ${named || "a field without a name"}?` : what === "confirm" ? "Answer the page’s question with OK?" : what === "click" ? `${click} ${named || (a.facts.href ? "a link without a name" : "a button without a name")}?` : what === "open" ? `Open “${brief(name, 120)}”?` : what === "type" ? `Type into ${named || "a field without a name"}?` : `Choose in ${named || "a list without a name"}?`;
 }
 /** The button that says yes. As usual on a Mac, three dots mean that one more dialog follows. */
-const consent = (a) => ({ login: "Sign In", enter: "Press Enter", confirm: "OK", open: "Open", type: "Type", choose: "Choose", press: "Press", drag: "Drag" }[a.act.do] ?? (a.facts.label || "Click")) + (a.heavy ? "…" : "");
-const because = (a) => (a.act.do === "login" ? (a.facts.signin ? "Fills in the saved login and signs in. The models never see it." : "Fills in only this field. The models never see it.") : a.reasons.length ? `Asks because of: ${a.reasons.join(", ").toLowerCase()}.` : "The agent wants to do this.");
+const consent = (a) => a.to ? "Allow Once" : ({ login: "Sign In", enter: "Press Enter", confirm: "OK", open: "Open", type: "Type", choose: "Choose", press: "Press", drag: "Drag" }[a.act.do] ?? (a.facts.label || "Click")) + (a.heavy ? "…" : "");
+const because = (a) => a.to ? `${a.act.do === "open" ? "The agent wrote this address itself, and it can carry something from the job. " : ""}No text has been allowed to go there yet. This is only about the website: the step itself is checked as usual.` : (a.act.do === "login" ? (a.facts.signin ? "Fills in the saved login and signs in. The models never see it." : "Fills in only this field. The models never see it.") : a.reasons.length ? `Asks because of: ${a.reasons.join(", ").toLowerCase()}.` : "The agent wants to do this.");

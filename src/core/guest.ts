@@ -13,6 +13,8 @@ export type Facts = {
   ticks?: number;                                          // how many real boxes around it are ticked. A hidden field can also say "true"
   alone?: boolean;                                         // no other sign-in form can be seen
   screen?: string; window?: string; cut?: string;                           // only for a machine known as a picture: all text on it, and a JPEG of the place if nothing is written there
+  goes?: string;                                           // for typing and choosing: where the form around the field sends, "" without one
+  texts?: [string, string][];                              // for a step that sends a form: what was entered in its fields, whole. Without passwords and saved logins
   signin?: string;                                         // names the form if it only signs in and this step fills it in or sends it
 };
 export type View = { title: string; page: string; query: string; doc: string; text: string; cut?: boolean; sight?: string; loading?: boolean; frames?: { page: string; text: string }[]; asked?: { kind: string; text: string; answer: string; cut?: boolean }[]; logins?: { name: string; has?: string[] }[]; actions?: { n: number; step: string }[]; above: boolean; below: boolean;   // above, below: there is more to scroll to. cut: the text goes on. sight: of a long page, the text the window shows right now. actions: what the agent did in this job that has an effect
@@ -37,12 +39,13 @@ export type Decide = (facts: Facts) => Promise<boolean | string>;
 /** `step`: with "unknown", what may have happened, in words for the person. */
 export type Outcome = { result: "done" | "refused" | "changed" | "unknown"; why?: string; takeover?: boolean; unsure?: boolean; step?: string };
 
-const TEXTS = ["label", "role", "type", "page", "query", "href", "submits_to", "dialog", "near", "same", "choice"] as const, FLAGS = ["secret", "disabled"] as const, MAYBE = { signin: "string", top: "string", entry: "boolean", alone: "boolean", long: "boolean" } as const;
+const TEXTS = ["label", "role", "type", "page", "query", "href", "submits_to", "dialog", "near", "same", "choice"] as const, FLAGS = ["secret", "disabled"] as const, MAYBE = { signin: "string", top: "string", entry: "boolean", alone: "boolean", long: "boolean", goes: "string" } as const;
 /** The VM is not trusted: what it says about an element is only used in exactly the expected shape. Anything else it adds is left out, such as the parts that only a machine known as a picture has. */
 function readFacts(f: any): Facts | null {
   if (!f || !TEXTS.every((k) => typeof f[k] === "string") || !FLAGS.every((k) => typeof f[k] === "boolean") || !Object.entries(MAYBE).every(([k, t]) => f[k] === undefined || typeof f[k] === t)) return null;
-  if (!Array.isArray(f.form) || !f.form.every((x: unknown) => Array.isArray(x) && x.length === 2 && x.every((y) => typeof y === "string"))) return null;
-  return Object.fromEntries([...TEXTS, ...FLAGS, "form", ...Object.keys(MAYBE)].filter((k) => f[k] !== undefined).map((k) => [k, f[k]])) as Facts;
+  const pairs = (l: unknown) => Array.isArray(l) && l.every((x) => Array.isArray(x) && x.length === 2 && x.every((y) => typeof y === "string"));
+  if (!pairs(f.form) || f.texts !== undefined && !pairs(f.texts)) return null;
+  return Object.fromEntries([...TEXTS, ...FLAGS, "form", "texts", ...Object.keys(MAYBE)].filter((k) => f[k] !== undefined).map((k) => [k, f[k]])) as Facts;
 }
 
 /** Everything of one job goes in one line of at most a megabyte, see `serve` in the executor. */

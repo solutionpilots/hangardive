@@ -79,6 +79,9 @@ JS = r"""
       out.unshift(q.tagName + n + (q.id ? '#' + q.id : '')); } return out.join('>'); };
   const same = (e, f) => JSON.stringify([place(e), e.name || '', e.matches(typed) && !e.readOnly || secret(e) ? '' : String(e.value || ''), ...fields(e, f).filter(x => !x.matches(edit) && (!x.matches(typed) || x.readOnly || x.matches(":disabled")) && (!secret(x) || x.type === 'hidden') && !/csrf|xsrf|authenticity_token|nonce/i.test(x.name))
     .map(x => [x.name || x.id, x.type === 'checkbox' || x.type === 'radio' ? [x.value, x.checked] : x.multiple ? [...x.selectedOptions].map(o => o.value) : x.value])]);
+  // What was entered in the fields of a form, whole: whatever the agent put in, and every text that can be seen there. Not what a saved login filled in, nor a password.
+  const wrote = new WeakSet(), entered = (e, f) => fields(e, f).filter(x => !secret(x) && !filled.has(x) && (wrote.has(x) || (x.matches(typed) || x.matches(edit)) && seen(x)))
+    .map(x => [named(x), clean(x.matches('select') ? [...x.selectedOptions].map(o => o.label).join(', ') : val(x), 20000)]).filter(x => x[1]);
   const facts = e => {
     const f = e.form || closest(e, 'form'), d = closest(e, 'dialog,[role=dialog],[role=alertdialog]');
     return { label: label(e), role: e.getAttribute('role') || e.tagName.toLowerCase(), type: e.type || '', secret: secret(e), disabled: !!e.disabled,
@@ -149,7 +152,7 @@ JS = r"""
     if (!e.matches(typed) || e.type === 'file') return 'this is not a text field';
     if (e.readOnly) return 'the field is read-only';
     return e.maxLength >= 0 && act.text.length > e.maxLength ? `the field takes at most ${e.maxLength} characters` : ''; };
-  const perform = (e, act) => {
+  const perform = (e, act) => { if (act.do === 'type' || act.do === 'choose') wrote.add(e);
     if (act.do === 'click' || act.do === 'confirm') { const tab = !!closest(e, 'a[target]:not([target=""]):not([target=_self]):not([target=_top]):not([target=_parent])'); e.click(); return tab ? { done: true, tab } : { done: true }; }
     if (act.do === 'enter') { const f = e.form, b = main(e), was = f && sends(f, b), key = t => e.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, composed: true, cancelable: true }));
       // The page may use the key itself. If not, the form goes out as usual, unless the page has just changed anything about it.
@@ -206,11 +209,13 @@ JS = r"""
       // What decides about this step, if it was cut: the element, the entry of a list, or the button that Enter presses.
       const says = act.do === 'choose' ? lists(e).find(o => choice(o) === act.text) : act.do === 'enter' ? main(e) : e;
       if (says && (act.do === 'choose' ? choice(says) : label(says)).includes('…')) f.long = true;
+      if (act.do === 'type' || act.do === 'choose') { const o = e.form || closest(e, 'form'); f.goes = o && method(o, main(e)) !== 'dialog' ? target(o, main(e)) : ''; }
       if (act.do === 'choose') f.choice = says.value.toWellFormed();      // what the page gets, not only what it shows
       if (act.do === 'login') { f.choice = part(e); f.submits_to = e.form ? target(e.form, main(e)) : ''; f.signin = signin(e.form); }
       if (act.do === 'click' && main(e) === e) f.signin = signin(e.form);
       if (act.do === 'enter') { const b = main(e); f.choice = b ? label(b) : ''; f.submits_to = e.form ? target(e.form, b) : ''; f.same = JSON.stringify([f.same, e.form ? JSON.parse(sends(e.form, b))[1] : '']); f.signin = signin(e.form); }
       if (f.signin) f.alone = alone(e.form);
+      if (f.submits_to && (act.do === 'click' || act.do === 'confirm' || act.do === 'enter')) f.texts = entered(e, e.form || closest(e, 'form'));
       return f; },
     size() { return [innerWidth, innerHeight]; },
     at() { return [here(), location.search + location.hash]; },
