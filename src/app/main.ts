@@ -159,7 +159,7 @@ function changed() {
     { label: "Settings…", click: openSettings },
     ...(update().phase === "ready" && !update().waits ? [{ label: `Restart for Version ${update().version}`, click: () => { try { restart(); } catch { /* a job began meanwhile */ } } }] : []),
     { label: "Take Over", enabled: ["running", "waiting", "paused", "open"].includes(job?.state.status ?? ""), click: () => { if (job === mine) mine?.take(); show(); } },
-    { label: "Continue", enabled: job?.state.status === "paused", click: () => { if (job === mine) mine?.resume(); } },
+    { label: "Continue", enabled: job?.state.status === "paused", click: () => { if (job === mine) mine?.goOn(); } },
     { label: job?.state.status === "open" ? "Finish Job" : "Stop Job", enabled: busy(), click: () => { if (job === mine) mine?.stop(); } },
     { type: "separator" },
     { label: "Quit HangarDive", role: "quit" },
@@ -209,7 +209,7 @@ async function clicked(id: string, what: Click): Promise<boolean> {
   if (open.kind === "program") { program!.answer(yes); return true; }
   if (open.kind === "step") return reply(id, yes, false, "panel");
   if (!yes) return false;
-  if (open.kind === "help") { job!.take(); show(); } else job!.resume();
+  if (open.kind === "help") { job!.take(); show(); } else job!.goOn();
   return true;
 }
 
@@ -335,12 +335,14 @@ function startWords(what: string, roles: Roles, by: Caller | null, space: Worksp
   const chosen = desktop ? desktop.spec.mode : space.mode, mode = chosen === "all" && by && !mayAll(by, deal(roles, desktop ? spaceOf("")! : space), desktop ? undefined : space) ? "usual" : chosen;
   const log: Log = []; let now: Work | null = null; const using = { roles };
   const words = () => jobText(what, desktop ? null : space, now?.state.added ?? []), hide = <T>(x: T): T => (now ? now.hide(x) : x);
-  const plan = planWith(() => using.roles.acts, words, log, undefined, hide), second: Judge = (f, signal, act) => judgeWith(using.roles.checks, words, desktop ? () => now?.state.steps.filter((s) => s.kind !== "answer").map((s) => s.text) ?? [] : log, undefined, hide)(f, signal, act);
+  // Every request to either model counts for the job's limit.
+  const counted = (which: "acts" | "checks") => ({ ...using.roles[which], spend: () => now!.spend(which) });
+  const plan = planWith(() => counted("acts"), words, log, undefined, hide), second: Judge = (f, signal, act) => judgeWith(counted("checks"), words, desktop ? () => now?.state.steps.filter((s) => s.kind !== "answer").map((s) => s.text) ?? [] : log, undefined, hide)(f, signal, act);
   if (desktop) {
     const { lease, parts, spec, stop } = desktop;
     let machine: Machine | undefined, refused = false, got: Lease | undefined; void lease.then((l) => { got = l; }, () => {});
     const run: Start = (o) => desktop.start({ ...o, seen: (target, ok) => { refused ||= !ok; now?.contacted(target, ok); } });
-    try { now = begin(() => { const made = new parts.DesktopJob(what, () => (machine = later(lease.then((l) => { if (stop.signal.aborted) { l.drop(); throw new Error("stopped"); } return l.start(run); }), () => stop.abort())), parts.loopWith(() => using.roles.acts, () => limits(spec.network, refused)), undefined, undefined, second, () => parts.startReader(place), { words: extra().words, client, mode, linger: linger() }); on.set(made, { spec, name: spec.name, keep: spec.after === "keep", trouble: () => got?.trouble() ?? "" }); return made; }); }
+    try { now = begin(() => { const made = new parts.DesktopJob(what, () => (machine = later(lease.then((l) => { if (stop.signal.aborted) { l.drop(); throw new Error("stopped"); } return l.start(run); }), () => stop.abort())), parts.loopWith(() => counted("acts"), () => limits(spec.network, refused)), undefined, undefined, second, () => parts.startReader(place), { words: extra().words, calls: extra().calls, client, mode, linger: linger() }); on.set(made, { spec, name: spec.name, keep: spec.after === "keep", trouble: () => got?.trouble() ?? "" }); return made; }); }
     catch (e) { machine?.end(); stop.abort(); void lease.then((l) => l.drop(), () => {}); throw e; }
     dropped = now.finished.then(() => lease.then((l) => l.drop(), () => {}));                // a job that never started its machine
   } else now = start(what, plan, second, !process.env.HANGARDIVE_TEST_PAGE, client, mode, space);
@@ -556,7 +558,7 @@ else {
     powerMonitor.on("shutdown", () => { leaving = loggingOut = true; job?.stop(); setTimeout(stayed, 60000); });      // logging out: a machine that keeps its disk is shut down by its own program, macOS waits for that
     powerMonitor.on("lock-screen", () => { locked = true; checking?.end.abort(); if (program?.box) { program.box.abort(); program.box = null; } look(); });
     powerMonitor.on("unlock-screen", () => { locked = false; attention.again(); unlocked(); look(); });
-    handle("resume", () => job?.resume());
+    handle("resume", () => job?.goOn());
     handle("take", () => job?.take());
     handle("give", () => job?.give());
     handle("add-login", async (id: unknown, site: unknown, x: any) => {

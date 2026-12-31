@@ -7,7 +7,7 @@ import { once } from "node:events";
 import { test } from "node:test";
 import { together } from "../src/core/work.ts";
 import { Job, type Extra, type Judge, type Opinion, type Planner, type Status } from "../src/core/job.ts";
-import { planWith } from "../src/core/engine.ts";
+import { judgeWith, planWith, type Ask } from "../src/core/engine.ts";
 import { ModelError, type Patience } from "../src/core/models.ts";
 
 const facts = { label: "Pay", role: "button", type: "", secret: false, disabled: false, page: "p", query: "", href: "", submits_to: "", form: [], dialog: "", near: "", same: "", choice: "" };
@@ -741,4 +741,24 @@ test("the name of a login may hold a number, and what a login filled in stays hi
   await t.until("waiting"); t.job.reply(t.job.state.ask!.id, true, true); while (t.job.state.ask?.act.do !== "choose") await once(t.job, "state");
   assert.equal(option, "<user name> <IBAN 1>"); assert.equal((t.job.state.ask.act as any).text, entry); t.job.reply(t.job.state.ask.id, true, true); await t.job.finished;
   assert.deepEqual(t.acts.at(-1), { do: "choose", text: entry }); assert.equal(seen.length, 4); for (const x of seen.slice(1)) assert.ok(!hidden(x).includes("max.muster"), JSON.stringify(x));
+});
+test("at the limit of model calls the job pauses, nothing more is sent, and only the person's Continue goes on", async (c) => {
+  let sent = 0, plans = 0, t!: ReturnType<typeof setup>;
+  const model = (role: "acts" | "checks") => ({ provider: { id: "p", name: "P", style: "chat" as const, url: "https://a.example", models: ["m"] }, model: "m", key: "", spend: () => t.job.spend(role) }), log: string[] = [];
+  const send: Ask = async (m, q) => { m.spend?.(); sent++; return q.name === "judgement" ? { level: "important", covered: true, why: "Pays." } : ++plans < 3 ? { step: "click", id: 1, text: "", note: "" } : { step: "done", id: 0, text: "", note: "Paid." }; };
+  t = setup({ view: { elements: [{ id: 1, label: "Pay", role: "button", type: "", href: "" }] } }, planWith(() => model("acts"), "test", log, send), undefined, (f, signal, act) => judgeWith(model("checks"), () => "test", log, send)(f, signal, act), 0, { calls: 1 }); c.after(() => t.job.stop());      // a paused job would hold the run open
+  const stands = async (limit: number, calls: number) => {
+    await t.until("paused");
+    assert.equal(t.job.state.notice, `This job reached its limit of ${limit} model call${limit === 1 ? "" : "s"}. Continue allows 1 more.`);
+    // Waking up, unlocking, another program and a change of the questions: none of them ends this pause.
+    const went = new Set<Status>(), look = () => { went.add(t.job.state.status); }; t.job.on("state", look);
+    t.job.resume(); t.job.instruct("Go on."); t.job.setMode("ask"); t.job.setMode("usual"); await new Promise((r) => setTimeout(r, 30));
+    assert.deepEqual([...went, t.job.state.status, sent], ["paused", "paused", calls]); t.job.off("state", look);
+  };
+  await stands(1, 1); assert.deepEqual(t.job.state.used, { acts: { calls: 1 }, checks: { calls: 0 } });
+  // Taking over and giving back does not raise the limit either.
+  t.job.take(); t.job.give(); await t.until("paused"); await stands(1, 1);
+  t.job.goOn(); await t.until("running"); await stands(2, 2);
+  t.job.goOn(); await t.job.finished;
+  assert.deepEqual([t.job.state.status, t.job.state.answer, sent], ["done", "Paid.", 3]); assert.deepEqual(t.job.state.used, { acts: { calls: 3 }, checks: { calls: 0 } }); assert.ok(!t.seen.includes("commit"));
 });

@@ -4,6 +4,7 @@ import { createServer, type IncomingMessage, type Server } from "node:http";
 import { after, before, test } from "node:test";
 import { DEFAULTS, readSettings, readUrl, tryModel, warnings, type Provider, type Style, sameModel, listModels, decide, decidesOnly, ask, readProvider, sameServer, findOut, readTyped, withNames, suggest, write, modelError, pauseFor, PATIENCE, ModelError, passedTo, isNew, reaches, sees } from "../src/core/models.ts";
 import { loopWith } from "../src/core/loop.ts";
+import { judgeWith, real } from "../src/core/engine.ts";
 
 let server: Server, base = "", mode = "ok", seen: { url: string; headers: IncomingMessage["headers"]; body: any }[] = [];
 // Reads the colour from the picture the way a model would: the first pixel after unpacking.
@@ -299,4 +300,25 @@ test("only an answer that got too long goes on without a wait; one that was held
     mode = `finish ${why}`; const e = await write({ provider: p, key: "", model: "m" }, Q, () => {}, new AbortController().signal, 2000).then(() => assert.fail("worked"), (e) => e as ModelError);
     assert.deepEqual([e.early, e.again, e.message], [early, false, `P: The model stopped early (${why}).`]);
   }
+});
+test("every request to a model is counted before it goes out, and one that the count refuses is not sent", async () => {
+  let n = 0; const count = () => { n++; }, no = () => { throw new Error("the limit"); }, none = new AbortController().signal;
+  for (const style of ["anthropic", "responses", "chat", "ollama"] as Style[]) {
+    const provider: Provider = { id: "p", name: "P", style, url: style === "anthropic" ? base : `${base}/v1`, models: ["m"] }, m = { provider, key: "", model: "m" };
+    mode = "drop"; seen = []; n = 0;
+    await assert.rejects(ask(provider, "", "m", Q, 1000, undefined, count)); await assert.rejects(write({ ...m, spend: count }, Q, () => {}, none, 1000)); await assert.rejects(real({ ...m, spend: count }, Q, 1000, none));
+    assert.deepEqual([n, seen.length], [3, 3], `${style}: a call that fails counts, too`);
+    seen = [];
+    await assert.rejects(ask(provider, "", "m", Q, 1000, undefined, no), /the limit/); await assert.rejects(write({ ...m, spend: no }, Q, () => {}, none, 1000), /^Error: the limit$/); await assert.rejects(real({ ...m, spend: no }, Q, 1000, none), /the limit/);
+    assert.equal(seen.length, 0, style);
+  }
+  // A second request inside one question is a call of its own.
+  mode = "stuck once"; seen = []; n = 0; await ask({ id: "p", name: "P", style: "chat", url: `${base}/v1`, models: ["m"] }, "", "m", Q, 3000, undefined, count).catch(() => {});
+  assert.deepEqual([n, seen.length], [2, 2]);
+  mode = "drop"; seen = []; n = 0; const jev: Provider = { id: "p", name: "P", style: "systemone", url: `${base}/v1`, models: [], decides: ["jev-1.16"] };
+  await assert.rejects(decide(jev, "", "jev-1.16", "x", {}, 1000, undefined, count));
+  const check = judgeWith({ provider: jev, key: "", model: "jev-1.16", spend: count }, () => "job", []);
+  await check({ label: "Pay", role: "button", page: "p", query: "", href: "", submits_to: "", form: [], dialog: "", near: "" } as any, none, { do: "click" });
+  assert.deepEqual([n, seen.length], [2, 2]);
+  seen = []; await assert.rejects(decide(jev, "", "jev-1.16", "x", {}, 1000, undefined, no), /the limit/); assert.equal(seen.length, 0);
 });

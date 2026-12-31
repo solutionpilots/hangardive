@@ -11,8 +11,9 @@ export type Crypt = { ready: () => Promise<boolean>; seal: (text: string) => Pro
 function read(j: any): Listed[] {
   const text = (v: unknown) => (typeof v === "string" ? v : ""), proof = (x: unknown) => { const p = readProof(x); return p ? { proof: p } : {}; }, kinds = ["step", "person", "answer"];
   if (!text(j?.id) || !ENDED.includes(j.status)) return [];
+  const count = (x: any): x is { calls: number } => Number.isInteger(x?.calls) && x.calls >= 0, used = count(j.used?.acts) && count(j.used?.checks) ? { used: { acts: { calls: j.used.acts.calls }, checks: { calls: j.used.checks.calls } } } : {};
   const steps = (Array.isArray(j.steps) ? j.steps : []).filter((s: any) => typeof s?.text === "string" && kinds.includes(s.kind)).slice(-300).map((s: any) => ({ text: s.text, kind: s.kind, ...(s.kind === "answer" ? proof(s.proof) : {}) }));
-  return [{ id: j.id, title: text(j.title), status: j.status, page: "", ask: null, help: "", notice: "", why: text(j.why), allowed: [], hosts: [], answer: text(j.answer), ...(j.status === "unclear" ? { unclear: text(j.unclear) } : {}), ...proof(j.proof), client: text(j.client), added: [], mode: ["ask", "usual", "all"].includes(j.mode) ? j.mode : "usual", steps, space: text(j.space), ...(j.machine ? { machine: { name: text(j.machine.name), keep: j.machine.keep === true, trouble: text(j.machine.trouble) } } : {}) }];
+  return [{ id: j.id, title: text(j.title), status: j.status, page: "", ask: null, help: "", notice: "", why: text(j.why), allowed: [], hosts: [], answer: text(j.answer), ...(j.status === "unclear" ? { unclear: text(j.unclear) } : {}), ...proof(j.proof), ...used, client: text(j.client), added: [], mode: ["ask", "usual", "all"].includes(j.mode) ? j.mode : "usual", steps, space: text(j.space), ...(j.machine ? { machine: { name: text(j.machine.name), keep: j.machine.keep === true, trouble: text(j.machine.trouble) } } : {}) }];
 }
 /** A list that cannot be read is never thrown away: the Keychain may only be out of reach for a moment. It is put aside, tried again at every start, and comes back into the list. */
 export function jobList(dir: string, crypt: Crypt, pause = 2000) {

@@ -36,6 +36,7 @@ function rest(s) {
   $("browser-mode").value = s.mode; $("browser-mode-about").textContent = ABOUT[s.mode];
   $("panel").value = s.panel ? "panel" : "note"; $("panel-about").textContent = s.panel ? "You answer in a small window, without leaving your work" : "Nothing covers your screen, for example while you share it";
   if (document.activeElement !== $("words")) $("words").value = s.words.join(", ");
+  if (document.activeElement !== $("calls")) $("calls").value = s.calls;
   $("mcp").textContent = s.mcp; $("op-token").placeholder = s.token ? "Saved" : "None";
 }
 /** The list to choose from: logins in 1Password, or those of an exported file. */
@@ -97,6 +98,7 @@ $("op-save").onclick = async () => { if (done(await window.settings.token($("op-
 $("browser-mode").onchange = async () => { const r = await window.settings.mode($("browser-mode").value); if (r.ok) head(r.ok); else rest(now); };
 $("panel").onchange = async () => { const r = await window.settings.panel($("panel").value === "panel"); if (r.ok) head(r.ok); else rest(now); };
 $("words").onchange = async () => { const r = await window.settings.words($("words").value.split(",")); if (r.ok) head(r.ok); };
+$("calls").onchange = async () => { const r = await window.settings.calls(Number($("calls").value)); if (r.ok) head(r.ok); else { $("notice").textContent = r.error; $("calls").value = now.calls; } };
 /** Claude Code and Codex, if they are on this Mac. One press connects them. */
 async function programs(answer) {
   const say = (t, bad = false) => { $("programs-notice").textContent = t; $("programs-notice").classList.toggle("bad", bad); }, r = answer ?? await window.settings.programs(); if (r.error) return say(r.error, true);

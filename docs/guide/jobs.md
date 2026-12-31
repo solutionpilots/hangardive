@@ -24,6 +24,14 @@ A job has no time limit: while it is paused or waits for you, the machine stays 
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="../images/answer-dark.png"><img src="../images/answer.png" alt="A finished job with its answer"></picture>
 
+## The limit of model calls
+
+A job may ask its two models 500 times, both together. Every request counts: also one that failed, was stopped on its way or was sent again. Below the steps you see how many there were so far.
+
+At the limit nothing more is sent and the job pauses. The machine stays. Press **Continue** to allow as many calls again as the job began with. Only you can do that, in the app: waking up or unlocking the Mac does not, and no other program can. You can change the number under **Settings, Models**. It counts from the next job on.
+
+The limit holds for one job. Another program that may hand over jobs can start a new one, which begins at zero.
+
 ## Where an answer comes from
 
 Below an answer from the browser stand up to three short quotes, each with its address. The agent names them, and the app looks each one up in the text it got from the pages. What it does not find there is left out. If nothing is left, the answer says so: then check it yourself. A quote shows where something stood, not that it is true or that the agent understood it. If a [bank or card number](workspaces.md#bank-and-card-numbers) stands in it, you see it as the page has it. The models and other programs still get only its name, such as `<IBAN 1>`.

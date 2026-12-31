@@ -1,5 +1,9 @@
 # Changes
 
+## Unreleased
+
+- A job pauses after 500 requests to its models, and only you can let it go on. You can change the number in the settings.
+
 ## 0.4.0 (2026-12-31)
 
 - An answer from the browser shows where it comes from: up to three short quotes with their address. The app looks each one up in the text it got from the pages, and if there is none, the answer says so. Steps with an effect, such as sending or ordering, stand below: carried out, confirmed by the website with its words, or open. Other programs get the same with the result

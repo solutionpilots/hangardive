@@ -87,3 +87,9 @@ test("a job with an unclear outcome is still there after a restart, with the ste
     assert.deepEqual((await p.start().load()).jobs.map((j) => [j.id, j.status, j.unclear]), [["a", "unclear", step], ["b", "failed", undefined]]);
   } finally { p.end(); }
 });
+test("how many calls a job made comes back with it", async () => {
+  const p = place(), used = { acts: { calls: 7 }, checks: { calls: 2 } }; try {
+    await p.start().save([{ ...job("a"), used }, job("b"), { ...job("c"), used: { acts: { calls: -1 }, checks: 3 } }]);
+    const { jobs } = await p.start().load(); assert.deepEqual(jobs[0].used, used); assert.ok(!("used" in jobs[1]) && !("used" in jobs[2]));
+  } finally { p.end(); }
+});

@@ -93,3 +93,8 @@ test("what the app keeps for the person has whole numbers, and gives the models 
   // A page can have the very sign that stands for a number meanwhile.
   const sign = "\u{100000}"; for (const t of [`Pay 0${sign} / ${iban}`, `Pay a7${sign}7 ${iban}`]) { assert.equal(kept(t), t.replace(sign, "\ufffd")); assert.equal(all(kept(t)), all(t)); assert.equal(all(t), t.replace(sign, "\ufffd").replace(iban, "<IBAN 1>")); }
 });
+test("the limit of model calls: 500 unless the person chose another, and what cannot be read is said", () => {
+  const read = (more: object) => { const r = readSaved(JSON.stringify({ settings: DEFAULTS, keys: {}, more: { browser: { mode: "internet", only: [] }, mode: "usual", logins: [], words: [], clients: [], token: "", released: [], ...more } })); return [r.more.calls, r.lost]; };
+  assert.deepEqual(read({}), [500, []]); assert.deepEqual(read({ calls: 25 }), [25, []]); assert.equal(readSaved("not a file").more.calls, 500);
+  for (const calls of [0, -1, 2.5, "25", null, 100001]) assert.deepEqual(read({ calls }), [500, ["the limit of model calls"]], JSON.stringify(calls));
+});

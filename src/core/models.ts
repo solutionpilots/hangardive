@@ -130,8 +130,9 @@ export async function listModels(p: Provider, key: string, timeout = 10000): Pro
 
 export type Typed = { type: "choice"; instructions: string; criteria: Record<string, string> } | { type: "noul"; instructions: string; criteria: { true: string; false: string } };
 /** Asks a decision model. Ollama and OpenRouter share this interface. The answer is checked by the caller. */
-export async function decide(p: Provider, key: string, model: string, state: unknown, questions: Record<string, Typed>, timeout: number, signal?: AbortSignal): Promise<any> {
+export async function decide(p: Provider, key: string, model: string, state: unknown, questions: Record<string, Typed>, timeout: number, signal?: AbortSignal, spend?: () => void): Promise<any> {
   const time = AbortSignal.timeout(timeout);
+  spend?.();
   const r = await fetch(`${p.url}/systemone`, { method: "POST", redirect: "error", signal: signal ? AbortSignal.any([signal, time]) : time,
     headers: { "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) }, body: JSON.stringify({ model, state, questions }) });
   const body = await r.json().catch(() => null) as any;
@@ -171,7 +172,8 @@ function refused(e: OpenAI.Responses.ResponseStreamEvent, headers: Headers) {
   if (why) throw Object.assign(new Error(why.message || "The model failed."), { code: why.code ?? "failed", headers });
 }
 /** Asks one model and returns its JSON. The caller checks the content: a schema is a request to the model, not a guarantee. */
-export async function ask(p: Provider, key: string, model: string, q: Question, timeout = 60000, signal?: AbortSignal): Promise<Answer> {
+/** `spend`: called right before every request goes out. It counts it, and throws if the job may make no more. */
+export async function ask(p: Provider, key: string, model: string, q: Question, timeout = 60000, signal?: AbortSignal, spend?: () => void): Promise<Answer> {
   if (p.style === "systemone") throw new Error("A decision model can only check.");
   const start = performance.now(); let first = 0, out = "", by = "";
   const add = (t: string) => { first ||= performance.now(); out += t; if (out.length > 200000) throw new Error("The answer is too long."); };
@@ -180,6 +182,7 @@ export async function ask(p: Provider, key: string, model: string, q: Question, 
   // A redirect could carry the key elsewhere.
   const common = { baseURL: p.url, maxRetries: 0, timeout, fetchOptions: { redirect: "error" as const } };
   const over = signal ? AbortSignal.any([signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout);
+  spend?.();
   if (p.style === "anthropic") {
     const stream = new Anthropic({ ...common, apiKey: key || "none", authToken: null }).messages.stream({
       model, max_tokens: 12000, system: q.system, output_config: { format: { type: "json_schema", schema: q.schema }, ...(EFFORT.test(model) ? { effort: "low" as const } : {}) },
@@ -226,6 +229,7 @@ export async function ask(p: Provider, key: string, model: string, q: Question, 
       let end = "";
       for (let again = 0; ; again++) {
       out = end = ""; let stuck = false;
+      if (again) spend?.();
       const stream = await client.chat.completions.create({
         model, stream: true, response_format: { type: "json_schema", json_schema: { name: q.name, schema: q.schema, strict: true } },
         messages: [{ role: "system", content: q.system + oneLine(q) }, { role: "user", content: [...(image ? [{ type: "image_url" as const, image_url: { url: image } }] : []), { type: "text", text: q.text }] }],
@@ -248,10 +252,11 @@ export async function ask(p: Provider, key: string, model: string, q: Question, 
 }
 
 /** Asks one model for text and passes on every piece as it comes. Without thinking where that is possible: whoever waits for the first line gains a second. */
-export async function write({ provider: p, key, model }: { provider: Provider; key: string; model: string }, q: Pick<Question, "system" | "text" | "image">, add: (text: string) => void, signal: AbortSignal, timeout = 60000): Promise<void> {
+export async function write({ provider: p, key, model, spend }: { provider: Provider; key: string; model: string; spend?: () => void }, q: Pick<Question, "system" | "text" | "image">, add: (text: string) => void, signal: AbortSignal, timeout = 60000): Promise<void> {
   for (const k of Object.keys(process.env)) if (/^(ANTHROPIC|OPENAI)_/.test(k)) delete process.env[k];
   const common = { baseURL: p.url, maxRetries: 0, timeout, fetchOptions: { redirect: "error" as const } }, over = AbortSignal.any([signal, AbortSignal.timeout(timeout)]), max = 1500, image = q.image && `data:${q.image.type};base64,${q.image.base64}`;
   let complete = false, reason = "";                       // why the model stopped, "" if the answer just broke off
+  spend?.();
   try {
     if (p.style === "anthropic") {
       const stream = await new Anthropic({ ...common, apiKey: key || "none", authToken: null }).messages.create({

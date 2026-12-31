@@ -12,6 +12,9 @@ import { MODES, sameAction, type Mode, type Verdict } from "./rules.ts";
 export const UNANSWERED = "Nobody answered for 30 minutes.";
 export const TAKEN = "the person took over";
 export const INSTRUCTION_LIMIT = 4000;
+/** So many requests to models a job may make, both models together, before the person is asked, if they set nothing else. */
+export const CALLS = 500;
+const atLimit = (limit: number, more: number) => `This job reached its limit of ${limit} model ${limit === 1 ? "call" : "calls"}. Continue allows ${more} more.`;
 /** "unclear": nobody knows whether the last step happened. It is not "failed", which reads as if nothing had happened. */
 export const ENDED: Status[] = ["done", "stopped", "failed", "unclear"];
 const MOST = 50;                                           // then an approval for the job is asked for again
@@ -91,6 +94,20 @@ export abstract class Work extends EventEmitter {
     this.judge = second;
     this.numbers = extra.hide ? new Numbers(() => [extra.hide!.given, title, ...this.state.added]) : null;
     this.parkMs = parkMs;
+    this.limit = extra.calls ?? CALLS;
+  }
+
+  private limit: number;                                   // of model calls, raised only by `goOn`
+  private full = "";                                       // what the job says while it is paused at that limit
+  private get atLimit() { return !!this.full && this.state.status === "paused" && this.state.notice === this.full; }
+  /** Every request to a model of this job is counted here right before it goes out. At the limit none goes out: the job pauses, and this throws. */
+  spend(which: "acts" | "checks") {
+    const used = this.state.used ?? { acts: { calls: 0 }, checks: { calls: 0 } };
+    if (used.acts.calls + used.checks.calls >= this.limit) {
+      this.pause(this.full = atLimit(this.limit, this.extra.calls ?? CALLS));
+      throw new Error(this.full);
+    }
+    this.set({ used: { ...used, [which]: { calls: used[which].calls + 1 } } });
   }
 
   /** What happened so far, for the person. */
@@ -167,15 +184,21 @@ export abstract class Work extends EventEmitter {
 
   /** The person takes mouse and keyboard. The agent does nothing until they hand back. */
   take() { if (this.state.status !== "starting") this.hold("takeover", ""); }
-  /** The agent does nothing until `resume`. An open question goes away; afterwards it looks again and asks anew. */
+  /** The agent does nothing until `resume`, or at the limit of model calls until `goOn`. An open question goes away; afterwards it looks again and asks anew. */
   pause(why: string) { this.hold("paused", why); }
   resume() {
+    if (this.atLimit) return;                              // waking up, unlocking and the like do not end this one
     if (this.wanted === "paused") this.wanted = null;
     if (this.over || this.state.status !== "paused") return;
     const back = this.back!;
     this.back = null;
     this.set({ status: "running", notice: "" });
     back();
+  }
+  /** The person pressed Continue in the app. At the limit that allows as many calls again as the job began with. */
+  goOn() {
+    if (this.atLimit) { this.limit += this.extra.calls ?? CALLS; this.full = ""; }
+    this.resume();
   }
   protected hold(how: "takeover" | "paused", why: string) {
     if (this.over) return;

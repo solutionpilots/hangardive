@@ -41,6 +41,10 @@ A job sets no time limit for its VM. The VM ends when the line to the app closes
 - When it gives up, the job pauses in `job.ts` or `desktop.ts`, and the machine stays.
 - The model that checks is not asked again: without its answer the person is asked.
 
+## The limit of model calls
+
+Every request goes through `Work.spend` right before it goes out: `Model.spend` carries it into `ask`, `decide` and `write` in `models.ts`. At the limit `spend` pauses the job itself and throws, so it works the same for both models, also for the checker, whose errors otherwise end in a question to the person. Only `Work.goOn` ends this pause, and only the person's Continue in the window, the panel or the menu calls it. `resume`, which waking up and unlocking use, leaves it alone.
+
 ## Where an answer comes from
 
 `proof.ts` keeps the text of every page of a job, without what a saved login filled in, also if that comes in later. With `done` the planner names quotes, and `Pages.proof` keeps those that stand in what the model really got (`got` says how much that was), whole words and numbers only, in the spelling of the page. It keeps the text with its bank and card numbers, while the planner knows them only by their names: `Numbers.unite` makes each number one unit in both, the same for every way to write it, and the place found leads back to the text of the page. `State.proof` has the numbers, for the person. What the app keeps goes through `forPerson`, which hides what a login filled in but leaves each number whole, also if a user name is a few digits of it. The planner gets the steps through `forModels`, and `forPrograms` in `work.ts` is what the bridge gives to other programs. Words that stood on several pages get the part their addresses share, and on several websites they are left out. `safeAddress` decides what is shown of an address.

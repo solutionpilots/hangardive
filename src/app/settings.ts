@@ -12,7 +12,7 @@ import { fitModels, granted, loginsIn, MOST_SPACES, readInstructions, readName, 
 import { clearSignIns, forgetSignIns, hasSignIns, signIns } from "./sessions.ts";
 import type { Caller } from "./bridge.ts";
 import { allowAll, web } from "./mode.ts";
-import { FRESH, readSaved, readWords, type More, type Stored } from "./saved.ts";
+import { FRESH, readCalls, readSaved, readWords, type More, type Stored } from "./saved.ts";
 import { changedList, forBrowser, lists, lookTarget, MOST, mustBePublic, readReach, readTarget, readTargets, ruleFor, savedReach, widens, type Find, type Reach } from "../core/reach.ts";
 import { OP, deleteKeychain, listOnePassword, openKeychain, openOnePassword, partOf, readOnePassword, saveKeychain, type Secret } from "../platform/logins-mac.ts";
 import { present } from "../platform/presence-mac.ts";
@@ -143,7 +143,7 @@ export const extra = (space = "", at = spaceOf(space)!, given = releasedIn(space
   const free = (id: string) => releasedIn(space).some((o) => o.id === id && given.includes(o)) && at.logins[id] === "alone" && spaceOf(space)?.logins[id] === "alone";
   /** Logins the person saved while this job waited for them. */
   const added = new Set<string>();
-  return { logins: () => { const now = spaceOf(space); return more.logins.filter((l) => added.has(l.id) && !!now && Object.hasOwn(now.logins, l.id)).concat(loginsIn(more.logins, at, now)); }, add: {
+  return { calls: more.calls, logins: () => { const now = spaceOf(space); return more.logins.filter((l) => added.has(l.id) && !!now && Object.hasOwn(now.logins, l.id)).concat(loginsIn(more.logins, at, now)); }, add: {
   // One that is saved but switched off here stays off: that was the person's choice.
   may: (site) => !!spaceOf(space) && !more.logins.some((l) => l.sites.includes(site)),
   save: (site, x, still) => inTurn(async () => {
@@ -307,7 +307,7 @@ export async function offer() { if (!more.offer) return null; const all = await 
 export async function answerOffer(id: unknown) { await inTurn(async () => { if (typeof id === "string") await link(id, true); save(settings, keys, { ...more, offer: false }); })(); }
 /** The only addresses this window can open, by name. */
 const LINKS: Record<string, string> = { "op-settings": "onepassword://settings/developers", "op-download": "https://app-updates.agilebits.com/product_history/CLI2", "op-more": "https://www.1password.dev/cli/get-started/", privacy: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders" };
-const shown = () => ({ op: !!OP(), logins: more.logins.map((l) => ({ ...l, released: more.released.some((r) => r.id === l.id) })), mode: more.mode, panel: more.panel, words: more.words, clients: more.clients.map((c) => ({ name: c.name, id: c.id ?? "", all: c.all === true })), base: { ...more.base, kept: hasSignIns("") }, spaces: more.spaces.map((w) => ({ ...w, kept: hasSignIns(w.id), others: more.links.map((l) => ({ id: l.id, name: nameOf(l.program), on: w.others.some((g) => g.id === l.id) })) })), token: !!more.token, mcp: mcp(), ...settings, styles: STYLES, warnings: warnings(settings), notice, keys: settings.providers.filter((p) => hasKey(p)).map((p) => p.id) });
+const shown = () => ({ op: !!OP(), logins: more.logins.map((l) => ({ ...l, released: more.released.some((r) => r.id === l.id) })), mode: more.mode, panel: more.panel, words: more.words, calls: more.calls, clients: more.clients.map((c) => ({ name: c.name, id: c.id ?? "", all: c.all === true })), base: { ...more.base, kept: hasSignIns("") }, spaces: more.spaces.map((w) => ({ ...w, kept: hasSignIns(w.id), others: more.links.map((l) => ({ id: l.id, name: nameOf(l.program), on: w.others.some((g) => g.id === l.id) })) })), token: !!more.token, mcp: mcp(), ...settings, styles: STYLES, warnings: warnings(settings), notice, keys: settings.providers.filter((p) => hasKey(p)).map((p) => p.id) });
 
 /** Saves one provider. An empty key field keeps the saved key, as long as the address stays on the same server. */
 async function saveProvider(x: unknown, key: unknown) {
@@ -558,6 +558,7 @@ export function settingsChannels(where: Place, onChange: () => void) {
   }));
   handle("panel", inTurn((on) => { save(settings, keys, { ...more, panel: on === true }); return shown(); }));
   handle("words", inTurn((w) => { save(settings, keys, { ...more, words: readWords(w) }); return shown(); }));
+  handle("calls", inTurn((n) => { const calls = readCalls(n); if (calls === null) throw new Error("Enter a whole number from 1 to 100000."); save(settings, keys, { ...more, calls }); return shown(); }));
   handle("client", inTurn((name, id) => { const gone = isClient({ name: String(name), id: String(id ?? "") }); save(settings, keys, { ...more, clients: more.clients.filter((c) => !gone(c)), spaces: more.spaces.map((w) => ({ ...w, others: w.others.filter((g) => !id || g.id !== id) })) }); return shown(); }));
   handle("programs", allPrograms);
   handle("connect", async (id, on) => { await inTurn(() => link(String(id), on === true))(); return allPrograms(); });
