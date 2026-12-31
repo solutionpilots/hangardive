@@ -84,6 +84,16 @@ test("a program loses the right to add to a job on a machine but can still read 
     bridge.forget("j"); assert.deepEqual((await ask("list_jobs", {})).ok, []); assert.ok((await ask("get_result", { job: "j" })).error);
   } finally { bridge.close(); rmSync(folder, { recursive: true, force: true }); }
 });
+test("the access of a program ends when its job is no longer among those that are kept", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "b-")), job = jobNamed("j"); let kept = true; job.state.status = "done";
+  const bridge = new Bridge(folder, { allowed: async () => "yes", mayAll: () => false, start: async () => job as any, kept: () => kept });
+  try {
+    await new Promise((ok) => setTimeout(ok, 100)); const { s, ask } = await program(bridge), first = { task: "pay", request_id: "a" };
+    await ask("start_job", first); assert.equal((await ask("get_result", { job: "j" })).ok.job, "j"); assert.equal((await ask("start_job", first)).ok.job, "j");
+    kept = false; assert.deepEqual((await ask("list_jobs", {})).ok, []); assert.ok((await ask("get_result", { job: "j" })).error); assert.match((await ask("start_job", first)).error, /older than.*not started again/);
+    s.destroy();
+  } finally { bridge.close(); rmSync(folder, { recursive: true, force: true }); }
+});
 test("a long program name ends in an ellipsis at the server and at the app", async () => {
   const folder = mkdtempSync(join(tmpdir(), "b-")), names: string[] = [];
   const bridge = new Bridge(folder, { allowed: async (who) => { names.push(who.name); return "yes"; }, mayAll: () => false, start: async () => { throw new Error("no"); } });

@@ -237,7 +237,7 @@ export class Job extends Work {
       const did = told(this.forPerson(act), this.forPerson(view.elements.find((e) => e.id === next.id)?.label ?? "")), effect = this.effect as { sites: string[] | null } | null;
       // A page that did not open may have got the request all the same: that is a step nobody is certain of, not one that did not happen.
       const lost = last.result === "changed" && !!last.unsure && !!effect, but = lost ? ", but the page did not open" : last.why ? `, but ${this.forPerson(last.why)}` : "";
-      if (last.result === "done" || lost) this.note(did + but);
+      if (last.result === "done" || lost) { this.settle(lost ? did + but : ""); this.note(did + but); }
       else if (effect && last.result === "changed") await this.keepStep("");
       if (last.result === "done") { tried.set(again, times + 1); if (act.do === "type") this.pages.wrote(this.forPerson(act.text)); }              // one that did not happen counts as a miss below
       if (last.result === "done" || last.unsure) { if (effect) this.pages.did(withoutPaths(act.do === "open" ? `Opened ${safeAddress(this.forPerson(act.text)) || "a page"}${but}` : did + but), last.result === "done" && !last.why, effect.sites); else this.pages.moved(); }

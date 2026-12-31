@@ -1,5 +1,6 @@
 // The list of earlier jobs, kept until the person deletes one or it gets too long. One encrypted file, its key is in the Keychain.
 // Beside it stands the job that runs, in a small file of its own, in case the app ends before the job does. See docs/development/storage.md.
+import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { State } from "../core/job.ts";
@@ -31,51 +32,70 @@ export function jobList(dir: string, crypt: Crypt, pause = 2000) {
   const file = join(dir, "jobs"), ASIDE = /^jobs\.unreadable(-\d+)?$/;
   let back: string[] = [];              // lists from before that are in memory again, and go once that is saved
   let block = false;                    // the unreadable list is still where the next one would be written
+  const wrote = new Map<string, string>();      // the number of each entry on disk: a list that has the end of its job names it
+  /** Jobs deleted while an older list cannot be read: they must not come back with it. Only ids, so no Keychain is needed. */
+  const gone = join(dir, "jobs.deleted");
+  const deletedIds = () => { try { return readFileSync(gone, "utf8").split("\n").filter(Boolean); } catch { return []; } };
+  const noteDeleted = (ids: string[]) => { if (!ids.length) return rmSync(gone, { force: true }); writeFileSync(`${gone}.new`, ids.join("\n"), { mode: 0o600 }); renameSync(`${gone}.new`, gone); };
+  const older = () => { try { return readdirSync(dir).some((n) => ASIDE.test(n)); } catch { return true; } };
   const putAside = () => { let n = Date.now(); while (existsSync(`${file}.unreadable-${n}`)) n++; renameSync(file, `${file}.unreadable-${n}`); block = false; return `jobs.unreadable-${n}`; };
   /** `holds`: names of older lists whose jobs are in this one already. */
-  async function open(path: string): Promise<{ jobs: Listed[]; holds: string[] } | null> {
-    try { const x = JSON.parse(await crypt.open(readFileSync(path))), all = Array.isArray(x) ? x : x?.jobs; return Array.isArray(all) ? { jobs: all.flatMap(read), holds: Array.isArray(x?.holds) ? x.holds.filter((n: unknown) => typeof n === "string" && ASIDE.test(n)) : [] } : null; } catch { return null; }
+  async function open(path: string): Promise<{ jobs: Listed[]; holds: string[]; settled: string[]; nr: string } | null> {
+    const texts = (v: unknown): string[] => (Array.isArray(v) ? v.filter((n) => typeof n === "string") : []);
+    try { const x = JSON.parse(await crypt.open(readFileSync(path))), all = Array.isArray(x) ? x : x?.jobs; return Array.isArray(all) ? { jobs: all.flatMap(read), holds: texts(x?.holds).filter((n) => ASIDE.test(n)), settled: texts(x?.settled), nr: typeof x?.nr === "string" ? x.nr : "" } : null; } catch { return null; }
   }
-  const clean = () => { while (back.length) { rmSync(back[0]!, { force: true }); back.shift(); } };
+  const clean = () => { while (back.length) { rmSync(back[0]!, { force: true }); back.shift(); } if (!older()) rmSync(gone, { force: true }); };
   /** The entry of a job that runs. Only an id as the app makes them becomes a part of a file name. */
   const entry = (id: string) => (/^[\w-]+$/.test(id) ? `${file}.running-${id}` : "");
-  const drop = (id: string) => { const path = entry(id); if (path) for (const p of [path, `${path}.new`]) rmSync(p, { force: true }); };
+  const drop = (id: string) => { const path = entry(id); if (path) for (const p of [path, `${path}.new`]) rmSync(p, { force: true }); wrote.delete(id); };
   const write = async (path: string, what: unknown) => { writeFileSync(`${path}.new`, await crypt.seal(JSON.stringify(what, hide)), { mode: 0o600 }); renameSync(`${path}.new`, path); };      // in one step: a failure leaves the old file whole
   /** Before the job does anything, after each step, and before a step with an effect. */
   async function running(job: Listed, step = "") {
     const path = entry(job.id); if (!path) return;
     if (!(await crypt.ready())) throw new Error("the Keychain is not available.");
-    await write(path, { jobs: [cut(job, step)] });
+    const nr = randomUUID(); await write(path, { jobs: [cut(job, step)], nr }); wrote.set(job.id, nr);
   }
   /** `deleted`: a job was taken out, so nothing half written with it may stay either. Its id, if that is known. */
   async function save(all: State[], deleted: boolean | string = false) {
     if (block) putAside();
     if (deleted) rmSync(`${file}.new`, { force: true });
     if (typeof deleted === "string") drop(deleted);
-    if (!all.length) { clean(); rmSync(file, { force: true }); }
-    else if (await crypt.ready()) { await write(file, back.length ? { jobs: all, holds: back.map((f) => basename(f)) } : all); all.forEach((j) => drop(j.id)); }      // the list has how each of them ended
-    else if (!deleted || existsSync(file) || back.length) throw new Error("the Keychain is not available.");
+    // Noted before the list is written, so that nothing comes back if the app ends in between. Taken back if the job stays in the list after all.
+    const noted = typeof deleted === "string" && older() ? deletedIds() : null;
+    if (noted) noteDeleted([...noted, deleted as string]);
+    try {
+      if (!all.length) { clean(); rmSync(file, { force: true }); }
+      else if (await crypt.ready()) {
+        // A list is written before the entries it settles are removed. It names them, so that one left over does not count more than the list.
+        const settled = all.flatMap((j) => wrote.get(j.id) ?? []);
+        await write(file, back.length || settled.length ? { jobs: all, holds: back.map((f) => basename(f)), settled } : all); all.forEach((j) => drop(j.id));
+      }
+      else if (!deleted || existsSync(file) || back.length) throw new Error("the Keychain is not available.");
+    } catch (e) { if (noted) noteDeleted(noted); throw e; }
     clean();
   }
   /** `lost`: an older list could not be read this time. */
   async function load(): Promise<{ jobs: Listed[]; lost: boolean }> {
-    const lists: Listed[][] = [], cuts: Listed[][] = [], entries: string[] = []; let lost = false, fresh = "", names: string[] = []; const held = new Set<string>();
+    const lists: Listed[][] = [], cuts: Listed[][] = [], entries: string[] = []; let lost = false, fresh = "", names: string[] = []; const held = new Set<string>(), settled = new Set<string>();
+    const take = (l: { jobs: Listed[]; settled: string[] }) => { lists.push(l.jobs); l.settled.forEach((n) => settled.add(n)); };
     if (existsSync(file)) {
       let now = await open(file); if (!now) { await new Promise((ok) => setTimeout(ok, pause)); now = await open(file); }
-      if (now) { lists.push(now.jobs); now.holds.forEach((n) => held.add(n)); } else { lost = block = true; try { fresh = putAside(); } catch { /* before the next save */ } }
+      if (now) { take(now); now.holds.forEach((n) => held.add(n)); } else { lost = block = true; try { fresh = putAside(); } catch { /* before the next save */ } }
     }
     try { names = readdirSync(dir).sort().reverse(); } catch { lost = true; }
     const old = names.filter((n) => ASIDE.test(n) && n !== fresh);
     // Newest first. One whose jobs a newer list holds already is left from an app that ended before it could clean up: not read again, or a job deleted since would come back.
-    for (const n of old) if (!held.has(n)) { const l = await open(join(dir, n)); if (l) { lists.push(l.jobs); [n, ...l.holds].forEach((x) => held.add(x)); } else lost = true; }
+    for (const n of old) if (!held.has(n)) { const l = await open(join(dir, n)); if (l) { take(l); [n, ...l.holds].forEach((x) => held.add(x)); } else lost = true; }
     // A job that ran when the app ended. It counts more than what the list has of it: that may be an answer from before it went on.
     for (const n of names.filter((n) => n.startsWith("jobs.running-"))) {
       const path = join(dir, n);
       if (n.endsWith(".new")) { try { rmSync(path, { force: true }); } catch { /* half written, and never read */ } continue; }
-      const l = await open(path); if (l) { cuts.push(l.jobs); entries.push(path); } else lost = true;
+      const l = await open(path); if (!l) { lost = true; continue; }
+      if (settled.has(l.nr)) { try { rmSync(path, { force: true }); } catch { /* skipped again next time */ } continue; }      // a list has how it ended
+      cuts.push(l.jobs); entries.push(path); if (l.nr) l.jobs.forEach((j) => wrote.set(j.id, l.nr));
     }
     back = [...[...held].map((n) => join(dir, n)), ...entries];
-    const ids = new Set<string>(), jobs = newest([...cuts, ...lists].flat().filter((j) => !ids.has(j.id) && ids.add(j.id)));
+    const ids = new Set<string>(deletedIds()), jobs = newest([...cuts, ...lists].flat().filter((j) => !ids.has(j.id) && ids.add(j.id)));
     if (back.length) try { await save(jobs); } catch { /* they stay until a save works */ }
     return { jobs, lost };
   }

@@ -141,6 +141,12 @@ test("a step that needs a yes is written down before it goes out, and taken back
     assert.deepEqual(kept, [["Clicked “Do not Save”", ""], ...(changed ? [["", ""]] : [])]); assert.equal(t.keys(), changed ? "" : "left@500,440");
   }
 });
+test("a step on its way is still known after a further instruction, and no longer once it is out", async () => {
+  const during: string[] = [];
+  const t = setup([["click 500 440"], ["done ok"], ["done ok"]], { screen: LOSE, onInput: () => { t.job.instruct("and then close it"); during.push(t.job.openStep); } });
+  await t.until("waiting"); t.job.reply(t.job.state.ask!.id, true); await t.job.finished;
+  assert.deepEqual(during, ["Clicked “Do not Save”"]); assert.equal(t.job.openStep, "");
+});
 test("the screen changed between the question and the step: it does not happen, the engine looks again", async () => {
   const t = setup([["click 500 440", "type \"lost\""], ["done looked again"]], { screen: LOSE }); await t.until("waiting");
   t.show({ ...LOSE, "Do not Save": [900, 440], Delete: [500, 440] });

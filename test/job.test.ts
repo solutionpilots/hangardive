@@ -752,6 +752,13 @@ test("a step with an effect is written down before it goes out, and taken back i
     assert.deepEqual(kept, [["Clicked “Pay”", 0], ...after]); assert.equal(commits(), 1);
   }
 });
+test("a step without an outcome goes with every write: after a further instruction, and when its page did not open", async () => {
+  const t = setup({ commit: { ms: 300 } }, async (_, last) => (last ? null : { id: 1 })); await t.until("waiting"); t.job.reply(t.job.state.ask!.id, true, true);
+  while (!t.seen.includes("commit")) await sleeps(5);
+  assert.ok(t.job.instruct("and then look at the receipt")); assert.equal(t.job.openStep, "Clicked “Pay”"); await t.job.finished; assert.equal(t.job.openStep, "");
+  const open = { ok: false, why: "the page did not open: net::ERR_ABORTED" }, lost = setup({ open }, async (_, last) => (last ? { done: "ok" } : { id: 0, act: { do: "open", text: "https://shop.example/delete/entry" } }), undefined, undefined, 0, { mode: "all" }); await lost.job.finished;
+  assert.equal(lost.job.state.status, "done"); assert.equal(lost.job.openStep, "Opened shop.example/delete/entry, but the page did not open");
+});
 test("a Keychain that hangs holds up neither the step for long nor Stop", async () => {
   const hangs = { keepStep: () => new Promise<void>(() => {}) }, run = async () => { const t = setup({}, undefined, undefined, undefined, 0, hangs); await t.until("waiting"); t.job.reply(t.job.state.ask!.id, true, true); return t; };
   let t = await run(), from = Date.now(); await t.job.finished; assert.ok(Date.now() - from < 5000); assert.equal(t.seen.filter((x) => x === "commit").length, 1);

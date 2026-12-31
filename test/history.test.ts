@@ -97,6 +97,34 @@ test("a list of version 0.4.0 is read as it was written", async () => {
     } finally { p.end(); }
   }
 });
+test("an entry left over because the app ended right after the list was written does not replace the end of its job", async () => {
+  const p = place(), entry = () => join(p.dir, "jobs.running-a"); try {
+    const s = p.start(); await s.running({ ...job("a"), answer: "" }); const left = readFileSync(entry());
+    await s.save([{ ...job("a"), answer: "the answer", archived: true }]); writeFileSync(entry(), left);      // as if it had not been removed
+    const [a] = (await p.start().load()).jobs; assert.deepEqual([a!.status, a!.answer, a!.archived], ["done", "the answer", true]); assert.deepEqual(p.files(), ["jobs"]);
+    // One written after the list counts: the job went on after its answer.
+    const on = p.start(); await on.save([job("b")]); await on.running(job("b")); assert.equal((await p.start().load()).jobs[0]!.status, "failed");
+    // Also one that was read at a start whose list was written and then not cleaned up.
+    const q = p.start(); await q.running(job("c")); const c = readFileSync(join(p.dir, "jobs.running-c")); await p.start().load(); writeFileSync(join(p.dir, "jobs.running-c"), c);
+    await p.start().load(); assert.deepEqual(p.files(), ["jobs"]);
+  } finally { p.end(); }
+});
+test("a job deleted while an older list cannot be read does not come back with it", async () => {
+  const p = place(), file = () => join(p.dir, "jobs"); try {
+    await p.start().save([job("x"), job("a")]); await p.start().running(job("x"));      // x went on after its answer, and the app ended
+    const good = readFileSync(file()); writeFileSync(file(), "damaged");
+    const s = p.start(); assert.deepEqual(ids(await s.load()), ["x"]); const aside = p.files().find((n) => n.startsWith("jobs.unreadable-"))!;
+    await s.save([], "x"); writeFileSync(join(p.dir, aside), good);      // the Keychain answers again
+    assert.deepEqual(ids(await p.start().load()), ["a"]); assert.deepEqual(p.files(), ["jobs"]);      // and then nothing has to be remembered
+  } finally { p.end(); }
+});
+test("a job whose deletion could not be saved stays, also beside a list that cannot be read", async () => {
+  const p = place(); try {
+    await p.start().save([job("x")]); writeFileSync(join(p.dir, "jobs.unreadable-1"), "damaged");
+    const s = p.start(); await s.load(); mkdirSync(join(p.dir, "jobs.new"));      // nothing can be written
+    await assert.rejects(s.save([job("b")], "x")); rmSync(join(p.dir, "jobs.new"), { recursive: true }); assert.deepEqual(ids(await p.start().load()), ["x"]);
+  } finally { p.end(); }
+});
 test("archived jobs stay beside the last 30, however old", async () => {
   const p = place(); try {
     await p.start().save([...Array.from({ length: 31 }, (_, i) => job(`x${i}`)), { ...job("kept"), archived: true }, { ...job("y"), archived: "yes" } as any]);

@@ -141,22 +141,27 @@ const listed = (j: Work): Listed => { const r = chose.get(j)?.roles, named = (m:
 /** The list outlives the app: written when a job gives an answer or ends, and when one is deleted. One write after the other, each with the list as it is by then. */
 let disk: Promise<unknown> = Promise.resolve(), saving: Promise<unknown> | null = null, written = "", noted: unknown;
 function inLine<T>(f: () => Promise<T>): Promise<T> { const p = disk.then(f), now: Promise<unknown> = p.catch(() => {}).then(() => { if (saving === now) saving = null; }); disk = saving = now; return p; }
-const toKeep = (without: unknown = "") => { const s = job?.state; return newest([...(job && s && (!busy() || s.status === "open") ? [{ ...listed(job), status: s.status === "open" ? "done" as const : s.status }] : []), ...past].filter((j) => j.id !== without)); };
+/** `without`: a job that is being deleted. `away`: one that is being archived. */
+const toKeep = (without: unknown = "", away: unknown = "") => { const s = job?.state; return newest([...(job && s && (!busy() || s.status === "open") ? [{ ...listed(job), status: s.status === "open" ? "done" as const : s.status }] : []), ...past].filter((j) => j.id !== without).map((j) => (j.id === away ? { ...j, archived: true } : j))); };
 /** What the list has to say about itself: jobs that could not be read or saved, and once that they are kept at all. */
-let unread = "", unsaved = "", news = "";
-const aboutList = () => unsaved || unread || news;
+let unread = "", unsaved = "", slow = "", news = "";
+const aboutList = () => unsaved || slow || unread || news;
 const tellKept = () => send("kept", aboutList());
 const store = () => (stored ??= jobList(app.getPath("userData"), { ready: () => safeStorage.isAsyncEncryptionAvailable(), seal: (text) => safeStorage.encryptStringAsync(text), open: async (sealed) => (await safeStorage.decryptStringAsync(sealed)).result })); let stored: ReturnType<typeof jobList> | undefined;
-const saveList = async (without?: unknown) => {
-  const all = toKeep(without); await store().save(all, without === undefined ? false : String(without));
+const saveList = async (without?: unknown, away?: unknown) => {
+  const all = toKeep(without, away); await store().save(all, without === undefined ? false : String(without));
   const told = join(app.getPath("userData"), "told-jobs-kept");
   if (all.length && !existsSync(told)) { writeFileSync(told, ""); news = "HangarDive keeps your jobs on this Mac, encrypted. You can delete them."; tellKept(); }
-  if (unsaved) { unsaved = ""; tellKept(); }
+  if (unsaved || slow) { unsaved = slow = ""; tellKept(); }
 };
 const notKept = (e: Error) => { unsaved = `New jobs are only in memory for now, as they could not be saved: ${e.message}`; tellKept(); };
 const keepList = () => { void inLine(() => saveList()).catch(notKept); };
-/** The job that runs is written down too, for the case that the app ends before it does. `step`: one with an effect that is about to go out. */
-const keepRunning = (j: Work, step = "") => inLine(async () => { if (j === job && busy() && j.state.status !== "open") await store().running(listed(j), step); }).catch(notKept);
+/** The job that runs is written down too, for the case that the app ends before it does, with the step that has no outcome yet. The job does not wait long for that, so the person is told when it takes long. */
+function keepRunning(j: Work) {
+  let over = false; const late = setTimeout(() => { over = true; slow = "Saving takes long. If HangarDive closes now, the latest step may be missing from the list."; tellKept(); }, 2000);
+  return inLine(async () => { if (j === job && busy() && j.state.status !== "open") await store().running(listed(j), j.openStep); })
+    .then(() => { if (!over && slow) { slow = ""; tellKept(); } }, notKept).finally(() => clearTimeout(late));
+}
 function changed() {
   const s = job?.state;
   if (s && (!busy() || s.status === "open")) { const at = `${s.id} ${s.status} ${s.steps.length}`; if (at !== written) { written = at; keepList(); } }
@@ -267,11 +272,16 @@ async function remove(id: unknown) {
   });
   send("past", past); changed();
 }
-/** Moves a job that has ended from the list to the archive, where it stays until it is deleted. Nothing is lost if saving fails: it is tried again. */
-function archive(id: unknown) {
-  if (job?.state.id === id) { if (busy()) throw new Error("This job still runs. Finish or stop it first."); past = [listed(job!), ...past]; job = null; last = null; }
-  past = past.map((p) => (p.id === id ? { ...p, archived: true } : p));
-  keepList(); send("past", past); changed();
+/** Moves a job that has ended from the list to the archive, where it stays until it is deleted. */
+async function archive(id: unknown) {
+  if (job?.state.id === id && busy()) throw new Error("This job still runs. Finish or stop it first.");
+  // As with deleting: first on disk, then in the list, so that what is shown as archived stays archived.
+  await inLine(async () => {
+    try { await saveList(undefined, id); } catch (e) { throw new Error(`The job was not archived, as the list could not be saved: ${(e as Error).message}`); }
+    if (job?.state.id === id) { past = [listed(job!), ...past]; job = null; last = null; }
+    past = past.map((p) => (p.id === id ? { ...p, archived: true } : p));
+  });
+  send("past", past); changed();
 }
 let preparing = false;      // the one job slot is taken while the machine of a job is still being prepared
 const free = () => { if (closing) throw new Error("HangarDive is closing."); if (busy() || preparing) throw new Error("Another job is still running."); };
@@ -300,7 +310,7 @@ function start(title: string, plan: Planner, second: Judge | null = null, online
   free(); const missing = noImage(); if (missing) throw new Error(missing);
   const dial = dialFor(space.browser);                      // as it is now, for the whole job
   return begin(() => {
-    const made: Job = new Job(title, () => startVm(place, online ? new Relay((h, ok, port) => made.contacted(ok ? h : `${h.includes(":") ? `[${h}]` : h}:${port}`, ok), dial) : undefined), plan, undefined, undefined, second, online, { ...extra(space.id, space), client, mode, linger: linger(), keepStep: (step) => keepRunning(made, step) }); within.set(made, space);
+    const made: Job = new Job(title, () => startVm(place, online ? new Relay((h, ok, port) => made.contacted(ok ? h : `${h.includes(":") ? `[${h}]` : h}:${port}`, ok), dial) : undefined), plan, undefined, undefined, second, online, { ...extra(space.id, space), client, mode, linger: linger(), keepStep: () => keepRunning(made) }); within.set(made, space);
     // A frozen VM is rare and hard to provoke. Its kernel's last words are kept; pages are never in there.
     made.on("frozen", () => { try { copyFileSync(join(place.work, "console.log"), join(place.work, `frozen-${Date.now()}.log`)); } catch { /* no log */ } });
     return made;
@@ -360,7 +370,7 @@ function startWords(what: string, roles: Roles, by: Caller | null, space: Worksp
     const { lease, parts, spec, stop } = desktop;
     let machine: Machine | undefined, refused = false, got: Lease | undefined; void lease.then((l) => { got = l; }, () => {});
     const run: Start = (o) => desktop.start({ ...o, seen: (target, ok) => { refused ||= !ok; now?.contacted(target, ok); } });
-    try { now = begin(() => { const made = new parts.DesktopJob(what, () => (machine = later(lease.then((l) => { if (stop.signal.aborted) { l.drop(); throw new Error("stopped"); } return l.start(run); }), () => stop.abort())), parts.loopWith(() => using.roles.acts, () => limits(spec.network, refused)), undefined, undefined, second, () => parts.startReader(place), { words: extra().words, client, mode, linger: linger(), keepStep: (step) => keepRunning(made, step) }); on.set(made, { spec, name: spec.name, keep: spec.after === "keep", trouble: () => got?.trouble() ?? "" }); return made; }); }
+    try { now = begin(() => { const made = new parts.DesktopJob(what, () => (machine = later(lease.then((l) => { if (stop.signal.aborted) { l.drop(); throw new Error("stopped"); } return l.start(run); }), () => stop.abort())), parts.loopWith(() => using.roles.acts, () => limits(spec.network, refused)), undefined, undefined, second, () => parts.startReader(place), { words: extra().words, client, mode, linger: linger(), keepStep: () => keepRunning(made) }); on.set(made, { spec, name: spec.name, keep: spec.after === "keep", trouble: () => got?.trouble() ?? "" }); return made; }); }
     catch (e) { machine?.end(); stop.abort(); void lease.then((l) => l.drop(), () => {}); throw e; }
     dropped = now.finished.then(() => lease.then((l) => l.drop(), () => {})).then(keepList);                // a job that never started its machine. Then whether the copy is gone is written down
   } else now = start(what, plan, second, !process.env.HANGARDIVE_TEST_PAGE, client, mode, space);
@@ -616,6 +626,7 @@ else {
     handle("forget", () => job?.forget());
     handle("instruct", (text: unknown, id: unknown) => job?.state.id === id && job!.instruct(String(text)));
     if (process.platform === "darwin") bridge = new Bridge(join(app.getPath("userData"), "mcp"), { allowed, known, check,
+      kept: (id) => newest<{ id: string; archived?: boolean }>([...(job ? [job.state] : []), ...past]).some((p) => p.id === id),
       mayAdd: (who, j) => mayAdd(who, on.get(j)?.spec.id, within.get(j)?.id, desk.store, spaceOf),
       mayAll: (who, agreed, j) => { const w = within.get(j), now = w?.id ? spaceOf(w.id) : undefined; return w?.id ? !!now && now.others.some((g) => g.id === who.id && mayAll(who, g.agreed, now)) : mayAll(who, agreed); }, start: async (task, client, agreed, machine, space, gone) => {
       const roles = await rolesForJob(), changed = CHANGED;

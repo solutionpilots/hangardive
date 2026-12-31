@@ -101,10 +101,15 @@ export abstract class Work extends EventEmitter {
     if (change.answer !== undefined) this.state.times = { started: this.state.times!.started, ...(change.answer ? { answered: Date.now() } : {}) };
     Object.assign(this.state, change); this.emit("state", this.state);
   }
+  private onWay = ""; private doubt = "";
+  /** A step with an effect of which nobody knows the outcome yet, or ever will. Each time the job is written down, this goes with it. */
+  get openStep() { return this.onWay || this.doubt; }
+  /** The step on its way has its outcome. `doubtful`: the job goes on, but nobody knows whether that step happened. */
+  protected settle(doubtful = "") { this.onWay = ""; if (doubtful) this.doubt = doubtful; }
   /** Before a step with an effect goes out, it is written down, for the case that the app ends now. No job waits long for that, and Stop not at all. */
   protected async keepStep(step: string) {
-    if (!this.extra.keepStep) return; const done = new AbortController();
-    try { await Promise.race([this.extra.keepStep(this.forPerson(step)), sleep(2000, undefined, { signal: AbortSignal.any([done.signal, this.ended.signal]) })]); }
+    this.onWay = this.forPerson(step); if (!this.extra.keepStep) return; const done = new AbortController();
+    try { await Promise.race([this.extra.keepStep(this.openStep), sleep(2000, undefined, { signal: AbortSignal.any([done.signal, this.ended.signal]) })]); }
     catch { /* the job goes on; the app says that it cannot save */ } finally { done.abort(); }
   }
 
@@ -220,7 +225,7 @@ export abstract class Work extends EventEmitter {
       if (this.over || !back) return;
       // They think it arrived. So they stay in control, see the notice, and hand back again.
       if (this.missed) { this.missed = 0; return this.set({ status: "takeover" }); }
-      this.back = null; this.looked();
+      this.back = null; this.onWay = this.doubt = ""; this.looked();
       this.set({ status: "running", notice: "" });
       back();
     });

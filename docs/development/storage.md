@@ -10,7 +10,7 @@ There is one store for jobs, `src/app/history.ts`. Features that keep jobs or po
 | How long | the last 30 jobs across all workspaces, with no time limit. Archived jobs do not count and stay until they are deleted |
 | Deleting | the content is only with the job and goes with it. Backups the person makes, such as Time Machine, are not changed |
 | Secrets | values that a saved login filled in and common forms of keys and tokens are replaced. Not every secret is found |
-| Other programs | after a restart the app shows them no earlier jobs. Until then, deleting a job ends their access to it. Keys and tokens are replaced in their results, too |
+| Other programs | after a restart the app shows them no earlier jobs. Until then, their access to a job ends when it is deleted or is no longer among the jobs that are kept. Keys and tokens are replaced in their results, too |
 
 ## Three states
 
@@ -29,10 +29,11 @@ A job that was cut off has no `ended`, and nobody has checked its machine.
 | `jobs` | the list, written when a job gives an answer or ends, and when one is deleted |
 | `jobs.running-ID` | the job that runs, as it is to be read if the app ends now |
 | `jobs.unreadable-N` | a list that could not be read, tried again at every start |
+| `jobs.deleted` | the ids of jobs deleted while such a list is there, so that they do not come back with it. Not encrypted, an id says nothing. Gone with the last such list |
 
 Each is written beside itself first and then moved into place.
 
-The entry of a running job is written at the start, after each step, when the job goes on after an answer, and before a step with an effect goes out. That step waits until it is written, at most two seconds. On a machine that is every step the person was asked about or the second model did not find harmless. The entry goes away once the list has the job with its end. If it is there at a start, the app ended first: the job comes into the list as **Outcome unclear** with that step, or as **Failed** if no step was on its way, and the person is told to check before repeating anything.
+The entry of a running job is written at the start, after each step, when the job goes on after an answer, and before a step with an effect goes out. That step waits until it is written, at most two seconds. If writing takes longer, the step goes out and the app says so. A step stays in the entry until its outcome is known, also when the person adds an instruction meanwhile. One whose page did not open stays until the job ends or the person takes over and gives back. On a machine that is every step the person was asked about or the second model did not find harmless. The entry goes away once the list has the job with its end. Each entry has a random number, and the list that replaces it names that number: if the app ends before the entry is removed, the list counts. If it is there at a start, the app ended first: the job comes into the list as **Outcome unclear** with that step, or as **Failed** if no step was on its way, and the person is told to check before repeating anything.
 
 Versions before 0.4.0 kept no list. Lists of 0.4.0 have no times and no models and are read as they are.
 
