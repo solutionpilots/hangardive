@@ -75,3 +75,16 @@ When a new version of HangarDive builds the ready Linux desktop differently, the
 If a machine cannot be read, or its disk is missing, the page says so and shows you its folder. It also shows files in a machine’s folder that are not used, for example after a step that was cut short. HangarDive never deletes either.
 
 **Delete** moves the machine to the Trash. Its space is free once you empty the Trash. The file that the ready Linux desktop is copied from stays in the app's folder, so that the next one is there at once, until a newer version is built.
+
+## Space used
+
+At the end of the Machines page you see what takes space on your Mac, and what you can remove. Copies on a Mac share the parts they have in common, so all together can take less than the numbers say.
+
+| What | Can it go? |
+|---|---|
+| Browser machine | No, every job in the browser starts from it |
+| Copies for jobs and new machines | No, they are in use. HangarDive deletes them when they are done |
+| Left-over copy of the browser machine | Yes. HangarDive deletes it at its start once it is sure that nothing uses it. Where it cannot tell, or cannot delete it, it says so: restart your Mac, then delete it with **Show in Finder**. If it says that something else is in it, look at that first |
+| Linux desktop for new machines | Yes, with **Show in Finder**, while no new desktop is being prepared. Your machines stay. The next new desktop is built again, with a download |
+| A machine | With **Delete** on its card, if you no longer need what is in it |
+| Restore points of a machine | Yes, with **Show in Finder**, if you do not want to go back. Each is a folder with a long number as its name. If you put files of your own there, take them out first. The machine stays. Not while it is in use |

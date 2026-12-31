@@ -430,13 +430,14 @@ export function machineChannels(desk: MachineDesk) {
   const view = () => ({ ...desk.view(), browser: more.browser });
   handle("machines", view);
   handle("target", (typed) => lookTarget(typed));
+  handle("storage", () => desk.space());
   handle("browser", async (x: any) => { await settle(Object.keys(x ?? {}).map((k) => `browser ${k}`), () => {
     const next = { ...more.browser };
     if (x?.network !== undefined) { if (!forBrowser(x.network)) throw new Error("There is no such choice for the browser."); next.mode = x.network; }
     if (x?.targets !== undefined) { if (!Array.isArray(x.targets) || x.targets.length > MOST) throw new Error(`The browser can have at most ${MOST} targets.`); next.only = changedList(next.only, x.seen, readTargets(x.targets.map(readTarget))); }
     return { asks: more.mode === "all" && widens(more.browser, next, true) ? [allBrowser(next, more.base.stay)] : [], save: () => save(settings, keys, { ...more, browser: next }) };
   }); return view(); });
-  for (const name of ["add", "update", "share", "setUp", "show", "restore", "eject", "attach", "reveal", "log", "remove"] as const)
+  for (const name of ["add", "update", "share", "setUp", "show", "restore", "eject", "attach", "reveal", "showSpace", "log", "remove"] as const)
     handle(`machine-${name}`, async (...a) => { await (desk[name] as (...a: unknown[]) => unknown)(...a); return view(); });
 }
 /** The "Updates" page. `restart` says why not, if something still runs. `browser`: how old the browser's machine is. */

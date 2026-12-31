@@ -1,8 +1,10 @@
 // What the two windows can do with the machines. The store keeps the files; the person is asked here. Nothing in here is reachable for other programs.
 import { app, dialog, shell, type BrowserWindow, type MessageBoxOptions, type OpenDialogOptions } from "electron";
 import { basename, extname, join } from "node:path";
+import { sweepCopies, type Swept } from "../platform/copies.ts";
 import { buildDesktop, desktopImage, desktopLog, desktopState, stopBuilding, sweepBuilds, type Progress } from "../platform/image-mac.ts";
 import { sweepHelpers } from "../platform/machine-mac.ts";
+import { spaceUsed } from "../platform/space.ts";
 import { LIMITS, Machines, type Lost, type Source, type Start } from "../platform/machines.ts";
 import { allowAll, reach, wider } from "./mode.ts";
 import { settle } from "./settings.ts";
@@ -28,7 +30,8 @@ export const openLog = async (path: string) => { if (path && await shell.openPat
 export function machineDesk(place: Place, userData: string, o: { driver: () => Promise<Start>; window: () => BrowserWindow | null; changed: () => void; progress?: (now: Progress) => void }) {
   // The app's own code, programs and work files are never a shared folder, like its data.
   const own = [place.root, place.bin, place.work, app.isPackaged ? join(process.resourcesPath, "..", "..") : ""].filter(Boolean);
-  const sweep = () => { const builds = sweepBuilds(place), helpers = sweepHelpers(); return builds || helpers; };
+  let swept: Swept = { left: false, stuck: [], unclear: [], more: [] };        // the copies for browser jobs, at the last look
+  const sweep = () => { const builds = sweepBuilds(place), helpers = sweepHelpers(), copies = swept = sweepCopies(place.work); return builds || helpers || copies.left; };
   const store = new Machines(join(userData, "machines"), { own, sweep, trash: (path) => shell.trashItem(path), changed: () => o.changed() });
   store.recover();
   const open = new Map<string, { machine: Machine; done: Promise<unknown> }>();     // machines in a "Set up" window
@@ -39,6 +42,10 @@ export function machineDesk(place: Place, userData: string, o: { driver: () => P
     damaged: store.damaged().map((path) => basename(path)), spare: store.spare().map(({ id, name }) => ({ id, name })), desktop: desktopState(place),
     working, far, problem, log: !!log, limits: LIMITS,
   });
+  const used = () => {
+    try { return spaceUsed(place.work, store.folder, store.list(), { swept, busy: !!working }); }
+    catch { throw new Error("HangarDive cannot read what takes space right now."); }       // the reason would name a path
+  };
   const ask = (q: MessageBoxOptions) => { const w = o.window(); return w ? dialog.showMessageBox(w, q) : dialog.showMessageBox(q); };
   const choose = async (q: OpenDialogOptions) => { const w = o.window(), r = await (w ? dialog.showOpenDialog(w, q) : dialog.showOpenDialog(q)); return r.canceled ? "" : r.filePaths[0] ?? ""; };
 
@@ -98,6 +105,10 @@ export function machineDesk(place: Place, userData: string, o: { driver: () => P
 
   return {
     store, view, desktop,
+    /** What takes space. The window gets no paths, only whether something can be shown. */
+    space: () => used().map(({ path, ...row }) => ({ ...row, show: !!path })),
+    /** Shows one of these rows in the Finder. */
+    showSpace: (id: unknown) => { const path = used().find((r) => r.id === id)?.path; if (path) shell.showItemInFolder(path); },
     setUp: async (id: unknown, net: unknown = "off") => { await setUp(String(id), String(net)); },
     /** Brings the window of a machine that is being set up to the front. */
     show: async (id: unknown) => { await open.get(String(id))?.machine.show(true); },
