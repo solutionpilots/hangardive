@@ -77,7 +77,7 @@ $("t-new").onclick = () => edit({ id: "", name: "", text: "", want: "", columns:
 window.templateAgain = (q) => { dialog.showModal(); fillIn({ id: q.id, ...q.template }, q.template.values, q.id); };
 $("t-close").onclick = () => dialog.close();
 $("open-templates").onclick = () => { dialog.showModal(); void list(); };
-$("keep").onclick = async () => {
+$("to-template").onclick = async () => {
   const id = chosen; dialog.showModal(); await list();
   try { edit(await window.hangardive.templateFrom(id)); } catch (x) { problem(x); }
 };

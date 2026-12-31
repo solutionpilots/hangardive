@@ -18,6 +18,8 @@ contextBridge.exposeInMainWorld("hangardive", {
   instruct: (text, id) => ipcRenderer.invoke("instruct", text, id),
   queue: () => ipcRenderer.invoke("queue"),
   unqueue: (id) => ipcRenderer.invoke("unqueue", id),
+  moveQueued: (id, up) => ipcRenderer.invoke("queue-move", id, up), pauseQueue: (on) => ipcRenderer.invoke("queue-pause", on),
+  checked: (id) => ipcRenderer.invoke("queue-checked", id), keepPage: (on) => ipcRenderer.invoke("queue-keep", on),
   onQueue: (f) => ipcRenderer.on("queue", (_, q) => f(q)),
   templates: () => ipcRenderer.invoke("templates"), templateSave: (t) => ipcRenderer.invoke("template-save", t), templateRemove: (id) => ipcRenderer.invoke("template-remove", id), templateFrom: (job) => ipcRenderer.invoke("template-from", job),
   templatePreview: (id, values) => ipcRenderer.invoke("template-preview", id, values), templateStart: (id, values, shown, replaces) => ipcRenderer.invoke("template-start", id, values, shown, replaces),

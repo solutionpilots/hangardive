@@ -160,7 +160,7 @@ test("a template is saved, filled in and started with its own models, asks as us
   heard.length = 0; await d.locator("#t-start").click(); await status(/Waiting for approval/); assert.equal(await d.isVisible(), false);      // nothing is approved by a template
   assert.equal(heard[0].model, "two"); assert.ok(heard.every((h) => h.job.startsWith("Pay the invoice of Acme\nToday is ")));
   await win.click("#yes"); await win.waitForFunction(() => /Missing: the table with Date, Amount\./.test(document.getElementById("missing")!.textContent!)); await shot(win, "template-answer");
-  await win.click("#keep"); await d.locator("#t-edit").waitFor(); assert.equal(await d.locator("#t-text").inputValue(), "Pay the invoice of Acme"); assert.equal(await d.locator("#t-columns").inputValue(), "Date, Amount");
+  await win.click("#to-template"); await d.locator("#t-edit").waitFor(); assert.equal(await d.locator("#t-text").inputValue(), "Pay the invoice of Acme"); assert.equal(await d.locator("#t-columns").inputValue(), "Date, Amount");
   assert.equal(await d.locator("#t-acts").inputValue(), JSON.stringify(["local", "two"])); assert.equal(await d.locator("#t-place").inputValue(), "browser"); await d.locator(".back:visible").click(); await d.locator("#t-close").click();
   // While another job runs, it waits its turn and keeps its own models. This is the start without the window that shows it.
   await win.click("#fresh"); await win.click("#machine"); await win.locator(".places button", { hasText: "Browser" }).first().click(); await win.fill("#what", "Pay the invoice"); await win.click("#go"); await status(/Waiting for approval/);

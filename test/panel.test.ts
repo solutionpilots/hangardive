@@ -93,7 +93,7 @@ test("the big window: allowed for the job says what that covers, and with everyt
   try {
     await win.addInitScript(() => {
       const quiet = () => {}, w = window as any; w.replies = [];
-      w.hangardive = new Proxy({ onState: (f: unknown) => { w.sendState = f; }, image: async () => ({ state: "ready" }), machines: async () => ({ machines: [], spaces: [] }), models: async () => ({ providers: [], text: "Local.", mode: "all", newSites: true }), past: async () => [], queue: async () => [], kept: async () => "", state: async () => null, update: async () => ({}), offer: async () => null, reply: async (...a: unknown[]) => { w.replies.push(a); return true; } } as any, { get: (t, k) => t[k] ?? quiet });
+      w.hangardive = new Proxy({ onState: (f: unknown) => { w.sendState = f; }, image: async () => ({ state: "ready" }), machines: async () => ({ machines: [], spaces: [] }), models: async () => ({ providers: [], text: "Local.", mode: "all", newSites: true }), past: async () => [], queue: async () => ({ jobs: [], paused: false, keep: false, unclear: [] }), kept: async () => "", state: async () => null, update: async () => ({}), offer: async () => null, reply: async (...a: unknown[]) => { w.replies.push(a); return true; } } as any, { get: (t, k) => t[k] ?? quiet });
     });
     await win.goto(pathToFileURL(resolve("src/app/window.html")).href);
     await win.waitForFunction(() => document.getElementById("models")!.textContent !== ""); assert.equal(await win.textContent("#models"), "Local. Everything is allowed, text to new websites too. Saved logins may still ask.");
@@ -209,7 +209,7 @@ test("the window: a refused address can be added quietly, and its button stays w
   try {
     await win.addInitScript(() => {
       const quiet = () => {}, w = window as any; w.added = []; w.say = "";
-      w.hangardive = new Proxy({ onState: (f: unknown) => { w.sendState = f; }, image: async () => ({ state: "ready" }), machines: async () => ({ machines: [], spaces: [] }), models: async () => ({ providers: [], text: "Local.", mode: "usual" }), past: async () => [], queue: async () => [], kept: async () => "", state: async () => null, update: async () => ({}), offer: async () => null,
+      w.hangardive = new Proxy({ onState: (f: unknown) => { w.sendState = f; }, image: async () => ({ state: "ready" }), machines: async () => ({ machines: [], spaces: [] }), models: async () => ({ providers: [], text: "Local.", mode: "usual" }), past: async () => [], queue: async () => ({ jobs: [], paused: false, keep: false, unclear: [] }), kept: async () => "", state: async () => null, update: async () => ({}), offer: async () => null,
         addRefused: async (...a: unknown[]) => { w.added.push(a); w.meanwhile?.(); return w.say; } } as any, { get: (t, k) => t[k] ?? quiet });
     });
     await win.goto(pathToFileURL(resolve("src/app/window.html")).href);

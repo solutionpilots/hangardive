@@ -1,9 +1,14 @@
 // Job templates: a job with fields to fill in, the place and the two models it runs with, and what its result should be.
 // Nothing about approvals, passwords or limits is ever part of one. Nothing in here knows Electron or the operating system.
 import type { Role } from "./models.ts";
+import type { Mode } from "./rules.ts";
 
 /** `place`: "" the browser with "Default", "space:…" another workspace, else a saved machine; `placeName` for when it is gone. `columns`: of the table the result should be, else none. */
 export type Template = { id: string; name: string; text: string; place: string; placeName: string; acts: Role; checks: Role; want: string; columns: string[] };
+/** How much a job asks, as the person saw it before Start. */
+export type Asks = { mode: Mode; newSites: boolean };
+/** A job from a template: the template as it was at Start, what was filled in, and how much it asks. `day`: only if the date is not that of the start. */
+export type From = { t: Template; values: Record<string, unknown>; asks: Asks; day?: Date };
 export const MOST = 100, LONGEST_JOB = 4000;
 
 const clean = (x: unknown) => (typeof x === "string" ? x : "").replace(/[^\P{Cc}\n\t]|\p{Cf}/gu, "").trim();
