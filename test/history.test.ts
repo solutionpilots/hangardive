@@ -52,6 +52,17 @@ test("a folder that cannot be listed costs nothing", { skip: process.getuid?.() 
     await p.start().save([job("a")]); chmodSync(p.dir, 0o300); const l = await p.start().load(); chmodSync(p.dir, 0o700); assert.deepEqual([ids(l), l.lost], [["a"], true]);
   } finally { chmodSync(p.dir, 0o700); p.end(); }
 });
+test("what a list holds already is known also if the folder cannot be listed, or if that list was put aside itself", async () => {
+  const sealed = (x: unknown) => "sealed" + JSON.stringify(x), both = { jobs: [job("b"), job("a")], holds: ["jobs.unreadable-1"] };
+  let p = place(); try {
+    writeFileSync(join(p.dir, "jobs"), sealed(both)); writeFileSync(join(p.dir, "jobs.unreadable-1"), sealed([job("a")]));
+    chmodSync(p.dir, 0o300); const s = p.start(); assert.deepEqual(ids(await s.load()), ["b", "a"]); chmodSync(p.dir, 0o700); await s.save([job("b")], true); assert.deepEqual(p.files(), ["jobs"]); assert.deepEqual(ids(await p.start().load()), ["b"]);
+  } finally { chmodSync(p.dir, 0o700); p.end(); }
+  p = place(); try {
+    writeFileSync(join(p.dir, "jobs.unreadable-2"), sealed({ ...both, jobs: [job("b")] })); writeFileSync(join(p.dir, "jobs.unreadable-1"), sealed([job("a")]));
+    assert.deepEqual(ids(await p.start().load()), ["b"]); assert.deepEqual(p.files(), ["jobs"]);
+  } finally { p.end(); }
+});
 test("no more than 30 jobs, and none twice", async () => {
   const p = place(); try {
     await p.start().save(Array.from({ length: 20 }, (_, i) => job(`x${i}`))); writeFileSync(join(p.dir, "jobs.unreadable-1"), "sealed" + JSON.stringify([job("x3"), ...Array.from({ length: 25 }, (_, i) => job(`y${i}`))]));
