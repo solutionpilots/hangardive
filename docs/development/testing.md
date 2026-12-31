@@ -65,7 +65,9 @@ To measure a pair, run it at night with nothing else on the Mac, after `scripts/
 test/jobs/local.sh qwen3.8:latest d3.1-nano:latest 3
 ```
 
-It starts only with 70 % of the memory free and no model loaded, stops below 25 % free or with 4 GB more swap, and unloads both models at the end. It holds `/tmp/hd-uitest.lock` all the time, so no app or machine tests run beside it. The results stay in `.work/`.
+It talks to the Ollama at `127.0.0.1:11434` only. It starts only with 70 % of the memory free and no model loaded, and stops below 25 % free, at 4 GB more swap or when it cannot read either. When it ends, it first ends all of its processes and then unloads the models it loaded. It holds `/tmp/hd-uitest.lock` all the time. `npm run test:app` and `test:vm` do not take that lock by themselves, so whoever runs them on this Mac takes it first.
+
+The results stay in `.work/`, with the digest of both models, the most each took while loaded, the least memory free, and `desktop` and `full`. Only a run with `full` set to true counts for `PAIRS`: every job has a result, those on the desktop too.
 
 **A failure that somebody reports becomes a new case**: rebuild the page that caused it as simply as possible in `cases.ts`, without anything private, say in code what the right result is, and write the two courses.
 

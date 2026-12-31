@@ -19,7 +19,7 @@ import { BOTH, Bridge, mayAdd, type Caller } from "./bridge.ts";
 import { Queue, type Waiting } from "./queue.ts";
 import type { Check } from "../mcp/tools.ts";
 import { granted, jobText, type Workspace } from "../core/workspaces.ts";
-import { allOf, allowClient, allowIn, answerOffer, autoUpdate, choices, chooseRole, extra, isAllowed, keyless, known, lock, lookForModels, keepPage, keepsPage, machineChannels, mayAll, offer, openSettings, panelWanted, poses, priced, spaceNamed, spaceOf, spacesShown, settingsWindow, tellSettings, unlock, modelFor, rolesChosen, rolesForJob, settingsChannels, startSettings, updateChannels, addRefused, offers } from "./settings.ts";
+import { allOf, allowClient, allowIn, answerOffer, autoUpdate, choices, chooseRole, extra, isAllowed, keyless, known, lock, lookForModels, keepPage, keepsPage, machineChannels, mayAll, offer, openSettings, panelWanted, poses, priced, spaceNamed, spaceOf, spacesShown, settingsWindow, tellSettings, unlock, modelFor, rolesChosen, rolesForJob, settingsChannels, startSettings, updateChannels, addRefused, offers, stopLoading } from "./settings.ts";
 import { Updates } from "./updates.ts";
 import { jobList, newest, type Listed } from "./history.ts";
 import { openReport, startReport } from "./report.ts";
@@ -535,6 +535,7 @@ else {
   app.on("before-quit", (e) => {
     if (!leaving && !closing && queue.list.length) { e.preventDefault(); void sureToQuit(); return; }
     if (!leaving) closing = true;
+    stopLoading();      // a download of local models does not hold up quitting, and sets nothing any more
     if (leaving || done || (!quitting && !busy() && !desk?.pending() && !isBuilding() && !saving)) return;
     e.preventDefault();
     if (quitting) return;                                    // asked again: it still waits

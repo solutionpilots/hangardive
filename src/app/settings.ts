@@ -23,9 +23,9 @@ import type { MachineDesk } from "./machines.ts";
 import type { Updates } from "./updates.ts";
 import type { Model } from "../core/engine.ts";
 import { pathToFileURL } from "node:url";
-import { fetchPair, installed, offerFor, PAIRS, size, type Pair, type Want } from "../core/local.ts";
+import { fetchPair, installed, offerFor, PAIRS, size, verify, type Pair, type Want } from "../core/local.ts";
 import { connect, goesBy, nameOf, programs } from "../platform/programs-mac.ts";
-import { DEFAULTS, explain, findOut, isLocal, priceOf, sendsCost, listModels, readProvider, readSettings, readTyped, readUrl, sameServer, STYLES, suggest, tryModel, warnings, withNames, sameModel, type Provider, type Role, type Settings } from "../core/models.ts";
+import { DEFAULTS, explain, findOut, isLocal, priceOf, sendsCost, listModels, readProvider, readSettings, readTyped, readUrl, sameServer, STYLES, suggest, tryModel, warnings, withNames, type Provider, type Role, type Settings } from "../core/models.ts";
 
 let more: More = FRESH, place: Place;
 const page = join(import.meta.dirname, "settings.html");
@@ -97,6 +97,14 @@ export const spacesShown = () => more.spaces.map((w) => ({ id: w.id, name: w.nam
 /** What the main window needs to choose the two models. */
 export const choices = (now: { acts: Role; checks: Role } | null = null, space = "") => ({ warnings: warnings({ ...settings, ...(now ?? rolesIn(space)) }), acts: rolesIn(space).acts, checks: rolesIn(space).checks, providers: settings.providers.filter((p) => usable(p)).map(({ id, name, models, decides }) => ({ id, name, models, decides: decides ?? [] })) });
 
+/** What a list that just came in makes of a provider. */
+function updated(now: Provider, got: Awaited<ReturnType<typeof listModels>>): Provider {
+  // What Ollama passes on stays known until Ollama itself says otherwise.
+  const cloud = { ...Object.fromEntries(Object.entries(now.cloud ?? {}).filter(([m]) => got.style !== "ollama" || !got.models.includes(m))), ...got.cloud };
+  // One that was chosen to act stays able to, whatever the list says today: a choice must not go away by itself. If it really cannot act any more, the job says so.
+  const kept = chosenOf(now.id), acting = [settings, ...more.spaces.map((w) => w.models)].flatMap((r) => (r?.acts?.provider === now.id ? [r.acts.model] : [])), decides = [...new Set([...(got.decides ?? []).filter((m) => !acting.includes(m)), ...(now.decides ?? []).filter((m) => kept.includes(m) || !got.decides?.length && got.models.includes(m))])];
+  return readProvider(got.models.length ? { ...now, style: got.style ?? now.style, models: withNames(got.models, kept), decides, cloud, prices: got.prices, listed: true } : { ...now, cloud });
+}
 /** Asks one provider for its models. The answer changes only the list, and only if the provider is still the same. A chosen model stays in it. */
 async function refresh(p: Provider): Promise<string> {
   let got: Awaited<ReturnType<typeof listModels>>, key = ""; const by = keys[p.id]?.data;
@@ -104,11 +112,7 @@ async function refresh(p: Provider): Promise<string> {
   await inTurn(() => {
     const now = settings.providers.find((o) => o.id === p.id);
     if (!now || now.url !== p.url || now.style !== p.style || keys[p.id]?.data !== by) return;      // another account may have other models
-    // What Ollama passes on stays known until Ollama itself says otherwise.
-    const cloud = { ...Object.fromEntries(Object.entries(now.cloud ?? {}).filter(([m]) => got.style !== "ollama" || !got.models.includes(m))), ...got.cloud };
-    // One that was chosen to act stays able to, whatever the list says today: a choice must not go away by itself. If it really cannot act any more, the job says so.
-    const kept = chosenOf(p.id), acting = [settings, ...more.spaces.map((w) => w.models)].flatMap((r) => (r?.acts?.provider === p.id ? [r.acts.model] : [])), decides = [...new Set([...(got.decides ?? []).filter((m) => !acting.includes(m)), ...(now.decides ?? []).filter((m) => kept.includes(m) || !got.decides?.length && got.models.includes(m))])];
-    const next = readProvider(got.models.length ? { ...now, style: got.style ?? now.style, models: withNames(got.models, kept), decides, cloud, prices: got.prices, listed: true } : { ...now, cloud });
+    const next = updated(now, got);
     if (JSON.stringify(next) !== JSON.stringify(now)) save(filled(readSettings({ ...settings, providers: settings.providers.map((o) => (o === now ? next : o)) })), keys);
   })();
   return got.models.length ? "" : "The provider named no usable models.";
@@ -138,37 +142,42 @@ let loading: { stop: AbortController; view: Local } | null = null, ended = IDLE,
 /** Where Ollama keeps its models, unless the person moved them. */
 const freeSpace = () => { const own = join(homedir(), ".ollama"), s = statfsSync(existsSync(own) ? own : homedir()); return s.bavail * s.bsize; };
 async function lookLocal(): Promise<{ view: Local; pair?: Pair; missing?: Want[] }> {
-  const no = (why: string) => ({ view: { state: "no" as const, text: why, button: "Check Again" } });
+  const no = (why: string) => ({ view: { state: "no" as const, text: why, button: PAIRS.length ? "Check Again" : "" } });      // without a pair another look says the same
   const first = offerFor(PAIRS, totalmem(), Infinity, []); if ("why" in first) return no(first.why);      // without asking anybody
   const found = OLLAMA && isLocal(OLLAMA) ? await installed(OLLAMA) : null;
   if (!found) return { view: { state: "ollama", text: "Ollama is not running. Get it, or open it if you have it. HangarDive then goes on by itself.", button: "Get Ollama" } };
   const o = offerFor(PAIRS, totalmem(), freeSpace(), found); if ("why" in o) return no(o.why);
   const { pair, missing, bytes, replaces } = o;
-  const text = `${pair.acts.model} as Agent, ${pair.checks.model} for Checked by. ${bytes ? `Download: ${size(bytes)}.` : "Both are on this Mac already."} While a job runs, the models and the machine take about ${Math.round(pair.takes / 2 ** 30)} GB of memory.${replaces.length ? ` The download replaces your version of ${replaces.join(" and ")}.` : ""}`;
-  return { pair, missing, view: { state: "offer", text, button: bytes ? "Download and Use" : "Use These", key: JSON.stringify([pair.acts, pair.checks, missing.map((w) => w.model)]) } };
+  const text = `${pair.acts.model} as Agent, ${pair.checks.model} for Checked by. ${bytes ? `Download: ${size(bytes)}.` : "Both are on this Mac already."} While a job runs, the models and the machine take about ${Math.round(pair.takes / 2 ** 30)} GB of memory.${replaces.length ? ` The download replaces your version of ${replaces.join(" and ")}.` : ""} Jobs that are still waiting with the models chosen above then have to be sent again.`;
+  // The key holds what Ollama has of the two, so that whatever changes there makes a new offer.
+  const there = [pair.acts, pair.checks].map((w) => found.find((f) => f.model === w.model)?.digest ?? null);
+  return { pair, missing, view: { state: "offer", text, button: bytes ? "Download and Use" : "Use These", key: JSON.stringify([pair.acts, pair.checks, there]) } };
 }
-/** Loads the offer the person agreed to and sets both models. What they choose meanwhile stays. */
+/** Stops a download. Nothing of it reaches the settings. */
+export const stopLoading = () => loading?.stop.abort();
+/** Loads the offer the person agreed to and sets both models. What they choose meanwhile stays.
+ *  Provider, list and roles are written in one step at the very end: whatever ends it before leaves the settings as they were. */
 async function getLocal(key: unknown): Promise<Local> {
   const { view, pair, missing } = await lookLocal();
-  if (loading || !pair || view.key !== key) throw new Error("What is offered has changed. Look at it again.");
+  if (loading) return loading.view;      // pressed again: what goes on is shown, with its Stop
+  if (!pair || view.key !== key) return view.state === "offer" ? { ...view, text: `Something changed since you looked. ${view.text}` } : view;
   const stop = new AbortController(), before = chose, run = (loading = { stop, view: { state: "busy" as const, text: `Loading ${pair.acts.model} and ${pair.checks.model}. You can close this window.`, button: "Stop", done: 0 } });
   tellSettings("local", run.view);
   try {
     await fetchPair(OLLAMA, pair, missing!, (done) => { run.view = { ...run.view, done }; tellSettings("local", run.view); }, stop.signal);
-    const port = new URL(OLLAMA).port, there = () => settings.providers.find((p) => isLocal(p.url) && new URL(p.url).port === port);
-    if (there()) await refresh(there()!);
-    else {
-      const p: Provider = { id: settings.providers.some((o) => o.id === "ollama") ? randomUUID() : "ollama", name: "Ollama on this Mac", style: "ollama", url: `${OLLAMA}/v1`, models: [] }, got = await listModels(p, "", 10000);
-      await inTurn(() => { if (!there()) save(readSettings({ ...settings, providers: [...settings.providers, { ...p, ...got, listed: true }] }), keys); })();
-    }
+    // Only an Ollama provider at this address is used again. Its list is asked for anew, and the versions are looked at once more after it.
+    const port = new URL(OLLAMA).port, there = () => settings.providers.find((p) => p.style === "ollama" && isLocal(p.url) && new URL(p.url).port === port);
+    const fresh: Provider = { id: settings.providers.some((o) => o.id === "ollama") ? randomUUID() : "ollama", name: "Ollama on this Mac", style: "ollama", url: `${OLLAMA}/v1`, models: [] };
+    const got = await listModels(there() ?? fresh, "", 10000);
+    await verify(OLLAMA, pair);
+    if (got.style !== "ollama" || ![pair.acts, pair.checks].every((w) => got.models.includes(w.model))) throw new Error("The models are on this Mac, but Ollama’s list of them could not be read. Try again.");
     ended = await inTurn(() => {
       stop.signal.throwIfAborted();
-      const p = there(), name = (w: Want) => p?.models.find((m) => sameModel(w.model, m)), acts = p && name(pair.acts), checks = p && name(pair.checks);
-      if (chose !== before) return { state: "done", text: "The models are on this Mac. You chose others meanwhile, so choose them above if you want them.", button: "Set Up" };
-      const next = acts && checks ? readSettings({ ...settings, acts: { provider: p!.id, model: acts }, checks: { provider: p!.id, model: checks } }) : null;
-      if (!next?.acts || !next.checks) throw new Error("The models are on this Mac, but HangarDive cannot set them. Choose them above.");
+      const old = there(), p = updated(old ?? fresh, got), own = chose !== before, role = (w: Want) => ({ provider: p.id, model: w.model });
+      const next = readSettings({ ...settings, providers: old ? settings.providers.map((o) => (o === old ? p : o)) : [...settings.providers, p], ...(own ? {} : { acts: role(pair.acts), checks: role(pair.checks) }) });
+      if (!own && (!next.acts || !next.checks)) throw new Error("The models are on this Mac, but HangarDive cannot set them. Choose them above.");
       save(next, keys);
-      return { state: "done", text: `Done. ${acts} is the Agent, ${checks} is for Checked by.`, button: "Set Up" };
+      return { state: "done", text: own ? "The models are on this Mac. You chose others meanwhile, so choose them above if you want them." : `Done. ${pair.acts.model} is the Agent, ${pair.checks.model} is for Checked by.`, button: "Set Up" };
     })() as Local;
   } catch (e) { ended = stop.signal.aborted ? IDLE : { state: "failed", text: (e as Error).message, button: "Try Again" }; }
   finally { loading = null; }
@@ -658,7 +667,7 @@ export function settingsChannels(where: Place, onChange: () => void) {
     return { ...shown(), problem: now?.models.length ? "" : `The list of models could not be loaded: ${problem} You can enter names by hand.` };
   });
   handle("look", async () => { await lookForModels(true); return shown(); });
-  handle("local", async (now) => loading?.view ?? (now === true ? (await lookLocal()).view : ended));
+  handle("local", async (now) => { const seen = now === true ? (await lookLocal()).view : ended; return loading?.view ?? seen; });
   handle("local-get", getLocal);
   handle("local-stop", () => { loading?.stop.abort(); return loading?.view ?? ended; });
   handle("remove", inTurn((id) => {

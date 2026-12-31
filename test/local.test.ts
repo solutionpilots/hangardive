@@ -2,17 +2,17 @@
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import { after, before, beforeEach, test } from "node:test";
-import { fetchPair, installed, offerFor, type Pair } from "../src/core/local.ts";
+import { fetchPair, installed, offerFor, verify, type Pair } from "../src/core/local.ts";
 
 const GB = 1e9, RAM = 2 ** 30, want = (model: string, bytes: number) => ({ model, bytes, digest: `sha-${model}` });
 const pair: Pair = { acts: want("big:31b", 19 * GB), checks: want("small:latest", 3 * GB), takes: 30 * RAM, from: 48 * RAM };
 const entry = (model: string, more: object = {}) => ({ name: model, digest: `sha-${model}`, ...more });
 
-let server: Server, url = "", models: object[] = [], pulled: string[] = [], mode = "ok", hung: (() => void) | null = null;
+let server: Server, url = "", models: object[] = [], pulled: string[] = [], mode = "ok", hung: (() => void) | null = null, again: NodeJS.Timeout | undefined;
 before(async () => {
   server = createServer(async (q, r) => {
     let raw = ""; for await (const c of q) raw += c;
-    if (q.url === "/api/tags") return r.end(JSON.stringify({ models }));
+    if (q.url === "/api/tags") return r.end(JSON.stringify({ models, ...(mode === "big list" ? { more: "x".repeat(5_000_000) } : {}) }));
     if (q.url !== "/api/pull") { r.writeHead(404); return r.end(); }
     const { model } = JSON.parse(raw), size = model === pair.acts.model ? pair.acts.bytes : pair.checks.bytes; pulled.push(model);
     if (mode === "too old") { r.writeHead(412, { "content-type": "application/json" }); return r.end(JSON.stringify({ error: "this model requires a newer version of Ollama" })); }
@@ -21,6 +21,10 @@ before(async () => {
     say({ status: "pulling manifest" });
     say({ status: "pulling a", digest: "a", total: size - 1000, completed: (size - 1000) / 2 });
     if (mode === "stall") { hung = () => r.end(); return; }
+    // Answers all the time and gets no further.
+    if (mode === "repeating") { again = setInterval(() => say({ status: "pulling a", digest: "a", total: size - 1000, completed: (size - 1000) / 2 }), 20); r.on("close", () => clearInterval(again)); return; }
+    if (mode === "long line") { r.write("x".repeat(200_000)); return; }
+    if (mode === "many parts") { for (let n = 0; n < 500; n++) say({ status: "pulling", digest: `part-${n}`, total: 2, completed: 1 }); return; }
     if (mode === "full") { say({ error: "no space left on device" }); return r.end(); }
     if (mode === "cut off") return r.end();
     say({ status: "pulling a", digest: "a", total: size - 1000, completed: size - 1000 });
@@ -87,4 +91,21 @@ test("models are only loaded through an Ollama on this Mac", async () => {
     await assert.rejects(fetchPair("https://ollama.example", pair, [pair.acts], quiet, none), /this Mac/);
     assert.equal(await installed("https://ollama.example"), null); assert.equal(calls, 0);
   } finally { globalThis.fetch = real; }
+});
+
+test("only the exact name counts, not a dated one beside it", async () => {
+  const all = offerFor([pair], 64 * RAM, 500 * GB, [{ model: "big:31b-20261201", digest: "sha-big:31b", cloud: false }]) as Exclude<ReturnType<typeof offerFor>, { why: string }>;
+  assert.deepEqual(all.missing.map((m) => m.model), ["big:31b", "small:latest"]);
+  models = [entry("big:31b-20261201", { digest: "sha-big:31b" }), entry("small:latest")];
+  await assert.rejects(verify(url, pair), /another version of big:31b/);
+  models = [entry("big:31b"), entry("small:latest")]; await verify(url, pair);
+});
+
+test("loading: what Ollama sends is read only so far", async () => {
+  for (const how of ["long line", "many parts"]) { mode = how; models = []; await assert.rejects(fetchPair(url, pair, [pair.acts], quiet, AbortSignal.timeout(3000)), /sends more than HangarDive reads/, how); }
+  mode = "big list"; assert.equal(await installed(url), null);
+});
+
+test("loading that gets no further ends by itself and says why", async () => {
+  for (const how of ["stall", "repeating"]) { mode = how; models = []; await assert.rejects(fetchPair(url, pair, [pair.acts], quiet, AbortSignal.timeout(5000), 300), /has not got any further.*goes on where it stopped/, how); hung?.(); }
 });

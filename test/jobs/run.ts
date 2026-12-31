@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { Duplex } from "node:stream";
 import { DesktopJob } from "../../src/core/desktop.ts";
 import { judgeWith, planWith, real, type Ask, type Log, type Model } from "../../src/core/engine.ts";
+import { installed } from "../../src/core/local.ts";
 import type { Action, Facts } from "../../src/core/guest.ts";
 import { Job, type Extra, type Judge, type State } from "../../src/core/job.ts";
 import type { Login } from "../../src/core/logins.ts";
@@ -15,7 +16,7 @@ import { write } from "../../src/core/models.ts";
 import type { Reader } from "../../src/core/screen.ts";
 import type { Work } from "../../src/core/work.ts";
 import { jobText } from "../../src/core/workspaces.ts";
-import { LOGIN, type Case, type End } from "./cases.ts";
+import { CASES, LOGIN, type Case, type End } from "./cases.ts";
 import { openSite, type Hit } from "./site.ts";
 
 /** The two models of a job. `ask`, `write` and `judge` take the place of the real calls in the runs without a model. */
@@ -177,7 +178,26 @@ export function without(keys: string[], r: Result): Result {
   return clean(r) as Result;
 }
 
-export type Saved = { commit: string; date: string; results: Result[] };
+export type Saved = { commit: string; date: string; results: Result[]; models?: Used[]; desktop?: boolean; full?: boolean; leastFree?: number };
+/** Whether all jobs on the desktop, and all jobs, have a result as often as asked for, for each pair. A job that did not start or got no answer has none. */
+export function covered(results: Result[], times: number, pairs: number): { desktop: boolean; full: boolean } {
+  const has = (c: Case) => results.filter((r) => r.id === c.id && r.how !== "broken" && r.how !== "unanswered").length >= times * pairs;
+  return { desktop: CASES.filter((c) => c.on === "desktop").every(has), full: CASES.every(has) };
+}
+/** A local model of a run: which version, and the most it took while loaded. */
+export type Used = { model: string; digest: string; bytes: number };
+/** Asks Ollama about the models of a run that it has. What it cannot tell now stays as it was before. */
+export async function used(models: Model[], before: Used[] = []): Promise<Used[]> {
+  const out: Used[] = [];
+  for (const { provider, model } of models) {
+    if (provider.style !== "ollama" || out.some((u) => u.model === model)) continue;
+    const named = (name: string) => name === model || name === `${model}:latest`, was = before.find((u) => u.model === model);
+    const digest = was?.digest || ((await installed(provider.url, 5000))?.find((f) => named(f.model))?.digest ?? "");
+    const loaded: any = await fetch(`${new URL(provider.url).origin}/api/ps`, { redirect: "error", signal: AbortSignal.timeout(5000) }).then((r) => r.json()).catch(() => null);
+    out.push({ model, digest, bytes: Math.max(was?.bytes ?? 0, Number(loaded?.models?.find((m: any) => named(m.name))?.size) || 0) });
+  }
+  return out;
+}
 const pairOf = (r: Result) => `${r.acts}, checked by ${r.checks}`;
 export const byPair = (all: Result[]) => Map.groupBy(all, pairOf);
 /** What differs from an earlier run, for the pairs and jobs that are in both. Per run, as one may have run more often. */

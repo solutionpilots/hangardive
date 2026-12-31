@@ -271,6 +271,7 @@ test("models that changed while the last job makes room: the next one does not s
   Object.assign(process.env, { HANGARDIVE_TEST_DESKTOP: at("jobs.mjs"), HANGARDIVE_TEST_FEED: "http://127.0.0.1:9/", HANGARDIVE_WORK: files }); playElectron();
   t.after(() => g.electron.events.get("will-quit")()); // the stand-ins stay: the app looks for its text recognition a few seconds later
   (process as any).getSystemVersion = () => "26.0";
+  const ollama = playOllama(); await ollama.start(); ollama.there = false; process.env.HANGARDIVE_OLLAMA = ollama.url; t.after(() => { delete process.env.HANGARDIVE_OLLAMA; PAIRS.length = 0; ollama.close(); });
   await import("../src/app/main.ts"); await until(() => g.electron.handlers.has("instruct")); const main = g.electron.window, jobs = () => g.madeJobs as any[];
   const from = (w: any, page: string) => (name: string, ...a: unknown[]) => g.electron.handlers.get(name)({ sender: w.webContents, senderFrame: { url: pathToFileURL(resolve(page)).href } }, ...a), window = from(main, "src/app/window.html");
   window("settings"); const settings = from(g.electron.window, "src/app/settings.html"), job = async (what: string) => window("job", what, (await window("models", true, "m")).agreed, "m");
@@ -373,6 +374,13 @@ test("models that changed while the last job makes room: the next one does not s
     cp.execFile = (file: string, ...a: unknown[]) => { if (file !== "/usr/bin/chflags" || slow++) return real(file, ...a); window("queue-move", id("Kept two"), true); setTimeout(() => real(file, ...a), 700); }; sync();
     try { window("queue-pause", true); await on("Kept one"); await on("Kept two"); window("queue-pause", false); await until(() => jobs().length === 8); assert.ok(slow); assert.equal(last().state.title, "Kept two"); await quiet(); assert.deepEqual(names(), ["Kept one"]); } finally { cp.execFile = real; sync(); }
     window("unqueue", id("Kept one")); ends("done");
+  });
+  await t.test("quitting, also while a job runs, stops a download of local models, and nothing of it is set", async () => {
+    PAIRS.push(PAIR); ollama.there = true; let release = () => {}; ollama.wait = new Promise((ok) => { release = ok; });
+    const n = jobs().length; await job("Last"); await until(() => jobs().length === n + 1);
+    const offer = ((await settings("settings:local", true)) as any).ok, saved = readFileSync(file(), "utf8"), run = settings("settings:local-get", offer.key); await until(() => ollama.pulls.length);
+    let held = false; g.electron.events.get("before-quit")({ preventDefault: () => { held = true; } }); assert.ok(held, "the job is waited for");
+    assert.equal((await soon(run) as any).ok.state, "idle"); assert.equal(readFileSync(file(), "utf8"), saved); release(); jobs().at(-1).leave();
   });
 });
 test("a refused address is added to the workspace of the job: the exact rule and the programs first, only then is the name looked up", async () => {
@@ -515,36 +523,64 @@ test("one provider that cannot be read takes neither the others with it nor the 
   const good = { id: "p", name: "P", style: "chat", url: "https://p.example", models: ["m"] }, m = { provider: "p", model: "m" };
   for (const bad of [{ ...good, id: "q", style: "later" }, 7, { ...good, name: "Twice" }]) { const r = readSaved(JSON.stringify({ settings: { providers: [good, bad], acts: m, checks: m }, keys: {}, more: {} })); assert.deepEqual([r.settings.providers.map((p) => p.name), r.settings.acts, r.settings.checks], [["P"], m, m]); assert.ok(r.lost.includes("the providers and the chosen models")); }
 });
-test("local models: nothing is loaded or set before the person says so, and only what was tested is set", async (t) => {
-  let models: any[] = [], pulls: string[] = [], calls = 0, there = false, newer = false, wait: Promise<void> | null = null;
-  const ollama = createServer(async (q, r) => {
-    r.setHeader("connection", "close"); calls++; let raw = ""; for await (const c of q) raw += c;
-    if (q.url === "/api/tags" && there) return r.end(JSON.stringify({ models }));
+/** An Ollama that loads at once, or when `wait` says so. `lists` counts the looks at its list since the last download; `onList` can delay one or take it away. */
+function playOllama() {
+  const o = { url: "", models: [] as any[], pulls: [] as string[], calls: 0, lists: 0, there: true, newer: false, wait: null as Promise<void> | null, onList: null as ((n: number) => Promise<boolean> | boolean) | null, close: () => {} };
+  const server = createServer(async (q, r) => {
+    r.setHeader("connection", "close"); let raw = ""; for await (const c of q) raw += c;
+    if (q.url === "/api/tags" && o.there) { o.calls++; if (o.onList && !(await o.onList(++o.lists))) { r.writeHead(500); return r.end(); } return r.end(JSON.stringify({ models: o.models })); }
     if (q.url !== "/api/pull") { r.writeHead(404); return r.end(); }
-    const { model } = JSON.parse(raw); pulls.push(model); r.write(`${JSON.stringify({ status: "pulling a", digest: "a", total: 1, completed: 1 })}\n`); if (wait) await wait; if (r.destroyed) return;
-    models.push({ name: model, digest: newer ? "sha-newer" : `sha-${model}`, capabilities: [model === "judge:latest" ? "decision" : "completion"] }); r.end(`${JSON.stringify({ status: "success" })}\n`);
+    const { model } = JSON.parse(raw); o.calls++; o.pulls.push(model); o.lists = 0; r.write(`${JSON.stringify({ status: "pulling a", digest: "a", total: 1, completed: 1 })}\n`); if (o.wait) await o.wait; if (r.destroyed) return;
+    o.models.push(tested(model, o.newer ? "sha-newer" : `sha-${model}`)); r.end(`${JSON.stringify({ status: "success" })}\n`);
   });
-  await new Promise<void>((ok) => ollama.listen(0, "127.0.0.1", ok)); const url = `http://127.0.0.1:${(ollama.address() as any).port}`;
-  process.env.HANGARDIVE_OLLAMA = url; t.after(() => { delete process.env.HANGARDIVE_OLLAMA; PAIRS.length = 0; ollama.closeAllConnections(); ollama.close(); });
-  plant(); const s = await launch(); s.loadSettings(); s.open(); const look = () => s.call("local", true) as Promise<any>, chosen = () => { const x = JSON.parse(readFileSync(file(), "utf8")).settings; return [x.acts, x.checks]; }, untouched = () => assert.deepEqual(chosen(), [one, one]);
-  // Without a tested pair the app says so and asks nobody.
-  let v = await look(); assert.equal(v.state, "no"); assert.match(v.text, /suggests none/); assert.equal(calls, 0);
-  PAIRS.push({ acts: { model: "act:9b", digest: "sha-act:9b", bytes: 2 }, checks: { model: "judge:latest", digest: "sha-judge:latest", bytes: 1 }, takes: 1, from: 1 });
-  v = await look(); assert.deepEqual([v.state, v.button], ["ollama", "Get Ollama"]); await assert.rejects(s.call("local-get", "x"), /changed/);
-  there = true; v = await look(); assert.deepEqual([v.state, v.button], ["offer", "Download and Use"]); assert.match(v.text, /act:9b.*judge:latest.*Download: 1 GB/s); assert.deepEqual(pulls, []); untouched();
-  await assert.rejects(s.call("local-get", "another offer"), /changed/); assert.deepEqual(pulls, []);
+  o.close = () => { server.closeAllConnections(); server.close(); };
+  return Object.assign(o, { start: () => new Promise<void>((ok) => server.listen(0, "127.0.0.1", () => { o.url = `http://127.0.0.1:${(server.address() as any).port}`; ok(); })) });
+}
+const tested = (name: string, digest = `sha-${name}`) => ({ name, digest, capabilities: [name === "judge:latest" ? "decision" : "completion"] });
+const PAIR = { acts: { model: "act:9b", digest: "sha-act:9b", bytes: 2 }, checks: { model: "judge:latest", digest: "sha-judge:latest", bytes: 1 }, takes: 1, from: 1 };
+test("local models: nothing is loaded or set before the person says so, and only what was tested is set", async (t) => {
+  const o = playOllama(); await o.start(); o.there = false;
+  process.env.HANGARDIVE_OLLAMA = o.url; t.after(() => { delete process.env.HANGARDIVE_OLLAMA; PAIRS.length = 0; o.close(); });
+  plant(); const s = await launch(); s.loadSettings(); s.open(); const look = () => s.call("local", true) as Promise<any>, press = (key: string) => s.call("local-get", key) as Promise<any>;
+  const chosen = () => { const x = JSON.parse(readFileSync(file(), "utf8")).settings; return [x.acts, x.checks]; }, start = readFileSync(file(), "utf8"), untouched = () => assert.equal(readFileSync(file(), "utf8"), start);
+  // Without a tested pair the app says so, asks nobody and offers no other look: it would say the same.
+  let v = await look(); assert.deepEqual([v.state, v.button], ["no", ""]); assert.match(v.text, /suggests none/); assert.equal(o.calls, 0);
+  PAIRS.push(PAIR);
+  v = await look(); assert.deepEqual([v.state, v.button], ["ollama", "Get Ollama"]); assert.equal((await press("x")).state, "ollama");
+  o.there = true; v = await look(); assert.deepEqual([v.state, v.button], ["offer", "Download and Use"]); assert.match(v.text, /act:9b.*judge:latest.*Download: 1 GB.*Jobs that are still waiting.*sent again/s); untouched();
+  // What is not on the screen any more is not loaded: the new offer is shown instead.
+  assert.deepEqual([(await press("another offer")).state, o.pulls], ["offer", []]);
+  o.models = [tested("act:9b", "sha-mine")]; const then = await press(v.key); assert.equal(then.state, "offer"); assert.match(then.text, /changed since you looked.*replaces your version of act:9b/s); assert.deepEqual(o.pulls, []); untouched();
+  o.models = [];
   // A version that was not tested is not set.
-  newer = true; v = await s.call("local-get", v.key) as any; assert.equal(v.state, "failed"); assert.match(v.text, /another version of act:9b/); untouched();
-  // Stop: nothing more is loaded, nothing is set.
-  models = []; pulls = []; newer = false; let release = () => {}; wait = new Promise((ok) => { release = ok; });
-  v = await look(); let run = s.call("local-get", v.key) as Promise<any>; await until(() => pulls.length); assert.equal((await look()).state, "busy"); await s.call("local-stop"); v = await run; assert.equal(v.state, "idle"); assert.deepEqual(pulls, ["act:9b"]); untouched(); release();
+  o.newer = true; v = await press((await look()).key); assert.equal(v.state, "failed"); assert.match(v.text, /another version of act:9b/); untouched();
+  // Stop: nothing more is loaded, nothing is set. A second press meanwhile gets what goes on, so Stop stays.
+  o.models = []; o.pulls = []; o.newer = false; let release = () => {}; const hold = () => { o.wait = new Promise((ok) => { release = ok; }); };
+  hold(); let run = press((v = await look()).key); await until(() => o.pulls.length);
+  assert.deepEqual([(await press(v.key)).button, (await look()).state, o.pulls], ["Stop", "busy", ["act:9b"]]);
+  await s.call("local-stop"); assert.equal((await run).state, "idle"); assert.deepEqual(o.pulls, ["act:9b"]); untouched(); release(); o.wait = null;
+  // Stop while the list is looked at, after the download: still nothing is written, not the provider either.
+  o.models = []; let ask = () => {}; const asked = new Promise<void>((ok) => { ask = ok; });
+  o.onList = async (n) => { if (n !== 2 || !o.pulls.length) return true; ask(); await new Promise<void>((ok) => { release = ok; }); return true; };
+  o.pulls = []; run = press((await look()).key); await asked; await s.call("local-stop"); release(); assert.equal((await run).state, "idle"); untouched();
+  // The list cannot be read at the end: that is a failure, and nothing is written.
+  o.models = []; o.pulls = []; o.onList = (n) => !o.pulls.length || n !== 2;
+  v = await press((await look()).key); assert.equal(v.state, "failed"); untouched(); o.onList = null;
   // What the person chooses meanwhile stays.
-  models = []; pulls = []; wait = new Promise((ok) => { release = ok; });
-  v = await look(); run = s.call("local-get", v.key) as Promise<any>; await until(() => pulls.length); await s.call("role", "acts", two, ""); release(); v = await run; assert.equal(v.state, "done"); assert.match(v.text, /choose them above/); assert.deepEqual(chosen(), [two, one]);
+  o.models = []; o.pulls = []; hold(); run = press((await look()).key); await until(() => o.pulls.length); await s.call("role", "acts", two, ""); release(); v = await run; o.wait = null; assert.equal(v.state, "done"); assert.match(v.text, /choose them above/); assert.deepEqual(chosen(), [two, one]);
   // Both are there now: nothing to load, and both are set.
-  wait = null; pulls = []; v = await look(); assert.deepEqual([v.state, v.button], ["offer", "Use These"]); v = await s.call("local-get", v.key) as any; assert.equal(v.state, "done"); assert.deepEqual(pulls, []);
+  o.pulls = []; v = await look(); assert.deepEqual([v.state, v.button], ["offer", "Use These"]); v = await press(v.key); assert.equal(v.state, "done"); assert.deepEqual(o.pulls, []);
   assert.deepEqual(chosen(), [{ provider: "ollama", model: "act:9b" }, { provider: "ollama", model: "judge:latest" }]);
-  const p = JSON.parse(readFileSync(file(), "utf8")).settings.providers.find((o: any) => o.id === "ollama"); assert.deepEqual([p.style, p.url, p.decides], ["ollama", `${url}/v1`, ["judge:latest"]]);
+  const p = JSON.parse(readFileSync(file(), "utf8")).settings.providers.find((x: any) => x.id === "ollama"); assert.deepEqual([p.style, p.url, p.decides], ["ollama", `${o.url}/v1`, ["judge:latest"]]);
+});
+test("local models: exactly the tested names are set, and another kind of provider at the same address is left as it is", async (t) => {
+  const o = playOllama(); await o.start(); o.models = [tested("act:9b-20260101"), tested("act:9b"), tested("judge:latest")];
+  process.env.HANGARDIVE_OLLAMA = o.url; PAIRS.push(PAIR); t.after(() => { delete process.env.HANGARDIVE_OLLAMA; PAIRS.length = 0; o.close(); });
+  plant(); const mine = { id: "mine", name: "Mine", style: "chat", url: `${o.url}/v1`, models: ["act:9b", "judge:latest"] }, saved = JSON.parse(readFileSync(file(), "utf8")); saved.settings.providers.push(mine); writeFileSync(file(), JSON.stringify(saved));
+  const s = await launch(); assert.equal(s.loadSettings(), ""); s.open();
+  const v = await s.call("local-get", ((await s.call("local", true)) as any).key) as any; assert.equal(v.state, "done");
+  const x = JSON.parse(readFileSync(file(), "utf8")).settings; assert.deepEqual([x.acts, x.checks], [{ provider: "ollama", model: "act:9b" }, { provider: "ollama", model: "judge:latest" }]);
+  assert.deepEqual(x.providers.find((p: any) => p.id === "mine"), mine);
 });
 test("the settings window: the button first looks, and loads only the offer on the screen when pressed again", async () => {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM!, args: ["--use-mock-keychain"] });
@@ -563,6 +599,7 @@ test("the settings window: the button first looks, and loads only the offer on t
     await go.click(); await page.waitForFunction(() => (window as any).said.length === 3); assert.deepEqual((await said())[2], ["get", "exactly this"]);
     await page.evaluate(() => (window as any).hear({ state: "busy", text: "Loading.", button: "Stop", done: 0.42 })); await page.getByText("42 %").waitFor(); assert.equal(await go.textContent(), "Stop"); assert.equal(await go.isEnabled(), true);
     await go.click(); await page.getByText("No key needed.").waitFor(); assert.deepEqual((await said())[3], ["stop"]); assert.equal(await page.locator("#local-busy").isVisible(), false);
+    await page.evaluate(() => (window as any).hear({ state: "no", text: "None is suggested.", button: "" })); await page.getByText("None is suggested.").waitFor(); assert.equal(await go.isVisible(), false);
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 });

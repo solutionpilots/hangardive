@@ -195,7 +195,7 @@ addEventListener("DOMContentLoaded", () => void window.settings.get().then((r) =
 let onMac = { state: "idle" };
 function drawLocal(v) {
   const was = onMac.state; onMac = v;
-  $("local-text").textContent = v.text; const b = $("local-go"); b.textContent = v.button; b.disabled = false; b.classList.toggle("go", v.state === "offer");
+  $("local-text").textContent = v.text; const b = $("local-go"); b.textContent = v.button; b.hidden = !v.button; b.disabled = false; b.classList.toggle("go", v.state === "offer");
   $("local-busy").hidden = v.state !== "busy"; if (v.state === "busy") { $("local-busy").querySelector("progress").value = v.done; $("local-busy").querySelector("small").textContent = `${Math.floor(v.done * 100)} %`; }
   if (was === "busy" && v.state !== "busy") void window.settings.get().then(show);
 }
