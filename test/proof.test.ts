@@ -122,6 +122,13 @@ test("a quote with the name of a hidden number is looked up in the page as it is
   assert.deepEqual(n.over(p.proof([{ text: "Pay to <IBAN 1>", action: 0 }])).quotes[0].text, "Pay to <IBAN 1>");
   const own = both([IBAN]); own.see(page(`Pay to ${IBAN} by Friday`)); assert.deepEqual(quotes(own.p, `Pay to ${IBAN} by`).map((q) => q.text), [`Pay to ${IBAN} by`], "one the person wrote themself has no name");
 });
+test("a quote never begins where the number in it would no longer be known as one", () => {
+  for (const [code, number] of [["%20", IBAN], ["%09", CARD]]) {
+    const { n, p, see } = both(); see(page("Bill")); p.did("Clicked “Send”", true, SHOP); see(page(`Open pay?to=${code}${number} to pay`)); const name = n.over(number), claim = (text: string) => p.proof([{ text, action: 0 }, { text, action: 1 }]);
+    const bad = claim(`${code.slice(1)}${name} to pay`); assert.deepEqual(bad.quotes, []); assert.equal(bad.deeds[0].confirmed, null);
+    for (const [quote, is] of [[`pay?to=${code}${name} to pay`, `pay?to=${code}${number} to pay`], [`${name} to pay`, `${number} to pay`]]) { const [q] = claim(quote).quotes; assert.equal(q.text, is); assert.ok(!n.over(q.text).includes(number)); }
+  }
+});
 test("a page that writes such a name itself is no source for the number, and hides nothing the model has not read", () => {
   const { p, see } = both(); see(page(`Pay to ${IBAN}`)); see(page("We confirm <IBAN 1> as paid", "https://shop.example/fake")); assert.deepEqual(quotes(p, "We confirm <IBAN 1>"), []);
   const cut = both(); cut.see(page(`${IBAN} and ${CARD} first. Then the rest`), (v) => ({ text: v.text.slice(0, v.text.indexOf(" Then")) })); assert.deepEqual(quotes(cut.p, "Then the rest", "<card number 1> first", "the rest").map((q) => q.text), [`${CARD} first`]);

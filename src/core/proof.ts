@@ -145,12 +145,13 @@ export class Pages {
   /** The steps with an effect since the last answer, for the model. */
   open() { return this.deeds.slice(this.from).map((d, i) => ({ n: i + 1, step: d.step })); }
 
-  /** The words as the page has them, and `low` as they are compared, or null. Only in what the model read. */
+  /** The words as the page has them, and `low` as they are compared, or null. Only in what the model read, and only if each number in them is still known as one when they stand alone: behind "%20" it is, behind "20" it is not. */
   private stands(t: Text, quote: string[]): { text: string; low: string } | null {
     for (const x of quote) for (let i = t.folded.indexOf(x); i >= 0 && i + x.length <= t.read; i = t.folded.indexOf(x, i + 1)) {
       if (++this.places > PLACES) return null;
       if (!whole(t.folded, i, i + x.length)) continue;
-      const from = place(t.units, i), to = place(t.units, i + x.length); if (from >= 0 && to >= 0) return { text: t.text.slice(from, to), low: t.folded.slice(i, i + x.length).toLowerCase() };
+      const from = place(t.units, i), to = place(t.units, i + x.length); if (from < 0 || to < 0) continue;
+      const text = t.text.slice(from, to); if (this.ways(text).folded === x) return { text, low: x.toLowerCase() };
     }
     return null;
   }
