@@ -3,11 +3,12 @@
 // Its idea for speed: a model call costs a second, a line almost nothing. So the model writes on past a change of the screen, and `expect` makes sure on this Mac that the change has really come.
 import type { Model } from "./engine.ts";
 import type { Picture } from "./machine.ts";
-import { write } from "./models.ts";
+import { ModelError, PATIENCE, pauseFor, write, type Patience } from "./models.ts";
 import { phrases, type Phrase, type Seen } from "./screen.ts";
+import { setTimeout as sleep } from "node:timers/promises";
 
-/** `asked`: it needs the person. `halted`: we stopped it. */
-export type End = { how: "done" | "asked" | "failed" | "halted"; text: string };
+/** `asked`: it needs the person. `unanswered`: the model could not be asked. `halted`: we stopped it. */
+export type End = { how: "done" | "asked" | "unanswered" | "failed" | "halted"; text: string };
 /** The first words of an answer that ends the turn: the step did not happen, or only a part of it did. */
 export const STALE = "stale_target", CUT = "cut_short";
 /** Carries out one line, or says why not: "" for done, "stale_target: why" if the engine should look again, "cut_short: why" if it should look again and a part of the step went out. Everything else ends the run. `on`: the picture the line was planned on, if another one may have come since. */
@@ -107,13 +108,13 @@ The title of a window with the name of the file means it is saved. What a window
 What is there is right and stays, never do it again. If a window is open that you need, go on in it instead of closing it. Then the commands for what is missing, or done if nothing is.`;
 
 /** `model` is asked again before every answer: the person can choose another one. So is `limits`, what the machine cannot reach. */
-export const loopWith = (model: () => Model, limits: () => string = () => "", send: typeof write = write): StartBrain => (hands) => new Loop(model, hands, limits, send);
+export const loopWith = (model: () => Model, limits: () => string = () => "", send: typeof write = write, patience: Patience = PATIENCE): StartBrain => (hands) => new Loop(model, hands, limits, send, patience);
 
 class Loop implements Brain {
-  private model: () => Model; private hands: Hands; private limits: () => string; private send: typeof write;
+  private model: () => Model; private hands: Hands; private limits: () => string; private send: typeof write; private patience: Patience;
   private picture: Picture | null = null; private words: { seq: number; words: Seen } | null = null; private arrived = () => {};
   private stopped: AbortController | null = null;
-  constructor(model: () => Model, hands: Hands, limits: () => string, send: typeof write) { this.limits = limits; this.model = model; this.hands = hands; this.send = send; }
+  constructor(model: () => Model, hands: Hands, limits: () => string, send: typeof write, patience: Patience) { this.limits = limits; this.model = model; this.hands = hands; this.send = send; this.patience = patience; }
 
   look(p: Picture, words?: Seen) { this.picture = p; if (words) this.words = { seq: p.seq, words }; this.arrived(); }
   halt() { this.stopped?.abort(); }
@@ -121,12 +122,13 @@ class Loop implements Brain {
   async run(job: string, past: string[] = []): Promise<End> {
     if (this.stopped) throw new Error("One job at a time.");
     const stop = this.stopped = new AbortController(), halted = new Promise<End>((r) => stop.signal.addEventListener("abort", () => r({ how: "halted", text: "" }), { once: true }));
-    try { return await Promise.race([halted, this.work(job, [...past], stop.signal).catch((e): End => ({ how: "failed", text: (e as Error).message }))]); }
+    try { return await Promise.race([halted, this.work(job, [...past], stop.signal).catch((e): End => ({ how: e instanceof ModelError ? "unanswered" : "failed", text: (e as Error).message }))]); }
     finally { stop.abort(); this.stopped = null; }
   }
 
   private async work(job: string, past: string[], stop: AbortSignal): Promise<End> {
     const notes: string[] = [], tried: string[] = []; let before = "", same = 0, idle = 0;                   // same: how often in the last twelve answers the same steps went out, or the same line failed. idle: how often in a row nothing went out
+    let tries = 0, since = 0;                                // failed calls to the model in a row without a step, and when the first one failed
     if (!this.picture) await new Promise<void>((r) => (this.arrived = r));
     for (let turn = 0; turn < TURNS && !stop.aborted; turn++) {
       const from = this.picture!, lines: string[] = [], over = new AbortController(); let more = () => {}, finished = false, error: Error | null = null, rest = "";
@@ -136,7 +138,7 @@ class Loop implements Brain {
           // The last line of an answer that broke off is not what the model meant.
           if (error || /^\s*\w+\s+"([^"\\]|\\.)*$/.test(rest)) rest = ""; add("\n"); finished = true; more();
         });
-      let acted = false, sure = true, why = "", bad = "", wrote = 0;  // sure: the screen shows what the last step did
+      let acted = false, sent = false, sure = true, why = "", bad = "", wrote = 0;  // sent: a step has left. sure: the screen shows what the last step did
       for (let i = 0; !why; i++) {
         while (i >= lines.length && !finished) await new Promise<void>((r) => (more = r));
         if (stop.aborted) return { how: "halted", text: "" };
@@ -161,11 +163,19 @@ class Loop implements Brain {
         // Only the guess was wrong. Called "not done", the model would do the step before it again and again.
         past.push(cut ? `${line} -> CUT SHORT, a part of it was carried out. Do not simply repeat it: ${why}` : why ? /^\s*expect/i.test(line) ? `${line} -> ${why}. The steps before it were carried out, maybe this text just never comes` : `${line} -> NOT DONE: ${why}` : line);
         if (why) bad = `${line} -> ${why}`;
-        if (!SETTLED.test(line)) { acted = true; sure = false; } else if (/^\s*(expect|gone)/i.test(line)) sure = !why;
+        if (!SETTLED.test(line)) { acted = true; sent ||= !why || cut; sure = false; } else if (/^\s*(expect|gone)/i.test(line)) sure = !why;
+      }
+      over.abort();                                        // whatever it still writes was planned for another screen
+      // One that only got too long goes on from where it is. Everything else is waited out, or ends here if waiting cannot help.
+      const failed = error && (!wrote || (error as Error) instanceof ModelError && !(error as ModelError).early);
+      if (!failed || sent) tries = since = 0;
+      if (failed) await sleep(pauseFor(error, tries++, since ||= Date.now(), this.patience), undefined, { signal: stop });
+      // No step of the answer has left, so it is simply asked for again. With a new look, as waiting takes time.
+      if (failed && !sent) {
+        const answer = await this.hands("look"); if (answer) return { how: "failed", text: answer };
+        turn--; continue;
       }
       idle = acted || why ? 0 : idle + 1;
-      over.abort();                                        // whatever it still writes was planned for another screen
-      if (error && !wrote) throw error;
       const now = why ? bad : lines.filter((l) => !/^\s*(expect|gone|note|look|done)/i.test(l) && LINE.test(l)).join("\n"); same = now ? tried.filter((t) => t === now).length : 0; before = now; tried.push(now); if (tried.length > 11) tried.shift();
       if (!wrote || same >= SAME || idle > IDLE) return { how: "asked", text: "The agent does not get any further." };
       const answer = await this.hands("look"); if (answer) return { how: "failed", text: answer };
