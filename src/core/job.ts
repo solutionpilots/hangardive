@@ -66,9 +66,9 @@ const doc = (form: string) => form.split(":")[0];
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const short = (t: string, n = 80) => (t.length > n ? `${t.slice(0, clear(t, n - 1))}…` : t);
-/** `also`: what else the click set off, so that a step never reads more harmless than it was. */
+/** `also`: what else the click set off, so that a step never reads more harmless than it was. Nothing of it is cut: the word that counts can stand at the end. */
 function told(act: Action, label: string, also: Facts["also"] = []): string {
-  if (also.length && /^(click|enter|confirm)$/.test(act.do)) return `${told(act, label)}, which also presses ${also.map(([, t]) => `“${short(t)}”`).join(" and ")}`;
+  if (also.length && /^(click|enter|confirm)$/.test(act.do)) return `${told(act, label)}, which also presses ${also.map(([, t]) => `“${t}”`).join(" and ")}`;
   const name = label ? `“${short(label)}”` : "a button without a name";
   switch (act.do) {
     case "open": try { const u = new URL(act.text); return `Opened ${short(u.host + (u.pathname === "/" ? "" : u.pathname))}`; } catch { return "Opened a page"; }

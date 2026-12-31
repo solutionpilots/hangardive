@@ -379,6 +379,10 @@ test("the list of steps names what else a click set off", async () => {
   PAGES["/around"] = AROUND["a button"][1]; let n = 0; const r = await run("/around", async (v) => (n++ ? { done: "ok" } as any : { id: v.elements.findLast((e) => e.label === "View invoice")!.id }), undefined, true, fine);
   const says = "Clicked “View invoice”, which also presses “Pay now View invoice”"; assert.ok(r.job.state.steps.some((s) => s.text.startsWith(says)), JSON.stringify(r.job.state.steps)); assert.ok(r.job.state.proof!.deeds[0].step.startsWith(says));
 });
+test("a long name around the click is not cut before the word that counts", async () => {
+  PAGES["/around"] = `<button type="button" ${did}>${"Invoice for the parcels of this month ".repeat(4)}<span role="button">View invoice</span> Pay now</button>`; let n = 0;
+  const r = await run("/around", async (v) => (n++ ? { done: "ok" } as any : { id: v.elements.findLast((e) => e.label === "View invoice")!.id }), undefined, true, fine); assert.match(r.job.state.proof!.deeds[0].step, /Pay now”/);
+});
 test("an ordinary click does not ask because of what stands around it", async () => {
   PAGES["/ordinary"] = `<body onclick="void 0"><div onclick="void 0">Invoice 7 <button type="button">Details</button> <button type="button">Delete</button></div>
     <a href="#a"><b>Headphones</b><p>Light and quiet. Send them back within 30 days, and pay only once you are sure that you want to keep them.</p><button type="button">Compare</button></a>
