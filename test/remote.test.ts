@@ -159,8 +159,13 @@ test("a lost connection is told once, before what is on its way fails; the next 
 });
 test("what was pressed is let go also after several lost connections, with the sign it was pressed with", async () => {
   let checks = 0; const { server, c } = await meet({ look: async (frame) => { if (++checks === 2) { server.drop(); await new Promise((r) => setTimeout(r, 100)); } await frame(); return ""; } }), p = await c.frame(); await c.link.checked;
-  await c.input([{ t: "key", down: true, key: "shift" }, { t: "key", down: true, key: "b" }], p); server.drop(); await until(() => !server.open()); for (let i = 0, lost = false; i < 500 && !lost; i++) { lost = await c.frame().then(() => false, () => true); await new Promise((r) => setTimeout(r, 5)); }
+  await c.input([{ t: "key", down: true, key: "shift" }, { t: "key", down: true, key: "b" }], p); await until(() => server.heard.length === 2); server.drop(); await until(() => !server.open()); for (let i = 0, lost = false; i < 500 && !lost; i++) { lost = await c.frame().then(() => false, () => true); await new Promise((r) => setTimeout(r, 5)); }
   await assert.rejects(c.link.again()); assert.equal(server.heard.length, 2); await c.link.again(); await until(() => server.heard.length === 4); assert.deepEqual(server.heard.slice(2), [{ down: false, key: 0x42 }, { down: false, key: 0xffe1 }]); c.end(); await c.gone;
+});
+test("what was pressed is told even if the app asks for a picture before it has read that the connection is lost", async () => {
+  const { server, c } = await meet(), p = await c.frame(); await c.link.checked; await c.input([{ t: "key", down: true, key: "shift" }], p); await until(() => server.heard.length === 1);
+  server.drop(); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);      // the app is busy, and the helper is done meanwhile
+  await assert.rejects(c.frame()); await c.link.again(); await until(() => server.heard.length === 2); assert.deepEqual(server.heard[1], { down: false, key: 0xffe1 }); c.end(); await c.gone;
 });
 test("no way back: again says why, and can be tried once more", async () => {
   const { server, c } = await meet(); await c.frame(); await c.link.checked; server.close(); await until(() => !server.open()); let lost = false; c.link.dropped(() => { lost = true; }); await until(() => lost).catch(() => {});

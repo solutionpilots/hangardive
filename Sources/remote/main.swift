@@ -125,7 +125,9 @@ private final class Remote {
         inputs.async { [self] in                             // after the step on its way has its answer
             let held = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(hand.open))) ?? [:]
             Wire.json(["event": "dropped", "why": String(describing: e), "held": held])
-            exit(1)
+            // Not gone at once: a request of the app that then finds nobody would throw away the message above before it is read. The app closes its end once it has read it.
+            shutdown(3, SHUT_WR)
+            DispatchQueue.global().asyncAfter(deadline: .now() + 5) { exit(1) }
         }
     }
 
@@ -259,9 +261,9 @@ private final class Remote {
 
     /// The app has closed its end, for Stop or because it is gone. Nothing stays pressed on the other computer, which keeps running.
     func end() -> Never {
-        state.lock(); ending = true; state.broadcast(); state.unlock()
+        state.lock(); ending = true; let dead = lost; state.broadcast(); state.unlock()
         let done = DispatchSemaphore(value: 0)
-        inputs.async { try? self.hand.release(); _ = self.rfb.line.arrived(within: 1000); done.signal() }
+        inputs.async { if !dead { try? self.hand.release(); _ = self.rfb.line.arrived(within: 1000) }; done.signal() }      // over a lost connection nothing can be let go
         _ = done.wait(timeout: .now() + 7)                   // also a write that is stuck may still come through
         rfb.line.close()
         exit(0)
