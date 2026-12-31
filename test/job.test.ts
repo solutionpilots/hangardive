@@ -1045,3 +1045,23 @@ test("the same model name at another provider or address is another model: the l
     t.job.stop(); await t.job.finished;
   }
 });
+test("a job that a rule of the app ends says why", async () => {
+  const t = setup(); await t.until("waiting");
+  t.job.stop("No answer for 24 hours. Earlier steps may have run."); await t.job.finished;
+  assert.deepEqual([t.job.state.status, t.job.state.why], ["stopped", "No answer for 24 hours. Earlier steps may have run."]);
+  assert.equal(t.seen.filter((x) => x === "commit").length, 0);
+});
+
+test("a job that must not allow everything never does, whoever asks for it", async () => {
+  const t = setup({}, undefined, undefined, undefined, 0, { noAll: true }); await t.until("waiting");
+  t.job.setMode("all"); assert.equal(t.job.state.mode, "usual"); assert.ok(t.job.state.ask, "the question stays"); assert.equal(t.job.state.noAll, true);
+  t.job.stop(); await t.job.finished;
+});
+
+test("before each model call the app has its say: a job whose time is over asks no model again", async () => {
+  let over = false;
+  const t = setup({}, undefined, undefined, undefined, 0, { still: () => { if (over) t.job.stop("Too late."); } }); await t.until("waiting");
+  t.job.spend("acts"); over = true;
+  assert.throws(() => t.job.spend("acts")); assert.equal(t.job.state.used!.acts.calls, 1, "it was not counted, so it did not go out");
+  await t.job.finished; assert.deepEqual([t.job.state.status, t.job.state.why], ["stopped", "Too late."]);
+});
