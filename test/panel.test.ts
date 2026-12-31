@@ -93,7 +93,7 @@ test("the big window: allowed for the job says what that covers, and with everyt
   try {
     await win.addInitScript(() => {
       const quiet = () => {}, w = window as any; w.replies = [];
-      w.hangardive = new Proxy({ onState: (f: unknown) => { w.sendState = f; }, image: async () => ({ state: "ready" }), machines: async () => ({ machines: [], spaces: [] }), models: async () => ({ providers: [], text: "Local.", mode: "all", newSites: true }), past: async () => [], queue: async () => ({ jobs: [], paused: false, keep: false, unclear: [] }), kept: async () => "", state: async () => null, update: async () => ({}), offer: async () => null, reply: async (...a: unknown[]) => { w.replies.push(a); return true; } } as any, { get: (t, k) => t[k] ?? quiet });
+      w.hangardive = new Proxy({ onState: (f: unknown) => { w.sendState = f; }, image: async () => ({ state: "ready" }), machines: async () => ({ machines: [], computers: [], spaces: [] }), models: async () => ({ providers: [], text: "Local.", mode: "all", newSites: true }), past: async () => [], queue: async () => ({ jobs: [], paused: false, keep: false, unclear: [] }), kept: async () => "", state: async () => null, update: async () => ({}), offer: async () => null, reply: async (...a: unknown[]) => { w.replies.push(a); return true; } } as any, { get: (t, k) => t[k] ?? quiet });
     });
     await win.goto(pathToFileURL(resolve("src/app/window.html")).href);
     await win.waitForFunction(() => document.getElementById("models")!.textContent !== ""); assert.equal(await win.textContent("#models"), "Local. Everything is allowed, text to new websites too. Saved logins may still ask.");
@@ -111,7 +111,7 @@ test("the big window: Continue counts for the pause that was on show when it was
   try {
     await win.addInitScript(() => {
       const quiet = () => {}, w = window as any; w.resumed = [];
-      w.hangardive = new Proxy({ onState: (f: unknown) => { w.sendState = f; }, image: async () => ({ state: "ready" }), machines: async () => ({ machines: [], spaces: [] }), models: async () => ({ providers: [], text: "Local." }), past: async () => [], queue: async () => [], kept: async () => "", state: async () => null, update: async () => ({}), offer: async () => null, resume: async (...a: unknown[]) => { w.resumed.push(a); } } as any, { get: (t, k) => t[k] ?? quiet });
+      w.hangardive = new Proxy({ onState: (f: unknown) => { w.sendState = f; }, image: async () => ({ state: "ready" }), machines: async () => ({ machines: [], computers: [], spaces: [] }), models: async () => ({ providers: [], text: "Local." }), past: async () => [], queue: async () => [], kept: async () => "", state: async () => null, update: async () => ({}), offer: async () => null, resume: async (...a: unknown[]) => { w.resumed.push(a); } } as any, { get: (t, k) => t[k] ?? quiet });
     });
     await win.goto(pathToFileURL(resolve("src/app/window.html")).href);
     await win.waitForFunction(() => document.getElementById("models")!.textContent !== "");
@@ -141,7 +141,7 @@ test("the big window: Allow, Refuse and Take Over count only for what was on sho
   try {
     await win.addInitScript(() => {
       const quiet = () => {}, w = window as any; w.done = [];
-      w.hangardive = new Proxy({ onState: (f: unknown) => { w.sendState = f; }, image: async () => ({ state: "ready" }), machines: async () => ({ machines: [], spaces: [] }), models: async () => ({ providers: [], text: "Local." }), past: async () => [], queue: async () => [], kept: async () => "", state: async () => null, update: async () => ({}), offer: async () => null, reply: async (...a: unknown[]) => { w.done.push(a); return true; }, take: async () => { w.done.push("take"); } } as any, { get: (t, k) => t[k] ?? quiet });
+      w.hangardive = new Proxy({ onState: (f: unknown) => { w.sendState = f; }, image: async () => ({ state: "ready" }), machines: async () => ({ machines: [], computers: [], spaces: [] }), models: async () => ({ providers: [], text: "Local." }), past: async () => [], queue: async () => [], kept: async () => "", state: async () => null, update: async () => ({}), offer: async () => null, reply: async (...a: unknown[]) => { w.done.push(a); return true; }, take: async () => { w.done.push("take"); } } as any, { get: (t, k) => t[k] ?? quiet });
     });
     await win.goto(pathToFileURL(resolve("src/app/window.html")).href);
     await win.waitForFunction(() => document.getElementById("models")!.textContent !== "");
@@ -165,10 +165,16 @@ test("the panel names the job’s workspace and the program", async () => {
   const main = readFileSync("src/app/main.ts", "utf8");
   const waiting = main.match(/function waiting\(\)[^]*?\n}/)![0];
   const job = { state: { title: "Pay", client: "Tester", ask: ask({}) } };
-  const r = runInContext(stripTypeScriptTypes(waiting) + "\nwaiting()", createContext({ job, program: null, on: new Map(), last: null, spaceName: () => "Accounting" }));
+  const r = runInContext(stripTypeScriptTypes(waiting) + "\nwaiting()", createContext({ job, program: null, where: () => undefined, last: null, spaceName: () => "Accounting" }));
   assert.equal(await allows(r), true);
   assert.equal(await page.textContent("#from"), "In Accounting · From Tester");
   assert.equal(await allows({ ...r, space: "Long name ".repeat(40) }), false);
+});
+test("a connected computer: the panel says that it is a real one, names wheel and pointer, and a paused job goes on only in the window", async () => {
+  const at = (act: object, label: string) => ask({ label, page: "", screen: "Report", type: "", role: "" }, act);
+  assert.equal(headline(at({ do: "scroll", text: "down 2" }, "")), "Scroll down 2 at the marked place?"); assert.equal(headline(at({ do: "move", text: "" }, "Save")), "Move the pointer to “Save”?"); assert.equal(new Map(rows(at({ do: "scroll", text: "down 2" }, ""))).get("Turns the wheel"), "down 2");
+  assert.equal(await allows({ machine: "Lab", real: true, ask: at({ do: "move", text: "" }, "Save") }), true); assert.match((await page.textContent("#from"))!, /^On Lab, a real computer/);
+  const paused = { kind: "paused", ask: undefined, text: "The connection was lost.", machine: "Lab" }; assert.equal(await allows(paused), true); assert.equal(await allows({ ...paused, real: true }), false); assert.equal(await page.isVisible("#review"), true);
 });
 test("a long job is marked as shortened and can still be allowed", async () => {
   const r = { ask: ask({}), job: "Pay the invoice" };
@@ -189,7 +195,7 @@ test("an unclear outcome shows the last step and asks the person to check it", a
       (window as any).hangardive = {
         onState: (f: unknown) => { (window as any).sendState = f; },
         onScreen() {}, onMachines() {}, onImage() {}, onFar() {}, onModels() {}, onPast() {}, onUpdate() {},
-        image: async () => ({ state: "ready" }), machines: async () => ({ machines: [], spaces: [] }),
+        image: async () => ({ state: "ready" }), machines: async () => ({ machines: [], computers: [], spaces: [] }),
         models: async () => ({ providers: [], text: "Local.", mode: "usual" }),
         past: async () => [], state: async () => null, update: async () => ({}), offer: async () => null,
       };
@@ -209,7 +215,7 @@ test("the window: a refused address can be added quietly, and its button stays w
   try {
     await win.addInitScript(() => {
       const quiet = () => {}, w = window as any; w.added = []; w.say = "";
-      w.hangardive = new Proxy({ onState: (f: unknown) => { w.sendState = f; }, image: async () => ({ state: "ready" }), machines: async () => ({ machines: [], spaces: [] }), models: async () => ({ providers: [], text: "Local.", mode: "usual" }), past: async () => [], queue: async () => ({ jobs: [], paused: false, keep: false, unclear: [] }), kept: async () => "", state: async () => null, update: async () => ({}), offer: async () => null,
+      w.hangardive = new Proxy({ onState: (f: unknown) => { w.sendState = f; }, image: async () => ({ state: "ready" }), machines: async () => ({ machines: [], computers: [], spaces: [] }), models: async () => ({ providers: [], text: "Local.", mode: "usual" }), past: async () => [], queue: async () => ({ jobs: [], paused: false, keep: false, unclear: [] }), kept: async () => "", state: async () => null, update: async () => ({}), offer: async () => null,
         addRefused: async (...a: unknown[]) => { w.added.push(a); w.meanwhile?.(); return w.say; } } as any, { get: (t, k) => t[k] ?? quiet });
     });
     await win.goto(pathToFileURL(resolve("src/app/window.html")).href);
@@ -238,7 +244,7 @@ test("the window follows the running job’s mode even when the job stays the sa
       (window as any).hangardive = {
         onState: (f: unknown) => { (window as any).sendState = f; },
         onScreen() {}, onMachines() {}, onImage() {}, onFar() {}, onModels() {}, onPast() {}, onUpdate() {},
-        image: async () => ({ state: "ready" }), machines: async () => ({ machines: [], spaces: [] }),
+        image: async () => ({ state: "ready" }), machines: async () => ({ machines: [], computers: [], spaces: [] }),
         models: async () => ({ providers: [], text: "Local.", mode: "all" }),
         past: async () => [], state: async () => null, update: async () => ({}), offer: async () => null,
       };

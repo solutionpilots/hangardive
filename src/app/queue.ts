@@ -3,8 +3,8 @@
 import type { From } from "../core/templates.ts";
 import type { Caller } from "./bridge.ts";
 
-/** They start one after the other, in this order. `problem`: this one could not start and lets the others pass. */
-export type Waiting = { id: string; what: string; agreed: string; machine?: string; space: string; on: string; problem: string; tpl?: From };
+/** They start one after the other, in this order. `problem`: this one could not start and lets the others pass. `to`: the address of a connected computer, as it was when the person wrote the job. */
+export type Waiting = { id: string; what: string; agreed: string; machine?: string; to?: string; space: string; on: string; problem: string; tpl?: From };
 /** A job of which nobody knows whether its last step happened. Until the person has checked it, nothing starts by itself. `by`: the program that started it. */
 export type Unclear = { id: string; title: string; step: string; by: Caller | null };
 
