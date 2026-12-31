@@ -3,8 +3,8 @@
 import type { Input, Outcome, Screen } from "./guest.ts";
 import type { Extra, Judge } from "./job.ts";
 import { CUT, STALE, type Brain, type StartBrain } from "./loop.ts";
-import type { HostInput, Machine, Picture, ScreenSize } from "./machine.ts";
-import { cell, COMPOSED, composes, differs, find, hasPassword, judgeStep, keepsPassword, look, nearly, numbered, placed, presses, readStep, settles, shows, SHOWS, switched, terminal, TYPES, written, type Box, type Focus, type Looked, type Reader, type Seen, type Step } from "./screen.ts";
+import type { HostInput, Link, Machine, Picture, ScreenSize } from "./machine.ts";
+import { cell, COMPOSED, composes, differs, find, hasPassword, judgeStep, keepsPassword, look, MODIFIERS, nearly, numbered, placed, presses, readStep, settles, shows, SHOWS, switched, terminal, TYPES, written, type Box, type Focus, type Looked, type Reader, type Seen, type Step } from "./screen.ts";
 import { typable, Work } from "./work.ts";
 import { CONTINUE } from "./models.ts";
 
@@ -14,7 +14,15 @@ const PARTLY = "The screen size changed in the middle of it. Look in the picture
 export const SIGN_IN = "The agent cannot sign in on a machine, so please take over and do that yourself.";
 const RESIZED = "The screen size changed.";      // also the words of the helper program
 const OUTSIDE = "The agent's step is outside the screen.";
+/** Why every step on a connected computer is asked about, in the words of the question. */
+export const REAL = "This is a real computer, and nothing here can be undone by HangarDive";
+const US = /^[ -~\n\t]*$/;                                // what a US keyboard has
+const ONLY_US = "a connected computer takes only the characters of a US keyboard";
+/** A turn of the wheel in words. */
+const turned = (dx: number, dy: number) => [dy && `${dy > 0 ? "down" : "up"} ${Math.abs(dy)}`, dx && `${dx > 0 ? "right" : "left"} ${Math.abs(dx)}`].filter(Boolean).join(", ") || "nowhere";
+const LOOK = "The connection is back. This is how the screen looks now. Check it, then continue.";
 const wait = (ms: number, signal?: AbortSignal) => new Promise<void>((r) => { const done = () => { clearTimeout(t); signal?.removeEventListener("abort", done); r(); }, t = setTimeout(done, ms); signal?.addEventListener("abort", done); });
+const nobodyKnows = (did: string) => `Nobody knows whether this step arrived: ${did}. Please take over, check what it did, and give back.`;
 const short = (t: string, n = 80) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
 /** How long each part of a step took, for whoever measures it: event "time". */
 export type Times = { step: string; read: number; check: number; again: number; input: number };
@@ -25,6 +33,8 @@ function told(s: Step, l: Looked): string {
     case "type": return `Typed “${short(l.facts.secret ? "•••" : act.text, 60)}”${name ? ` into ${name}` : ""}`;
     case "enter": return "Pressed Enter";
     case "press": return `Pressed ${act.text}${name ? ` (${short(l.facts.label.split(";")[0].toLowerCase())})` : ""}`;
+    case "scroll": return `Scrolled ${act.text}${name ? ` at ${name}` : ""}`;
+    case "move": return `Moved the pointer to ${name}`;
     case "drag": return act.text ? `Dragged ${name} to “${short(act.text)}”` : `Held the mouse button on ${name}`;
     default: return `${s.button === "right" ? "Right-clicked" : ["", "Clicked", "Double-clicked", "Triple-clicked"][s.count ?? 1]} ${name}`;
   }
@@ -61,6 +71,15 @@ export class DesktopJob extends Work {
   private going = "";                                      // that step, in words for the person. "" for one that only moves the pointer or the view
   private ran = false;                                     // the last step sent a command in a terminal
   private mouseKeys: string[] = [];                        // modifiers sent with the mouse button
+  private readonly real: boolean;                          // a connected computer: every step asks, and a lost connection pauses
+  private offline = "";                                    // why its connection is gone
+  private linking = false;
+  private newest = 0;                                      // the number of its last picture
+  private unseen: { step: number; seq: number; at: number; did: string }[] = [];      // the last steps there. If the connection breaks before a picture after them has come, or within two seconds, nobody knows what they did
+  private nth = 0;                                         // of the step on its way. All that goes out for one step counts as one
+  private flying = "";                                     // the step that is going out right now
+  private cuts = 0;                                        // how often the connection was lost
+  private backAt = -Infinity;                              // when the screen was shown again
   protected readonly lost: Promise<Error>;
   protected readonly gone: Promise<string>;
 
@@ -68,7 +87,11 @@ export class DesktopJob extends Work {
     super(title, parkMs, second, extra);
     this.everyMs = everyMs;
     this.machine = start(); this.reader = reader(); this.brain = think((line, on) => { const p = this.step(line, on); this.doing = p.catch(() => {}); return p; });   // all at once: the machine needs longest
-    this.gone = this.machine.gone;
+    this.gone = this.machine.gone; this.real = !!this.machine.link;
+    if (this.machine.link) {
+      this.state.real = true; this.state.mode = "ask"; this.machine.link.dropped((why) => this.dropped(why));
+      const { frame } = this.machine; this.machine = { ...this.machine, frame: async (o) => { const p = await frame(o); this.newest = Math.max(this.newest, p.seq); return p; } };
+    }
     this.lost = this.gone.then((why) => new Error(why === "shutdown" ? "The machine was shut down." : why || "The machine ended."));
     void this.lost.then(() => this.ended.abort());
     this.finished = this.main();
@@ -83,8 +106,52 @@ export class DesktopJob extends Work {
   protected newTurn(why: string) { super.newTurn(why); this.brain.halt(); this.allowed.clear(); this.state.allowed = []; this.point = null; this.behind = null; this.began = null; this.fields = []; if (!this.acting) this.letLoose(); }
   private letLoose() { this.mouseKeys = []; this.focus = { label: "", near: "", typed: "" }; void this.machine.release().catch(() => {}); }
 
+  /** Nothing may switch the questions off on a real computer. */
+  setMode(mode: Parameters<Work["setMode"]>[0], why = "") { if (!this.real) super.setMode(mode, why); }
+  /** The connection to a real computer is gone. The job waits, and nothing is sent again by itself: a step whose effect no picture has shown yet counts as unclear. */
+  private dropped(why: string) {
+    if (this.over) return; this.cuts++;
+    if (this.offline) { this.offline = why; return; }      // while it was coming back
+    this.offline = why; this.round++; if (this.state.status === "open") return this.stop();
+    if (this.state.status === "starting") return;          // the next picture fails, and the job with it
+    const { flying } = this, open = [...this.open().filter((u) => !flying || u.step !== this.nth).map((u) => u.did), ...(flying ? [flying] : [])], more = open.length - 5;
+    if (open.length && !this.half) {
+      this.half = nobodyKnows(this.going = `${more > 0 ? `${more} step${more > 1 ? "s" : ""} before, then: ` : ""}${open.slice(-5).join(", then: ")}`);
+      this.settle(this.forPerson(this.going)); void this.keepStep("");      // written down, too: the app may end before the person has looked
+    }
+    const notice = `${why} The computer keeps running. Continue connects again.`;
+    if (this.back) {
+      if (this.waits) this.newTurn("the job was paused");    // a step that waits at a limit was planned for the screen of before
+      this.typed = []; this.held = null; this.letGo(); return this.set({ status: "paused", ask: null, help: "", notice, pause: ++this.pauses });
+    }
+    if (this.wanted === "takeover") this.wanted = null;    // there is nothing to take over any more
+    this.pause(notice);
+  }
+  /** The steps that no newer picture has followed yet, or that are too fresh to say so. */
+  private open() { return this.unseen.filter((u) => this.newest <= u.seq || performance.now() - u.at < 2000); }
+  /** Connects again and shows the screen. The job stays paused: the person looks first. */
+  private async reconnect(): Promise<boolean> {
+    if (this.linking) return false;
+    this.linking = true; this.set({ notice: "Connecting again…" });
+    try {
+      await this.machine.link!.again(); const { cuts } = this, p = await this.machine.frame(); if (this.over) return false;
+      if (cuts !== this.cuts) throw new Error(this.offline);
+      this.offline = ""; this.unseen = []; this.backAt = performance.now(); this.size = p; this.show(p, null); this.set({ notice: LOOK, pause: ++this.pauses }); return true;
+    } catch (e) { this.offline = (e as Error).message; if (!this.over) this.set({ notice: `${this.offline} Continue tries again.` }); return false; }
+    finally { this.linking = false; }
+  }
+  /** Until the screen is back, Continue only connects. A second click right after the first one is not meant for what is seen by then. */
+  resume() {
+    if (this.offline) { if (!this.over && this.state.status === "paused") void this.reconnect(); return; }
+    if (this.state.notice !== LOOK || performance.now() - this.backAt > 1000) super.resume();
+  }
+  take() { if (!this.offline) return super.take(); if (!this.over && this.state.status === "paused") void this.reconnect().then((ok) => { if (ok && this.state.status === "paused") super.take(); }); }
+  protected async letUp() { if (this.real) await this.machine.release().catch(() => {}); }      // what fails here has also lost the connection
+  inputLost(notice?: string) { if (!this.offline) super.inputLost(notice); }
+
   /** Up when something is written on the screen and stands still. A machine without any text is given to the agent after a while too. */
   protected async ready() {
+    if (this.machine.link) return this.first(this.machine.link);
     await this.orLost(this.machine.frame());               // its disk may still be copied, which takes as long as it takes
     let last: Picture | null = null, still = Date.now();
     for (const until = Date.now() + 120000; Date.now() < until && !this.over;) {
@@ -99,6 +166,11 @@ export class DesktopJob extends Work {
       if (quiet > 1200 && quiet > settles((await this.text(p)).words.map((w) => w[0]).join(" "))) return;
       await wait(60, this.ended.signal);
     }
+  }
+  /** A connected computer runs already: its first picture is enough, once it is clear that it is not this Mac. */
+  private async first({ checked }: Link) {
+    const p = await this.orLost(this.machine.frame()); this.size = p; this.show(p, null); void this.text(p).catch(() => {});
+    await this.orLost(checked);
   }
   private show(p: Picture, point: [number, number] | null) { this.emit("screen", { jpeg: p.jpeg.toString("base64"), point } satisfies Screen); }
   /** What is written on a picture. Read ahead for every new picture, so that a step rarely waits for it. */
@@ -116,6 +188,7 @@ export class DesktopJob extends Work {
   private async turns(): Promise<Outcome | null> {
     let known = this.takes;
     while (!this.over) {
+     try {
       if (this.wanted) this.hold(this.wanted, this.wantedWhy);
       while (this.back) await this.untilBack();            // they may take over again at once
       if (this.half) { await this.askForHelp(this.half); known = -1; continue; }      // an instruction or a pause does not answer it
@@ -134,6 +207,7 @@ export class DesktopJob extends Work {
       if (end.how === "unanswered") { this.pause(`${end.text} ${CONTINUE}`); known = -1; continue; }
       if (end.how === "done") { this.set({ answer: end.text.trim().slice(0, 4000) || "The agent says it is finished, but gave no answer." }); if (await this.stay()) continue; return { result: "done" }; }
       await this.askForHelp(end.how === "asked" ? /^\W*sign[ -]?in\W*$/i.test(end.text) ? SIGN_IN : end.text.slice(0, 300) || "The agent needs you." : short(`The agent stopped: ${end.text || "it does not know how to go on"}`, 300)); known = -1;
+     } catch (e) { if (!this.offline || this.over) throw e; await this.orLost(this.doing); if (!this.back && !this.wanted) this.pause(this.offline); known = -1; }      // only the connection is gone: paused
     }
     return null;
   }
@@ -141,7 +215,7 @@ export class DesktopJob extends Work {
   private done() { return [...this.state.steps.filter((s) => s.kind !== "person").slice(-20).map((s) => (s.kind === "answer" ? `# you already answered: ${s.text.slice(0, 1500)}` : s.text)), "# the person may have changed something on the screen since, look at it first"]; }
 
   /** Also at what a step did that may have arrived, or went out only partly. */
-  protected looked() { this.half = ""; this.leaving = false; }
+  protected looked() { this.half = ""; this.leaving = false; this.unseen = []; }
 
   /** Several steps for one line, each with a check of its own. */
   private async each(lines: string[], gone: () => boolean) {
@@ -156,9 +230,12 @@ export class DesktopJob extends Work {
     const takes = this.takes, gone = () => this.over || takes !== this.takes || !!this.wanted || this.state.status !== "running";
     if (gone()) return "stopped";
     this.recalled = this.leaving = false; this.going = "";
-    const several = presses(line); if (several) return this.each(several, gone);
+    this.nth++; const several = presses(line); if (several) return this.each(several, gone);
     let s = readStep(line);
     if (typeof s === "string") return this.miss(s);
+    if (this.real && s.events.filter((e) => e.t === "key" && e.down && !MODIFIERS.includes(e.key)).length > 1) return this.miss("Only one key at a time can be pressed here, with ctrl, alt, shift or super.");
+    // On a real computer each Enter and each Tab is a step of its own: it can send something, or lead to another field.
+    if (this.real && s.act?.do === "type" && /[\n\t]/.test(s.act.text)) { const c = COMPOSED.exec(s.act.text); return c ? this.miss(`“${c[0]}” cannot be typed here: ${ONLY_US}.`) : this.each(s.act.text.split(/([\n\t])/).filter(Boolean).map((t) => (t === "\n" ? "press enter" : t === "\t" ? "press tab" : `type "${t.replace(/["\\]/g, "\\$&")}"`)), gone); }
     if (s.ms) await this.rest(s.ms, gone);
     if (s.look) { this.old = null; const p = await this.rest(800, gone, 250); this.brain.look(p, await this.text(p)); }
     if (s.expect) {
@@ -170,6 +247,8 @@ export class DesktopJob extends Work {
       const text = s.away, left = async (p: Picture) => !shows(await this.text(p), text), p = await this.rest(2500, gone, 120, left);
       if (gone()) return "stopped"; if (!await left(p)) return `${STALE}: “${short(text)}” is still on the screen`;
     }
+    // On a real computer also what only moves the pointer or the view is a step of its own that asks.
+    if (this.real && !s.act && s.events[0] && "x" in s.events[0]) { const e = s.events[0]; s = { ...s, act: e.t === "wheel" ? { do: "scroll", text: turned(e.dx, e.dy) } : { do: "move", text: "" }, at: [e.x, e.y], button: "left", count: 1 }; }
     if (!s.act) { const e = s.events[0]; if (gone()) return "stopped"; if (e && "x" in e && !this.inside([e.x, e.y])) return this.miss(OUTSIDE); if (e && !await this.out(s.events, this.size)) { this.size = await this.machine.frame(); return this.unsent("Moved the pointer or the wheel", false); } if (gone()) this.letLoose(); return ""; }
 
     const t0 = performance.now(), writing = s.act.do === "type", idle = async (p: Picture) => { const t = terminal(await this.text(p)); return !t?.line || t.secret; };
@@ -183,15 +262,16 @@ export class DesktopJob extends Work {
     if (gone()) return "stopped";
     if (![s.at, s.to].every((p) => !p || this.inside(p))) return this.miss(OUTSIDE);
     if (l.writes && l.facts.secret) { this.stuck = SIGN_IN; this.brain.halt(); return "stopped"; }
-    const missing = s.act?.do === "type" ? COMPOSED.exec(s.act.text) : null, refuses = missing && composes(seen); if (refuses) return this.miss(`“${missing[0]}” cannot be typed here: ${refuses}.`);
-    const free = l.free && (this.state.mode !== "ask" || /^page(up|down)$/.test(s.keys!));
+    const missing = s.act?.do === "type" ? COMPOSED.exec(s.act.text) : null, refuses = missing && (this.real ? ONLY_US : composes(seen)); if (refuses) return this.miss(`“${missing[0]}” cannot be typed here: ${refuses}.`);
+    const free = l.free && !this.real && (this.state.mode !== "ask" || /^page(up|down)$/.test(s.keys!));
     let onDisk = false;                                      // the step is written down as on its way
     try {
       if (!free) {
         // While a question waits there are no new pictures: this one shows the place it is about.
         if (s.at) this.show(before, this.point = [s.at[0] / before.width, s.at[1] / before.height]);
         if (s.at && !l.facts.label) l.facts.cut = await this.reader.cut(before.jpeg, near(s.at, before));
-        const yes = await this.approve(l.facts, s.act!, takes, judgeStep(l, s, this.extra.words, [this.state.title, ...this.state.added].join("\n")), { here: l.menu || l.shows }).catch((e) => { if (gone()) return false; throw e; });
+        const verdict = judgeStep(l, s, this.extra.words, [this.state.title, ...this.state.added].join("\n")); if (this.real) { verdict.reasons.push(REAL); verdict.repeat = false; delete verdict.group; }
+        const yes = await this.approve(l.facts, s.act!, takes, verdict, { here: l.menu || l.shows, plain: s.act!.do === "scroll" || s.act!.do === "move" }).catch((e) => { if (gone()) return false; throw e; });
         this.point = null;
         if (this.over || takes !== this.takes) return "stopped";
         if (!yes) { this.refused = true; this.brain.halt(); return "refused"; }
@@ -213,6 +293,7 @@ export class DesktopJob extends Work {
       else {
         let events = s.events;
         if ((s.count ?? 1) > 1) {                          // several clicks in a row: the pointer goes first, and if that opens something, none follows
+          if (this.real) this.going = `Began: ${told(s, l)}`;
           if (!await this.out([events[0]], before)) return unsent(); events = events.slice(1);
           const other = await this.other(before, seen, await this.machine.frame(), s);
           if (gone()) return "stopped"; if (other) return this.miss(`The screen changed before the click: ${other}.`);
@@ -335,10 +416,11 @@ export class DesktopJob extends Work {
   /** Every input goes out here, for a screen of the size it was meant for. False: the guest has changed that by now, and nothing was pressed, or only a part of it: `partly`. */
   private partly = false;
   private async out(events: HostInput[], on: ScreenSize) {
-    this.leaving = true;
+    this.leaving = true; if (this.real) this.flying = this.going;
     // Any other error means that nobody knows whether it arrived: `leaving` stays. The job ends with that, or the person looks first. An instruction does not answer it.
-    try { await this.machine.input(events, on); this.leaving = false; this.tapped = performance.now(); return true; }
-    catch (e) { this.partly = !!(e as { partial?: boolean }).partial; if (!this.partly && (e as Error).message !== RESIZED) { if (this.going) this.half = `Nobody knows whether this step arrived: ${this.going}. Please take over, check what it did, and give back.`; throw e; } this.leaving = false; this.letLoose(); return false; }
+    try { await this.machine.input(events, on); if (this.real && this.going) this.unseen = [...this.open().filter((u) => u.step !== this.nth), { step: this.nth, seq: this.newest, at: performance.now(), did: this.going }]; this.leaving = false; this.tapped = performance.now(); return true; }
+    catch (e) { this.partly = !!(e as { partial?: boolean }).partial; if (!this.partly && (e as Error).message !== RESIZED) { if (this.going && !(this.real && this.half)) this.half = nobodyKnows(this.going); throw e; } this.leaving = false; this.letLoose(); return false; }
+    finally { this.flying = ""; }
   }
   private inside([x, y]: [number, number]) { return x >= 0 && y >= 0 && x < this.size.width && y < this.size.height; }
   /** With `there` it waits for that, as long as something moves: a big program may take ten seconds, and a screen that has reacted and then stands still for two, or for three without any reaction, will not change by itself.
@@ -391,7 +473,7 @@ export class DesktopJob extends Work {
     }
   }
 
-  protected unpastable(text: string) { return TYPES.test(text) ? "" : "This text has characters that cannot be typed on a machine, so nothing was pasted."; }
+  protected unpastable(text: string) { if (this.real) return US.test(text) ? "" : `Nothing was pasted: ${ONLY_US}.`; return TYPES.test(text) ? "" : "This text has characters that cannot be typed on a machine, so nothing was pasted."; }
   /** The Finder writes “ü” as two characters. */
   async paste(clipboard: string, lines: () => Promise<"keep" | "join" | null>) { const text = clipboard.normalize("NFC"); if (this.unpasted) { this.unpasted = false; this.missed = 0; } return super.paste(text, lines); }
   private unpasted = false;                                // the notice is only about a text that did not go out at all: the next Paste answers it
@@ -410,8 +492,8 @@ export class DesktopJob extends Work {
   protected async pass(events: Input[]) {
     // What came before a pasted text goes out in any case.
     const from = events.findLastIndex((e) => this.asks.has(e)); if (from > 0) { const lost = this.missed; await this.pass(events.slice(0, from)); if (!this.back || lost !== this.missed) return; events = events.slice(from); }
-    const picture = await this.machine.frame(), { width, height } = picture, out: HostInput[] = [];
-    const put = async (list: HostInput[]) => { if (this.over) { this.letLoose(); return false; } if (list.length) await this.machine.input(list, { width, height }); this.tapped = performance.now(); return true; };
+    const picture = await this.machine.frame(), { width, height } = picture, on = this.real ? picture : { width, height }, out: HostInput[] = [];
+    const put = async (list: HostInput[]) => { if (this.over) { this.letLoose(); return false; } if (list.length) await this.machine.input(list, on); this.tapped = performance.now(); return true; };
     // Keys and clicks after which the text may go somewhere else.
     const leaves = (e: Input) => e.t === "down" || e.t === "key" && e.down && ((e.mods & 1) > 0 || (e.mods & 2 ? !WITH_CTRL.test(e.key) : !(e.text >= " ") && !STAYS.test(e.key)));
     try {
@@ -424,14 +506,15 @@ export class DesktopJob extends Work {
         if (e.t === "key") {
           if (!e.down) continue;
           if ([...e.text].length === 1 && e.text >= " " && !held.some((k) => k !== "shift")) {
+            if (this.real && !US.test(e.text)) { await put(out.splice(0)); this.held = null; this.letLoose(); return this.inputLost(`This character was not typed, and nothing after it: ${ONLY_US}. Please check what arrived before you give back.`); }
             // An Enter or a click just before may have opened the field.
-            if (!this.began) {
+            if (!this.began && !this.real) {
               const rest = [...events.slice(i), ...this.typed], matters = rest.some(special) || !rest.some(leaves);      // in a long text only where a character without a key can follow
               if (out.length) await put(out.splice(0)); this.began = { picture: matters ? await this.still(400, 120) ?? await this.machine.frame() : picture }; this.fields = [...this.fields, this.began].slice(-8);
             }
             if (!COMPOSED.test(e.text)) { out.push({ t: "text", text: e.text }); continue; }
             await put(out.splice(0));
-            const why = await this.secret(await this.fieldBefore(this.began)) || (await this.compose(e.text, put, () => this.over)).why;
+            const why = await this.secret(await this.fieldBefore(this.began!)) || (await this.compose(e.text, put, () => this.over)).why;
             if (!why) continue;
             this.held = null; this.unpasted = false; this.letLoose();
             return this.inputLost(`A character a US keyboard does not have was not typed, and nothing after it: ${why}. Please check what arrived before you give back.`);

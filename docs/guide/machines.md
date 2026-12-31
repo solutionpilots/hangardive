@@ -56,6 +56,8 @@ This is optional. Under **Make a machine of your own** you find three ways:
 
 Only Linux systems for Apple silicon (ARM64) start so far. Images for Intel processors are refused where the app can tell.
 
+For a computer that runs elsewhere, see [Connected computers](computers.md).
+
 ## Changing a machine
 
 **Set Up** opens the machine in a window of its own, with your mouse and keyboard, resizing and full screen, and with the network you choose under **Network during Set Up**, for that time only. What you change there is what every later job starts from. Shut the system down from its own menu when you are done.
