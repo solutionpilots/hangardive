@@ -362,7 +362,7 @@ export class DesktopJob extends Work {
   private async still(ms = 1500, quiet = 60): Promise<Picture | null> {
     let asked = performance.now(), p = await this.machine.frame(), since = Math.max(this.tapped, asked - quiet);      // a picture shows the screen for sure only as it was when it was asked for
     for (const until = performance.now() + ms; asked - since < 120;) {
-      if (performance.now() > until || this.over) return null;
+      if (asked > until || this.over) return null;       // one look that was asked for after the time still counts: a busy Mac does not make a screen move
       asked = performance.now();
       const next = await this.machine.frame({ after: p.seq, waitMs: Math.max(0, Math.min(40, Math.ceil(since + 120 - asked))) }); if (await this.moved(p, next)) since = performance.now();
       p = next; await wait(10);

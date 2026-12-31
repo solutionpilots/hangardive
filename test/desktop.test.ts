@@ -478,6 +478,11 @@ test("an unchanged picture counts only up to when it was asked for: the screen t
   job.sent = -1; first = 0; const last = await job.rest(20000, () => false, 60, async () => true), stepped = asked.get(last)! - first;
   assert.deepEqual([typed >= 120, stepped >= 60], [true, true], `asked ${Math.round(typed)} ms after the key and ${Math.round(stepped)} ms after the first look`); t.job.stop(); await t.job.finished;
 });
+test("on a busy Mac a look that arrives after the time is over does not turn a still screen into one that moves", async () => {
+  const t = setup([["ask help"]], { screen: WRITER }); await t.until("waiting"); const job = t.job as any, m = job.machine, frame = m.frame.bind(m); let n = 0;
+  m.frame = async (o: unknown) => { const p = await frame(o); if (++n === 2) await sleep(700); return p; };
+  job.tapped = performance.now(); assert.ok(await job.still(500, 120), "given up, though the screen never changed"); t.job.stop(); await t.job.finished;
+});
 test("in control: a text that cannot be pasted takes nothing with it that came before", async () => {
   const screen = { ...WRITER, ...BAR("Terminal - user@deskto...") }, t = setup([["ask help"]], { screen, onInput: async () => { await sleep(60); } }); await t.until("waiting"); t.job.take(); t.sent.length = 0;
   const mouse = { x: 0.5, y: 0.5, button: 0, clicks: 1, mods: 0 }, typed = (c: string) => ({ ...letter(c), code: "Key" });
