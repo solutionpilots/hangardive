@@ -1,6 +1,6 @@
 // The desktop app. This process owns the job and every decision; the window only shows and sends clicks.
 import "./packaged.ts";
-import { app, autoUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, powerSaveBlocker, shell, Tray, type IpcMainInvokeEvent } from "electron";
+import { app, autoUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, powerSaveBlocker, safeStorage, shell, Tray, type IpcMainInvokeEvent } from "electron";
 import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -19,7 +19,7 @@ import { Bridge, mayAdd, type Caller } from "./bridge.ts";
 import { granted, jobText, type Workspace } from "../core/workspaces.ts";
 import { allOf, allowClient, allowIn, answerOffer, autoUpdate, choices, chooseRole, extra, isAllowed, known, lock, lookForModels, machineChannels, mayAll, offer, openSettings, panelWanted, poses, spaceNamed, spaceOf, spacesShown, settingsWindow, tellSettings, unlock, modelFor, rolesForJob, settingsChannels, startSettings, updateChannels } from "./settings.ts";
 import { Updates } from "./updates.ts";
-import { loadJobs, saveJobs, type Listed } from "./history.ts";
+import { jobList, type Listed } from "./history.ts";
 import { openReport, startReport } from "./report.ts";
 import { machineDesk, type MachineDesk } from "./machines.ts";
 import { allowAll, reach, web } from "./mode.ts";
@@ -137,7 +137,11 @@ const listed = (j: Work): Listed => ({ ...j.listed(), ask: null, added: [], host
 let disk: Promise<unknown> = Promise.resolve(), saving: Promise<unknown> | null = null, written = "";
 function inLine<T>(f: () => Promise<T>): Promise<T> { const p = disk.then(f), now: Promise<unknown> = p.catch(() => {}).then(() => { if (saving === now) saving = null; }); disk = saving = now; return p; }
 const toKeep = (without: unknown = "") => { const s = job?.state; return [...(job && s && (!busy() || s.status === "open") ? [{ ...listed(job), status: s.status === "open" ? "done" as const : s.status }] : []), ...past].filter((j) => j.id !== without).slice(0, 30); };
-const keepList = () => { void inLine(() => saveJobs(toKeep())).catch(() => { /* the list stays in memory */ }); };
+/** What the list has to say about itself: jobs that could not be read or saved. */
+let unread = "", unsaved = "";
+const store = () => (stored ??= jobList(app.getPath("userData"), { ready: () => safeStorage.isAsyncEncryptionAvailable(), seal: (text) => safeStorage.encryptStringAsync(text), open: async (sealed) => (await safeStorage.decryptStringAsync(sealed)).result })); let stored: ReturnType<typeof jobList> | undefined;
+const saveList = async (without?: unknown) => { await store().save(toKeep(without), without !== undefined); if (unsaved) { unsaved = ""; send("kept", unread); } };
+const keepList = () => { void inLine(() => saveList()).catch((e: Error) => { unsaved = `The jobs could not be saved: ${e.message}`; send("kept", unsaved); }); };
 function changed() {
   const s = job?.state, at = s && (!busy() || s.status === "open") ? `${s.id} ${s.status} ${s.steps.length}` : ""; if (at && at !== written) { written = at; keepList(); }
   if (checking && job?.state.ask?.id !== checking.ask) checking.end.abort();              // the question is gone
@@ -241,7 +245,7 @@ async function remove(id: unknown) {
   if (job?.state.id === id && busy()) throw new Error("This job still runs. Stop it first.");
   // First on disk, then in the list: what is no longer shown is really gone, also if the app is closed at once.
   await inLine(async () => {
-    try { await saveJobs(toKeep(id), true); } catch (e) { throw new Error(`The job was not deleted, as the list could not be saved: ${(e as Error).message}`); }
+    try { await saveList(id); } catch (e) { throw new Error(`The job was not deleted, as the list could not be saved: ${(e as Error).message}`); }
     if (job?.state.id === id) { job = null; last = null; } past = past.filter((p) => p.id !== id); bridge?.forget(String(id));
   });
   send("past", past); changed();
@@ -434,7 +438,7 @@ else {
     tray = new Tray(drawn); tray.setToolTip("HangarDive");
     app.dock?.setIcon(join(root, "assets/icon.png"));
     const damaged = startSettings(); if (damaged === null) return app.quit();
-    void inLine(loadJobs).then((l) => { past = [...past, ...l.filter((j) => !past.some((p) => p.id === j.id))].slice(0, 30); send("past", past); });
+    void inLine(() => store().load()).then(({ jobs: l, lost }) => { past = [...past, ...l.filter((j) => !past.some((p) => p.id === j.id))].slice(0, 30); send("past", past); if (lost) { unread = "Some earlier jobs could not be read. HangarDive tries again at the next start."; send("kept", unsaved || unread); } }).catch(() => {});
     panel = new Panel(place.bin, { drawn: (id) => attention.drawn(id), click: clicked, lost: (id) => { attention.close(id); look(); } }); locked = powerMonitor.getSystemIdleState(3600) === "locked";
     settingsChannels(place, () => { send("models", null); send("machines", null); look(); });
     desk = machineDesk(place, app.getPath("userData"), { driver, window: () => settingsWindow() ?? win, changed: () => { send("machines", null); send("update", update()); tellSettings("machines"); }, progress: (now) => { send("far", now); tellSettings("far", now); } });
@@ -460,7 +464,7 @@ else {
       { role: "help", submenu: [{ label: "Report a Problem…", click: () => openReport() }, { type: "separator" }, { label: "Solution Pilots Website", click: () => void shell.openExternal(HOME) }] },
     ]));
     handle("state", shown); handle("queue", queueShown); handle("unqueue", unqueue);
-    handle("past", () => past); handle("remove", remove);
+    handle("past", () => past); handle("kept", () => unsaved || unread); handle("remove", remove);
     // Jobs without a model, for the app's own tests.
     if (process.env.HANGARDIVE_TEST_PAGE) handle("start", (kind: unknown) => { kind === "upload" ? start("Upload three invoices on the test page", uploads) : start("Pay the invoice on the test page", planner); });
     finishImage(place); setup.state = imageState(place);
