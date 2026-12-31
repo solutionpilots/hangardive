@@ -216,10 +216,10 @@ const notKept = (e: Error) => { unsaved = `New jobs are only in memory for now, 
 /** True once the list is on disk. */
 const onDisk = () => owed(() => saveList()).then(() => { tidy(); return true; }, (e: Error) => { notKept(e); return false; });
 const keepList = () => { void onDisk(); };
-/** The job that runs is written down too, for the case that the app ends before it does, with the step that has no outcome yet. The job does not wait long for that, so the person is told when it takes long. */
+/** False if it could not be written. The job that runs is written down too, for the case that the app ends before it does, with the step that has no outcome yet. The job does not wait long for that, so the person is told when it takes long. */
 function keepRunning(j: Work) {
   return owed(async () => { if (j !== job || !busy() || j.state.status === "open") return false; await store().running(listed(j), j.openStep); return true; })
-    .then((done) => { if (done && missing === j.state.id) { unsaved = missing = ""; tellKept(); } }, (e) => { missing = j.state.id; notKept(e); });
+    .then((done) => { if (done && missing === j.state.id) { unsaved = missing = ""; tellKept(); } return true; }, (e) => { missing = j.state.id; notKept(e); return false; });
 }
 /** A write in line with the others. While one takes long the person is told, and until all that was asked for is written: also the end of a job whose VM is still going. */
 function owed<T>(write: () => Promise<T>): Promise<T> {
@@ -365,11 +365,11 @@ async function remove(id: unknown) {
   tidy(); send("past", pastShown()); changed();
 }
 async function savedFile(id: unknown, file: string) {
-  let running: Promise<unknown> | undefined;
+  let running: Promise<boolean> | undefined;
   if (job?.state.id === id) { job!.savedFile(file); running = keepRunning(job!); } else past = past.map((p) => (p.id === id ? { ...p, files: p.files?.map((f) => (f.id === file ? { ...f, saved: true } : f)) } : p));
   send("past", pastShown());
   // First the entry, then the file: if the app ends in between, the list still says what is true.
-  await running; if (await onDisk()) void files().drop(file);
+  const kept = await running; if (await onDisk() && kept !== false) void files().drop(file);
 }
 let handing = false;                                        // one question about files at a time
 /** Saves files of a job into a folder the person chooses: nothing there is replaced, and nothing is opened. Returns what to tell them, or "". */
@@ -856,7 +856,7 @@ else {
     voice?.cancel();      // nothing is sent once the app is on its way out
     if (!leaving && !closing && queue.list.length) { e.preventDefault(); void sureToQuit(); return; }
     if (!leaving) shut();
-    if (leaving || done || (!quitting && !busy() && !desk?.pending() && !isBuilding() && !saving)) return;
+    if (leaving || done || (!quitting && !busy() && !desk?.pending() && !isBuilding() && !saving && !schedules.writing())) return;
     e.preventDefault();
     if (quitting) return;                                    // asked again: it still waits
     quitting = true;

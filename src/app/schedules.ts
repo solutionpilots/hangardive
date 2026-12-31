@@ -20,12 +20,12 @@ const GONE = "HangarDive was closed or the Mac was asleep at that time.", SLEPT 
 export function scheduler(dir: string, crypt: Crypt, doors: Doors, now: () => number = () => Date.now()) {
   const file = join(dir, "schedules");
   /** `watching`: since when the app is there and the Mac awake. */
-  let watching = now(), asleep = false, slept = 0, known: { good: Schedule[]; other: unknown[] } | null = null, turn: Promise<unknown> = Promise.resolve();
+  let watching = now(), asleep = false, slept = 0, known: { good: Schedule[]; other: unknown[] } | null = null, turn: Promise<unknown> = Promise.resolve(), open = 0;
   /** How often the Mac has fallen asleep, and how often for more than a few minutes. */
   let naps = 0, nights = 0;
   /** `began`: the two counts when the run of a schedule began to line up. `behind`: another job was in its way, so it may start late. `changing`: the person is changing it right now. */
   const began = new Map<string, [number, number]>(), behind = new Set<string>(), changing = new Map<string, number>(), blocked = new Map<string, string>();
-  function inLine<T>(f: () => Promise<T>): Promise<T> { const done = turn.then(f); turn = done.catch(() => {}); return done; }
+  function inLine<T>(f: () => Promise<T>): Promise<T> { open++; const done = turn.then(f); turn = done.catch(() => {}).then(() => { open--; }); return done; }
   const mark = (ids: string[], n: number) => ids.forEach((id) => changing.set(id, (changing.get(id) ?? 0) + n));
   /** A change by the person. While it is being written, no job of this schedule is made. */
   const change = <T>(id: string, f: () => Promise<T>) => { mark([id], 1); return inLine(f).finally(() => mark([id], -1)); };
@@ -222,7 +222,8 @@ export function scheduler(dir: string, crypt: Crypt, doors: Doors, now: () => nu
     /** As it is at this moment, for the person's press. */
     now: (id: string) => known?.good.find((s) => s.id === id),
     /** Once nothing is being written any more. */
-    idle: () => turn,
+    idle: async () => { while (open) await turn; },
+    writing: () => open > 0,
   };
   return api;
 }

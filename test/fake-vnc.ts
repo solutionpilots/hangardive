@@ -4,7 +4,7 @@ import { createServer, type AddressInfo, type Socket } from "node:net";
 import { constants, createDeflate } from "node:zlib";
 
 export type Heard = { key: number; down: boolean } | { x: number; y: number; mask: number };
-export type FakeOptions = { version?: string; kinds?: number[]; password?: string; width?: number; height?: number; zrle?: boolean; refuse?: string; greeting?: Buffer; silent?: boolean; badRectangle?: boolean };
+export type FakeOptions = { version?: string; kinds?: number[]; password?: string; width?: number; height?: number; zrle?: boolean; refuse?: string; denied?: string; greeting?: Buffer; silent?: boolean; badRectangle?: boolean };
 const u16 = (...n: number[]) => { const b = Buffer.alloc(n.length * 2); n.forEach((x, i) => b.writeUInt16BE(x, i * 2)); return b; }, u32 = (n: number) => { const b = Buffer.alloc(4); b.writeInt32BE(n | 0); return b; }, text = (t: string) => Buffer.concat([u32(Buffer.byteLength(t)), Buffer.from(t)]);
 /** DES with the bits of each byte turned round. Node only has the triple one, which with three times the same key is the same. */
 export function answer(challenge: Buffer, password: string) {
@@ -29,7 +29,7 @@ export async function fakeVnc(o: FakeOptions = {}) {
     if (o.refuse) return void s.end(Buffer.concat([v === 3 ? u32(0) : Buffer.from([0]), text(o.refuse)]));
     if (v === 3) s.write(u32(kinds[0])); else { s.write(Buffer.from([kinds.length, ...kinds])); said.push(`security ${(await read(1))[0]}`); }
     const challenge = randomBytes(16); s.write(challenge); const got = await read(16); said.push("answered");
-    if (!got.equals(answer(challenge, o.password ?? "secret12"))) return void s.end(Buffer.concat([u32(1), ...(v === 8 ? [text("Authentication failure")] : [])]));
+    if (!got.equals(answer(challenge, o.password ?? "secret12"))) return void s.end(Buffer.concat([u32(1), ...(v === 8 ? [text(o.denied ?? "Authentication failure")] : [])]));
     s.write(u32(0)); await read(1); s.write(Buffer.concat([u16(width, height), Buffer.alloc(16), text("a name nobody needs")]));
     let shown = [width, height], drawn = -1, asked: { all: boolean } | null = null; const z = createDeflate({ flush: constants.Z_SYNC_FLUSH });
     const pack = (b: Buffer) => new Promise<Buffer>((ok) => { const out: Buffer[] = []; const on = (d: Buffer) => out.push(d); z.on("data", on); z.write(b); z.flush(constants.Z_SYNC_FLUSH, () => { z.off("data", on); ok(Buffer.concat(out)); }); });

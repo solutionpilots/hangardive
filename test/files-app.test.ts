@@ -1,10 +1,11 @@
 // The files of jobs as the app deals with them: at its start, when one is saved and when a job is deleted. Electron is played.
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { createHmac, randomUUID } from "node:crypto";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
 import { duplexPair, type Duplex } from "node:stream";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
@@ -29,12 +30,12 @@ test("held files follow the list of jobs: gone ones are shown as gone, saving wr
   const image = pathToFileURL(resolve("src/platform/image-mac.ts")).href + "?real";
   const handlers = new Map<string, any>(), events = new Map<string, any>(), dialogs: any[] = [], quiet = () => {}, g = globalThis as any;
   const anything: any = new Proxy(function () {}, { get: (_, k) => (k === Symbol.toPrimitive ? () => "" : k === "then" || typeof k === "symbol" ? undefined : anything), apply: () => anything, construct: () => anything }), only = (own: object) => new Proxy(own as any, { get: (x, k) => x[k] ?? anything });
-  let thereWhenWritten: boolean | undefined, holding = false; const held_back: (() => void)[] = [];
+  let thereWhenWritten: boolean | undefined, holding = false, refused = false; const held_back: (() => void)[] = [];
   g.electron = { ...Object.fromEntries(["autoUpdater", "clipboard", "Menu", "nativeImage", "net", "Notification", "powerMonitor", "powerSaveBlocker", "screen", "session", "Tray"].map((n) => [n, anything])),
     app: only({ getPath: () => data, getVersion: () => "0", isPackaged: false, requestSingleInstanceLock: () => true, whenReady: async () => {}, on: (n: string, f: any) => events.set(n, f) }), shell: {}, ipcMain: { handle: (n: string, f: any) => handlers.set(n, f) },
-    safeStorage: { isAsyncEncryptionAvailable: async () => true, encryptStringAsync: async (s: string) => { if (holding) await new Promise<void>((r) => held_back.push(r)); if (s.includes('"saved":true')) thereWhenWritten ??= existsSync(held(ids.kept)); return Buffer.from(s); }, decryptStringAsync: async (b: Buffer) => ({ result: b.toString() }) },
+    safeStorage: { isAsyncEncryptionAvailable: async () => true, encryptStringAsync: async (s: string) => { if (holding) await new Promise<void>((r) => held_back.push(r)); if (refused && s.includes('"cut":')) throw new Error("the disk is full"); if (s.includes('"saved":true')) thereWhenWritten ??= existsSync(held(ids.kept)); return Buffer.from(s); }, decryptStringAsync: async (b: Buffer) => ({ result: b.toString() }) },
     dialog: { showMessageBox: async (...a: any[]) => { dialogs.push(a.at(-1)); return { response: 0 }; }, showMessageBoxSync: () => 1, showOpenDialog: async () => ({ canceled: false, filePaths: [mine] }) },
-    BrowserWindow: class { webContents = { setWindowOpenHandler: quiet, on: quiet, once: quiet, send: quiet, isDestroyed: () => false }; on = quiet; once = quiet; loadFile = quiet; show = quiet; focus = quiet; showInactive = quiet; isFocused = () => false; isVisible = () => true; isMinimized = () => false; constructor() { g.electron.window = this; } } };
+    BrowserWindow: class { webContents = { setWindowOpenHandler: quiet, on: quiet, once: quiet, send: quiet, isDestroyed: () => false }; on = quiet; once = quiet; loadFile = quiet; show = quiet; focus = quiet; showInactive = quiet; isFocused = () => false; isVisible = () => true; isMinimized = () => false; hide = quiet; destroy = quiet; setAlwaysOnTop = quiet; setVisibleOnAllWorkspaces = quiet; setOpacity = quiet; setIgnoreMouseEvents = quiet; setBounds = quiet; getBounds = () => ({ x: 0, y: 0, width: 0, height: 0 }); constructor(o: any) { if (o?.title !== "HangarDive needs you") g.electron.window = this; } } };
   const code = `const e = globalThis.electron; ${Object.keys(g.electron).map((n) => `export const ${n} = e.${n};`).join(" ")}`;
   const where = `export const placeFor = (root) => ({ root, bin: ${JSON.stringify(data)}, work: ${JSON.stringify(data)} }), scriptEnv = () => ({});`;
   registerHooks({ resolve: (name, context, next) => (name.endsWith("/place.ts") ? { url: `data:text/javascript,${encodeURIComponent(where)}`, shortCircuit: true } : name === "electron" ? { url: `data:text/javascript,${encodeURIComponent(code)}`, shortCircuit: true }
@@ -84,6 +85,30 @@ test("held files follow the list of jobs: gone ones are shown as gone, saving wr
   assert.match(await call("kept"), /Saving takes long/);
   holding = false; held_back.shift()!();
   await until(async () => !/Saving takes long/.test(await call("kept")));
+
+  // A file is saved while its job runs, and the entry of that job cannot be written: the held file stays, as after a crash the entry says that it is not saved.
+  g.playedVm = () => {
+    const [host, guest] = duplexPair() as [Duplex, Duplex]; let secret: Buffer, run = "", looks = 0, gone = () => {}; guest.on("error", quiet); host.on("error", quiet);
+    createInterface({ input: guest }).on("line", (l) => {
+      const m = JSON.parse(l); if (!run) { secret = Buffer.from(m.key, "hex"); run = m.run; return; }
+      const b = JSON.parse(m.body), got = (id: string) => ({ id, name: `${id}.pdf`, url: "https://a.example/x", size: 3, got: 3, state: "done" });
+      const plain: Record<string, object> = { view: { title: "", page: "p", query: "", doc: "d", text: "Invoice", elements: [{ id: 1, label: "Pay invoice", role: "button", type: "", href: "" }], ...(looks++ ? { downloads: [got("first"), got("second")], more: 0 } : {}) }, screen: { jpeg: "AAAA", point: null }, fetch: { data: b.at ? "" : "YWJj" }, files: { downloads: [], more: 0 },
+        prepare: { nonce: "n", facts: { label: "Pay invoice", role: "button", type: "", secret: false, disabled: false, page: "p", query: "", href: "", submits_to: "", form: [], dialog: "", near: "", same: "", choice: "" } } };
+      const body = JSON.stringify({ ok: true, ...plain[b.do] });
+      guest.write(JSON.stringify({ run, seq: m.seq, body, mac: createHmac("sha256", secret).update(`guest|${run}|${m.seq}|${body}`).digest("hex") }) + "\n");
+    });
+    return { line: host, gone: new Promise<void>((r) => (gone = r)), end: () => { host.destroy(); gone(); } };
+  };
+  await call("start", "pay"); await until(async () => (await now()).status === "waiting" && (await now()).files?.length === 2);
+  const running = await now(), [first, second] = running.files, entry = async () => (await jobList(copied(), crypt).load()).jobs.find((j) => j.id === running.id)!.files!;
+  // Read from a copy, as after a crash: a start of the app changes what it finds.
+  const copied = () => { const to = mkdtempSync(join(tmpdir(), "crash-")); for (const n of readdirSync(data)) if (n.startsWith("jobs")) cpSync(join(data, n), join(to, n)); return to; };
+  await until(async () => (await entry())?.length === 2);
+  refused = true; assert.match(await call("save-files", running.id, first.id), /Saved to/); refused = false;
+  assert.deepEqual([(await entry())[0].saved, existsSync(held(first.id))], [undefined, true], "what is not written as saved is still held");
+  assert.match(await call("save-files", running.id, second.id), /Saved to/); await until(() => !existsSync(held(second.id)));
+  assert.equal((await entry())[1].saved, true);
+  await call("stop", running.id); await until(async () => (await now()).status === "stopped");
 });
 
 test("saving does not take away the line that files may be missing", async () => {

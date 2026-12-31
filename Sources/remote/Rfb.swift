@@ -196,13 +196,11 @@ final class Rfb {
     private var others = (count: 0, bytes: 0)                // messages without a picture, since the last one with it
     init(_ line: Line) throws { self.line = line; unpacker = try Unpacker(line) }
 
-    /// Words of the other computer, for the person: short and without control characters.
-    private func reason() -> String {
-        guard let n = try? line.u32(), n > 0, n <= 65536, let b = try? line.read(n) else { return "" }
-        let t = String(decoding: b, as: UTF8.self).unicodeScalars.filter { $0.value >= 32 && !(127...159).contains($0.value) && $0.properties.generalCategory != .format }
-        return String(String.UnicodeScalarView(t)).trimmingCharacters(in: .whitespaces).prefix(160).description
+    /// The reason the other computer gives is only looked at and never passed on: it may hold a password, also one that nobody here knows, and what the app says about a lost connection stays with the job.
+    private func tooMany() -> Bool {
+        guard let n = try? line.u32(), n > 0, n <= 65536, let b = try? line.read(n) else { return false }
+        return String(decoding: b.prefix(500), as: UTF8.self).contains(#/too many .*(fail|tries|attempt|login|auth|error)/#.ignoresCase())
     }
-    private func says(_ r: String) -> String { r.isEmpty ? "" : " It says: “\(r)”" }
 
     func greet(_ password: String) throws {
         line.within(20, "What answers there does not go on as a VNC server does.")
@@ -213,7 +211,7 @@ final class Rfb {
         var kinds: [Int]
         if v == 3 { let k = try line.u32(); kinds = k == 0 ? [] : [k] }
         else { kinds = try line.read(try line.u8()).map(Int.init) }
-        if kinds.isEmpty { throw Fail("refused", "The computer refused the connection.\(says(reason()))") }
+        if kinds.isEmpty { throw Fail("refused", tooMany() ? "The computer refused the connection, because there were too many tries. Wait a little." : "The computer refused the connection. Its VNC settings or its log may say why.") }
         guard kinds.contains(2) else {
             throw Fail("security", kinds == [1] ? "This computer lets everybody in without a password. HangarDive does not connect to it. Set a VNC password there."
                 : "This computer does not offer the classic VNC password, the only way HangarDive can sign in. It offers: \(kinds.prefix(12).map(Secret.name).joined(separator: ", ")).")
@@ -221,8 +219,7 @@ final class Rfb {
         if v > 3 { try line.write([2]) }
         try line.write(Secret.answer(try line.read(16), password))
         if try line.u32() != 0 {
-            let r = v == 8 ? reason() : ""
-            throw Fail("password", r.range(of: "too many", options: .caseInsensitive) != nil ? "The computer refused, because there were too many tries. Wait a little.\(says(r))" : "The password is wrong. A VNC password often counts only up to its 8th character.")
+            throw Fail("password", v == 8 && tooMany() ? "The computer refused, because there were too many tries. Wait a little." : "The password is wrong. A VNC password often counts only up to its 8th character.")
         }
         try line.write([1])                                 // others may be connected, too
         let w = try line.u16(), h = try line.u16()

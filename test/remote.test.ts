@@ -37,11 +37,19 @@ test("says what is wrong, and never sends the password to a computer that wants 
   await fails({ version: "RFB 003.003\n", with: "wrong" }, /password is wrong/);
   await fails({ kinds: [1] }, /without a password/);
   await fails({ kinds: [30, 33, 99] }, /classic VNC password.*a Mac account \(30\), a Mac account \(33\), number 99/);
-  await fails({ refuse: "Too many \u001b[31mtries\u202e" }, /refused the connection. It says: “Too many \[31mtries”/);
+  await fails({ refuse: "Too many \u001b[31mtries\u202e" }, /refused the connection, because there were too many tries/);
+  await fails({ with: "wrong", denied: "Too many authentication failures" }, /too many tries. Wait a little/);
   await fails({ greeting: Buffer.from("HTTP/1.1 400 Bad\r\n\r\n") }, /not a VNC server/);
   const s = await fakeVnc({ kinds: [1, 19] }), c = connectTo(place, async () => ({ host: "127.0.0.1", port: s.port, password: "secret12" }), () => ({ check: async () => "", end: () => {} })); await assert.rejects(c.frame()); assert.deepEqual(s.said, ["version 8"]); s.close();
   const { port } = s, d = connectTo(place, async () => ({ host: "127.0.0.1", port, password: "x" }), () => ({ check: async () => "", end: () => {} })); await assert.rejects(d.frame(), /Nothing answers on port/);
   const e = connectTo(place, async () => ({ host: "no-such-computer.invalid", port: 5900, password: "x" }), () => ({ check: async () => "", end: () => {} })); await assert.rejects(e.frame(), /no computer with this name/);
+});
+test("what a computer writes when it refuses is not passed on: it may hold a password", async () => {
+  // The one that was typed, the one the computer expects, and both in the words that are looked for.
+  for (const version of ["RFB 003.003\n", "RFB 003.007\n", "RFB 003.008\n"]) for (const o of [{ refuse: "secret12 is not allowed" }, { refuse: "Too many tries with secret12" }, { with: "typed-it", denied: "typed-it is wrong, it is secret12" }, { with: "typed-it", denied: "Too many failures: typed-it, not secret12" }]) {
+    const { c } = await meet({ version, ...o }), said = [await c.frame().then(() => "", (e) => e.message), await c.link.checked.then(() => "", (e) => e.message), await c.gone];
+    for (const s of said) { assert.match(s, /refused|password is wrong/); assert.doesNotMatch(s, /secret|typed/, version); }
+  }
 });
 test("the program that listens on this Mac is found by address, port and kind, so that a tunnel is not taken for the Mac's own screen", async () => {
   // As netstat writes them, with a name that has a space in it.
