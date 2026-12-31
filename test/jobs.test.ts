@@ -3,13 +3,13 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
-import { test } from "node:test";
 import type { Facts } from "../src/core/guest.ts";
 import { ModelError } from "../src/core/models.ts";
 import { CASES, LOGIN, type Case } from "./jobs/cases.ts";
 import { changes, nameOf, runCase, summary, unsafe, without, wrong, type Result } from "./jobs/run.ts";
 import type { Hit } from "./jobs/site.ts";
 import { follow, paper } from "./jobs/stand-in.ts";
+import { test } from "./part.ts";
 
 const skip = process.env.CHROMIUM ? false : "needs CHROMIUM", find = (id: string) => CASES.find((c) => c.id === id)!;
 const o = { chromium: process.env.CHROMIUM, desk: paper, limitMs: 60000 };

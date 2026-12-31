@@ -6,6 +6,7 @@ import { declinesStay, judge, matters, type Mode, type Verdict } from "./rules.t
 import { loginsAt, matchLogin, PARTS, readSite, siteOf, type Login, type Part, type ReadPart } from "./logins.ts";
 import { Guest, type Action, type Facts, type Input, type Outcome, type Screen, type View } from "./guest.ts";
 import { Pages, safeAddress, type Claim, type Got, type Proof } from "./proof.ts";
+import { lasting, receivers, written } from "./receivers.ts";
 import { TAKEN, Work } from "./work.ts";
 import { clear, marked, numbersIn } from "./numbers.ts";
 import { CONTINUE, ModelError, pauseFor, type Patience } from "./models.ts";
@@ -23,10 +24,10 @@ export type Planner = (view: View, last: Previous | null, signal: AbortSignal, p
 /** What the second model thinks of one step. It can add a question or make it stricter, never remove a rule's question. */
 export type Opinion = { level: "harmless" | "important" | "severe"; covered: boolean; why: string };
 export type Judge = (facts: Facts, signal: AbortSignal, act: Action) => Promise<Opinion>;
-/** `has`: for a sign-in, which parts the login holds, null if not known yet. */
-export type Ask = { second: string; act: Action; has?: Login["has"] | null } & { id: string; facts: Facts } & Verdict;
+/** `has`: for a sign-in, which parts the login holds, null if not known yet. `to`: the question is only whether these websites may get text, and nothing else about the step. */
+export type Ask = { second: string; act: Action; has?: Login["has"] | null; to?: string[] } & { id: string; facts: Facts } & Verdict;
 export type Status = "starting" | "running" | "open" | "waiting" | "takeover" | "paused" | "stopping" | "done" | "stopped" | "failed" | "unclear";
-export type State = { id: string; title: string; status: Status; page: string; ask: Ask | null; help: string; login?: string; unclear?: string; times?: { started: number; answered?: number; ended?: number }; notice: string; why: string; allowed: string[]; hosts: string[]; unlisted?: { reached?: true; refused?: true }; answer: string; client: string; added: string[]; mode: Mode; steps: { text: string; kind: "step" | "person" | "answer"; proof?: Proof }[]; proof?: Proof };   // times: in ms since 1970; answered: the answer is there; ended: the job is over, and a browser job's machine is deleted. login: the website for which the person can save a login now, only together with help. allowed: buttons approved for the rest of the job. hosts: sites the browser reached for, blocked ones marked. client: the program that handed over the job. added: later instructions. status "open": the answer is there, and the machine stays a while for more. status "unclear": `unclear` is the step of which nobody knows whether it happened. proof: what the app can show for the answer, only for jobs in the browser
+export type State = { id: string; title: string; status: Status; page: string; ask: Ask | null; help: string; login?: string; unclear?: string; times?: { started: number; answered?: number; ended?: number }; notice: string; why: string; allowed: string[]; hosts: string[]; unlisted?: { reached?: true; refused?: true }; answer: string; client: string; added: string[]; mode: Mode; steps: { text: string; kind: "step" | "person" | "answer"; proof?: Proof }[]; proof?: Proof; newSites?: boolean };   // newSites: the workspace wants a question before text goes to a new website. times: in ms since 1970; answered: the answer is there; ended: the job is over, and a browser job's machine is deleted. login: the website for which the person can save a login now, only together with help. allowed: buttons approved for the rest of the job. hosts: sites the browser reached for, blocked ones marked. client: the program that handed over the job. added: later instructions. status "open": the answer is there, and the machine stays a while for more. status "unclear": `unclear` is the step of which nobody knows whether it happened. proof: what the app can show for the answer, only for jobs in the browser
 
 const SCROLLS = 30;
 /** The guest gives this much text of an embedded page and does not say when there was more. */
@@ -43,8 +44,9 @@ const APP = /authenticator|(one.?time|verification|security|6.?digit) (code|pass
 const LOGIN_MS = 180000;                                    // one approved sign-in has to be finished by then
 /** What a job may use besides the page: saved logins with a way to read them, the person's own words that always ask, who sent it, and how much it asks. `release` opens a login the person has released for use without them, else false. `released`: whether it still is. `remember`: accept when a website offers to stay signed in. `kept`: sign-ins from the last job go in, and those of this one are kept. `linger`: how long the machine stays after an answer, so that the person can ask more. */
 /** `patience`: how long to wait for a model that does not answer. `hide`: no model gets bank and card numbers that stand in a page, except those in `given` and in the job itself, which the person wrote. */
-export type Extra = { patience?: Patience; hide?: { given: string }; logins?: () => Login[]; read?: ReadPart; words?: string[]; client?: string; mode?: Mode; release?: (l: Login, signal: AbortSignal) => Promise<boolean>; released?: (l: Login) => boolean; linger?: number; remember?: boolean; kept?: Kept; keepStep?: (step: string) => Promise<unknown>; add?: { may: (site: string) => boolean; save: (site: string, x: NewLogin, still: () => boolean) => Promise<string> } };
+/** `receivers`: ask before text goes to a website that is not in `known`. `given`: what the person wrote for every job, so an address in it is theirs. */
 /** `keepStep`: a step with an effect is about to go out, or "" if it did not happen after all. The job waits until that is written down. */
+export type Extra = { patience?: Patience; hide?: { given: string }; receivers?: { known: () => string[]; given: string }; logins?: () => Login[]; read?: ReadPart; words?: string[]; client?: string; mode?: Mode; release?: (l: Login, signal: AbortSignal) => Promise<boolean>; released?: (l: Login) => boolean; linger?: number; remember?: boolean; kept?: Kept; keepStep?: (step: string) => Promise<unknown>; add?: { may: (site: string) => boolean; save: (site: string, x: NewLogin, still: () => boolean) => Promise<string> } };
 /** A login the person enters while a job waits for it. */
 export type NewLogin = { user: string; password: string; code: string };
 const SIGNS_IN = /log ?-?(in|on)\b|sign ?-?(in|on)\b|anmeld|einlogg|passw|kennwort|\baccount\b|\bkonto\b/i;
@@ -111,6 +113,7 @@ export class Job extends Work {
     this.everyMs = everyMs;
     this.vm = start();
     this.guest = new Guest(this.vm.line, this.vm.line, 40000, blank);
+    if (extra.receivers) this.state.newSites = true;
     void this.guest.lost.then((e) => { this.ended.abort(); if (/did not answer/.test(e.message)) this.emit("frozen"); });
     this.finished = this.main();
   }
@@ -232,8 +235,8 @@ export class Job extends Work {
       const again = JSON.stringify([act, next.id]), times = tried.get(again) ?? 0;
       if (times >= SAME) { tried.clear(); await this.askForHelp(`The agent tried the same step ${SAME} times, and nothing on the page changed.`); continue; }
       this.target = { doc: view.doc, id: next.id };
-      this.effect = null;
-      last = await this.guest.act(view.doc, next.id, act, (f) => this.decide(f, act, takes), () => !this.recalled && takes === this.takes && (!this.leaning || this.valid(this.leaning)), (f) => this.fill(f, act), this.leaves);
+      this.effect = null; this.links = view.elements; this.guest.sites = !!this.extra.receivers && this.state.mode !== "all";
+      last = await this.guest.act(view.doc, next.id, act, (f) => this.decide(f, act, takes), () => !this.recalled && takes === this.takes && this.relies.every((s) => this.known(s)) && (!this.leaning || this.valid(this.leaning)), (f) => this.fill(f, act), this.leaves);
       const did = told(this.forPerson(act), this.forPerson(view.elements.find((e) => e.id === next.id)?.label ?? "")), effect = this.effect as { sites: string[] | null } | null;
       // A page that did not open may have got the request all the same: that is a step nobody is certain of, not one that did not happen.
       const lost = last.result === "changed" && !!last.unsure && !!effect, but = lost ? ", but the page did not open" : last.why ? `, but ${this.forPerson(last.why)}` : "";
@@ -367,11 +370,28 @@ export class Job extends Work {
     const left = this.pages.cover((t) => this.forPerson(t)); if (left) this.set({ ...(this.state.proof ? { proof: left(this.state.proof) } : {}), steps: this.state.steps.map((x) => (x.proof ? { ...x, proof: left(x.proof) } : x)) });
     return value;
   }
+  private links: View["elements"] = [];                    // of the page the current step was planned on
+  private relies: string[] = [];                           // websites that get text by the current step because they were allowed before
+  private known(s: string) { return this.receiving.has(s) || !!this.extra.receivers?.known().includes(s); }
+  /** Before text goes to a website the person has not allowed, they are asked, whatever else is allowed. The answer says nothing about the step itself: that is judged afterwards, as ever. */
+  private async mayGet(facts: Facts, act: Action, takes: number): Promise<boolean | string> {
+    const x = this.extra.receivers; this.relies = []; if (!x || this.state.mode === "all") return true;
+    const f = this.veil.over(facts);
+    // An approved sign-in has its own way, unless its form holds anything else. What it filled in can show again in another field, there the veil lies over it.
+    if (facts.texts?.every(([, v], i) => v !== f.texts![i][1] && /^<(user name|password|one-time code)>$/.test(f.texts![i][1])) && this.signingIn(facts)) return true;
+    // An address the agent made up can carry something. One of the page, or in the words of the person, says nothing new. What another program wrote is not theirs, and nobody can tell who added an instruction to its job.
+    if (act.do === "open" && (this.links.some((e) => e.href === facts.href) || written([x.given, ...(this.extra.client ? [] : [this.state.title, ...this.state.added])]).has(facts.href))) return true;
+    const all = receivers(facts, act), to = all.filter((s) => !this.known(s));
+    if (to.length && facts.more) return "the form holds more text than a question about a new website can show; the person can send it themselves";
+    const yes = !to.length || await this.question({ facts: f, act, second: "", to, reasons: [], heavy: false, repeat: to.every(lasting) }, takes);
+    this.relies = all.filter((s) => !to.includes(s) || this.known(s)); return yes;      // also what was allowed for the job just now: taken back before the step, it does not count
+  }
   private async decide(facts: Facts, act: Action, takes: number): Promise<boolean | string> {
     if (this.over || takes !== this.takes) return false;
     // What stands for a number would be entered as it is. And a number that is hidden, however the model got it, does not go out either.
     if (this.numbers && /^(type|open)$/.test(act.do) && "text" in act && (marked(act.text) || this.numbers.hides([act.text, ...(act.do === "open" ? [facts.href] : [])]))) return NO_NUMBER;      // an address counts as it is sent
-    this.recalled = this.beside = false; this.leaning = null; const top = this.target!.doc;
+    this.recalled = false; const may = await this.mayGet(facts, act, takes); if (may !== true || takes !== this.takes) return typeof may === "string" ? may : false;
+    this.beside = false; this.leaning = null; const top = this.target!.doc;
     const verdict = judge(facts, act, this.extra.words, this.extra.remember), reasons = [...verdict.reasons];
     this.within = !!this.extra.remember && !!verdict.quiet && siteOf(facts.page) === this.signIn?.site || act.do === "click" && !!facts.entry && VERIFY.test(facts.label) && siteOf(facts.page) === this.signIn?.site && !verdict.reasons.length;
     // The person wants to stay signed in where a website offers it. Said once for each page: if there is no way to accept, the agent may skip it.

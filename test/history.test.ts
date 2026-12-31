@@ -125,6 +125,13 @@ test("a job whose deletion could not be saved stays, also beside a list that can
     await assert.rejects(s.save([job("b")], "x")); rmSync(join(p.dir, "jobs.new"), { recursive: true }); assert.deepEqual(ids(await p.start().load()), ["x"]);
   } finally { p.end(); }
 });
+test("an open question about a website and what was allowed for the job never come back from the disk", async () => {
+  const p = place(), asks = { ...job("a"), newSites: true, ask: { id: "q", to: ["https://shop.example"], act: { do: "type", text: "hi" }, repeat: true }, allowed: ["Text to https://shop.example"] }; try {
+    const s = p.start(); await s.running(asks); let [a] = (await p.start().load()).jobs; assert.deepEqual([a!.ask, a!.allowed, "newSites" in a!], [null, [], false]);
+    // Also from a list that has all of it, however it got there.
+    writeFileSync(join(p.dir, "jobs"), "sealed" + JSON.stringify([asks])); [a] = (await p.start().load()).jobs; assert.deepEqual([a!.ask, a!.allowed, "newSites" in a!], [null, [], false]);
+  } finally { p.end(); }
+});
 test("archived jobs stay beside the last 30, however old", async () => {
   const p = place(); try {
     await p.start().save([...Array.from({ length: 31 }, (_, i) => job(`x${i}`)), { ...job("kept"), archived: true }, { ...job("y"), archived: "yes" } as any]);

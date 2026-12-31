@@ -4,7 +4,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, test } from "node:test";
+import { describe } from "node:test";
 import { gunzipSync } from "node:zlib";
 import { DesktopJob, SIGN_IN } from "../src/core/desktop.ts";
 import { loopWith, type Brain, type End, type Hands } from "../src/core/loop.ts";
@@ -16,6 +16,7 @@ import { startReader } from "../src/platform/read-mac.ts";
 import type { Mode } from "../src/core/rules.ts";
 import { ModelError, type Patience } from "../src/core/models.ts";
 import { type Step, cell, composes, latin, settles, terminal, dialogOf, find, judgeStep, look, nearly, numbered, phrases, presses, keepsPassword, readStep, switched, type Focus, type Reader, type Seen } from "../src/core/screen.ts";
+import { test } from "./part.ts";
 
 type Words = Record<string, [number, number]>;             // text → its middle
 const seen = (w: Words): Seen => ({ width: 1280, height: 800, words: Object.entries(w).flatMap(([t, [x, y]], line) => { let at = x - t.length * 4; return t.split(" ").map((s): Seen["words"][number] => { const r: Seen["words"][number] = [s, line, at, y - 7, s.length * 8 - 2, 14]; at += s.length * 8 + 3; return r; }); }) });
