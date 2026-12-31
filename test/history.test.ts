@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { jobList } from "../src/app/history.ts";
@@ -40,6 +40,17 @@ test("a list that cannot be written leaves the old one whole and says so, and a 
     const s = p.start(); await s.save([job("a"), job("b")]); mkdirSync(join(p.dir, "jobs.new")); await assert.rejects(s.save([job("a")])); await assert.rejects(s.save([job("a")], true)); assert.deepEqual(ids(await p.start().load()), ["a", "b"]);
     rmSync(join(p.dir, "jobs.new"), { recursive: true }); writeFileSync(join(p.dir, "jobs.new"), "half"); await s.save([], true); assert.deepEqual(p.files(), []);
   } finally { p.end(); }
+});
+test("the app ends before it could clean up: a job deleted afterwards does not come back", async () => {
+  const p = place(), old = join(p.dir, "jobs.unreadable-1"); try {
+    writeFileSync(join(p.dir, "jobs"), "sealed" + JSON.stringify({ jobs: [job("b"), job("a")], holds: ["jobs.unreadable-1", "../settings.json"] })); writeFileSync(old, "nonsense");
+    const s = p.start(), l = await s.load(); assert.deepEqual([ids(l), l.lost], [["b", "a"], false]); assert.ok(!existsSync(old)); await s.save([job("b")], true); assert.deepEqual(ids(await p.start().load()), ["b"]); assert.deepEqual(p.files(), ["jobs"]);
+  } finally { p.end(); }
+});
+test("a folder that cannot be listed costs nothing", { skip: process.getuid?.() === 0 }, async () => {
+  const p = place(); try {
+    await p.start().save([job("a")]); chmodSync(p.dir, 0o300); const l = await p.start().load(); chmodSync(p.dir, 0o700); assert.deepEqual([ids(l), l.lost], [["a"], true]);
+  } finally { chmodSync(p.dir, 0o700); p.end(); }
 });
 test("no more than 30 jobs, and none twice", async () => {
   const p = place(); try {
