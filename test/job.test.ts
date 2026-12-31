@@ -582,3 +582,17 @@ test("what stands for a number is never entered, and there is no picture of a pa
   await u.job.finished; assert.equal((got[1] as any)[0], undefined); assert.match((got[1] as any)[1], /no pictures of a page/);
   const v = setup({ view: plain }, async (_, __, ___, picture) => (picture ? { done: picture } : { look: true }), undefined, undefined, 0, { hide: { given: "" } }); await v.job.finished; assert.equal(v.job.state.answer, "AAAA");
 });
+test("entries that look the same once their numbers are hidden are never mixed up", async () => {
+  const options = [`Giro ${IBAN}`, `Giro ${IBAN.replaceAll(" ", "")}`], elements = [{ id: 1, label: "From", options }], why: unknown[] = [];
+  const t = setup(bank({ elements }), async (_, last) => { why.push(last?.why); return last ? { done: "x" } : { id: 1, act: { do: "choose", text: "Giro <IBAN 1>" } }; }, undefined, undefined, 0, { hide: { given: "" }, mode: "all" });
+  await t.job.finished; assert.ok(!t.seen.includes("commit")); assert.match(String(why[1]), /look the same/);
+  // A plain message, or a question that was cut off, is not one that can be answered.
+  const ask = `Pay from ${IBAN}?`, asked = [{ kind: "alert", text: ask.replaceAll(" 0", "0"), answer: "OK" }, { kind: "confirm", text: ask, answer: "Cancel" }];
+  const u = setup(bank({ asked }), async (_, last) => (last ? null : { id: 1, act: { do: "confirm", text: "Pay from <IBAN 1>?" } }), undefined, undefined, 0, { hide: { given: "" }, mode: "all" }); await u.job.finished; assert.deepEqual(u.acts[0], { do: "confirm", text: ask });
+});
+test("there is no picture of a page with a field for a card, whose number the text never has", async () => {
+  for (const [label, got] of [["Card number", undefined], ["Kreditkarte", undefined], ["Password", "AAAA"]] as const) {
+    let picture: unknown, n = 0; const view = { title: "", query: "", text: "Pay", frames: [], elements: [{ id: 1, label, secret: true }] };
+    const t = setup({ view }, async (_, __, ___, p) => { picture = p; return n++ ? { done: "x" } : { look: true }; }, undefined, undefined, 0, { hide: { given: "" } }); await t.job.finished; assert.equal(picture, got, label);
+  }
+});

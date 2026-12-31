@@ -30,7 +30,7 @@ A job sets no time limit for its VM. The VM ends when the line to the app closes
 
 ## Bank and card numbers
 
-`src/core/numbers.ts` finds IBANs and card numbers and gives each a name for the job, such as `<IBAN 1>`. Everything of a page goes to a model through `forModels` in `work.ts`: first `Veil` hides what a saved login filled in, then `Numbers` the rest. The page, the questions and the live view keep the real text. If the agent chooses an entry of a list or answers a question of the page, `meant` in `job.ts` turns the name back into the page's own text. A name is never typed or put into an address.
+`src/core/numbers.ts` finds IBANs and card numbers and gives each a name for the job, such as `<IBAN 1>`. What a page says goes to a model through `forModels` in `work.ts`: first `Veil` hides what a saved login filled in, then `Numbers` the rest. The agent's own notes, answers and the list of its steps pass it again before a model gets them back. The page, the questions and the live view keep the real text. If the agent chooses an entry of a list or answers a question of the page, `meant` in `job.ts` turns the name back into the page's own text. A name is never typed or put into an address.
 
 ## A model that does not answer
 

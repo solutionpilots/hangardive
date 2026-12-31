@@ -45,9 +45,9 @@ const words = (job: Words) => (typeof job === "string" ? job : job());
 /** `model` may be a way to get it: the person can choose another one while the job runs. */
 export function planWith(model: Model | (() => Model), job: Words, log: Log, send: Ask = real): Planner {
   let did = "", by: Model | null = null, doc = "", form = "", queue: { step: string; id: number; text: string }[] = []; const found: string[] = [], answered: string[] = [];              // what it wrote down. Comes from pages, so the second model never gets it
-  return async (view: View, last, signal, picture) => {
+  return async (view: View, last, signal, picture, hide = (x) => x) => {
     const m = typeof model === "function" ? model() : model;
-    if (last) log.push(`${did ? `${did}: ` : ""}${says(last)}`);
+    if (last) log.push(hide(`${did ? `${did}: ` : ""}${says(last)}`));
     did = "";
     // Further steps of the last answer, as long as the page is as the model saw it, apart from what was filled in. Each one is checked like any other.
     const ahead = queue.shift(), same = by?.model === m.model && by.provider.url === m.provider.url; by = m;
@@ -85,9 +85,9 @@ If "text_goes_on" is true, "text" stops early and does not change when you scrol
     signal.throwIfAborted();                               // a late answer must not leave a note either
     const { more = [], ...first } = v && typeof v === "object" ? v : {};
     if (!hasForm(first, "step", "id", "text", "note") || !Array.isArray(more) || !STEPS.includes(v.step) || typeof v.text !== "string" || !Number.isInteger(v.id) || typeof v.note !== "string") return { help: "The model did not answer in the requested form." };
-    if (v.step === "done") { const t = v.note.trim().slice(0, 12000); if (t) { answered.push(t); if (answered.length > 3) answered.shift(); } return { done: t || "The agent says it is finished, but gave no answer." }; }
+    if (v.step === "done") { const t = v.note.trim().slice(0, 12000); if (t) { answered.push(hide(t)); if (answered.length > 3) answered.shift(); } return { done: t || "The agent says it is finished, but gave no answer." }; }
     if (v?.step === "help") return { help: String(v.note || "The agent cannot go on by itself.").slice(0, 300) };
-    const note = v.note.trim().slice(0, 3000);
+    const note = hide(v.note.trim()).slice(0, 3000);          // it may have read a number in a picture
     if (note && !found.includes(note)) { found.push(note); while (found.length > 40 || found.length > 1 && found.join("").length > 30000) found.shift(); }
     if (v.step === "look") return { look: true };
     if (v.step === "wait") { did = "Wait"; return { wait: true }; }

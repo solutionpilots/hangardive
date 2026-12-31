@@ -8,7 +8,7 @@ const LENGTHS = new Map(Object.entries({
   29: "BR EG PS QA UA", 30: "JO KW MU YE", 31: "MT SC", 32: "LC", 33: "RU",
 }).flatMap(([n, all]) => all.split(" ").map((c) => [c, Number(n)] as const)));
 /** What may stand between the groups of a number, also in an address. */
-const GAP = String.raw`[\s\p{Cf}]|\p{Pd}|%20|%C2%A0|\+`;
+const CODED = String.raw`%(?:20|09|0A|0D|2D|C2%A0|C2%AD|E2%80%(?:8[0-F]|9[0-5]|AF))`, GAP = String.raw`[\s\p{Cf}]|\p{Pd}|${CODED}|\+`, CODES = new RegExp(CODED, "gi");
 /** The kinds of cards by how their numbers begin, each with its lengths. Without that every tenth order number would count, as one check digit says little. */
 const CARDS: [begins: RegExp, lengths: number[]][] = [
   [/^4/, [16, 19]], [/^(5[1-5]|222[1-9]|22[3-9]|2[3-6]|27[01]|2720)/, [16]], [/^3[47]/, [15]], [/^3(0|6|8|9)/, [14, 15, 16, 17, 18, 19]],
@@ -41,7 +41,7 @@ function cardAt(s: string, at: number): Found | null {
   if (/\d/.test(before(s, at)) || /\d[.,]$/.test(s.slice(Math.max(0, at - 2), at))) return null;      // the middle of a longer number, or what follows its point
   for (const r of [WHOLE, ...LAYOUTS]) {
     r.lastIndex = at; const m = r.exec(s); if (!m) continue;
-    const id = m[0].replace(/%20|%C2%A0/gi, "").replace(/\D/g, ""); if (card(id)) return { from: at, to: at + m[0].length, id, kind: "card number" };
+    const id = m[0].replace(CODES, "").replace(/\D/g, ""); if (card(id)) return { from: at, to: at + m[0].length, id, kind: "card number" };
   }
   return null;
 }
@@ -49,8 +49,8 @@ function cardAt(s: string, at: number): Found | null {
 export function numbersIn(s: string): Found[] {
   const out: Found[] = []; if (!/\d/.test(s)) return out;
   CODE.lastIndex = 0; for (let m; (m = CODE.exec(s)); ) { const f = ibanAt(s, m.index); if (f) out.push(f); CODE.lastIndex = f ? f.to : m.index + 1; }
-  const ibans = [...out], inside = (at: number) => ibans.find((f) => at >= f.from && at < f.to);
-  for (let at = 0; at < s.length; at++) { if (!/\d/.test(s[at])) continue; const over = inside(at), f = over ? null : cardAt(s, at); if (f) out.push(f); if (over ?? f) at = (over ?? f)!.to - 1; }
+  const ibans = [...out]; let n = 0;                         // the next one that is not behind us yet
+  for (let at = 0; at < s.length; at++) { while (ibans[n]?.to <= at) n++; if (ibans[n]?.from <= at) { at = ibans[n].to - 1; continue; } if (!/\d/.test(s[at])) continue; const f = cardAt(s, at); if (f) { out.push(f); at = f.to - 1; } }
   return out.sort((a, b) => a.from - b.from);
 }
 
@@ -62,12 +62,12 @@ export const HIDDEN = `"<IBAN 1>", "<card number 1>" and the like stand for a ba
 
 /** Replaces bank and card numbers in everything a model gets. `given`: the person's own words for the job, which the models get as they are, so a number in them is not hidden anywhere. */
 export class Numbers {
-  private names = new Map<string, string>(); private given: () => string[];
+  private names = new Map<string, string>(); private count = { IBAN: 0, "card number": 0 }; private given: () => string[];
   constructor(given: () => string[]) { this.given = given; }
-  clear() { this.names.clear(); }
+  clear() { this.names.clear(); this.count = { IBAN: 0, "card number": 0 }; }
   over<T>(x: T): T {
     const open = new Set(this.given().flatMap(numbersIn).map((f) => f.id));
-    const name = ({ id, kind }: Found) => { let n = this.names.get(id); if (!n) this.names.set(id, (n = `<${kind} ${[...this.names.values()].filter((o) => o.startsWith(`<${kind} `)).length + 1}>`)); return n; };
+    const name = ({ id, kind }: Found) => { let n = this.names.get(id); if (!n) this.names.set(id, (n = `<${kind} ${++this.count[kind]}>`)); return n; };
     const text = (s: string) => { let out = "", at = 0; for (const f of numbersIn(s)) if (!open.has(f.id)) { out += s.slice(at, f.from) + name(f); at = f.to; } return at ? out + s.slice(at) : s; };
     const all = (y: unknown): unknown => (typeof y === "string" ? text(y) : Array.isArray(y) ? y.map(all) : y && typeof y === "object" ? Object.fromEntries(Object.entries(y).map(([k, v]) => [k, all(v)])) : y);
     return all(x) as T;

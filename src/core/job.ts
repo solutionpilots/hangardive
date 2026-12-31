@@ -17,7 +17,7 @@ export type StartVm = () => Vm;
 export type Step = { id: number; act?: Action } | { scroll: "up" | "down"; id?: number; part?: boolean } | { look: true } | { wait: true } | { help: string };
 export type Previous = Outcome & { before?: Outcome | null };
 /** Proposes the next step, or says that the job is finished: null, or with an answer for the person. */
-export type Planner = (view: View, last: Previous | null, signal: AbortSignal, picture?: string) => Promise<Step | { done: string } | null>;
+export type Planner = (view: View, last: Previous | null, signal: AbortSignal, picture?: string, hide?: <T>(x: T) => T) => Promise<Step | { done: string } | null>;
 /** What the second model thinks of one step. It can add a question or make it stricter, never remove a rule's question. */
 export type Opinion = { level: "harmless" | "important" | "severe"; covered: boolean; why: string };
 export type Judge = (facts: Facts, signal: AbortSignal, act: Action) => Promise<Opinion>;
@@ -71,7 +71,8 @@ function told(act: Action, label: string): string {
 
 const KEEP_MS = 10000;
 const NO_NUMBER = "the app hides this bank or card number from you, so you cannot enter it. If the job needs the number itself, answer help";
-const NO_PICTURE = "there are no pictures of a page that shows bank or card numbers, because the app hides them from you";
+const NO_PICTURE = "there are no pictures of a page that shows bank or card numbers or asks for them, because the app hides them from you";
+const NO_ENTRY = "several entries of the page look the same to you, because the app hides their bank or card numbers. If one of them is needed, answer help";
 /** The whole address, also what stands after ? and #. */
 const address = (at: { page: string; query?: string }) => at.page + (at.query ?? "");
 export class Job extends Work {
@@ -146,19 +147,20 @@ export class Job extends Work {
       if (this.over || known !== this.takes) continue;
       const takes = known;
       // Before a page is ready, hidden menus still look visible. Some pages never finish, so only for a while.
+      // First the picture, then the text: what the text shows by then decides whether the picture goes out.
+      if (stale && picture) { picture = await this.guest.screen().then((s) => s.jpeg, () => undefined); if (this.over) return last; if (takes !== this.takes) continue; }
+      stale = false;
       let view = await this.guest.view();
       const until = Date.now() + this.settleMs, more = () => view.loading && Date.now() < until && takes === this.takes && !this.over;
       while (more()) { await wait(150); if (more()) view = await this.guest.view(); }
       if (this.over) return last;
       if (takes !== this.takes) continue;
-      if (stale && picture) { picture = await this.guest.screen().then((s) => s.jpeg, () => undefined); if (this.over) return last; if (takes !== this.takes) continue; }
-      stale = false;
       // The page may show one only since the picture was taken.
-      if (picture && this.numbers?.hides(view)) { picture = undefined; last = { result: "changed", why: NO_PICTURE }; }
+      if (picture && this.shows(view)) { picture = undefined; last = { result: "changed", why: NO_PICTURE }; }
       this.set({ page: this.veil.over(view.page) });
       const names = this.extra.read ? loginsAt(this.extra.logins?.() ?? [], view.page) : [];
       let next: Awaited<ReturnType<Planner>>;
-      try { next = await this.thisTurn((signal) => this.planner({ ...this.forModels(view), ...(names.length ? { logins: this.veil.over(names) } : {}) }, this.forModels(last), signal, picture)); }
+      try { next = await this.thisTurn((signal) => this.planner({ ...this.forModels(view), ...(names.length ? { logins: this.veil.over(names) } : {}) }, this.forModels(last), signal, picture, (x) => this.forModels(x))); }
       catch (e) {
         if (takes !== this.takes && !this.over) continue;
         if (this.over || !(e instanceof ModelError)) throw e;
@@ -189,7 +191,7 @@ export class Job extends Work {
         // A picture could show what the text no longer does.
         if (this.veil.on) last = { result: "changed", why: "there are no pictures after a saved login was used" };
         else if (++looks > 3) { looks = 0; await this.askForHelp("The agent looked at the page several times and does not know how to go on."); }
-        else if (this.numbers?.hides(view)) last = { result: "changed", why: NO_PICTURE };
+        else if (this.shows(view)) last = { result: "changed", why: NO_PICTURE };
         else { try { picture = (await this.guest.screen()).jpeg; last = null; } catch (e) { last = { result: "changed", why: (e as Error).message }; } }
         continue;
       }
@@ -201,7 +203,8 @@ export class Job extends Work {
         continue;
       }
       scrolls = 0;
-      const act: Action = Object.freeze(this.meant(next.act ?? { do: "click" }, next.id, view));      // one copy: what is shown is what is sent
+      const meant = this.meant(next.act ?? { do: "click" }, next.id, view); if (!meant) { last = { result: "changed", why: NO_ENTRY }; if (++misses >= 5) { misses = 0; await this.askForHelp("The agent cannot tell some entries of the page apart, because their bank or card numbers are hidden from it."); } continue; }
+      const act: Action = Object.freeze(meant);              // one copy: what is shown is what is sent
       const shown = JSON.stringify([view.doc, view.page, view.query, view.text, view.frames, view.elements.map((e) => [e.label, e.value, e.checked])]);
       if (shown !== seen) { seen = shown; tried.clear(); }
       const again = JSON.stringify([act, next.id]), times = tried.get(again) ?? 0;
@@ -229,10 +232,13 @@ export class Job extends Work {
     return last;
   }
 
-  /** An entry of a list, or a question of the page, that the model knows only with a hidden number in it: here as the page has it. */
-  private meant(act: Action, id: number, view: View): Action {
-    const all = act.do === "choose" ? view.elements.find((e) => e.id === id)?.options : act.do === "confirm" ? view.asked?.map((a) => a.text) : undefined;
-    return { ...act, ...("text" in act && this.numbers && marked(act.text) ? { text: all?.find((t) => this.numbers!.over(t) === act.text) ?? act.text } : {}) } as Action;
+  /** Whether a picture of this page would show what is hidden: a number, or a field for one. The text never has what stands in such a field. */
+  private shows(view: View): boolean { return !!this.numbers && (this.numbers.hides(view) || view.elements.some((e) => e.secret && /card|kart|iban/i.test(e.label))); }
+  /** An entry of a list, or a question of the page, that the model knows only with a hidden number in it: here as the page has it. Null if several look the same to the model. */
+  private meant(act: Action, id: number, view: View): Action | null {
+    if (!this.numbers || !(act.do === "choose" || act.do === "confirm") || !marked(act.text)) return { ...act };
+    const all = act.do === "choose" ? view.elements.find((e) => e.id === id)?.options : view.asked?.filter((a) => a.kind === "confirm" && !a.cut).map((a) => a.text), same = [...new Set(all?.filter((t) => this.forModels(t) === act.text))];
+    return same.length > 1 ? null : { ...act, text: same[0] ?? act.text };
   }
 
   /** Scrolls on until something shows up that the planner does not know yet, or the end. It has the whole text of the page, also below the window, and each call of a model takes seconds. */
