@@ -9,7 +9,7 @@ import { gunzipSync } from "node:zlib";
 import { DesktopJob, SIGN_IN } from "../src/core/desktop.ts";
 import { loopWith, type Brain, type End, type Hands } from "../src/core/loop.ts";
 import type { Judge, Opinion, Status } from "../src/core/job.ts";
-import { answered, type HostInput, type Machine, type Picture } from "../src/core/machine.ts";
+import { answered, Silent, type HostInput, type Machine, type Picture } from "../src/core/machine.ts";
 import { startMachine } from "../src/platform/machine-mac.ts";
 import { later } from "../src/platform/machines.ts";
 import { startReader } from "../src/platform/read-mac.ts";
@@ -877,6 +877,11 @@ test("a machine that sends no picture any more pauses the job, and Continue trie
   for (let i = 0; i < 2; i++) { await t.until("paused"); assert.equal(t.job.state.notice, "Nothing came. Continue tries again."); assert.equal(t.keys(), ""); if (i) off(); t.job.resume(); }
   await t.job.finished; assert.equal(t.job.state.status, "done");
 });
+test("a picture that never came before the person took over does not pause what goes on after it", async () => {
+  const t = setup([['done "ok"']]); const m = (t.job as any).machine, { frame } = m; await t.until("starting", "running"); let fail = (_: Error) => {}; const ready = (t.job as any).turns.bind(t.job);
+  (t.job as any).turns = () => { m.frame = (o: unknown) => { m.frame = frame; void o; return new Promise((_, no) => (fail = no)); }; return ready(); };
+  await t.until("running"); t.job.take(); await t.until("takeover"); t.job.give(); await t.until("running"); fail(new Silent("Too old.")); await t.job.finished; assert.equal(t.job.state.status, "done"); assert.equal(t.job.state.notice, "");
+});
 test("no answer from the text recognition in the middle of a text: the job pauses, and the person looks at what went out", async () => {
   let off = () => {}; const t: ReturnType<typeof setup> = setup([['type "a\\nb\\n"'], ['done "ok"']], { onInput: (_, show) => { if (t.sent.length === 1) { show({ ...EDITOR, "Another window": [600, 300], a: [40, 90] }); off = hangs(t, "reader", "words"); } } });
   await t.until("paused"); assert.match(t.job.state.notice, /Continue tries again/); assert.equal(t.keys(), '"a"'); off(); t.job.resume(); await t.until("waiting"); assert.match(t.job.state.help, /Nobody knows whether this step arrived: Typed “a/);
@@ -1426,6 +1431,7 @@ describe("a connected computer", { concurrency: true }, () => {
     const t = real([["ask help"]], { screen: LOSE }), SAVED = { ...EDITOR, Saved: [640, 400] } as Words, job = t.job as any; await t.until("waiting");
     const step = async (line: string, ms: number, from: Words, to: Words) => { t.show(from); const { frame } = job.machine; job.state.status = "running"; onItsWay(t, ms, to); try { return await job.step(line); } finally { job.machine.frame = frame; } };
     assert.match(await step('expect "Cancel" 1000', 500, LOSE, SAVED), /did not appear/); assert.match(await step('expect "Cancel" 300', 900, LOSE, SAVED), /did not appear/, "also when it comes after the time is over");
+    assert.match(await step('expect "Cancel" 100', 400, LOSE, SAVED), /did not appear/, "also a short one");
     assert.equal(await step('expect "Saved" 1000', 500, LOSE, SAVED), ""); assert.match(await step('gone "Saved"', 500, EDITOR, SAVED), /still on the screen/); t.job.stop(); await t.job.finished;
   });
   test("Continue counts only once the new picture is there, and a connection lost again meanwhile does not look like one", async () => {

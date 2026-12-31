@@ -15,7 +15,8 @@ private struct Request: Decodable {
     var held: Held?
     var on: UInt32?                                          // the picture an input is meant for
     var fresh, local: Bool?
-    enum CodingKeys: String, CodingKey { case id, command = "do", events, after, waitMs, width, height, port, host, password, held, on, fresh, local }
+    var maybe: [Action]?                                     // with "release": what a helper was sent that ended without a word, as events of a screen of width and height
+    enum CodingKeys: String, CodingKey { case id, command = "do", events, after, waitMs, width, height, port, host, password, held, on, fresh, local, maybe }
 }
 
 private enum Wire {
@@ -100,11 +101,11 @@ private final class Remote {
         Thread.detachNewThread { [self] in
             do {
                 while true {
-                    let began = ContinuousClock.now, asked = rfb.asked, changed = try rfb.update()
+                    let began = ContinuousClock.now, changed = try rfb.update()
                     let c = rfb.canvas
                     state.lock()
                     granted = rfb.granted; receiving = false
-                    if !rfb.owed { known = max(known, asked) }
+                    if !rfb.owed { known = max(known, rfb.asked) }
                     // Right after a new size the picture is empty, or there only in part. It is shown once all of it has come.
                     if !rfb.owed, changed || layout == nil { shown = c; seq &+= 1; if layout == nil { layout = seq } }
                     state.broadcast()
@@ -143,7 +144,9 @@ private final class Remote {
             state.lock(); stop += 1; state.broadcast(); state.unlock()
             inputs.async { [self] in
                 do {
-                    if let held = r.held { try hand.take(held) } else { try hand.release() }
+                    if let held = r.held { try hand.take(held) }
+                    if let maybe = r.maybe, let w = r.width, let h = r.height, w > 0, h > 0 { state.lock(); let s = size; state.unlock(); try hand.free(maybe, Double(s.0) / Double(w), Double(s.1) / Double(h)) }
+                    try hand.release()
                     try land()
                     Wire.json(["id": r.id, "ok": true])
                 } catch { Wire.no(r.id, error); if !(error is Cancelled) { drop(error) } }
@@ -176,7 +179,7 @@ private final class Remote {
     }
 
     /// Under `state`: with nothing on its way, the picture is true up to now.
-    private func confirm() { if !receiving, layout != nil, rfb.line.silent { known = .now } }
+    private func confirm() { let now = ContinuousClock.now; if !receiving, layout != nil, rfb.line.silent { known = now } }      // the time first: something may come while it looks
 
     private func frame(_ r: Request) {
         let came = ContinuousClock.now

@@ -2,7 +2,7 @@
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 import type { Duplex } from "node:stream";
-import { ANSWER, answered, Silent, type Link, type Machine, type Picture } from "../core/machine.ts";
+import { ANSWER, answered, Silent, type HostInput, type Link, type Machine, type Picture, type ScreenSize } from "../core/machine.ts";
 import type { Place } from "./place.ts";
 
 /** `local`: the person was told that this address is on this Mac, as with a tunnel. The helper refuses it if it leads somewhere else. */
@@ -59,14 +59,22 @@ function connection(place: Place, to: Address, lost: (why: string) => void) {
   }
   const slow = setTimeout(() => { if (!up) { why = "This computer takes too long to answer."; child.kill("SIGKILL"); } }, SLOW);
   const ready = ask("connect", to).then(() => { up = true; }).finally(() => clearTimeout(slow));
-  const quit = (text: string) => { drop(text); child.kill("SIGKILL"); };
-  return { ask, end, fail, quit, ready, gone: gone.promise, held: () => left, size: () => ({ width, height }) };
+  /** Ends a helper that hangs. It cannot say what is pressed, so whatever it was sent and did not let go of for sure counts. */
+  let sent: HostInput[] = [], unsure: HostInput[] = [];
+  const quit = (text: string) => { unsure = [...sent]; child.kill("SIGKILL"); drop(text); };
+  const input = async (events: HostInput[], data: object) => {
+    sent = [...sent, ...events];
+    const up = (e: HostInput, i: number) => sent.slice(i + 1).some((l) => (e.t === "key" ? l.t === "key" && !l.down && l.key === e.key : e.t === "down" && l.t === "up" && l.button === e.button));
+    try { await ask("input", { events, ...data }); } finally { sent = sent.filter((e, i) => !events.includes(e) && e.t !== "key" && e.t !== "down" || (e.t === "key" ? e.down : e.t === "down") && !up(e, i)); }
+  };
+  const release = async (data?: object) => { const before = sent; await ask("release", data); sent = sent.filter((e) => !before.includes(e)); };
+  return { input, release, unsure: () => unsure, ask, end, fail, quit, ready, gone: gone.promise, held: () => left, size: () => ({ width, height }) };
 }
 
 /** `to` is asked anew for every connection, so the password is nowhere in between. */
 export function connectTo(place: Place, to: () => Promise<Address>, guard: () => Guard, patience = 20000, limit = ANSWER): Machine & { link: Link } {
   const gone = Promise.withResolvers<string>(), heard: ((why: string) => void)[] = [];
-  let own: Guard | null = null, line: ReturnType<typeof connection> | null = null, left: Held | null = null, over = false, cut = "", base = 0, seq = 0, safe = false, trying: Promise<void> | null = null;
+  let own: Guard | null = null, line: ReturnType<typeof connection> | null = null, left: Held | null = null, maybe: { events: HostInput[] } & ScreenSize | null = null, over = false, cut = "", base = 0, seq = 0, safe = false, trying: Promise<void> | null = null;
   function end(why = "") { if (over) return; over = true; if (!line) return gone.resolve(why); line.end(); void line.gone.then(() => gone.resolve(why)); }
   async function open() {
     own = guard(); const address = await to(); if (over) throw new Error("stopped");
@@ -89,15 +97,15 @@ export function connectTo(place: Place, to: () => Promise<Address>, guard: () =>
   return {
     frame,
     input: async (events, size) => { const l = await live(); const seen = (size as Partial<Picture> | undefined)?.seq;
-      await l.ask("input", { events, ...(size ? { width: size.width, height: size.height } : l.size()), ...(seen !== undefined ? { on: Math.max(0, seen - base) } : {}) }); },
-    release: async () => { await (await live()).ask("release"); },
+      await l.input(events, { ...(size ? { width: size.width, height: size.height } : l.size()), ...(seen !== undefined ? { on: Math.max(0, seen - base) } : {}) }); },
+    release: async () => { await (await live()).release(); },
     show: async () => {}, shutdown: async () => { end(); await gone.promise; }, end: () => end(), gone: gone.promise,
     link: {
       dropped: (f) => { heard.push(f); }, checked,
       again: () => trying ??= (async () => {
         if (over || !cut) return;
-        const was = line!, why = cut; await Promise.race([was.gone, new Promise((r) => setTimeout(r, 1000))]); was.end(); left = both(left, was.held()); was.fail(why);      // nothing that still waits for the old one may act on the new one
-        try { cut = ""; await whole(open()); if (left) { await line!.ask("release", { held: left }); left = null; } }
+        const was = line!, why = cut; await Promise.race([was.gone, new Promise((r) => setTimeout(r, 1000))]); was.end(); left = both(left, was.held()); if (was.unsure().length) maybe = { events: [...maybe?.events ?? [], ...was.unsure()], ...was.size() }; was.fail(why);      // nothing that still waits for the old one may act on the new one
+        try { cut = ""; await whole(open()); if (left || maybe) { await line!.release({ ...(left ? { held: left } : {}), ...(maybe ? { maybe: maybe.events, width: maybe.width, height: maybe.height } : {}) }); left = maybe = null; } }
         catch (e) { cut = cut || why; line?.end(); throw e; }
       })().finally(() => { trying = null; }),
     },

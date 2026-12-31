@@ -214,7 +214,10 @@ export class DesktopJob extends Work {
       if (end.how === "unanswered") { this.pause(`${end.text} ${CONTINUE}`); known = -1; continue; }
       if (end.how === "done") { this.set({ answer: end.text.trim().slice(0, 4000) || "The agent says it is finished, but gave no answer." }); if (await this.stay()) continue; return { result: "done" }; }
       await this.askForHelp(end.how === "asked" ? /^\W*sign[ -]?in\W*$/i.test(end.text) ? SIGN_IN : end.text.slice(0, 300) || "The agent needs you." : short(`The agent stopped: ${end.text || "it does not know how to go on"}`, 300)); known = -1;
-     } catch (e) { const why = this.offline || (e instanceof Silent ? retry(e) : ""); if (!why || this.over) throw e; await this.orLost(this.doing); if (!this.back && !this.wanted) this.pause(why); known = -1; }      // only the connection is gone, or an answer: paused
+     } catch (e) {                                         // only the connection is gone, or an answer: paused. An answer that was missing before the person did something is no reason any more
+      const silent = e instanceof Silent; if (!this.offline && !silent || this.over) throw e; await this.orLost(this.doing);
+      if (!this.back && !this.wanted && (this.offline || known === this.takes)) this.pause(this.offline || retry(e as Error)); known = -1;
+     }
     }
     return null;
   }
@@ -437,14 +440,13 @@ export class DesktopJob extends Work {
     if (ms > 2000 && !there) { await wait(ms, AbortSignal.any([this.ended.signal, this.turn.signal])); return this.machine.frame(); }
     const until = performance.now() + ms; let asked = performance.now(), last = await this.machine.frame(), known = last.at ?? asked, still = performance.now(), moved = !!there || last.seq !== this.sent;
     // While a newer picture of a connected computer is on its way, nobody knows how its screen looks. So that one is waited for, also after the time is over.
-    const behind = () => last.at !== undefined && last.at < until - 150;
+    const behind = () => last.at !== undefined && last.at < until;
     while (!gone() && (performance.now() < until || behind()) && !(there && known - still > (last.seq === this.sent ? 3000 : 2000)) && !(moved && known - still >= quiet && (!there || await there(last)))) {
-      if (performance.now() > until + ANSWER) throw new Silent("The new screen of this computer did not arrive within half a minute.");
-      const left = moved && known - still < quiet ? Math.max(known < asked ? 30 : 0, still + quiet - performance.now()) : 100;      // the last look is asked for when the quiet time is over
+      const pending = known < asked, left = moved && known - still < quiet ? Math.max(pending ? 30 : 0, still + quiet - performance.now()) : 100;      // the last look is asked for when the quiet time is over
       asked = performance.now();
-      const waitMs = Math.max(0, Math.ceil(Math.min(100, left, asked < until ? until - asked : 100))); const p = await this.machine.frame({ after: last.seq, waitMs });
+      const waitMs = Math.max(0, Math.ceil(Math.min(100, left, asked < until ? until - asked : pending ? 100 : 0))); const p = await this.machine.frame({ after: last.seq, waitMs });
       if (p.seq !== last.seq && (await this.reader.changed(last.jpeg, p.jpeg, { x: 0, y: 0, w: 1, h: 1 })).all > 0.003) { still = performance.now(); moved = true; }
-      last = p; known = p.at ?? asked;
+      last = p; known = p.at ?? asked; if (asked - known > ANSWER) throw new Silent("The new screen of this computer did not arrive within half a minute.");
       await wait(10);
     }
     return last;
