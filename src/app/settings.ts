@@ -153,7 +153,7 @@ export const extra = (space = "", at = spaceOf(space)!, given = releasedIn(space
       save(settings, keys, { ...more, logins: [...more.logins, login], ...(w ? { spaces: more.spaces.map((o) => (o.id === w.id ? { ...o, logins: { ...o.logins, [login.id]: "ask" as const } } : o)) } : {}) });
     } catch (e) { await deleteKeychain(place, login.ref).catch(() => {}); throw e; }
     added.add(login.id); keep(login.id, secret); return login.id;
-  })() as Promise<string> }, remember: at.remember, ...(at.stay ? { kept: signIns(space, () => spaceOf(space)?.stay === true) } : {}), read: async (l, part, signal) => {
+  })() as Promise<string> }, remember: at.remember, ...(at.hide ? { hide: { given: at.instructions } } : {}), ...(at.stay ? { kept: signIns(space, () => spaceOf(space)?.stay === true) } : {}), read: async (l, part, signal) => {
   const mine = opened?.id === l.id && Date.now() <= opened.until;
   if (l.source === "1password" && (!mine || part === "code" && !opened!.secret.code)) return readOnePassword(l, part, await token(), signal);
   if (!opened || opened.id !== l.id || Date.now() > opened.until) throw new Error("the login has to be confirmed again");
@@ -426,7 +426,7 @@ function spaceChannels() {
   const store = (w: Workspace, opened: More["opened"]) => { const next = withSpace(w), alone = new Set(next.spaces.flatMap((o) => Object.keys(o.logins).filter((l) => o.logins[l] === "alone"))); save(settings, keys, { ...next, opened: opened.filter((o) => alone.has(o.id)) }); };
   handle("space-add", inTurn((name) => {
     if (more.spaces.length >= MOST_SPACES) throw new Error(`There can be at most ${MOST_SPACES} workspaces.`);
-    const w: Workspace = { id: randomUUID(), name: free(readName(name)), browser: savedReach({ more: {} }), mode: "usual", words: [], instructions: "", logins: Object.fromEntries(more.logins.map((l) => [l.id, "ask" as const])), stay: false, remember: false, models: null, others: [] };
+    const w: Workspace = { id: randomUUID(), name: free(readName(name)), browser: savedReach({ more: {} }), mode: "usual", words: [], instructions: "", logins: Object.fromEntries(more.logins.map((l) => [l.id, "ask" as const])), stay: false, remember: false, hide: true, models: null, others: [] };
     save(settings, keys, { ...more, spaces: [...more.spaces, w] }); return { ...shown(), added: w.id };
   }));
   handle("space-remove", async (id) => { await settle([`${id} remove`], () => {
@@ -439,6 +439,7 @@ function spaceChannels() {
     const w = at(id), next = { ...w }, asks: Ask[] = []; let forget = false;
     if (x?.instructions !== undefined) next.instructions = readInstructions(x.instructions);
     if (x?.remember !== undefined) next.remember = x.remember === true;
+    if (x?.hide !== undefined) next.hide = x.hide !== false;
     if (x?.stay !== undefined) {
       next.stay = x.stay === true;
       // From then on jobs can be signed in without a question, like with a released login.
@@ -447,7 +448,7 @@ function spaceChannels() {
       // What is left from damaged settings counts again, what should have been deleted does not.
       forget ||= !next.stay || !w.stay && (!!unclean || !copied());
     }
-    if (!w.id) return { asks, save: () => { if (forget) forgetSignIns(w.id); save(settings, keys, { ...more, base: { instructions: next.instructions, stay: next.stay, remember: next.remember } }); } };
+    if (!w.id) return { asks, save: () => { if (forget) forgetSignIns(w.id); save(settings, keys, { ...more, base: { instructions: next.instructions, stay: next.stay, remember: next.remember, hide: next.hide } }); } };
     if (x?.name !== undefined) next.name = free(readName(x.name), w.id);
     if (x?.words !== undefined) next.words = readWords(x.words);
     if (x?.network !== undefined) { if (!forBrowser(x.network)) throw new Error("There is no such choice for the browser."); next.browser = { ...next.browser, mode: x.network }; }

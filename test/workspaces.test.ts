@@ -21,12 +21,12 @@ import { readTarget } from "../src/core/reach.ts";
 import { judge } from "../src/core/rules.ts";
 import { granted, jobText, loginsIn, readWorkspace } from "../src/core/workspaces.ts";
 
-const db = readTarget("db.example.com:443"), whole = { id: "a", name: "Accounting", browser: { mode: "only", only: [db] }, mode: "all", words: ["falcon"], instructions: "Begin at login.example.", logins: { "1": "ask", "2": "alone" }, stay: true, remember: true, models: null, others: [{ id: "c", agreed: "x", reach: { mode: "only", only: [db] } }] };
+const db = readTarget("db.example.com:443"), whole = { id: "a", name: "Accounting", browser: { mode: "only", only: [db] }, mode: "all", words: ["falcon"], instructions: "Begin at login.example.", logins: { "1": "ask", "2": "alone" }, stay: true, remember: true, hide: false, models: null, others: [{ id: "c", agreed: "x", reach: { mode: "only", only: [db] } }] };
 
 test("a saved workspace: whole ones stay as they are, unclear parts get narrower", () => {
   assert.deepEqual(readWorkspace(JSON.parse(JSON.stringify(whole))), whole);
-  const w = readWorkspace({ id: "a", name: "A", mode: "alll", browser: "all", words: [], models: null, logins: { "1": "always", "2": true }, stay: "yes", remember: 1, others: [{ id: "c" }, 7] });
-  assert.deepEqual(w, { id: "a", name: "A", mode: "ask", browser: { mode: "only", only: [] }, words: [], instructions: "", logins: {}, stay: false, remember: false, models: null, others: [] });
+  const w = readWorkspace({ id: "a", name: "A", mode: "alll", browser: "all", words: [], models: null, logins: { "1": "always", "2": true }, stay: "yes", remember: 1, hide: 0, others: [{ id: "c" }, 7] });
+  assert.deepEqual(w, { id: "a", name: "A", mode: "ask", browser: { mode: "only", only: [] }, words: [], instructions: "", logins: {}, stay: false, remember: false, hide: true, models: null, others: [] });
   assert.equal(readWorkspace({ id: "a", name: "A", words: [], models: null }).mode, "ask");
   for (const x of [null, 7, {}, { ...whole, id: "../x" }, { ...whole, name: "" }, { ...whole, name: "Browser" }, { ...whole, words: undefined }, { ...whole, words: ["a", 7] }, { ...whole, id: "default" }, { ...whole, instructions: "x".repeat(2001) }]) assert.throws(() => readWorkspace(x));
 });
@@ -49,8 +49,10 @@ test("a browser choice that is missing or unreadable is damage; files of 0.1 and
 });
 test("the settings file: workspaces are read one by one, damage makes all of them ask, older files have none", () => {
   const read = (more: object, cut = 0) => { const t = JSON.stringify({ settings: DEFAULTS, keys: {}, more: { browser: { mode: "internet", only: [] }, logins: [], words: [], clients: [], token: "", mode: "usual", released: [], ...more } }); return readSaved(t.slice(0, t.length - cut)); };
-  const old = read({}); assert.deepEqual([old.lost, old.more.spaces, old.more.base, old.more.links], [[], [], { instructions: "", stay: false, remember: false }, []]);
-  const good = read({ spaces: [whole], base: { instructions: "Hello", stay: true, remember: true } }); assert.deepEqual([good.lost, good.more.spaces, good.more.base], [[], [whole], { instructions: "Hello", stay: true, remember: true }]);
+  const old = read({}); assert.deepEqual([old.lost, old.more.spaces, old.more.base, old.more.links], [[], [], { instructions: "", stay: false, remember: false, hide: true }, []]);
+  const good = read({ spaces: [whole], base: { instructions: "Hello", stay: true, remember: true, hide: false } }); assert.deepEqual([good.lost, good.more.spaces, good.more.base], [[], [whole], { instructions: "Hello", stay: true, remember: true, hide: false }]);
+  // Version 0.3 knows nothing of hiding numbers. That is no damage, and they are hidden.
+  const { hide: _, ...before } = whole, first = read({ spaces: [before], base: { instructions: "", stay: false, remember: false } }); assert.deepEqual([first.lost, first.more.spaces[0].hide, first.more.base.hide], [[], true, true]);
   const bad = read({ base: { instructions: "", stay: false, remember: false }, spaces: [{ id: 7 }, whole] }); assert.deepEqual([bad.lost, bad.more.spaces.map((w) => [w.name, w.mode]), bad.more.mode], [["workspaces"], [["Accounting", "ask"]], "ask"]);
   assert.deepEqual(read({ spaces: [whole, { ...whole, id: "b", name: "accounting" }] }).more.spaces.length, 1);
   for (let cut = 1; cut < 200; cut++) for (const w of read({ spaces: [whole] }, cut).more.spaces) { assert.equal(w.mode, "ask", String(cut)); assert.equal(w.browser.mode, "only"); }

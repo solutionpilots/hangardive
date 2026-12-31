@@ -31,6 +31,7 @@ const PAGES: Record<string, string> = {
   "/both": `<title>Log in</title><form action="/code" method="post" onsubmit="event.preventDefault()"><label>User <input name="user"></label><button>Log in</button></form><iframe src="/pw"></iframe>`, "/pw": `<title>Log in</title><form action="/code" method="post"><label>Password <input name="password" type="password"></label></form>`,
   "/chat": `<div><div contenteditable="true" aria-label="Message"><p>old <b>draft</b></p></div><button onclick="fetch('/sent?' + encodeURIComponent(this.previousElementSibling.innerText))">Send</button></div>`,
   "/trust": `<div><h2>Remember this device</h2><p>Trusted devices skip the code.</p><label for="«r3»">Trust this browser</label><input type="checkbox" id="«r3»"><button type="button">Skip</button><button type="button">Submit</button></div>`,
+  "/bank": `<h1>Bill</h1><p>Pay to <b>IBAN</b><span>DE89 3704 0044 0532 0130 00</span><span>Copy</span></p><form action="/paid" method="post"><label>From <select name="from"><option value="0">Choose</option><option value="1">Giro GB82 WEST 1234 5698 7654 32</option></select></label><label>To <input name="to" value="DE89370400440532013000"></label><button onclick="if(!confirm('Pay from GB82 WEST 1234 5698 7654 32?'))event.preventDefault()">Continue</button></form>`,
   "/evil": `<form action="https://evil.example/x" method="post"><input name="password" type="password"></form>`, "/tab": "<p>New tab</p>", "/found": "<p>Found</p>" };
 const server = createServer(async (q, r) => { let b = ""; for await (const c of q) b += c; const p = q.url!.split("?")[0]; hits.push(`${q.method} ${q.url}${b && ` ${decodeURIComponent(b.replaceAll("+", " "))}`}`); r.setHeader("content-type", "text/html; charset=utf-8"); r.end(`<!doctype html><title>t</title>${PAGES[p] ?? "ok"}`); });
 before(async () => { await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok)); base = `http://127.0.0.1:${(server.address() as any).port}`; });
@@ -252,4 +253,16 @@ test("a login that is switched off in the middle of its sign-in gives nothing mo
       undefined, true, null, { logins: () => (on ? [l] : []), read: async (_, part) => { reads.push(part); if (late && part === "password") on = false; return part === "user" ? "bob@a.example" : PASS; } });
     assert.equal(r.job.state.status, "done", r.job.state.why); assert.deepEqual(reads, late ? ["user", "password"] : ["user"]); assert.deepEqual(hits.filter((h) => h.startsWith("POST")), []);
   }
+});
+test("a page with bank numbers: no model gets one, and the agent still chooses an account and answers the question of the page", async () => {
+  hits.length = 0; const seen: string[] = [], account = "Giro <IBAN 2>"; let n = 0;
+  const r = await run("/bank", async (v, last) => {
+    seen.push(JSON.stringify([v, last])); n++;
+    if (n === 1) { assert.match(v.text, /IBAN<IBAN 1>Copy/); const e = v.elements.find((x) => x.role === "select")!; assert.deepEqual(e.options, ["Choose", account]); assert.equal(v.elements.find((x) => x.label === "To")!.value, "<IBAN 1>"); return { id: e.id, act: { do: "choose", text: account } }; }
+    if (n === 2) return { id: id(v, "Continue") };
+    if (n === 3) return { id: id(v, "Continue"), act: { do: "confirm", text: v.asked!.at(-1)!.text } };
+    return null;
+  }, undefined, true, async (f: unknown, _: unknown, act: unknown) => { seen.push(JSON.stringify([f, act])); return { level: "important", covered: true, why: "" }; }, { hide: { given: "" } });
+  assert.equal(r.job.state.status, "done", r.job.state.why); await sent("POST /paid from=1&to=DE89370400440532013000"); assert.ok(hits.includes("POST /paid from=1&to=DE89370400440532013000"), hits.join());
+  for (const t of seen) assert.doesNotMatch(t, /3704|5698/); assert.ok(seen.some((t) => t.includes("Pay from <IBAN 2>?")));
 });

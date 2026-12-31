@@ -52,6 +52,13 @@ test("elements are sent without empty fields and without repeating the site", as
   await planWith(m, "x", [], async (_, x) => { q = x; return { step: "done", id: 0, text: "", note: "ok" }; })({ ...view, elements: [e(1, "https://a.example/b?c=1"), e(2, "https://a.example.evil/b"), e(3, ""), { ...e(4, ""), value: "" }] }, null, none);
   assert.deepEqual(JSON.parse(q.text).page.elements, [{ id: 1, label: "L", role: "a", href: "/b?c=1" }, { id: 2, label: "L", role: "a", href: "https://a.example.evil/b" }, { id: 3, label: "L", role: "a" }, { id: 4, label: "L", role: "a", value: "" }]);
 });
+test("both models are told what stands for a hidden number, only where there is one", async () => {
+  for (const [text, says] of [["Pay to <IBAN 1>", true], ["Pay to us", false]] as const) {
+    let q!: Question; const has = () => assert.equal(q.system.includes("the app hides from you"), says);
+    await planWith(m, "x", [], async (_, x) => { q = x; return { step: "done", id: 0, text: "", note: "ok" }; })({ ...view, text }, null, none); has(); assert.equal(q.system.includes("in the settings of the workspace"), says);
+    await judgeWith(m, "x", [], async (_, x) => { q = x; return null; })({ ...facts, near: text }, none, click); has();
+  }
+});
 test("the answer of the model reaches the person", async () => {
   let tries = 0; assert.deepEqual(await planWith(m, "Which year?", [], async (_, x) => ({ step: "done", id: 0, text: "", note: tries++ ? (assert.match(x.text, /empty "note"/), "1903") : "" }))(view, null, none), { done: "1903" });
   assert.deepEqual(await planWith(m, "Which year?", [], async () => ({ step: "done", id: 0, text: "", note: " 1903 " }))(view, null, none), { done: "1903" });

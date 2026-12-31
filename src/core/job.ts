@@ -6,6 +6,7 @@ import { declinesStay, judge, type Mode, type Verdict } from "./rules.ts";
 import { loginsAt, matchLogin, PARTS, readSite, siteOf, type Login, type Part, type ReadPart } from "./logins.ts";
 import { Guest, type Action, type Facts, type Input, type Outcome, type Screen, type View } from "./guest.ts";
 import { TAKEN, Work } from "./work.ts";
+import { marked } from "./numbers.ts";
 import { CONTINUE, ModelError, pauseFor, type Patience } from "./models.ts";
 
 /** A running VM. `gone` resolves when it has ended and its disk copy is deleted. */
@@ -39,8 +40,8 @@ const VERIFY = /authenticat|one.?time|(?<!\p{L})(code|otp|totp|verify|verificati
 const APP = /authenticator|(one.?time|verification|security|6.?digit) (code|password)|(?<!\p{L})t?otp(?!\p{L})|einmal(code|passwort|kennwort)|(bestätigungs|prüf|sicherheits)code/iu;
 const LOGIN_MS = 180000;                                    // one approved sign-in has to be finished by then
 /** What a job may use besides the page: saved logins with a way to read them, the person's own words that always ask, who sent it, and how much it asks. `release` opens a login the person has released for use without them, else false. `remember`: accept when a website offers to stay signed in. `kept`: sign-ins from the last job go in, and those of this one are kept. `linger`: how long the machine stays after an answer, so that the person can ask more. */
-/** `patience`: how long to wait for a model that does not answer. */
-export type Extra = { patience?: Patience; logins?: () => Login[]; read?: ReadPart; words?: string[]; client?: string; mode?: Mode; release?: (l: Login, signal: AbortSignal) => Promise<boolean>; linger?: number; remember?: boolean; kept?: Kept; add?: { may: (site: string) => boolean; save: (site: string, x: NewLogin, still: () => boolean) => Promise<string> } };
+/** `patience`: how long to wait for a model that does not answer. `hide`: no model gets bank and card numbers that stand in a page, except those in `given` and in the job itself, which the person wrote. */
+export type Extra = { patience?: Patience; hide?: { given: string }; logins?: () => Login[]; read?: ReadPart; words?: string[]; client?: string; mode?: Mode; release?: (l: Login, signal: AbortSignal) => Promise<boolean>; linger?: number; remember?: boolean; kept?: Kept; add?: { may: (site: string) => boolean; save: (site: string, x: NewLogin, still: () => boolean) => Promise<string> } };
 /** A login the person enters while a job waits for it. */
 export type NewLogin = { user: string; password: string; code: string };
 const SIGNS_IN = /log ?-?(in|on)\b|sign ?-?(in|on)\b|anmeld|einlogg|passw|kennwort|\baccount\b|\bkonto\b/i;
@@ -69,6 +70,8 @@ function told(act: Action, label: string): string {
 }
 
 const KEEP_MS = 10000;
+const NO_NUMBER = "the app hides this bank or card number from you, so you cannot enter it. If the job needs the number itself, answer help";
+const NO_PICTURE = "there are no pictures of a page that shows bank or card numbers, because the app hides them from you";
 /** The whole address, also what stands after ? and #. */
 const address = (at: { page: string; query?: string }) => at.page + (at.query ?? "");
 export class Job extends Work {
@@ -150,10 +153,12 @@ export class Job extends Work {
       if (takes !== this.takes) continue;
       if (stale && picture) { picture = await this.guest.screen().then((s) => s.jpeg, () => undefined); if (this.over) return last; if (takes !== this.takes) continue; }
       stale = false;
+      // The page may show one only since the picture was taken.
+      if (picture && this.numbers?.hides(view)) { picture = undefined; last = { result: "changed", why: NO_PICTURE }; }
       this.set({ page: this.veil.over(view.page) });
       const names = this.extra.read ? loginsAt(this.extra.logins?.() ?? [], view.page) : [];
       let next: Awaited<ReturnType<Planner>>;
-      try { next = await this.thisTurn((signal) => this.planner(this.veil.over(names.length ? { ...view, logins: names } : view), this.veil.over(last), signal, picture)); }
+      try { next = await this.thisTurn((signal) => this.planner({ ...this.forModels(view), ...(names.length ? { logins: this.veil.over(names) } : {}) }, this.forModels(last), signal, picture)); }
       catch (e) {
         if (takes !== this.takes && !this.over) continue;
         if (this.over || !(e instanceof ModelError)) throw e;
@@ -184,6 +189,7 @@ export class Job extends Work {
         // A picture could show what the text no longer does.
         if (this.veil.on) last = { result: "changed", why: "there are no pictures after a saved login was used" };
         else if (++looks > 3) { looks = 0; await this.askForHelp("The agent looked at the page several times and does not know how to go on."); }
+        else if (this.numbers?.hides(view)) last = { result: "changed", why: NO_PICTURE };
         else { try { picture = (await this.guest.screen()).jpeg; last = null; } catch (e) { last = { result: "changed", why: (e as Error).message }; } }
         continue;
       }
@@ -195,7 +201,7 @@ export class Job extends Work {
         continue;
       }
       scrolls = 0;
-      const act: Action = Object.freeze({ ...(next.act ?? { do: "click" as const }) });      // one copy: what is shown is what is sent
+      const act: Action = Object.freeze(this.meant(next.act ?? { do: "click" }, next.id, view));      // one copy: what is shown is what is sent
       const shown = JSON.stringify([view.doc, view.page, view.query, view.text, view.frames, view.elements.map((e) => [e.label, e.value, e.checked])]);
       if (shown !== seen) { seen = shown; tried.clear(); }
       const again = JSON.stringify([act, next.id]), times = tried.get(again) ?? 0;
@@ -221,6 +227,12 @@ export class Job extends Work {
       if (misses >= 5 && takes === this.takes) await this.askForHelp("The step did not work five times in a row, because the page keeps changing or cannot be read.");
     }
     return last;
+  }
+
+  /** An entry of a list, or a question of the page, that the model knows only with a hidden number in it: here as the page has it. */
+  private meant(act: Action, id: number, view: View): Action {
+    const all = act.do === "choose" ? view.elements.find((e) => e.id === id)?.options : act.do === "confirm" ? view.asked?.map((a) => a.text) : undefined;
+    return { ...act, ...("text" in act && this.numbers && marked(act.text) ? { text: all?.find((t) => this.numbers!.over(t) === act.text) ?? act.text } : {}) } as Action;
   }
 
   /** Scrolls on until something shows up that the planner does not know yet, or the end. It has the whole text of the page, also below the window, and each call of a model takes seconds. */
@@ -319,6 +331,8 @@ export class Job extends Work {
   }
   private async decide(facts: Facts, act: Action, takes: number): Promise<boolean | string> {
     if (this.over || takes !== this.takes) return false;
+    // What stands for a number would be entered as it is.
+    if (this.numbers && /^(type|open)$/.test(act.do) && "text" in act && marked(act.text)) return NO_NUMBER;
     this.recalled = false; this.leaning = null; const top = this.target!.doc;
     const verdict = judge(facts, act, this.extra.words, this.extra.remember);
     this.within = !!this.extra.remember && !!verdict.quiet && siteOf(facts.page) === this.signIn?.site || act.do === "click" && !!facts.entry && VERIFY.test(facts.label) && siteOf(facts.page) === this.signIn?.site && !verdict.reasons.length;

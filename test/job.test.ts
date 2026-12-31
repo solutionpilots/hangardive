@@ -556,3 +556,29 @@ test("what goes to disk is without what a login filled in, also if the answer re
   await t.job.finished; assert.equal(t.job.state.answer, "Signed in as p4ssw0rd-x"); const l = t.job.listed();
   assert.equal(l.answer, "Signed in as <password>"); assert.doesNotMatch(JSON.stringify(l), /p4ssw0rd/); assert.equal(l.id, t.job.state.id); assert.equal(l.status, "done");
 });
+
+const IBAN = "DE89 3704 0044 0532 0130 00", CARD = "4111 1111 1111 1111", hidden = (x: unknown) => { const t = JSON.stringify(x); assert.ok(!/0532|4111/.test(t), t); return t; };
+const bank = (more: object = {}) => ({ view: { title: `Bill ${IBAN}`, page: "https://a.example/", query: `?to=${IBAN.replaceAll(" ", "")}`, doc: "d", text: `Pay to ${IBAN} or by ${CARD}`, frames: [{ page: "p", text: CARD }], elements: [{ id: 1, label: `Pay ${IBAN}`, value: IBAN, options: ["None", `Giro ${IBAN}`] }], ...more }, prepare: { nonce: "n", facts: { ...facts, label: `Pay ${IBAN}`, near: CARD, form: [["to", IBAN]] } } });
+test("bank and card numbers reach neither model, and the person sees them all the same", async () => {
+  const seen: unknown[] = [], t = setup(bank(), async (v, last) => { seen.push([v, last]); return last ? null : { id: 1, act: { do: "choose", text: "Giro <IBAN 1>" } }; }, undefined, async (f, _, act) => { seen.push([f, act]); return { level: "important", covered: true, why: "" }; }, 0, { hide: { given: "" } });
+  await t.until("waiting"); const ask = t.job.state.ask!; assert.equal(ask.facts.label, `Pay ${IBAN}`); assert.equal(ask.facts.form[0][1], IBAN); assert.deepEqual(ask.act, { do: "choose", text: `Giro ${IBAN}` });
+  t.job.reply(ask.id, true, true); await t.job.finished; assert.equal(t.job.state.status, "done"); assert.deepEqual(t.acts[0], { do: "choose", text: `Giro ${IBAN}` }, "the page gets its own entry");
+  assert.ok(seen.length >= 3); for (const x of seen) hidden(x); assert.match(hidden(seen[0]), /Pay to <IBAN 1> or by <card number 1>/); assert.match(hidden(seen[1]), /"text":"Giro <IBAN 1>"/); assert.match(t.job.state.steps[0].text, /Chose “Giro DE89/);
+});
+test("switched off, or written into the job or its workspace by the person, the models get a number as it stands there", async () => {
+  for (const [hide, title, got] of [[undefined, "test", 2], [{ given: "" }, "test", 0], [{ given: `Our bank: ${IBAN}` }, "test", 1]] as const) {
+    let text = ""; const t = setup(bank(), async (v) => { text = v.text; return { done: title }; }, undefined, undefined, 0, { hide }); await t.job.finished; assert.equal([IBAN, CARD].filter((n) => text.includes(n)).length, got);
+  }
+  const texts: string[] = [], t = setup(bank(), async (v) => { texts.push(v.text); return { done: "x" }; }, undefined, undefined, 60000, { hide: { given: "" } });
+  await t.until("open"); t.job.instruct(`Pay to ${IBAN}`); while (texts.length < 2) await new Promise((r) => setTimeout(r, 2)); t.job.stop(); await t.job.finished; assert.ok(!texts[0].includes(IBAN)); assert.ok(texts[1].includes(IBAN)); assert.ok(!texts[1].includes(CARD));
+});
+test("what stands for a number is never entered, and there is no picture of a page that shows one", async () => {
+  const why: unknown[] = [], steps = [{ id: 1, act: { do: "type", text: "<IBAN 1>" } }, { id: 0, act: { do: "open", text: "https://a.example/?q=%3CIBAN%201%3E" } }, { look: true }] as any[];
+  const t = setup(bank(), async (_, last, __, picture) => { assert.equal(picture, undefined); why.push(last?.why); return steps.shift() ?? { done: "x" }; }, undefined, undefined, 0, { hide: { given: "" }, mode: "all" });
+  await t.job.finished; assert.equal(t.job.state.answer, "x"); assert.ok(!t.seen.includes("commit") && !t.seen.includes("open")); assert.match(String(why[1]), /hides this bank or card number/); assert.match(String(why[3]), /no pictures of a page/);
+  // The number came while the picture was taken.
+  const late = bank(), plain = { ...late.view, title: "", query: "", text: "Loading", frames: [], elements: [] }, answers: any = { view: plain }, got: unknown[] = [];
+  const u = setup(answers, async (_, last, __, picture) => { got.push([picture, last?.why]); if (got.length > 1) return { done: "x" }; answers.view = late.view; return { look: true }; }, undefined, undefined, 0, { hide: { given: "" } });
+  await u.job.finished; assert.equal((got[1] as any)[0], undefined); assert.match((got[1] as any)[1], /no pictures of a page/);
+  const v = setup({ view: plain }, async (_, __, ___, picture) => (picture ? { done: picture } : { look: true }), undefined, undefined, 0, { hide: { given: "" } }); await v.job.finished; assert.equal(v.job.state.answer, "AAAA");
+});
