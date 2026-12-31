@@ -116,7 +116,10 @@ test("no two files of one job have the same name, also when they are chosen at t
 test("a disk that does not answer holds up only its own field, and its file can be taken out while it is copied", async () => {
   const mine = folder(), data = join(folder(), "attached"); let answer = () => {};
   const stuck = join(mine, "share.pdf"), near = join(mine, "near.pdf"), next = join(mine, "next.pdf"); for (const p of [stuck, near, next]) writeFileSync(p, "text");
-  const store = attachments(data, crypt, undefined, { lstat: async (p) => { if (p === stuck) await new Promise<void>((r) => (answer = r)); return lstat(p); }, open: (p, f) => open(p, f) });
+  // `ended`: how often a copy has closed its original, which is the last thing it does, also one that nobody waits for.
+  let ended = 0;
+  const opens = async (p: string, f: number) => { const h = await open(p, f), close = h.close.bind(h); h.close = async () => { await close(); ended++; }; return h; };
+  const store = attachments(data, crypt, undefined, { lstat: async (p) => { if (p === stuck) await new Promise<void>((r) => (answer = r)); return lstat(p); }, open: opens });
   const first = store.choose([stuck], [], "a"), second = store.choose([next], [], "a");
   assert.deepEqual(first.files.map((f) => f.name), ["share.pdf"], "listed at once");
   const waits = store.copied(first.files[0]!.id), behind = store.copied(second.files[0]!.id); let done = false; void behind.then(() => (done = true));
@@ -125,14 +128,14 @@ test("a disk that does not answer holds up only its own field, and its file can 
   store.remove(first.files[0]!.id);
   assert.deepEqual(await waits, {}); assert.equal((await behind).file?.name, "next.pdf");
   const kept = readdirSync(data).length;
-  answer(); await new Promise((r) => setTimeout(r, 30));
+  answer(); await until(() => ended === 3);
   assert.equal(readdirSync(data).length, kept, "what the disk gives late is not kept");
   assert.throws(() => store.take([first.files[0]!.id]), /no longer there/);
   // Taken out after the last part was read: the finished copy goes, too.
   const other = join(folder(), "attached"); let looks = 0, id = "";
-  const late: ReturnType<typeof attachments> = attachments(other, crypt, undefined, { lstat: (p) => { if (++looks === 2) late.remove(id); return lstat(p); }, open: (p, f) => open(p, f) });
+  const late: ReturnType<typeof attachments> = attachments(other, crypt, undefined, { lstat: (p) => { if (++looks === 2) late.remove(id); return lstat(p); }, open: opens });
   id = late.choose([near], []).files[0]!.id;
-  assert.deepEqual(await late.copied(id), {}); await until(() => !readdirSync(other).length);
+  assert.deepEqual(await late.copied(id), {}); await until(() => ended === 4); await until(() => !readdirSync(other).length);
   assert.throws(() => late.take([id]), /no longer there/);
   // Ten files in a field, also while none of them is copied yet.
   const many = store.choose(Array.from({ length: MOST_ATTACHED + 1 }, () => near), [], "c");
