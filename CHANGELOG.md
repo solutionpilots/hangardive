@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A job that has ended can be moved to an archive below the list, which can be searched. Archived jobs stay until you delete them
+- A job that runs is written down, so it is still in the list if HangarDive ends before it does, with the step that was on its way. Keys and tokens of common forms are replaced in what is kept and in results for other programs. A program can no longer reach a job that is no longer among those kept
 - Settings, Models has **Set Up** for local models with Ollama: it checks this Mac, suggests only a pair of models that did all of our test jobs right, shows the size of the download and sets both after loading them. No pair of local models is suggested yet, and the app says so
 
 ## 0.4.0 (2026-12-31)
