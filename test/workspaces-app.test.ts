@@ -147,7 +147,7 @@ test("deleting asks first, takes the kept sign-ins along, and the window chooses
   assert.match(await win.evaluate(async (id) => (window as any).hangardive.job("Pay", "", `space:${id}`).then(() => "started", (e: Error) => e.message), id), /was deleted/);
 });
 test("a template is saved, filled in and started with its own models, asks as usual, and says what is missing", async () => {
-  const d = win.locator("#templates"); await win.click("#open-templates"); await d.locator("#t-new").click();
+  const d = win.locator("#templates"); await win.click("#open-templates"); assert.equal(await d.locator("#t-close").isVisible(), true); await d.locator("#t-new").click();
   await d.locator("#t-name").fill("Pay a bill"); await d.locator("#t-text").fill("Pay the invoice of {provider}"); await d.locator("#t-place").selectOption("browser");
   await d.locator("#t-acts").selectOption(JSON.stringify(["local", "two"])); await d.locator("#t-checks").selectOption(JSON.stringify(["local", "one"])); await d.locator("#t-columns").fill("Date, Amount"); await shot(win, "template-edit"); await d.locator("#t-edit .go").click();
   const row = d.locator("#t-own li", { hasText: "Pay a bill" }); await row.waitFor(); assert.doesNotMatch(readFileSync(join(data, "templates"), "latin1"), /Pay the invoice/); await shot(win, "template-list");

@@ -1,4 +1,6 @@
 // Templates: the list, the form to write one, and the fields to fill in before a start. Uses what window.js has.
+// In a function of its own: its names must not collide with those of window.js.
+(() => {
 const dialog = $("templates"), PAGES = ["t-list", "t-edit", "t-use"];
 let held = { list: [], places: [], providers: [], chosen: {} }, editing = "", using = null, shownAs = "", looks = 0;
 const plain = (x) => x.message.replace(/^.*?Error: /, "");
@@ -75,3 +77,4 @@ $("keep").onclick = async () => {
   const id = chosen; dialog.showModal(); await list();
   try { edit(await window.hangardive.templateFrom(id)); } catch (x) { problem(x); }
 };
+})();
