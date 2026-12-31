@@ -7,7 +7,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { after, test } from "node:test";
-import { buildDesktop, buildImage, desktopState, finishImage, imageBuilt, imageDue, imageState, installed, left, loaded, renewImage, setupLog, sweepBuilds, type Progress } from "../src/platform/image-mac.ts";
+import { buildDesktop, buildImage, desktopLog, desktopState, finishImage, imageBuilt, imageDue, imageState, installed, left, loaded, renewImage, setupLog, sweepBuilds, type Progress } from "../src/platform/image-mac.ts";
 import { startMachine as startReal, sweepHelpers } from "../src/platform/machine-mac.ts";
 import { Machines } from "../src/platform/machines.ts";
 import { alive, inUse } from "../src/platform/owner.ts";
@@ -594,6 +594,11 @@ test("a setup that fails leaves its own log, never the one of an earlier try", a
   // One that cannot be deleted stops nothing and is not offered.
   mkdirSync(join(file("setup-failed.log"), "x"), { recursive: true }); utimesSync(file("setup-failed.log"), 1, 1); await assert.rejects(buildImage(place, () => {}), /no network/); assert.equal(setupLog(place), "");
 });
+test("the Linux desktop has a log of its own, also only of the last try", async () => {
+  const { place, file } = browserImage(""), script = (s: string) => writeFileSync(join(place.root, "scripts/make-desktop.sh"), s);
+  script('echo broken > "$HD_WORK/desktop-failed.log"; exit 1\n'); await assert.rejects(buildDesktop(place, () => {}), /failed/); assert.equal(desktopLog(place), file("desktop-failed.log")); assert.equal(setupLog(place), "");
+  script("echo no network >&2; exit 6\n"); await assert.rejects(buildDesktop(place, () => {}), /no network/); assert.equal(desktopLog(place), "");
+});
 test("the log of a job and the log of the image that is being made are two files", () => {
   const made = readFileSync("scripts/make-image.sh", "utf8"), used = readFileSync("scripts/run-vm.sh", "utf8");
   const work = (s: string) => /^(?:"\$B\/hangardive-vm" .*--work|install\(\) \{ .*scripts\/provision\.sh) "([^"]+)"/m.exec(s)![1]; assert.notEqual(work(made), work(used)); assert.equal(work(made), "$W/setup");
@@ -805,17 +810,63 @@ test("helper folders that a killed app left go once nothing runs from them", asy
   } finally { helper.kill("SIGKILL"); if (save === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = save; }
 });
 
-/** The real script that builds the ready desktop, with everything it calls replaced. `download`: what curl does. */
-function building(download: string) {
+/** The real script that builds the ready desktop, with everything it calls replaced. `download`: what curl does. `checked`: the stand-in's file cannot have the real sum, so false lets shasum look for itself. */
+function building(download: string, checked = true) {
   const root = join(import.meta.dirname, ".."), work = temp("w-"), bin = temp("b-");
   script(join(bin, "df"), "echo x; echo x x x 99999999 x");
-  script(join(bin, "curl"), download);
-  script(join(bin, "tar"), 'echo disk > "$4/disk.raw"');
+  script(join(bin, "curl"), `while [ "$1" != -o ]; do shift; done; echo "$3" >> "${bin}/urls"; ${download}`);
+  if (checked) script(join(bin, "shasum"), `case "$*" in *-c*) cat > "${bin}/sum";; *) exec /usr/bin/shasum "$@";; esac`);
+  script(join(bin, "tar"), `touch "${bin}/unpacked"; echo disk > "$4/disk.raw"`);
+  script(join(bin, "hdiutil"), `for last; do :; done; cp "$last/user-data" "${bin}/user-data"`);
   script(join(bin, "hangardive-vm"), 'while [ $# -gt 1 ]; do [ "$1" = --work ] && d=$2; shift; done; echo DESKTOP-READY > "$d/console.log"; echo efi > "$d/disk.raw.efi"');
   const child = spawn("/bin/sh", ["scripts/make-desktop.sh"], { cwd: root, env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, HD_BIN: bin, HD_WORK: work }, stdio: "ignore", detached: true });
   return { place: { root, bin, work }, child, done: new Promise<number | null>((ok) => child.once("close", ok)) };
 }
-const DOWNLOAD = 'while [ "$1" != -o ]; do shift; done; case "$2" in *SHA512SUMS) echo "$(echo debian | shasum -a 512 | cut -c1-128)  debian-13-generic-arm64.tar.xz" > "$2";; *) echo debian > "$2";; esac';
+// The server also has a sum that fits its own file. It is not the one that counts.
+const DOWNLOAD = 'case "$2" in *SHA512SUMS) echo "$(echo debian | shasum -a 512 | cut -c1-128)  debian-13-generic-arm64.tar.xz" > "$2";; *) echo debian > "$2";; esac';
+
+test("the ready desktop starts from one fixed Debian image with a sum of its own", async () => {
+  const { place, done } = building(DOWNLOAD);
+  assert.equal(await done, 0);
+  const asked = readFileSync(join(place.bin, "urls"), "utf8").trim();
+  const [, version] = asked.match(/^https:\/\/cloud\.debian\.org\/images\/cloud\/trixie\/(\d{8}-\d+)\/debian-13-generic-arm64-\1\.tar\.xz$/) ?? [];
+  assert.ok(version, `one download, of a fixed version: ${asked}`);
+  assert.match(readFileSync(join(place.bin, "sum"), "utf8"), new RegExp(`^[0-9a-f]{128}  debian-13-generic-arm64-${version}\\.tar\\.xz\\n$`));
+});
+
+test("another file than the one the desktop was made for is refused before it is unpacked", async () => {
+  const { place, done } = building(DOWNLOAD, false);
+  assert.equal(await done, 1);
+  assert.ok(existsSync(join(place.bin, "urls")), "it was loaded, so it is the sum that ended the build");
+  assert.equal(existsSync(join(place.bin, "unpacked")), false);
+  assert.deepEqual(readdirSync(place.work), []);
+});
+
+test("a desktop whose packages could not be brought up to date is not reported as ready", async () => {
+  const { place, done } = building(DOWNLOAD);
+  assert.equal(await done, 0);
+  const cloud = readFileSync(join(place.bin, "user-data"), "utf8");
+  assert.match(cloud, /^package_upgrade: true$/m);
+  // What cloud-init does with runcmd: one script, which goes on after a step that fails.
+  const steps = cloud.split("\nruncmd:\n")[1].split("\npower_state:")[0].replace(/^  - \|\n/gm, "").replace(/^  - "(.*)"$/gm, "$1").replace(/^  (- )?/gm, "");
+  const NONE = "0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.";
+  const ready = (apt: string, left = NONE, code = 0) => {
+    const vm = temp("g-"), bin = temp("b-");
+    for (const d of ["dev", "etc/cloud", "run", "home/user/Desktop", "home/user/Shared"]) mkdirSync(join(vm, d), { recursive: true });
+    for (const name of ["dpkg", "install", "sed", "sudo", "systemctl"]) script(join(bin, name), "exit 0");
+    script(join(bin, "grep"), 'case "$*" in *upgraded*) exec /usr/bin/grep "$@";; esac');
+    script(join(bin, "apt-get"), `case " $* " in *" -s "*) echo "${left}"; exit ${code};; esac; ${apt}`);
+    spawnSync("/bin/sh", ["-c", steps.replace(/\/(dev|etc|run|home)\//g, `${vm}/$1/`)], { env: { PATH: `${bin}:/usr/bin:/bin` } });
+    return existsSync(join(vm, "dev/hvc0")) && readFileSync(join(vm, "dev/hvc0"), "utf8").includes("DESKTOP-READY");
+  };
+  assert.equal(ready("exit 0"), true);
+  // Without the switch apt only warns about a list it could not load.
+  assert.equal(ready('case "$*" in "update "*--error-on=any*) exit 100;; esac'), false, "update");
+  assert.equal(ready('case " $* " in *" dist-upgrade "*) exit 100;; esac'), false, "dist-upgrade");
+  assert.equal(ready('case " $* " in *" --no-remove "*) exit 100;; esac'), false, "a program would have to go");
+  assert.equal(ready("exit 0", "0 upgraded, 0 newly installed, 0 to remove and 1 not upgraded."), false, "one is held back");
+  assert.equal(ready("exit 0", NONE, 100), false, "what is left could not be found out");
+});
 
 test("the ready desktop has a version of its own, and an older one is seen", async () => {
   const { place, done } = building(DOWNLOAD);

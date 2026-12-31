@@ -2,12 +2,15 @@
 
 ## Unreleased
 
+- A short failure of the model no longer ends a job: with too many requests, an error at the provider, no answer in time or a lost connection the agent asks again up to five times, with growing pauses. If that does not help, or waiting cannot, as with a refused key, the job pauses, keeps its machine and says why. Continue then tries again, also with another model. Programs that wait for the job hear of it at once
+- The Linux desktop is built from one fixed version of Debian, whose checksum the app knows, so another file on the server is refused. While it is built it also gets the newer packages Debian has. The ready desktop counts as old after this update and is built again for the next new machine. The machines you have stay as they are
 - The two chosen models are still chosen after a restart. Before, the choice was gone at every start unless both models ran on your Mac
 - The list of the last 30 jobs stays when you quit the app, encrypted on your Mac
 - Jobs that have ended can be deleted from the list, with × beside their name
 - Finish, which ends a job after its answer and deletes its machine, is easy to find now: beside the arrow for sending, and in the list of jobs. Stop is in the same places. A virtual machine that no longer answers is ended by force
 - You can write the next jobs while one runs. They wait under Next and start one after the other. What is typed for one job stays with it when you look at another
-- If setting up the browser’s machine fails, Show Log opens what the machine wrote
+- If setting up the browser’s machine or the Linux desktop fails, Show Log opens what the machine wrote, for the desktop under Settings, Machines
+- Installation disks use the same cache mode as the other disks
 - The arrow in the lists to choose from no longer sticks to the edge
 - A new version is offered, in the window and under Settings, Updates: Download & Install or Skip, and a restart once it is loaded. Nothing is loaded by itself anymore
 - Help, Report a Problem shows what we need to know about a problem, with the lines of the log that say most, and opens the form on GitHub filled in. Or it saves a file. The app itself sends nothing

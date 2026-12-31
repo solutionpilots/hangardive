@@ -60,17 +60,24 @@ export function left(part: number, ms: number): string {
 }
 /** What is being built right now. The browser's machine and the desktop do not wait for each other. */
 const building = new Map<string, ChildProcess>();
-/** When the last setup of the browser began. */
-let tried = 0;
+/** When the last setup began, for each log of a failure. */
+const tried = new Map<string, number>();
+/** The log of an earlier try says nothing about this one, also if it cannot be deleted. */
+function begin(p: Place, script: string, log: string) {
+  if (building.has(script)) return;
+  tried.set(log, Date.now()); try { rmSync(join(p.work, log), { force: true }); } catch { /* too old for failedLog */ }
+}
+const failedLog = (p: Place, name: string) => { const log = join(p.work, name); try { return statSync(log).mtimeMs >= (tried.get(name) ?? 0) ? log : ""; } catch { return ""; } };
 /** Downloads Debian and sets it up, some minutes with a normal connection. `tell` hears how far it is. */
 export function buildImage(p: Place, tell: Tell): Promise<void> {
-  // The log of an earlier try says nothing about this one, also if it cannot be deleted.
-  if (!building.has("scripts/make-image.sh")) { tried = Date.now(); try { rmSync(join(p.work, "setup-failed.log"), { force: true }); } catch { /* too old for setupLog */ } }
+  begin(p, "scripts/make-image.sh", "setup-failed.log");
   // Measured: up to 2.7 GB at the first setup, 2.1 GB afterwards. A later one keeps the old image until the new one works.
   return build(p, "scripts/make-image.sh", 8e9, "The VM needs 8 GB of free space while it is set up, and about 3 GB afterwards.", tell, IMAGE, () => join(p.work, "setup/console.log")).finally(() => finishImage(p));
 }
 /** What the VM wrote during the last setup of the browser, if that failed, else "". */
-export const setupLog = (p: Place) => { const log = join(p.work, "setup-failed.log"); try { return statSync(log).mtimeMs >= tried ? log : ""; } catch { return ""; } };
+export const setupLog = (p: Place) => failedLog(p, "setup-failed.log");
+/** The same for the Linux desktop. */
+export const desktopLog = (p: Place) => failedLog(p, "desktop-failed.log");
 /** The ready Linux desktop, which new machines are copied from. */
 export const desktopImage = (p: Place) => join(p.work, "desktop.raw");
 export const desktopBuilt = (p: Place) => existsSync(desktopImage(p)) && existsSync(`${desktopImage(p)}.efi`);
@@ -97,6 +104,7 @@ export function sweepBuilds(p: Place): boolean {
   return left;
 }
 export function buildDesktop(p: Place, tell: Tell): Promise<void> {
+  begin(p, "scripts/make-desktop.sh", "desktop-failed.log");
   const newest = () => readdirSync(p.work).filter((n) => /^tmp-desktop\.\w{6}$/.test(n)).map((n) => join(p.work, n, "console.log")).sort((a, b) => at(b) - at(a))[0] ?? "";
   return build(p, "scripts/make-desktop.sh", 12e9, "The Linux desktop needs 12 GB of free space while it is built.", tell, DESKTOP, newest);
 }

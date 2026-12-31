@@ -113,3 +113,16 @@ test("a place that is not a text, too long or unknown starts nothing, instead of
     assert.deepEqual(started, []); assert.ok((await ask({ machine: null, workspace: "" })).ok); assert.ok((await ask({ workspace: "w".repeat(60) })).ok); assert.deepEqual(started, [["x", "", ""], ["x", "", "w".repeat(60)]]); s.destroy();
   } finally { bridge.close(); rmSync(folder, { recursive: true, force: true }); }
 });
+test("a program waiting for a job hears at once that it paused, and why", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "b-"));
+  const job = Object.assign(new EventEmitter(), { state: { id: "j", title: "x", status: "running", mode: "usual", notice: "" } });
+  const bridge = new Bridge(folder, { allowed: async () => "yes", mayAll: () => false, start: async () => job as any });
+  try {
+    await new Promise((ok) => setTimeout(ok, 100));
+    const s = connect(bridge.path), lines = createInterface({ input: s })[Symbol.asyncIterator](), ask = async (tool: string, args: object) => { s.write(JSON.stringify({ id: 1, tool, client: "Tester", args }) + "\n"); return JSON.parse(String((await lines.next()).value)); };
+    await ask("start_job", { task: "x" }); const waited = ask("wait_for_job", { job: "j", seconds: 30 }), start = Date.now();
+    setTimeout(() => { job.state.status = "paused"; job.state.notice = "P: too many requests (429)."; job.emit("state", job.state); }, 50);
+    const { ok } = await waited; assert.ok(Date.now() - start < 5000); assert.equal(ok.status, "paused"); assert.equal(ok.why, "P: too many requests (429)."); assert.match(ok.waiting_for, /continue/);
+    job.state.notice = ""; assert.equal((await ask("job_status", { job: "j" })).ok.why, undefined); s.destroy();      // the person paused it
+  } finally { bridge.close(); rmSync(folder, { recursive: true, force: true }); }
+});

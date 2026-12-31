@@ -14,6 +14,7 @@ import { startMachine } from "../src/platform/machine-mac.ts";
 import { later } from "../src/platform/machines.ts";
 import { startReader } from "../src/platform/read-mac.ts";
 import type { Mode } from "../src/core/rules.ts";
+import { ModelError, type Patience } from "../src/core/models.ts";
 import { type Step, cell, latin, settles, terminal, dialogOf, find, judgeStep, look, nearly, phrases, presses, readStep, type Focus, type Reader, type Seen } from "../src/core/screen.ts";
 
 type Words = Record<string, [number, number]>;             // text → its middle
@@ -411,6 +412,59 @@ test("typing after Tab beside a password field: no value reaches the checker, th
   const t = setup(null, { screen: SITE, judge: async (f, _, act) => { seenBy.push(f, act); return { level: "harmless", covered: true, why: "" }; }, think: own(['click "User name"\npress tab\ntype "dummy1"', 'type "dummy2"', 'done "ok"'], asked) });
   for (let n = 0; n < 2; n++) { await t.until("waiting"); assert.equal(t.job.state.help, SIGN_IN); t.job.take(); t.job.give(); }
   await t.job.finished; assert.doesNotMatch(JSON.stringify([seenBy, asked, t.job.state, t.sent]), /dummy/); assert.equal(t.keys(), "left@397,300 tab");
+});
+/** Our own engine with a model that does not answer where the list says null. */
+function flaky(answers: (string | null)[], patience: Patience = { pauses: [1, 1, 1], most: 5000 }, error = () => new ModelError("P: too many requests (429).", true)) {
+  const asked: any[] = [], think = loopWith(() => ({}) as any, undefined, async (_, q, add) => { asked.push(JSON.parse(q.text.split("\n")[0])); const a = answers.length > 1 ? answers.shift()! : answers[0]; if (a === null) throw error(); add(a); }, patience);
+  return { ...setup(null, { think }), asked };
+}
+test("our engine: a single 429 or timeout of the model is tried again", async () => {
+  const t = flaky([null, 'done "ok"']); await t.job.finished;
+  assert.equal(t.job.state.status, "done", t.job.state.why); assert.equal(t.job.state.answer, "ok"); assert.equal(t.asked.length, 2); assert.ok(!t.job.state.steps.length);
+});
+test("our engine: a model that keeps failing pauses the job on the machine; Continue goes on and repeats no step", async () => {
+  const answers: (string | null)[] = ["press tab\nlook", null], t = flaky(answers);
+  await t.until("paused");
+  assert.equal(t.job.state.notice, "P: too many requests (429). Continue tries again. You can choose another model first."); assert.equal(t.asked.length, 5); assert.equal(t.keys(), "tab");
+  answers.splice(0, 1, 'done "ok"'); t.job.resume(); await t.job.finished;
+  assert.equal(t.job.state.answer, "ok"); assert.equal(t.keys(), "tab"); assert.ok(t.asked.at(-1)["so far"].some((x: string) => /Pressed tab/.test(x)), JSON.stringify(t.asked.at(-1)));
+});
+test("our engine: what waiting cannot fix pauses at once, the machine stays", async () => {
+  for (const e of [new ModelError("P: The provider refused the key (401)."), new ModelError("P: The model stopped early.")]) {
+    const t = flaky([null], undefined, () => e); await t.until("paused");
+    assert.equal(t.asked.length, 1); assert.ok(t.job.state.notice.startsWith(e.message)); assert.equal(t.job.state.help, "");
+    t.job.stop(); await t.job.finished; assert.equal(t.job.state.status, "stopped");
+  }
+});
+test("our engine: Stop and Take Over during the wait for the model work at once", async () => {
+  for (const how of ["stop", "take"] as const) {
+    const t = flaky([null, 'done "ok"'], { pauses: [60000], most: 120000 }); while (!t.asked.length) await new Promise((r) => setTimeout(r, 2));
+    await new Promise((r) => setTimeout(r, 30)); assert.equal(t.job.state.status, "running");      // it waits for the next try
+    const start = performance.now(); t.job[how](); assert.equal(t.job.state.status, how === "stop" ? "stopping" : "takeover");
+    if (how === "take") t.job.give(); await t.job.finished;
+    assert.ok(performance.now() - start < 5000, how); assert.equal(t.job.state.status, how === "stop" ? "stopped" : "done"); assert.equal(t.asked.length, how === "stop" ? 1 : 2);
+  }
+});
+test("our engine: after a command was carried out, a refusal pauses at once, a short failure is waited out, and the command is not repeated", async () => {
+  for (const again of [false, true]) {
+    let n = 0; const t = setup(null, { think: loopWith(() => ({}) as any, undefined, async (_, __, add) => { if (n++) return add('done "ok"'); add("press tab\n"); throw new ModelError("P: no.", again); }, { pauses: [1], most: 5000 }) });
+    if (!again) { await t.until("paused"); assert.equal(n, 1); assert.match(t.job.state.notice, /^P: no\./); t.job.resume(); }
+    await t.job.finished; assert.equal(t.job.state.answer, "ok"); assert.equal(t.keys(), "tab"); assert.equal(n, 2);
+  }
+});
+test("our engine: answers that break off before any step went out do not go on for ever, and the reason is said", async () => {
+  for (const line of [(n: number) => `note "${n}"`, (n: number) => `click "Nowhere ${n}"`]) {
+    let n = 0; const t = setup(null, { think: loopWith(() => ({}) as any, undefined, async (_, __, add) => { add(`${line(n++)}\n`); throw new ModelError("P: No connection to this address.", true); }, { pauses: [1, 1, 1, 1, 1], most: 60000 }) });
+    await t.until("paused"); assert.equal(n, 6); assert.match(t.job.state.notice, /^P: No connection/); assert.equal(t.keys(), ""); t.job.stop(); await t.job.finished;
+  }
+});
+test("our engine: an answer that got too long goes on from where it is, without a pause", async () => {
+  let n = 0; const t = setup(null, { think: loopWith(() => ({}) as any, undefined, async (_, __, add) => { if (n++) return add('done "ok"'); add("press tab\n"); throw new ModelError("P: The model stopped early.", false, 0, true); }, { pauses: [60000], most: 120000 }) });
+  await t.job.finished; assert.equal(t.job.state.status, "done"); assert.equal(t.keys(), "tab"); assert.equal(n, 2);
+});
+test("our engine: an answer that broke off before its first command is asked for again", async () => {
+  let n = 0; const t = setup(null, { think: loopWith(() => ({}) as any, undefined, async (_, __, add) => { if (n++) return add('done "ok"'); add('# there: nothing\nclick 40'); throw new ModelError("P: No connection to this address.", true); }, { pauses: [1], most: 5000 }) });
+  await t.job.finished; assert.equal(t.job.state.answer, "ok"); assert.equal(t.keys(), ""); assert.equal(n, 2);
 });
 test("our engine: a line that broke off is not carried out, and the first place is compared with the picture it was planned on", async () => {
   let n = 0; const t = setup(null, { think: loopWith(() => ({}) as any, undefined, async (_, __, add) => { if (n++) return add('done "ok"'); add('press tab\ntype "abc'); throw new Error("gone"); }) }); await t.job.finished; assert.equal(t.keys(), "tab");

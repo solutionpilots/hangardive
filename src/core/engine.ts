@@ -1,5 +1,5 @@
 // The two models of a job: one proposes the next step, the other judges each step. Both only ever return data.
-import { ask, decide, explain, hasForm, isLocal, isShare, type Provider, type Question, type Typed } from "./models.ts";
+import { ask, decide, hasForm, isLocal, isShare, modelError, type Provider, type Question, type Typed } from "./models.ts";
 import type { Action, Facts, Outcome, View } from "./guest.ts";
 import type { Judge, Opinion, Planner, Previous, Step } from "./job.ts";
 
@@ -7,7 +7,7 @@ export type Model = { provider: Provider; model: string; key: string };
 type Ask = (m: Model, q: Question, timeout: number, signal: AbortSignal) => Promise<unknown>;
 const real: Ask = async (m, q, timeout, signal) => {
   try { return (await ask(m.provider, m.key, m.model, q, timeout, signal)).value; }
-  catch (e) { throw new Error(`${m.provider.name}: ${explain(e, m.key)}`); }
+  catch (e) { throw modelError(m.provider.name, e, m.key); }
 };
 /** Page text goes in as one JSON value and cannot close it. */
 const quoted = (x: unknown) => JSON.stringify(x);
