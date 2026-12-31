@@ -26,6 +26,22 @@ You can also choose the style yourself. The address is the part before the endin
 
 Decision models such as Jev need the style **System One** and can only check, not act. OpenRouter and Ollama say by themselves which of their models are of this kind. The saved key stays while you change the style or the path, and is removed when the address points to another server.
 
+## Speech
+
+For [speaking a job](jobs.md#speak-instead-of-typing) you choose under **Settings, Voice** how speech becomes text. It is off until you do.
+
+| Choice | Where your recording goes | What you need | List of words |
+|---|---|---|---|
+| Apple's recognition | stays on your Mac | macOS 26. macOS loads the language from Apple once, and HangarDive asks before | cannot use it |
+| A model on this Mac | stays on your Mac | one download | used |
+| A provider | to that provider | one you have set up, such as OpenAI or OpenRouter, with its key | used by most models |
+
+**A model on this Mac:** the one model so far is Parakeet TDT 0.6B v3 by NVIDIA ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), in the [Core ML form by FluidInference](https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml). It knows 25 European languages, among them German and English, and notices by itself which one you speak. It is not part of the app: **Download** fetches 483 MB from Hugging Face, one fixed version, and HangarDive checks every file against its checksum. **Delete** removes it. After the download macOS prepares the model once, which takes some seconds; it can do so again after an update.
+
+**A provider:** choose it, then one of its models for speech. These models are listed only there and never act or check. A provider needs the style **OpenAI Responses** or **OpenAI Chat Completions** and the usual way to send a recording, `/audio/transcriptions`.
+
+**Words often heard wrong:** names, companies and special words, separated by commas. They are given to the recognition, and nothing is replaced in your text. It helps, but does not promise the right spelling. The list is kept on this Mac. If you choose a provider, the list is sent to it with each recording. Under the list HangarDive says when your choice cannot use it.
+
 ## What works
 
 Tried so far, all in small tests of our own:

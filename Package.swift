@@ -8,5 +8,6 @@ let package = Package(
         .executableTarget(name: "HangarDive", path: "Sources/presence", swiftSettings: [.swiftLanguageMode(.v5)]),
         .executableTarget(name: "hangardive-remote", path: "Sources/remote", swiftSettings: [.swiftLanguageMode(.v5)], linkerSettings: [.linkedLibrary("z")]),
         .executableTarget(name: "hangardive-read", path: "Sources/read", swiftSettings: [.swiftLanguageMode(.v5)]),
+        .executableTarget(name: "hangardive-voice", path: "Sources/voice", swiftSettings: [.swiftLanguageMode(.v5)]),
     ]
 )
