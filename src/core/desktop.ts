@@ -364,7 +364,7 @@ export class DesktopJob extends Work {
     for (const until = performance.now() + ms; asked - since < 120;) {
       if (performance.now() > until || this.over) return null;
       asked = performance.now();
-      const next = await this.machine.frame({ after: p.seq, waitMs: 40 }); if (await this.moved(p, next)) since = performance.now();
+      const next = await this.machine.frame({ after: p.seq, waitMs: Math.max(0, Math.min(40, Math.ceil(since + 120 - asked))) }); if (await this.moved(p, next)) since = performance.now();
       p = next; await wait(10);
     }
     return p;
@@ -430,8 +430,9 @@ export class DesktopJob extends Work {
     if (ms > 2000 && !there) { await wait(ms, AbortSignal.any([this.ended.signal, this.turn.signal])); return this.machine.frame(); }
     const until = performance.now() + ms; let asked = performance.now(), last = await this.machine.frame(), still = performance.now(), moved = !!there || last.seq !== this.sent;
     while (!gone() && performance.now() < until && !(there && asked - still > (last.seq === this.sent ? 3000 : 2000)) && !(moved && asked - still >= quiet && (!there || await there(last)))) {
-      const waitMs = Math.max(0, Math.ceil(Math.min(100, until - performance.now())));
-      asked = performance.now(); const p = await this.machine.frame({ after: last.seq, waitMs });
+      const left = moved && asked - still < quiet ? still + quiet - performance.now() : 100;      // the last look is asked for when the quiet time is over
+      asked = performance.now();
+      const waitMs = Math.max(0, Math.ceil(Math.min(100, left, until - asked))); const p = await this.machine.frame({ after: last.seq, waitMs });
       if (p.seq !== last.seq && (await this.reader.changed(last.jpeg, p.jpeg, { x: 0, y: 0, w: 1, h: 1 })).all > 0.003) { still = performance.now(); moved = true; }
       last = p;
       await wait(10);
