@@ -11,9 +11,9 @@ export type Address = { host: string; port: number; password: string; local?: bo
 export class NotConnected extends Error { code: string; constructor(why: string, code = "") { super(why); this.code = code; } }
 /** Begins with every connection. `check` looks for the code this Mac shows in a new picture, and says why this must not go on, or "". */
 export type Guard = { check: (frame: () => Promise<Picture>) => Promise<string>; end: () => void };
-type Held = { keys: unknown[]; buttons: unknown[]; x: number; y: number };
+type Held = { keys: unknown[]; buttons: unknown[]; wheel: boolean; x: number; y: number };
 /** What may still be pressed after several connections that broke: nothing of an earlier one is forgotten before it is known to be let go. */
-const both = (a: Held | null, b: Held | null): Held | null => { const one = (x: unknown[], y: unknown[]) => [...new Map([...x, ...y].map((k) => [JSON.stringify(k), k])).values()]; return a && b ? { keys: one(a.keys, b.keys), buttons: one(a.buttons, b.buttons), x: b.buttons.length ? b.x : a.x, y: b.buttons.length ? b.y : a.y } : a ?? b; };
+const both = (a: Held | null, b: Held | null): Held | null => { const one = (x: unknown[], y: unknown[]) => [...new Map([...x, ...y].map((k) => [JSON.stringify(k), k])).values()]; return a && b ? { keys: one(a.keys, b.keys), buttons: one(a.buttons, b.buttons), wheel: a.wheel || b.wheel, ...(b.buttons.length || b.wheel ? { x: b.x, y: b.y } : { x: a.x, y: a.y }) } : a ?? b; };
 const SLOW = 30000;
 
 /** One connection. `lost`: it was there and is gone. Never called after `end`, and not when it never came about: then `ready` fails. */
@@ -22,8 +22,9 @@ function connection(place: Place, to: Address, lost: (why: string) => void) {
   const line = child.stdio[3] as Duplex, pending = new Map<number, PromiseWithResolvers<Picture | undefined>>(), gone = Promise.withResolvers<void>();
   let id = 0, width = 0, height = 0, why = "", up = false, ended = false, bytes: Buffer = Buffer.alloc(0), left: Held | null = null;
   const drop = (text: string) => { if (why || ended) return; why = text; if (up) lost(text); };
-  const end = () => { ended = true; if (!line.destroyed) line.destroy(); const t = setTimeout(() => child.kill("SIGKILL"), 3000); void gone.promise.then(() => clearTimeout(t)); };
-  const close = (text: string) => { drop(text); for (const p of pending.values()) p.reject(new NotConnected(why || text, "lost")); pending.clear(); gone.resolve(); };
+  const end = () => { ended = true; if (!line.destroyed) line.destroy(); const t = setTimeout(() => child.kill("SIGKILL"), 8500); void gone.promise.then(() => clearTimeout(t)); };
+  const fail = (text: string) => { drop(text); for (const p of pending.values()) p.reject(new NotConnected(why || text, "lost")); pending.clear(); };
+  const close = (text: string) => { fail(text); gone.resolve(); };
   child.on("error", (e) => close(e.message));
   child.once("close", () => close("The connection to the computer was lost."));
   function receive(packet: Buffer) {
@@ -56,7 +57,7 @@ function connection(place: Place, to: Address, lost: (why: string) => void) {
   }
   const slow = setTimeout(() => { if (!up) { why = "This computer takes too long to answer."; child.kill("SIGKILL"); } }, SLOW);
   const ready = ask("connect", to).then(() => { up = true; }).finally(() => clearTimeout(slow));
-  return { ask, end, close, ready, gone: gone.promise, held: () => left, size: () => ({ width, height }) };
+  return { ask, end, fail, ready, gone: gone.promise, held: () => left, size: () => ({ width, height }) };
 }
 
 /** `to` is asked anew for every connection, so the password is nowhere in between. */
@@ -91,7 +92,7 @@ export function connectTo(place: Place, to: () => Promise<Address>, guard: () =>
       dropped: (f) => { heard.push(f); }, checked,
       again: () => trying ??= (async () => {
         if (over || !cut) return;
-        const was = line!, why = cut; await Promise.race([was.gone, new Promise((r) => setTimeout(r, 1000))]); was.end(); left = both(left, was.held()); was.close(why);      // nothing that still waits for the old one may act on the new one
+        const was = line!, why = cut; await Promise.race([was.gone, new Promise((r) => setTimeout(r, 1000))]); was.end(); left = both(left, was.held()); was.fail(why);      // nothing that still waits for the old one may act on the new one
         try { cut = ""; await whole(open()); if (left) { await line!.ask("release", { held: left }); left = null; } }
         catch (e) { cut = cut || why; line?.end(); throw e; }
       })().finally(() => { trying = null; }),

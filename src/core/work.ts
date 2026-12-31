@@ -216,6 +216,7 @@ export abstract class Work extends EventEmitter {
       if (this.missed) { this.missed = 0; return this.set({ status: "takeover" }); }
       this.back = null; this.looked();
       this.set({ status: "running", notice: "" });
+      if (this.wanted) this.hold(this.wanted, this.wantedWhy);      // a pause that came while they were handing back
       back();
     });
   }

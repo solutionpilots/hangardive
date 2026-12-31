@@ -75,7 +75,8 @@ export class DesktopJob extends Work {
   private offline = "";                                    // why its connection is gone
   private linking = false;
   private newest = 0;                                      // the number of its last picture
-  private unseen: { seq: number; at: number; did: string }[] = [];      // the last steps there. If the connection breaks before a picture after them has come, or within two seconds, nobody knows what they did
+  private unseen: { step: number; seq: number; at: number; did: string }[] = [];      // the last steps there. If the connection breaks before a picture after them has come, or within two seconds, nobody knows what they did
+  private nth = 0;                                         // of the step on its way. All that goes out for one step counts as one
   private flying = "";                                     // the step that is going out right now
   private cuts = 0;                                        // how often the connection was lost
   private backAt = -Infinity;                              // when the screen was shown again
@@ -111,7 +112,7 @@ export class DesktopJob extends Work {
     if (this.offline) { this.offline = why; return; }      // while it was coming back
     this.offline = why; this.round++; if (this.state.status === "open") return this.stop();
     if (this.state.status === "starting") return;          // the next picture fails, and the job with it
-    const open = [...this.open().map((u) => u.did), this.flying].filter((d, i, all) => d && d !== all[i - 1] && all[i + 1] !== d.replace(/^Began: /, "")), more = open.length - 5;
+    const { flying } = this, open = [...this.open().filter((u) => !flying || u.step !== this.nth).map((u) => u.did), ...(flying ? [flying] : [])], more = open.length - 5;
     if (open.length && !this.half) this.half = nobodyKnows(this.going = `${more > 0 ? `${more} step${more > 1 ? "s" : ""} before, then: ` : ""}${open.slice(-5).join(", then: ")}`);
     const notice = `${why} The computer keeps running. Continue connects again.`;
     if (this.back) { this.typed = []; this.held = null; this.letGo(); return this.set({ status: "paused", ask: null, help: "", notice }); }
@@ -221,7 +222,7 @@ export class DesktopJob extends Work {
     const takes = this.takes, gone = () => this.over || takes !== this.takes || !!this.wanted || this.state.status !== "running";
     if (gone()) return "stopped";
     this.recalled = this.leaving = false; this.going = "";
-    const several = presses(line); if (several) return this.each(several, gone);
+    this.nth++; const several = presses(line); if (several) return this.each(several, gone);
     let s = readStep(line);
     if (typeof s === "string") return this.miss(s);
     if (this.real && s.events.filter((e) => e.t === "key" && e.down && !MODIFIERS.includes(e.key)).length > 1) return this.miss("Only one key at a time can be pressed here, with ctrl, alt, shift or super.");
@@ -405,7 +406,7 @@ export class DesktopJob extends Work {
   private async out(events: HostInput[], on: ScreenSize) {
     this.leaving = true; if (this.real) this.flying = this.going;
     // Any other error means that nobody knows whether it arrived: `leaving` stays. The job ends with that, or the person looks first. An instruction does not answer it.
-    try { await this.machine.input(events, on); if (this.real && this.going) this.unseen = [...this.open(), { seq: this.newest, at: performance.now(), did: this.going }]; this.leaving = false; this.tapped = performance.now(); return true; }
+    try { await this.machine.input(events, on); if (this.real && this.going) this.unseen = [...this.open().filter((u) => u.step !== this.nth), { step: this.nth, seq: this.newest, at: performance.now(), did: this.going }]; this.leaving = false; this.tapped = performance.now(); return true; }
     catch (e) { this.partly = !!(e as { partial?: boolean }).partial; if (!this.partly && (e as Error).message !== RESIZED) { if (this.going && !(this.real && this.half)) this.half = nobodyKnows(this.going); throw e; } this.leaving = false; this.letLoose(); return false; }
     finally { this.flying = ""; }
   }

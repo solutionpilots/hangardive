@@ -11,7 +11,8 @@ struct Action: Decodable {
 /// A key with the sign that went out when it was pressed: only that one lets it go again, whatever Shift does meanwhile.
 struct Pressed: Codable, Equatable { let name: String, code: Int }
 /// What a lost connection leaves pressed. The next one lets it go first.
-struct Held: Codable { var keys: [Pressed] = [], buttons: [String] = [], x = 0, y = 0 }
+/// `wheel`: a notch is a button, too, and went down without coming up.
+struct Held: Codable { var keys: [Pressed] = [], buttons: [String] = [], wheel = false, x = 0, y = 0 }
 
 final class Hand {
     private let send: ([UInt8]) throws -> Void
@@ -19,7 +20,7 @@ final class Hand {
     /// Let go, but nobody knows yet whether that has arrived.
     private var loose = Held()
     /// What may still be pressed there if the connection breaks now.
-    var open: Held { Held(keys: held.keys + loose.keys.filter { !held.keys.contains($0) }, buttons: held.buttons + loose.buttons.filter { !held.buttons.contains($0) }, x: held.x, y: held.y) }
+    var open: Held { Held(keys: held.keys + loose.keys.filter { !held.keys.contains($0) }, buttons: held.buttons + loose.buttons.filter { !held.buttons.contains($0) }, wheel: held.wheel || loose.wheel, x: held.x, y: held.y) }
     func landed() { loose = Held() }
     init(_ send: @escaping ([UInt8]) throws -> Void) { self.send = send }
 
@@ -98,10 +99,12 @@ final class Hand {
         rest.x += dx; rest.y += dy
         let x = Int(rest.x), y = Int(rest.y)
         rest.x -= Double(x); rest.y -= Double(y)
-        for (n, bit) in [(abs(y), y < 0 ? 8 : 16), (abs(x), x < 0 ? 32 : 64)] { for _ in 0..<n { try go(); try pointer(bit); try pointer() } }
+        for (n, bit) in [(abs(y), y < 0 ? 8 : 16), (abs(x), x < 0 ? 32 : 64)] { for _ in 0..<n { try go(); held.wheel = true; try pointer(bit); try wheelUp() } }
     }
+    private func wheelUp() throws { loose.wheel = true; try pointer(); held.wheel = false }
     func release() throws {
         for k in held.keys.reversed() { try letGo(k) }
+        if held.wheel { try wheelUp() }
         if !held.buttons.isEmpty { let was = held.buttons; loose.buttons += was.filter { !loose.buttons.contains($0) }; held.buttons = []; do { try pointer() } catch { held.buttons = was; throw error } }
     }
     func take(_ from: Held) throws {

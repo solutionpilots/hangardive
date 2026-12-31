@@ -125,6 +125,16 @@ test("Stop also lets go while the other side has not taken everything yet", asyn
   let done = 0; const many = Array.from({ length: 20000 }, (_, i) => ({ t: "move" as const, x: i % 320, y: 1 })), going: Promise<unknown>[] = []; for (let i = 0; i < 40 && done === i; i++) { going.push(c.input(many, size).then(() => { done++; }, () => {})); await new Promise((r) => setTimeout(r, 150)); }
   assert.ok(done < going.length, "it waits for the other side"); c.end(); await new Promise((r) => setTimeout(r, 200)); server.deaf(false); await c.gone; await until(() => !server.open()); assert.ok(server.heard.some((h) => "key" in h && !h.down && h.key === 0xffe1));
 });
+test("a wheel that was turning when the connection broke is let go by the next one, and a much larger screen is no reason to leave", async () => {
+  const { server, c } = await meet({ width: 800, height: 600 }), p = await c.frame(); await c.link.checked; let lost = false; c.link.dropped(() => { lost = true; });
+  const going = c.input([{ t: "wheel", x: 5, y: 6, dx: 0, dy: 900 }], p); going.catch(() => {}); await until(() => server.heard.length > 6); server.drop(); await until(() => lost); await assert.rejects(going); server.heard.length = 0;
+  await c.link.again(); await until(() => server.heard.length === 1); assert.deepEqual(server.heard, [{ mask: 0, x: 5, y: 6 }]);
+  const before = await c.frame(); server.resize(4096, 2160); const q = await c.frame({ after: before.seq, waitMs: 5000 }); assert.deepEqual([q.width, q.height], [1920, 1013]); c.end(); await c.gone;
+});
+test("a new size in the middle of a long turn of the wheel ends it, with the wheel let go", async () => {
+  const { server, c } = await meet(), p = await c.frame(); const going = c.input([{ t: "wheel", x: 300, y: 190, dx: 0, dy: 900 }], p); going.catch(() => {}); await until(() => server.heard.length > 6);
+  server.empty(true); server.resize(200, 100); await assert.rejects(going, /size changed/); const n = server.heard.length; await new Promise((r) => setTimeout(r, 100)); assert.ok(server.heard.length <= n + 2); assert.equal((server.heard.at(-1) as { mask: number }).mask, 0); c.end(); await c.gone;
+});
 test("release stops what is on its way", async () => {
   const { server, c } = await meet(); await c.frame(); const going = c.input([{ t: "down", x: 1, y: 1, button: "left" }, { t: "pause", ms: 20000 }], { width: 320, height: 200 }); going.catch(() => {});
   await until(() => server.heard.length === 1); await c.release(); await assert.rejects(going, /cancelled/); await until(() => server.heard.length === 2); assert.deepEqual(server.heard.at(-1), { mask: 0, x: 1, y: 1 });

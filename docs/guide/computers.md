@@ -52,7 +52,7 @@ HangarDive does not control the Mac it runs on. It refuses the connection if the
 Choose the computer next to the text field on the start page. The job says all the time that it runs on a real computer. Some things are different from a machine:
 
 - **Every step asks you**, one by one, also scrolling, moving the pointer and turning a page. Text is one step, and each Enter or Tab in it is one more. There is no Auto, no “Everything allowed” and no approval for the rest of the job. While you are in control yourself, you are not asked.
-- **Stop** lets go of all keys and buttons and disconnects. The computer keeps running, and everything the job did there stays. If the connection is bad or already gone in that moment, a key such as Shift can stay pressed there: press it once on the computer itself.
+- **Stop** ends the job, tries to let go of all keys and buttons, and disconnects. The computer keeps running, and everything the job did there stays. If the connection is bad or already gone in that moment, a key such as Shift can stay pressed there: press it once on the computer itself.
 - **If the connection is lost, the job pauses.** (If the answer was there already, the job is finished.) An open question is gone. Press **Continue**: HangarDive connects again and shows the screen. Look at it, then press **Continue** once more. A step that was on its way, or went out within the last two seconds, is never repeated by itself. HangarDive tells you which one it was and asks you to check what it did.
 - **The keyboard is a US keyboard.** If another layout is chosen on the computer, other characters arrive. Choose the US layout there. Letters such as ä and é cannot be typed.
 - **Signing in** is up to you: press **Take Over**, as on a machine.

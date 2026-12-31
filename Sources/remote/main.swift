@@ -64,6 +64,9 @@ private final class Remote {
     private var shown: Canvas, seq: UInt32 = 0, size: (Int, Int), granted = 0, stop = 0, ending = false, lost = false
     // The first picture of the screen as it is laid out now. nil: it has just got another size, and nobody has seen it yet. Nothing goes out for an older one.
     private var layout: UInt32? = 1
+    // A new size waits until the message on its way is out, and no input meant for the old one follows it. `aim`: the layout of the input on its way, nil for letting go, which always may. Only `inputs` changes it.
+    private let gate = NSLock()
+    private var aim: UInt32?
     private let drawing = NSLock()
     private var jpeg: (seq: UInt32, data: Data, width: Int, height: Int)?, told = (0, 0)
     private let inputs = DispatchQueue(label: "inputs"), pictures = DispatchQueue(label: "pictures", attributes: .concurrent)
@@ -75,9 +78,16 @@ private final class Remote {
         rfb = try Rfb(line)
         try rfb.greet(password)
         repeat { _ = try rfb.update() } while rfb.owed      // the first whole picture
-        hand = Hand { try line.write($0) }
+        var out: ([UInt8]) throws -> Void = { _ in }
+        hand = Hand { try out($0) }
         shown = rfb.canvas; seq = 1; size = (shown.width, shown.height)
-        rfb.resized = { [unowned self] w, h in state.lock(); size = (w, h); layout = nil; state.broadcast(); state.unlock() }
+        out = { [unowned self] bytes in
+            gate.lock(); defer { gate.unlock() }
+            state.lock(); let now = layout; state.unlock()
+            if let aim, aim != now { throw Resized() }
+            try rfb.line.write(bytes)
+        }
+        rfb.resized = { [unowned self] w, h in gate.lock(); defer { gate.unlock() }; state.lock(); size = (w, h); layout = nil; state.broadcast(); state.unlock() }
     }
 
     func start() {
@@ -212,6 +222,8 @@ private final class Remote {
                 return s
             }
             _ = try full()
+            state.lock(); aim = layout ?? 0; state.unlock()    // 0 is none
+            defer { aim = nil }
             try Hand.check(events, w, h)
             for e in events {
                 _ = try now()
@@ -247,7 +259,7 @@ private final class Remote {
         state.lock(); ending = true; state.broadcast(); state.unlock()
         let done = DispatchSemaphore(value: 0)
         inputs.async { try? self.hand.release(); _ = self.rfb.line.arrived(within: 1000); done.signal() }
-        _ = done.wait(timeout: .now() + 2)
+        _ = done.wait(timeout: .now() + 7)                   // a write that is stuck gives up after 5
         rfb.line.close()
         exit(0)
     }

@@ -179,7 +179,7 @@ final class Rfb {
     private let wishes = NSLock()
     /// Every wish up to this number has got its whole new screen.
     private(set) var granted = 0
-    private var work = 0                                     // what one update has cost so far
+    private var work = 0, room = 0                           // what one update has cost so far, and the largest screen in it
     /// The screen is new or has another size, and it is not all there yet.
     private(set) var owed = false
     private var coming = false                               // the first part of it is there
@@ -240,7 +240,7 @@ final class Rfb {
             let kind = try line.u8()
             if !owed { line.within(30, "The computer stopped in the middle of a picture.") }
             if kind == 0 {
-                others = (0, 0); work = 0
+                others = (0, 0); work = 0; room = canvas.width * canvas.height
                 wishes.lock(); let asked = wish; wishes.unlock()
                 if asked != serving { serving = asked; cover.begin(canvas.width, canvas.height) }
                 _ = try line.u8()
@@ -268,13 +268,14 @@ final class Rfb {
     }
 
     /// One update may draw the screen a few times over, and not thousands of times.
-    private func costs(_ n: Int) throws { work += n; guard work <= 8 * max(canvas.width * canvas.height, 1 << 20) else { throw Fail("server", "The computer sent far too much for one picture.") } }
+    private func costs(_ n: Int) throws { work += n; guard work <= 8 * max(room, 1 << 20) else { throw Fail("server", "The computer sent far too much for one picture.") } }
     private func rectangle() throws {
         let x = try line.u16(), y = try line.u16(), w = try line.u16(), h = try line.u16(), kind = Int32(truncatingIfNeeded: try line.u32())
         if kind == -223 {
             if w == canvas.width && h == canvas.height { return }
-            try costs(w * h)
             try Canvas.fits(w, h)
+            room = max(room, w * h)
+            try costs(w * h)
             resized(w, h)                                    // first: from now on nothing may go out for the old one
             try canvas.resize(w, h)
             resizedNow = true; cover.end()
