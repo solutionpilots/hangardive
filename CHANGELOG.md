@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- What a job downloads in the browser stands with the answer, with name, type, size and website, and **Save…** brings it to a folder you choose, marked as downloaded from the internet. Nothing reaches your folders without your click. A PDF is now downloaded instead of shown, and the browser machine is built again after this update
+- What a job downloads in the browser stands with the answer, with name, type, size and website, and **Save…** brings it to a folder you choose, marked as downloaded from the internet. Nothing reaches your folders without your click. A PDF that a page only shows is not listed. The browser machine is built again after this update
 - A job that has ended can be moved to an archive below the list, which can be searched. Archived jobs stay until you delete them
 - A job that runs is written down, so it is still in the list if HangarDive ends before it does, with the step that was on its way. Keys and tokens of common forms are replaced in what is kept and in results for other programs
 

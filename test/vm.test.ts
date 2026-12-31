@@ -91,13 +91,21 @@ test("a download in the VM comes over the channel in parts, whole", async () => 
   console.log(`fetched 3 MB from the VM in ${Date.now() - began} ms`);
   assert.equal(Buffer.concat(parts).toString(), "a;b\n".repeat(750000));
 });
-test("a PDF that a page opens in a new tab is downloaded, not shown", async () => {
-  const t = await find(/^Open PDF$/), before = (await guest.files()).downloads.length;
+test("a PDF that is offered as a download becomes a file", async () => {
+  const t = await find(/^Download PDF$/), before = (await guest.files()).downloads.length;
   assert.deepEqual(await guest.click(t.doc, t.id, async () => true), { result: "done" });
   let got = (await guest.files()).downloads;
   for (let n = 0; n < 100 && got[before]?.state !== "done"; n++) { await wait(100); got = (await guest.files()).downloads; }
-  assert.match(`${got[before]?.name} ${got[before]?.state} ${got[before]?.size}`, /\.pdf done 15$/);
-  await find(/^Open PDF$/);                                 // the page itself is still the one the agent sees
+  assert.deepEqual([got[before]?.name, got[before]?.state, got[before]?.size], ["slip.pdf", "done", 15]);
+});
+test("a PDF that a page opens in a new tab is shown, as without downloads", async () => {
+  const t = await find(/^Open PDF$/), before = (await guest.files()).downloads.length;
+  assert.deepEqual(await guest.click(t.doc, t.id, async () => true), { result: "done" });
+  let page = (await guest.view()).page;
+  for (let n = 0; n < 50 && !page.startsWith("blob:"); n++) { await wait(100); page = (await guest.view()).page; }
+  assert.match(page, /^blob:/);
+  await wait(1000);
+  assert.equal((await guest.files()).downloads.length, before);
 });
 test("when the host closes the channel, the VM ends and its copy is gone", async () => {
   (vm.stdio[3] as Duplex).end();

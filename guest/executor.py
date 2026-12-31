@@ -323,7 +323,7 @@ class Browser:
     def download(self, what, p):
         if what == "Browser.downloadWillBegin" and len(self.downloads) < 1000:
             name = whole(str(p.get("suggestedFilename", "")))
-            self.downloads[p["guid"]] = {"id": p["guid"], "name": name if len(name) <= 300 else name[:250] + name[-50:], "url": source(str(p.get("url", ""))), "size": 0, "got": 0, "state": "running"}
+            self.downloads[p["guid"]] = {"id": p["guid"], "name": name if len(name) <= 300 else name[:250] + name[-50:], "url": source(str(p.get("url", ""))), "of": hash(str(p.get("url", ""))), "size": 0, "got": 0, "state": "running"}
         d = self.downloads.get(p.get("guid"))
         if what != "Browser.downloadProgress" or not d: return
         d.update(size=max(0, int(p.get("totalBytes", 0))), got=max(0, int(p.get("receivedBytes", 0))), state={"completed": "done", "canceled": "failed"}.get(p.get("state"), "running"))
@@ -537,10 +537,16 @@ def download_folder(args):
 class Executor:
     def __init__(self, browser, folder=None):
         self.b, self.ready, self.used, self.folder = browser, None, set(), folder
+        self.followed = {}                               # (page, link) clicked, with the number of downloads there were before
 
     def downloads(self):
-        all = list(self.b.downloads.values())
+        all = [{k: v for k, v in d.items() if k != "of"} for d in self.b.downloads.values()]      # `of` is for on_its_way only
         return {"downloads": all[:LISTED], "more": max(0, len(all) - LISTED)}
+
+    def on_its_way(self, doc, href):
+        """Whether the download that a click on this link of this page started is still running: a second click would fetch the file twice."""
+        since = self.followed.get((doc, href))
+        return since is not None and any(d["of"] == hash(href) and d["state"] == "running" for d in list(self.b.downloads.values())[since:])
 
     def handle(self, m):
         do = m.get("do")
@@ -616,6 +622,7 @@ class Executor:
             n, id = divmod(int(m["id"]), SPAN)
             facts, doc = self.b.look_inside(n, id, act, str(m["doc"])) if n else self.b.run(f"hangardive.look({id}, {json.dumps(act)})", str(m["doc"]))
             if "gone" in facts: raise Refused(facts["gone"])
+            if act["do"] == "click" and self.on_its_way(doc, facts.get("href")): raise Refused("this file is already being downloaded: wait for it")
             top = {"top": "".join(self.b.run("hangardive.at()", doc)[0])} if n else {}
             nonce = secrets.token_hex(16)
             self.ready = (nonce, int(m["id"]), doc, facts, time.monotonic(), act)
@@ -633,6 +640,7 @@ class Executor:
             expected = json.dumps(json.dumps(ready[3], ensure_ascii=False, separators=(",", ":")))
             expires = min(ready[4] + COMMIT_S, time.monotonic() + float(m.get("within", 60000)) / 1000)      # an approved sign-in may end earlier
             until = int((time.time() + expires - time.monotonic()) * 1000)
+            before = len(self.b.downloads)
             try:
                 n, id = divmod(ready[1], SPAN); step = f"hangardive.act({id}, {json.dumps(act)}, {expected}, {until})"
                 out, doc = self.b.act_inside(n, step, ready[2], expires) if n else self.b.run(step, ready[2], expires)
@@ -640,6 +648,7 @@ class Executor:
             finally: self.b.accept = None                # an OK belongs to this step only
             if not isinstance(out, dict): raise Unsure("no answer from the step")
             if "gone" in out: raise Refused(out["gone"])
+            if act["do"] == "click" and ready[3].get("href"): self.followed[(ready[2], ready[3]["href"])] = before
             if out.get("tab"): self.b.new_tab()          # or the next look would still show the old page
             return {"done": action, "note": "the page did not ask this question" if unasked else str(out.get("note", ""))}
         raise Refused("unknown request")

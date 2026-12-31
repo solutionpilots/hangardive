@@ -48,7 +48,7 @@ Until you save a file, HangarDive keeps it encrypted on your Mac, for up to 30 d
 
 The answer waits for a download that is still coming in. One that stands still for half a minute is not waited for, and no answer waits longer than ten minutes. **Stop** ends a transfer at once. A job fetches at most 200 files, and none that would leave less than 5 GB free on your Mac. What did not arrive is listed with the reason. What you download yourself after taking over comes too.
 
-The browser downloads a PDF instead of showing it, so the agent does not see what is in it. Jobs on a machine have no files yet.
+A PDF that a page offers as a download becomes a file like any other. One that the page only opens is shown in the browser, where the agent can look at it, and is not listed: the browser does not hand its bytes to HangarDive, and HangarDive does not ask the website a second time. While a download runs, the agent cannot click the same link again. Jobs on a machine have no files yet.
 
 ## Outcome unclear
 

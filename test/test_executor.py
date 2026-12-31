@@ -129,6 +129,69 @@ class Test(unittest.TestCase):
             self.assertFalse(os.path.exists(os.path.join(home, "downloads")))
         finally: p.terminate(); p.wait(10); p.stdin.close(); p.stdout.close()
 
+    def test_the_browser_of_the_vm_still_shows_a_pdf(self):
+        with open(os.path.join(os.path.dirname(__file__), "..", "guest", "user-data")) as f: written = f.read()
+        self.assertIn("/etc/chromium/policies/managed/", written)
+        self.assertNotIn("AlwaysOpenPdfExternally", written)          # with it the agent cannot look at a PDF any more
+
+    def browse(self, web_handler, then):
+        """A site of its own, a browser on it and an executor that keeps downloads. `then` gets the executor, the address and a wait for what a view shows."""
+        web = http.server.ThreadingHTTPServer(("127.0.0.1", 0), web_handler); base = f"http://127.0.0.1:{web.server_port}/"; threading.Thread(target=web.serve_forever, daemon=True).start()
+        b = x.Browser([os.environ["CHROMIUM"], "--headless=new", "--no-first-run", "--use-mock-keychain", "--user-data-dir=" + tempfile.mkdtemp(prefix="al-"), base])
+        try:
+            e = x.Executor(b, tempfile.mkdtemp(prefix="al-dl-"))
+            def view(until):
+                for _ in range(100):
+                    v = e.handle({"do": "view"})
+                    if until(v): return v
+                    time.sleep(0.1)
+                self.fail(f"the page shows {v}")
+            then(e, base, view)
+        finally: b.proc.kill(); b.proc.wait(); web.shutdown(); web.server_close()
+
+    def look(self, e, v, label):
+        return e.handle({"do": "prepare", "doc": v["doc"], "id": next(x["id"] for x in v["elements"] if x["label"] == label), "act": {"do": "click"}})
+
+    @unittest.skipUnless(os.environ.get("CHROMIUM"), "needs CHROMIUM")
+    def test_a_pdf_that_is_offered_becomes_a_file_and_one_that_is_opened_is_shown(self):
+        class Web(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                if self.path.startswith("/shown.pdf"): self.send_header("content-type", "application/pdf"); self.end_headers(); self.wfile.write(b"%PDF-1.4\n%%EOF\n")
+                else: self.send_header("content-type", "text/html"); self.end_headers(); self.wfile.write(b"<a href=/shown.pdf download>Save</a> <a href=/shown.pdf>Read</a>")
+            def log_message(self, *_): pass
+        def then(e, base, view):
+            v = view(lambda v: v["elements"])
+            e.handle({"do": "commit", "nonce": self.look(e, v, "Save")["nonce"], "action": "a"})
+            v = view(lambda v: [d for d in v.get("downloads", []) if d["state"] == "done"]); self.assertEqual((v["page"], v["downloads"][0]["name"]), (base, "shown.pdf"))
+            e.handle({"do": "commit", "nonce": self.look(e, v, "Read")["nonce"], "action": "b"})
+            view(lambda v: v["page"] == base + "shown.pdf"); time.sleep(0.5)
+            self.assertEqual(len(e.handle({"do": "files"})["downloads"]), 1)
+        self.browse(Web, then)
+
+    @unittest.skipUnless(os.environ.get("CHROMIUM"), "needs CHROMIUM")
+    def test_a_link_whose_download_still_runs_is_not_clicked_again(self):
+        rest = threading.Event()
+        class Web(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                if self.path.startswith("/slow"):
+                    self.send_header("content-disposition", 'attachment; filename="slow.bin"'); self.send_header("content-length", "200000"); self.end_headers()
+                    self.wfile.write(b"a" * 100000); self.wfile.flush(); rest.wait(30); self.wfile.write(b"b" * 100000)
+                else: self.send_header("content-type", "text/html"); self.end_headers(); self.wfile.write(b"<a href=/slow>Slow</a> <a href=/slow?2>Other</a>")
+            def log_message(self, *_): pass
+        def then(e, base, view):
+            v = view(lambda v: v["elements"])
+            e.handle({"do": "commit", "nonce": self.look(e, v, "Slow")["nonce"], "action": "a"})
+            v = view(lambda v: v.get("downloads")); self.assertEqual(v["downloads"][0]["state"], "running"); self.assertNotIn("slow", v["downloads"][0]["url"])      # the app gets the website only
+            with self.assertRaisesRegex(x.Refused, "already being downloaded"): self.look(e, v, "Slow")
+            self.look(e, v, "Other")                                   # another address is another file
+            rest.set()
+            v = view(lambda v: v["downloads"][0]["state"] == "done")
+            self.look(e, v, "Slow")                                    # once it is there, the person's job may want it again
+        try: self.browse(Web, then)
+        finally: rest.set()
+
     @unittest.skipUnless(os.environ.get("CHROMIUM"), "needs CHROMIUM")
     def test_downloads_are_reported_and_handed_out_in_parts(self):
         big = bytes(range(256)) * 2048                   # more than one part
