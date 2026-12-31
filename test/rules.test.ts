@@ -121,6 +121,8 @@ test("reading letters as ours only adds questions: own words in Greek or Cyrilli
   const ask = (label: string) => judge(f({ label, dialog: "Remember login?" }));
   assert.equal(ask("No thanks").quiet, true); assert.equal(ask("N\u03bf thanks").quiet, undefined); assert.deepEqual(ask("N\u03bf thanks").reasons, ["Signing in"]);
   assert.ok(judge(f({ label: "D\u0435lete" })).heavy);
+  // An address with a broken escape: words that only stand there as it is written count as well.
+  assert.ok(judge(f({ label: "Go on", href: "/?x=%FF&y=100%" }), undefined, ["FF"]).reasons.includes("your word “FF”")); assert.ok(judge(f({ label: "Go on", href: "/?x=%65pay&y=100%" })).reasons.includes("Paying"));
 });
 test("a broken escape in an address, or letters of another alphabet that look like ours, hide no word", () => {
   for (const href of ["https://a.example/%64elete?id=1", "https://a.example/%64elete?id=1&z=%E0", "https://a.example/x?z=%E0%A4&do=%64elete", "https://a.example/x?z=100%&do=%64elete"]) assert.deepEqual(judge(f({ label: "Read more", role: "a", href })).reasons, ["Deleting"], href);
