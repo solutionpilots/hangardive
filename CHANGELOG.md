@@ -7,7 +7,7 @@
 - A job that has ended can be moved to an archive below the list, which can be searched. Archived jobs stay until you delete them
 - A job that runs is written down, so it is still in the list if HangarDive ends before it does, with the step that was on its way. Keys and tokens of common forms are replaced in what is kept and in results for other programs. A program can no longer reach a job that is no longer among those kept
 - You can speak a job or an instruction: a button at the field records, and the words appear there for you to send. Choose under Settings, Voice: Parakeet on this Mac (a 483 MB download), Apple's recognition (macOS 26), or a provider such as OpenAI or OpenRouter, after the app has asked. A list of words helps with names.
-- Settings, Models has **Set Up** for local models with Ollama: it checks this Mac, suggests only a pair of models that did all of our test jobs right, shows the size of the download and sets both after loading them. No pair of local models is suggested yet, and the app says so
+- Settings, Models has **Set Up** for local models with Ollama. It will suggest only a pair of models that did all of our test jobs right. No pair has yet, so for now it says that it suggests none
 
 ## 0.4.0 (2026-12-31)
 
