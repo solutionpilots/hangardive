@@ -28,7 +28,7 @@ A [workspace](workspaces.md) and Default can ask before the agent gives text to 
 
 The question names the website and shows the whole text, with signs nobody sees written out. A form with more than 100,000 characters cannot be shown, so the agent does not send it to a new website. It counts for typing, for choosing from a list, and once more when the agent sends a form, because a page can change where the form goes. If a field is in an embedded page, that page is the one that gets the text. If its form sends to another website, the question names both. A page can have a second button that sends the form elsewhere: that one asks when the agent presses it.
 
-When a form goes out, the question shows what is in it, also what the agent did not touch, but not passwords. Hidden fields are shown if the form goes to another website, else **Details** has them. If nothing was entered and the form stays on its own website, it sends only what that website wrote itself, and nothing asks.
+When a form goes out, the question shows what is in it, also what the agent did not touch, but not passwords. Hidden fields are shown if the form goes to another website, else **Details** has them, long ones shortened. If nothing was entered and the form stays on its own website, it sends only what that website wrote itself, and nothing asks.
 
 - **Allow Once** covers this one step, so sending the form asks again.
 - **Allow for This Job** covers every later text to this website in the job, also text from other websites. It ends with a new instruction, another choice of how much the job asks, or **Ask Again**.

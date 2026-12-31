@@ -84,11 +84,11 @@ JS = r"""
   // Signs nobody sees are named, so that nothing is approved unseen.
   const plain = s => String(s).replace(/\r\n?/g, '\n').replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]|[^\P{Cc}\n\t]/gu, c => `‹U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}›`).toWellFormed();
   const wrote = new WeakSet(), elsewhere = a => { try { return new URL(a).origin !== location.origin; } catch { return true; } };
-  const entered = (f, b, to) => { let left = 100000, more = false; const all = fields(b || f, f).filter(x => x !== b && !secret(x) && !filled.has(x) && !x.matches(':disabled')), away = elsewhere(to) && ![...formFields(f)].some(x => filled.has(x));
+  const entered = (f, b, to) => { let left = 100000, more = false; const all = fields(b || f, f).filter(x => x !== b && !secret(x) && !filled.has(x) && !x.matches(':disabled')), login = [...formFields(f)].some(x => filled.has(x)), away = elsewhere(to) && !login;
     const own = new Set(all.filter(x => (wrote.has(x) || (x.matches(typed) || x.matches(edit)) && seen(x)) && val(x))); if (!own.size && !away) return [[], false];
     const out = all.filter(x => own.has(x) || x.name && (!/^(checkbox|radio)$/.test(x.type) || x.checked) && (away || x.type !== 'hidden'))
       .map(x => [named(x), x.matches('select') ? [...x.selectedOptions].map(o => o.label === o.value || !o.value ? o.value : `${o.label} (${o.value})`).join(', ') : val(x)]);
-    if (b && b.name && b.value && away) out.push([named(b), b.value]);
+    if (b && b.name && b.value && !login) out.push([named(b), b.value]);
     return [out.filter(x => x[1]).map(([k, v]) => { const t = plain(v); if (t.length > left) more = true; const cut = t.slice(0, left).toWellFormed(); left -= cut.length; return [k, cut]; }), more]; };
   // The button that sends a form if this element is clicked: itself, or one around it, or the one it is the label of.
   const sender = e => { const q = above(e, 'button,input,label'), b = q && q.matches('label') ? q.control : q; return b && b.form && (b.type === 'submit' || b.type === 'image') ? b : null; };

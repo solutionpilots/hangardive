@@ -52,7 +52,7 @@ const sitesOf = (a) => a.to.map((s) => s.replace("https://", "")).join(" and ");
 /** Everything a website would get, never shortened: that is what the question is about. */
 function entering({ facts: f, act }) {
   if (act.do === "open") return [["Address", f.href]];
-  const enters = act.do === "type" || act.do === "choose", to = f.goes || f.submits_to, out = [["Site", f.top && site(f.top) !== site(f.page) ? `${host(f.page)}, embedded in ${host(f.top)}` : host(f.page)]];
+  const enters = act.do === "type" || act.do === "choose", to = f.goes ?? f.submits_to, out = [["Site", f.top && site(f.top) !== site(f.page) ? `${host(f.page)}, embedded in ${host(f.top)}` : host(f.page)]];
   if (to && site(to) !== site(f.page) && !/^javascript:/i.test(to)) out.push(["Form sends to", /^https?:/.test(to) ? host(to) : to]);
   if (enters) return [...out, [act.do === "type" ? "Text" : "Choice", act.text], ...(f.choice && f.choice !== act.text ? [["Value", f.choice]] : []), ["Field", f.label]];
   const hidden = f.form.filter(([, v]) => v === "<hidden>").length, texts = f.texts?.length ? f.texts : f.form.filter(([, v]) => v && v !== "false" && v !== "<hidden>");

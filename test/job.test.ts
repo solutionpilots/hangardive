@@ -800,6 +800,9 @@ test("the question about a website is no answer to the one after 50 steps", asyn
   const asked: string[] = []; t.job.on("state", (s) => { const a = s.ask as any; if (a && asked.at(-1) !== a.id) { asked.push(a.to ? "to" : a.reasons.join(), a.id); setImmediate(() => t.job.reply(a.id, true)); } }); await t.job.finished;
   assert.equal(asked[0], "to"); assert.match(asked[2], /50 steps in a row/);
 });
+test("words that only look like a hidden login are text like any other", async () => {
+  assert.deepEqual(await strict([{ do: "click" }], () => ({ ...go, texts: [["q", "<user name>"]] })).all(), [SHOP]);
+});
 test("more text than a question can show is not sent, unless the website is allowed already", async () => {
   const big = { ...go, goes: go.submits_to, more: true }, t = strict([{ do: "click" }], () => big); assert.deepEqual(await t.all(), []); assert.equal(t.commits(), 0); assert.match(t.log[0].why, /more text than a question/);
   const u = strict([{ do: "click" }], () => big, { known: ["https://shop.example"] }); await u.all(); assert.equal(u.commits(), 1);

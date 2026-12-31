@@ -376,7 +376,7 @@ export class Job extends Work {
     const x = this.extra.receivers; this.relies = []; if (!x || this.state.mode === "all") return true;
     const f = this.veil.over(facts);
     // What a saved login filled in has its own approval, also where the page shows it again in another field.
-    if (f.texts) f.texts = f.texts.filter(([, v]) => !/^<(user name|password|one-time code)>$/.test(v));
+    if (f.texts) f.texts = f.texts.filter(([, v], i) => !/^<(user name|password|one-time code)>$/.test(v) || v === facts.texts![i][1]);      // somebody can also have typed just these words
     if (f.texts && !f.texts.length && this.signingIn(facts)) return true;
     // An address the agent made up can carry something. One of the page, or in the words of the person, says nothing new. What another program wrote is not theirs, and nobody can tell who added an instruction to its job.
     if (act.do === "open" && (this.links.some((e) => e.href === facts.href) || written([x.given, ...(this.extra.client ? [] : [this.state.title, ...this.state.added])]).has(facts.href))) return true;

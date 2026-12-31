@@ -24,8 +24,9 @@ const site = (address: string) => { try { const u = new URL(address); if (/^http
 /** Who gets text by this step. Empty: nobody. */
 export function receivers(f: Facts, act: Action): string[] {
   if (act.do === "open") return [site(f.href)];
-  if (act.do === "login" || (act.do === "type" || act.do === "choose") && !act.text) return [];
-  const enters = act.do === "type" || act.do === "choose", to = enters ? f.goes : f.goes || f.submits_to;
+  // An entry of a list can have a value without showing a name.
+  if (act.do === "login" || act.do === "type" && !act.text || act.do === "choose" && !act.text && !f.choice) return [];
+  const enters = act.do === "type" || act.do === "choose", to = enters ? f.goes : f.goes ?? f.submits_to;
   if (!enters) {
     if (!to) return [];
     // A form in which nothing was entered sends no text of the job, unless it carries something on to another website. An answer that is missing counts as text.
