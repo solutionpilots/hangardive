@@ -54,6 +54,20 @@ For Keychain logins, the small program that reads them asks for Touch ID or your
 
 **Other programs.** The MCP connection is a socket that only your user account can open. A program needs your permission once, sees only its own jobs, and has no tool to approve anything or read a login. Before you allow it, `check_job` tells it only that it needs your permission. For a machine or workspace it may not use, the answer is the same as for one that does not exist. That permission is for the browser. A saved machine takes a job from another program only after you allow it for that machine. A workspace does so only for a program connected with the button: that one has a key in its own settings, of which the app keeps only the hash.
 
+## What does not hold on a connected computer
+
+A [connected computer](guide/computers.md) is a real one, reached over VNC. Most of the walls above are missing there:
+
+- **No isolation and no reset.** What the agent does there stays. HangarDive cannot undo it, has no restore points and deletes nothing at the end of a job.
+- **No limit for the network.** The computer reaches what it always reaches. HangarDive neither sees nor lists it.
+- **No limit for files and accounts.** The agent can use everything the signed-in account can use: files, open programs, signed-in websites. The whole screen goes to the models you chose, without anything hidden in it.
+- **No encryption.** The classic VNC sign-in protects only the password, and weakly: usually 8 characters count, and whoever records the sign-in can try passwords at leisure. Pictures and keys travel in the open. Somebody in between can read them, change them and send keys of their own. HangarDive says so before the first connection to an address and beside the live view. Only a tunnel or a VPN helps, and HangarDive cannot check whether there is one.
+- **The computer is not proven.** Nothing shows that the right computer answers at an address. Look at the picture of the test.
+
+What does hold: every step of the agent asks you, one by one, and this cannot be switched off. The rules and the second model look at each step that does more than scroll or move the pointer, so that the question tells you what they found. Another program can neither use such a computer nor learn of it. The VNC password is encrypted with a key from your Keychain, goes only to the address you tested it with, and is in no log, no report and nothing a model gets. A picture that comes from the computer is read by a small program of its own, without rights inside the app, which gives up on anything that does not fit. If the connection is lost, the job pauses, or ends if its answer was there already, open questions expire and no step is repeated by itself. Whether a step had its effect cannot be known for sure: HangarDive names the last ones if no newer picture came after them, or if they went out less than two seconds before the connection was lost. A newer picture can also show something else that changed.
+
+HangarDive refuses the Mac it runs on where it can tell: by the program that answers at the address, and by a number it shows on your displays and looks for in the picture. A number that is not found proves nothing.
+
 ## What you have to trust
 
 - **The model providers.** They receive what the agent sees: the text of the pages, without the bank and card numbers the app recognises unless you switched that off, and pictures when it asks for one. The app says who before each job, and asks before a change during a job adds someone. For a model at an address on this Mac, such as Ollama, it cannot see whether what answers there passes anything on: a gateway can, and so can Ollama with its cloud models. The app recognises Ollama’s cloud models by its list and their names and says so. If both models really run on your Mac, no page content goes to a model provider. The browser still uses the internet, and the app still loads the model lists of the providers you set up.

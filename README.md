@@ -81,6 +81,8 @@ Every other program that speaks MCP over stdio starts this command:
 
 ## What to expect
 
+You can also connect a [computer that exists already](docs/guide/computers.md) over VNC. It is not isolated and cannot be reset, so every step there asks you.
+
 The desktop is young. Small jobs in a text editor go well, long ones in a spreadsheet can still go wrong, so look at the result. Machines run Linux for ARM. Windows is planned and does not work yet.
 
 ## Questions

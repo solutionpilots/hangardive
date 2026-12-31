@@ -25,7 +25,7 @@ export type View = { title: string; page: string; query: string; doc: string; te
  *  opening goes to the address in `text` and needs no element.
  *  Enter presses the key in a field. Login fills in the part of the saved login named in `text` that belongs there; what it is, only the Mac knows.
  *  Confirm is a click whose question on the page, exactly `text`, gets an OK. Only on a machine: press is the shortcut in `text`, drag goes to the place in `text`. */
-export type Action = { do: "click" | "enter" } | { do: "type" | "choose" | "open" | "login" | "confirm" | "press" | "drag"; text: string };
+export type Action = { do: "click" | "enter" } | { do: "type" | "choose" | "open" | "login" | "confirm" | "press" | "drag" | "scroll" | "move"; text: string };
 /** In `same` the guest gives a box as a value and a yes or no, and any other field as a text. */
 export const ticks = (same: string) => { try { return (JSON.parse(same) as unknown[]).filter((x) => Array.isArray(x) && Array.isArray(x[1]) && x[1].length === 2 && x[1][1] === true).length; } catch { return 0; } };
 /** A picture of the page, and where the wanted element sits in it, as fractions of width and height. */
