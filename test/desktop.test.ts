@@ -340,6 +340,25 @@ test("a stop in the very last comparison: no Space, for the agent and in control
     await t.job.finished; await sleep(200); assert.match(t.keys(), /"fc"$/); if (agent) assert.equal(t.job.state.status, "unclear", "half a letter is out, and nobody has looked");
   }
 });
+test("a letter that is out only in part: no key follows a takeover, and with an approved step the person looks first", async () => {
+  const go = (at: string, then: (t: ReturnType<typeof setup>) => void) => { const box: { t?: ReturnType<typeof setup> } = {}, on = marks(WRITER); return (box.t = setup([['type "ü"'], ["done ok"]], { screen: WRITER, mode: "all", onInput: (e, show) => { if (e.some((x) => x.t === "text" ? x.text === at : x.t === "key" && x.key === at)) { then(box.t!); if (at === "u") return; } on(e, show); } })); };
+  for (const [at, keys] of [["u", "ctrl shift u"], ["fc", 'ctrl shift u "fc"']]) {
+    const t = go(at, (t) => t.job.take()); await t.until("takeover"); await sleep(400); assert.equal(t.keys(), keys);
+    t.job.stop(); await t.job.finished; assert.match(t.job.state.steps.map((s) => s.text).join("\n"), /Began to type “ü”, and did not finish it/);
+  }
+  // Approved: paused in the middle, or refused because the screen has another size by then. Nobody has looked yet.
+  for (const how of ["pause", "size"]) {
+    const on = marks(WRITER), p: ReturnType<typeof setup> = setup([['type "ü"'], ["done ok"]], { screen: WRITER, mode: "ask", onInput: (e, show) => {
+      if (e.some((x) => x.t === "key" && x.key === "u") && how === "pause") return void p.job.pause("locked");
+      if (e[0].t === "text" && how === "size") throw new Error("The screen size changed.");
+      on(e, show);
+    } });
+    await p.until("waiting"); p.job.reply(p.job.state.ask!.id, true);
+    if (how === "pause") await p.until("paused"); else while (!p.job.state.help) await once(p.job, "state");
+    await sleep(200); assert.doesNotMatch(p.keys(), /space/); if (how === "size") assert.match(p.job.state.help, /Only a part of a step went out.*Escape/);
+    p.job.stop(); await p.job.finished; assert.equal(p.job.state.status, "unclear", how); assert.match(p.job.state.unclear!, /^Typed “ü”/);
+  }
+});
 test("in control: a window that opens after the number does not get Space", async () => {
   const t = setup([["ask help"]], { screen: WRITER, onInput: (e, show) => { if (e[0].t === "text") show({ ...WRITER, ...LOSE }); else marks(WRITER)(e, show); } }); await t.until("waiting"); t.job.take(); t.sent.length = 0;
   t.job.input([letter("ü")]); await sleep(600); assert.equal(t.keys(), 'ctrl shift u "fc"'); assert.match(t.job.state.notice, /a dialog opened/); t.job.stop(); await t.job.finished;
