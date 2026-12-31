@@ -49,4 +49,8 @@ A program that runs with your own rights on this Mac could swap the folder or th
 
 Versions before 0.4.0 kept no list. Lists of 0.4.0 have no times and no models and are read as they are.
 
-Templates and schedules are settings, not jobs. They need an encrypted file of their own, and a schedule only names a job here. If that job is gone, it cannot compare with it.
+Templates and schedules are settings, not jobs. Each has an encrypted file of its own, and a schedule only names a job here. If that job is gone, it cannot compare with it.
+
+A schedule's run is written to its file before it lines up. A file that still holds a run at the start means the app ended in between: the run is not started again, and if it had begun, the person has to look, unless the list of jobs has its end. A job that the list only has from while it ran does not count as that.
+
+A job in the list with an unclear outcome holds back all schedules until the person has checked it; that they did is kept with the job (`checked`).
