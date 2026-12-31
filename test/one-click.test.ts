@@ -161,7 +161,9 @@ test("typing replaces the text and choosing takes one entry, exactly as approved
   assert.deepEqual(await guest.act(t.doc, t.id, { do: "type", text: odd }, async () => true), { result: "done" });
   assert.deepEqual(await guest.act(n.doc, n.id, { do: "type", text: "a\nb" }, async () => true), { result: "done" });
   assert.deepEqual(await guest.act(l.doc, l.id, { do: "choose", text: "Two" }, async () => true), { result: "done" });
-  await wait(300); const v = await guest.view(), value = (id: number) => v.elements.find((e) => e.id === id)!.value;
+  // The page tells its server, which takes its time on a busy Mac. Then a little longer, as nothing may come twice.
+  for (let i = 0; i < 100 && hits.length < 6; i++) await wait(100); await wait(300);
+  const v = await guest.view(), value = (id: number) => v.elements.find((e) => e.id === id)!.value;
   assert.equal(value(t.id), odd); assert.equal(value(l.id), "Two");
   assert.deepEqual(hits.map(decodeURIComponent).sort(), [`change=${odd}`, `input=${odd}`, "change=a\nb", "input=a\nb", "change=Two", "input=Two"].sort());
   assert.deepEqual(await guest.act(t.doc, t.id, { do: "type", text: "" }, async () => false), { result: "refused" });
