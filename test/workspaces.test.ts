@@ -1,6 +1,7 @@
 // What a workspace is, read from a file, and sign-ins that stay for the next job, with a real browser.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { registerHooks } from "node:module";
@@ -247,10 +248,12 @@ test("old sign-ins that cannot be deleted at the start are told, the app opens a
 });
 test("models that changed while the last job makes room: the next one does not start, from the window or from another program", { skip: process.platform !== "darwin" }, async (t) => {
   const url = "http://127.0.0.1:8/v1", away = { provider: "other", model: "x" }, agreed = JSON.stringify([["two", "local", "chat", "http://127.0.0.1:9/v1"], ["one", "local", "chat", "http://127.0.0.1:9/v1"]]);
-  plant({ clients: [{ name: "Tester", agreed, reach: { mode: "internet", only: [] } }], base: { instructions: "", stay: false, remember: false } });
+  const web = { mode: "internet" as const, only: [] };
+  plant({ clients: [{ name: "Tester", agreed, reach: web }, { name: "Claude Code", id: "c", agreed, reach: web }], links: [{ id: "c", program: "claude", hash: createHash("sha256").update("right").digest("hex") }], base: { instructions: "", stay: false, remember: false } }, { stay: false });
   const saved = JSON.parse(readFileSync(file(), "utf8")); saved.settings.providers.push({ id: "other", name: "Other", style: "chat", url, models: ["x"] }); saved.settings.acts = away; writeFileSync(file(), JSON.stringify(saved));
   // A machine whose jobs answer at once and make room only when the test says so.
   mkdirSync(at("machines", "m", "state-1"), { recursive: true }); writeFileSync(at("machines", "m", "state-1", "disk.raw"), "disk"); writeFileSync(at("machines", "m", "machine.json"), JSON.stringify({ name: "Linux", state: "state-1", ready: true, others: true }));
+  mkdirSync(at("machines", "n", "state-1"), { recursive: true }); writeFileSync(at("machines", "n", "state-1", "disk.raw"), "disk"); writeFileSync(at("machines", "n", "machine.json"), JSON.stringify({ name: "Private", state: "state-1" }));
   writeFileSync(at("jobs.mjs"), `import { EventEmitter } from "node:events"; const made = globalThis.madeJobs = [];
     export const loopWith = () => () => {}, startReader = () => ({}); export class DesktopJob extends EventEmitter { constructor(title, ...rest) { super(); made.push(this); this.state = { id: String(made.length), title, status: "open", client: rest[6].client, mode: "usual", steps: [], added: [], hosts: [] }; this.finished = new Promise((ok) => (this.leave = () => { this.state.status = "stopped"; ok(); })); } setMode(mode) { this.state.mode = mode; } listed() { return { ...this.state }; } stop() { this.stopping = true; } }`);
   Object.assign(process.env, { HANGARDIVE_TEST_DESKTOP: at("jobs.mjs"), HANGARDIVE_TEST_FEED: "http://127.0.0.1:9/", HANGARDIVE_WORK: files }); playElectron();
@@ -269,9 +272,41 @@ test("models that changed while the last job makes room: the next one does not s
   });
   await job("First"); assert.equal(jobs().length, 1);
   const second = job("Second").then(() => "started", (e: Error) => e.message); await until(() => jobs()[0].stopping); await settings("settings:remove", "other"); jobs()[0].leave(); assert.match(await second, /Choose both models/); assert.equal(jobs().length, 1);
+  await until(() => existsSync(at("mcp", "app.sock"))); const s = connect(at("mcp", "app.sock")), lines = createInterface({ input: s })[Symbol.asyncIterator](); t.after(() => s.destroy());
+  const ask = async (tool: string, args: object, who: object = { client: "Tester" }) => { s.write(`${JSON.stringify({ id: 1, tool, ...who, args })}\n`); return JSON.parse((await soon(lines.next())).value!); }, hand = (task: string) => ask("start_job", { task, machine: "Linux", request_id: task });
+  const linux = { machine: "Linux" }, check = async (args: object = linux, who?: object) => { const r = await ask("check_job", args, who); assert.equal(r.error, undefined); assert.equal(r.ok.can_start, r.ok.reason === "ready"); return r.ok; }, why = async (args?: object, who?: object) => (await check(args, who)).reason;
+  await t.test("a program can look whether a job could start: one reason, no question, nothing started", async () => {
+    const before = [dialogs.length, jobs().length], stranger = { client: "Stranger" }, claude = { client: "claude-code", key: "right" }, accounting = { workspace: "accounting" }, store = await import("../src/app/settings.ts");
+    // Who is not allowed yet learns only that, whatever it names and whatever else is wrong.
+    const all = [linux, {}, { machine: "Private" }, { machine: "Nothing" }, accounting, { workspace: "Nothing" }, { ...linux, ...accounting }], only = async () => { const r = []; for (const a of all) r.push(await check(a, stranger)); for (const x of r) assert.deepEqual(x, r[0]); return r[0].reason; };
+    assert.equal(await why(), "no_model"); assert.equal(await only(), "needs_permission"); assert.equal(await why({ machine: "Nothing" }), "no_model");
+    await window("role", "acts", one, true, ""); assert.equal(await why(), "needs_permission", "it was allowed with other models");
+    await window("role", "acts", two, true, ""); assert.equal(await why(), "needs_permission", "an older yes, given when the app still promised that these models run here");
+    const local = (m: string, ...said: string[]) => [m, "local", "chat", "http://127.0.0.1:9/v1", ...said], tester = async (...said: string[]) => { for (const who of [{ name: "Tester", id: "" }, { name: "Claude Code", id: "c" }]) await store.allowClient(who, JSON.stringify([local("two", ...said), local("one", ...said)]), web); }; await tester("unseen");
+    assert.equal(await why(), "ready"); assert.equal(await only(), "needs_permission");
+    // What it may not use sounds like what does not exist.
+    assert.equal(await why({ machine: "Nothing" }), "unknown_name"); assert.deepEqual(await check({ machine: "Private" }), await check({ machine: "Nothing" }));
+    for (const who of [undefined, claude]) { assert.equal(await why({ workspace: "Nothing" }, who), "unknown_name"); assert.deepEqual(await check(accounting, who), await check({ workspace: "Nothing" }, who)); }
+    assert.match((await ask("check_job", { ...linux, ...accounting })).error, /takes no workspace/);
+    // The address of a chosen provider changed, so its key is gone. A program allowed for the one before learns neither.
+    const save = (url: string, key: string) => settings("settings:save", { id: "far", name: "Far", style: "chat", url, models: ["x"] }, key); assert.equal((await save("https://a.example/v1", "k")).error, undefined); await window("role", "acts", { provider: "far", model: "x" }, true, "");
+    const allow = (url: string) => store.allowClient({ name: "Fan", id: "" }, JSON.stringify([["x", "far", "chat", url], local("one", "unseen")]), web), fan = { client: "Fan" }; await allow("https://a.example/v1");
+    assert.equal(await why(linux, fan), "ready"); assert.equal((await save("https://b.example/v1", "")).error, undefined); assert.deepEqual(await check(linux, fan), await check(linux, stranger));
+    await allow("https://b.example/v1"); assert.deepEqual([await why(linux, fan), (await check(linux, fan)).why], ["no_model", "Far has no API key yet. Add one in the settings, or choose another model."]);
+    await window("role", "acts", two, true, ""); await settings("settings:remove", "far"); assert.equal(await why(), "ready");
+    // The browser, whose machine is not set up here, and a machine without a system.
+    for (const args of [{}, { machine: "Browser" }, { workspace: "Default" }]) assert.deepEqual([await why(args), (await ask("start_job", { task: "x", ...args })).error], ["not_ready", (await check(args)).why]);
+    writeFileSync(at("machines", "m", "install.iso"), "x"); assert.equal(await why(), "not_ready"); assert.equal((await hand("x")).error, (await check()).why); rmSync(at("machines", "m", "install.iso"));
+    // A workspace the person opened to this program asks once more, and may have lost its models.
+    await settings("settings:space-update", "a", { other: "c", on: true });
+    assert.equal(onDisk().spaces[0].others.length, 1); assert.equal(await why(accounting, claude), "needs_permission"); assert.equal(await why(accounting), "unknown_name", "not for one without the key");
+    assert.match((await ask("check_job", { ...linux, ...accounting }, claude)).error, /takes no workspace/);
+    const there = JSON.stringify([local("one", "unseen"), local("two", "unseen")]); await store.allowIn("a", { name: "Claude Code", id: "c" }, there, whole.browser as any); assert.equal(await why(accounting, claude), "not_ready");
+    // A job of the person, running or with its page still open, and one of a program, which makes room.
+    const last = jobs()[0].state, was = { ...last }; for (const [now, reason] of [[{ status: "running" }, "busy"], [{ status: "open" }, "busy"], [{ status: "open", client: "Tester" }, "ready"]] as const) { Object.assign(last, was, now); assert.equal(await why(), reason, JSON.stringify(now)); if (reason === "busy") assert.equal((await hand("x")).error, (await check()).why); }
+    Object.assign(last, was); assert.deepEqual([dialogs.length, jobs().length], before); await tester();
+  });
   // The same for a program: what it was allowed is still allowed, but the choice is another one now.
-  await window("role", "acts", two, true, ""); await until(() => existsSync(at("mcp", "app.sock"))); const s = connect(at("mcp", "app.sock")), lines = createInterface({ input: s })[Symbol.asyncIterator](); t.after(() => s.destroy());
-  const hand = async (task: string) => { s.write(`${JSON.stringify({ id: 1, tool: "start_job", client: "Tester", args: { task, machine: "Linux", request_id: task } })}\n`); return JSON.parse((await lines.next()).value!); };
   // A window that cannot be told about the new job does not make it look as if none had started. Asked again, it is the same one.
   const { send } = main.webContents; let missed = 0; main.webContents.send = () => { if (jobs().length === 2 && !missed++) throw new Error("the window is gone"); };
   // It was allowed when the app still promised that these models run here. That yes does not count for what is known: the person is asked once more.
@@ -302,7 +337,7 @@ test("models that changed while the last job makes room: the next one does not s
   // The next ones wait, also behind one that could not start, and a program cannot step in.
   const waiting = () => window("queue").map((q: any) => [q.title, q.problem ? "problem" : ""]), begun = () => jobs().map((j) => j.state.title);
   jobs()[2].state.status = "running"; await job("Sixth"); await window("role", "acts", two, true, ""); await job("Seventh"); await job("Eighth"); assert.deepEqual(waiting().map((w: string[]) => w[0]), ["Sixth", "Seventh", "Eighth"]); assert.equal(jobs().length, 3);
-  assert.match((await hand("From a program")).error, /more jobs waiting|still running/);
+  assert.match((await hand("From a program")).error, /more jobs waiting|still running/); assert.equal(await why(), "busy");
   assert.deepEqual(window("unqueue", window("queue")[2].id), { what: "Eighth", on: "Linux", place: "m" }); jobs()[2].state.status = "stopped"; jobs()[2].leave(); jobs()[2].emit("state");
   await until(() => jobs().length === 4); assert.equal(begun()[3], "Seventh"); await until(() => waiting().length === 1); assert.deepEqual(waiting(), [["Sixth", "problem"]]); assert.match(window("queue")[0].problem, /models changed/); assert.equal(window("unqueue", window("queue")[0].id).what, "Sixth");
   // Deleted while a window cannot be told: no program can read the job any more, and asked again it does not start.

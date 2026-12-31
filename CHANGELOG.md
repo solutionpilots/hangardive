@@ -22,6 +22,7 @@
 - If no login is saved for a website, you can enter one right in the job. It goes into your Keychain, and the agent goes on with it at once
 - Logins from Apple’s Passwords app can be imported from the file it exports. You choose which ones
 - Saved logins can be edited: name, websites and, for those in the Keychain, user name, password and setup key
+- Other programs can look with `check_job` whether a job could start, before they hand one over: a wrong name, no model chosen, busy, or to be allowed in the app. It starts nothing and asks you nothing
 
 Safety:
 

@@ -49,8 +49,8 @@ export function fitModels(w: Workspace, providers: Provider[]): Workspace {
 }
 /** The logins of a job: those that were on when it started and still are. */
 export const loginsIn = (all: Login[], start: Workspace, now: Workspace | undefined) => all.filter((l) => Object.hasOwn(start.logins, l.id) && !!now && Object.hasOwn(now.logins, l.id));
-/** Whether this program may still use the workspace as it is now. */
-export const granted = (w: Workspace, id: string, agreed: string) => w.others.some((g) => g.id === id && g.agreed === agreed && !widens(g.reach, w.browser, true));
+/** Whether this program may still use the workspace as it is now. `agreed` null: with any models, for when none are chosen now. */
+export const granted = (w: Workspace, id: string, agreed: string | null) => w.others.some((g) => g.id === id && (agreed === null ? !!g.agreed : g.agreed === agreed) && !widens(g.reach, w.browser, true));
 /** The job in words, as both models get it. The instructions are the person's, also when another program handed over the job. */
 export const jobText = (what: string, w: Pick<Workspace, "instructions" | "remember"> | null, added: string[]) => [
   what,
