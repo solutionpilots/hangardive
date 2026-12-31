@@ -246,6 +246,35 @@ export async function lookTarget(typed: unknown, find: Find = (h) => lookup(h, {
 }
 const pretend = list(["198.18.0.0/15"]);
 
+/** Whether the list names this host with this port, itself or with a wildcard. */
+export const lists = (only: Target[], to: string, port: number) => only.some((t) => (hasName(t, to) || isIP(to) !== 0 && hasAddress(t, to)) && inPorts(t, port));
+/** A list as a settings window changed it, put into the list as it is now. `seen`: what that window showed. What was added, changed or taken out elsewhere since then stays that way: a row that is gone does not come back because something about it was changed here. Without `seen` the new list counts as it is. */
+export function changedList(now: Target[], seen: unknown, next: Target[]): Target[] {
+  if (!Array.isArray(seen)) return next;
+  const key = (t: Target) => `${t.to}:${t.ports}`, rows = (l: Target[]) => new Map(l.map((t) => [key(t), t])), was = rows(readTargets(seen)), is = rows(now), all = rows(now.filter((t) => !was.has(key(t))));
+  const mine = next.flatMap((t) => { const k = key(t), old = was.get(k), at = is.get(k); return !old ? [t] : !at ? [] : [t.inside === old.inside ? at : t]; });
+  for (const t of mine) all.delete(key(t));
+  const both = [...mine, ...all.values()]; if (both.length > MOST) throw new Error(`There can be at most ${MOST} targets.`);
+  return both;
+}
+/** Names that by their form belong to an internal network. All others are looked up once the person wants to add them. */
+const HOUSE = /^[^.]*$|\.(local|localhost|internal|intranet|lan|home|corp|private|home\.arpa)$/;
+/** The rule for something the browser was refused, "shop.example.com:443": this host on this port and no more. `start`: what the job could reach.
+ *  Null: not to be offered. A page chooses the names, so one with "*" would become a wildcard. What is listed already was refused because of where it leads.
+ *  No bare address either: one that is public today can belong to a computer nearby in another network, and only for a name is that looked at with every connection. */
+export function ruleFor(what: string, start: Reach): Target | null {
+  if (start.mode !== "only" || !/^[^*/]+:\d+$/.test(what)) return null;
+  let t: Target; try { t = readTarget(what); } catch { return null; }
+  if (!isName(t) || HOUSE.test(t.to)) return null;
+  return lists(start.only, t.to, +t.ports) ? null : t;
+}
+/** Throws a sentence for the person if this name does not lead to public addresses, and only there. */
+export async function mustBePublic(t: Target, find: Find = (h) => lookup(h, { all: true }), nets: Nets = networkInterfaces): Promise<void> {
+  const all = await Promise.race([find(t.to).catch(() => []), new Promise<Found[]>((r) => setTimeout(r, 4000, []).unref())]);
+  if (!all.length) throw new Error(`${t.to} could not be found just now. Nothing was added.`);
+  if (!all.every((a) => isPublic(a.address, nets))) throw new Error(`${t.to} does not lead only to public addresses. Nothing was added. If you need something in your internal network, enter it in the settings.`);
+}
+
 const BROWSER: Mode[] = ["internet", "only", "all"], PUBLIC: Reach = { mode: "internet", only: [] };
 export const forBrowser = (mode: unknown) => BROWSER.includes(mode as Mode);
 /** One saved choice of the browser. What cannot be read, or a choice this version does not know, becomes the narrowest one. */

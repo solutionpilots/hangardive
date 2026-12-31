@@ -18,7 +18,7 @@ import { readInput } from "./input.ts";
 import { BOTH, Bridge, mayAdd, type Caller } from "./bridge.ts";
 import type { Check } from "../mcp/tools.ts";
 import { granted, jobText, type Workspace } from "../core/workspaces.ts";
-import { allOf, allowClient, allowIn, answerOffer, autoUpdate, choices, chooseRole, extra, isAllowed, keyless, known, lock, lookForModels, machineChannels, mayAll, offer, openSettings, panelWanted, poses, spaceNamed, spaceOf, spacesShown, settingsWindow, tellSettings, unlock, modelFor, rolesChosen, rolesForJob, settingsChannels, startSettings, updateChannels } from "./settings.ts";
+import { allOf, allowClient, allowIn, answerOffer, autoUpdate, choices, chooseRole, extra, isAllowed, keyless, known, lock, lookForModels, machineChannels, mayAll, offer, openSettings, panelWanted, poses, spaceNamed, spaceOf, spacesShown, settingsWindow, tellSettings, unlock, modelFor, rolesChosen, rolesForJob, settingsChannels, startSettings, updateChannels, addRefused, offers } from "./settings.ts";
 import { Updates } from "./updates.ts";
 import { jobList, type Listed } from "./history.ts";
 import { openReport, startReport } from "./report.ts";
@@ -46,7 +46,9 @@ const on = new WeakMap<Work, { spec: Lease["spec"]; name: string; keep: boolean;
 /** The workspace of a job in the browser, as it was when the job started. */
 const within = new WeakMap<Work, Workspace>();
 const where = (j: Work) => { const m = on.get(j); return m && { name: m.name, keep: m.keep, trouble: m.trouble() }; };
-const shown = () => (job ? { ...job.state, machine: where(job), space: spaceName(job), queued: fromQueue.has(job) } : null);
+const shown = () => (job ? { ...job.state, machine: where(job), space: spaceName(job), queued: fromQueue.has(job), offers: offered(job) } : null);
+/** What the browser was refused and the person could add. The names come from pages: only the window sees them, no model and no other program. */
+const REFUSED = " (blocked)", offered = (j: Work) => { const w = within.get(j); return w ? offers(w, j.state.hosts.filter((h) => h.endsWith(REFUSED)).map((h) => h.slice(0, -REFUSED.length))) : []; };
 const spaceName = (j: Work) => { const w = within.get(j); return w?.id ? w.name : ""; };
 /** The app's own tests put stand-ins in the place of the machine and of the job on it. */
 async function part<T>(real: T, standIn: string | undefined): Promise<T> { return process.env.HANGARDIVE_TEST_PAGE && standIn ? import(pathToFileURL(standIn).href) : real; }
@@ -278,7 +280,7 @@ function start(title: string, plan: Planner, second: Judge | null = null, online
   free(); const missing = noImage(); if (missing) throw new Error(missing);
   const dial = dialFor(space.browser);                      // as it is now, for the whole job
   return begin(() => {
-    const made: Job = new Job(title, () => startVm(place, online ? new Relay((h, ok) => made.contacted(h, ok), dial) : undefined), plan, undefined, undefined, second, online, { ...extra(space.id, space), client, mode, linger: linger() }); within.set(made, space);
+    const made: Job = new Job(title, () => startVm(place, online ? new Relay((h, ok, port) => made.contacted(ok ? h : `${h.includes(":") ? `[${h}]` : h}:${port}`, ok), dial) : undefined), plan, undefined, undefined, second, online, { ...extra(space.id, space), client, mode, linger: linger() }); within.set(made, space);
     // A frozen VM is rare and hard to provoke. Its kernel's last words are kept; pages are never in there.
     made.on("frozen", () => { try { copyFileSync(join(place.work, "console.log"), join(place.work, `frozen-${Date.now()}.log`)); } catch { /* no log */ } });
     return made;
@@ -476,7 +478,7 @@ else {
     const damaged = startSettings(); if (damaged === null) return app.quit();
     void inLine(() => store().load()).then(({ jobs: l, lost }) => { past = [...past, ...l.filter((j) => !past.some((p) => p.id === j.id))].slice(0, 30); send("past", past); if (lost) { unread = "Some earlier jobs could not be read. HangarDive tries again at the next start."; send("kept", unsaved || unread); } }).catch(() => {});
     panel = new Panel(place.bin, { drawn: (id) => attention.drawn(id), click: clicked, lost: (id) => { attention.close(id); look(); } }); locked = powerMonitor.getSystemIdleState(3600) === "locked";
-    settingsChannels(place, () => { send("models", null); send("machines", null); look(); });
+    settingsChannels(place, () => { send("models", null); send("machines", null); if (job) send("state", shown()); look(); });
     desk = machineDesk(place, app.getPath("userData"), { driver, window: () => settingsWindow() ?? win, changed: () => { send("machines", null); send("update", update()); tellSettings("machines"); }, progress: (now) => { send("far", now); tellSettings("far", now); } });
     machineChannels(desk);
     handle("machines", async () => ({ ...(await desk.view()), spaces: spacesShown() }));
@@ -560,6 +562,10 @@ else {
     handle("add-login", async (id: unknown, site: unknown, x: any) => {
       const j = job; if (!(j instanceof Job) || j.state.id !== id) throw new Error("The job has ended meanwhile. Nothing was saved.");
       try { await j.addLogin(String(site), { user: x?.user, password: x?.password, code: x?.code }); return ""; } catch (e) { return (e as Error).message; }
+    });
+    handle("add-refused", async (id: unknown, what: unknown) => {
+      const w = job?.state.id === id ? within.get(job!) : undefined; if (!w || !job!.state.hosts.includes(`${what}${REFUSED}`)) return "This job is no longer there. Nothing was added.";
+      try { await addRefused(w, String(what), win); return ""; } catch (e) { return (e as Error).message; }
     });
     handle("input", (events: unknown) => {
       let list;
