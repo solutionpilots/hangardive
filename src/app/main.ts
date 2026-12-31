@@ -9,7 +9,7 @@ import { judgeWith, planWith, type Log } from "../core/engine.ts";
 import { DesktopJob } from "../core/desktop.ts";
 import { Job, type Judge, type Planner, type State } from "../core/job.ts";
 import { loopWith } from "../core/loop.ts";
-import { UNANSWERED, type Work } from "../core/work.ts";
+import { ENDED, UNANSWERED, type Work } from "../core/work.ts";
 import { dialFor, Relay } from "../core/relay.ts";
 import { limits } from "../core/reach.ts";
 import { Attention } from "./attention.ts";
@@ -90,7 +90,7 @@ function about() {
   void info.loadFile(join(import.meta.dirname, "about.html"), { query: { version: app.getVersion() } });
 }
 const send = (channel: string, data: unknown) => { if (win && !win.webContents.isDestroyed()) win.webContents.send(channel, data); };
-const busy = () => !!job && !["done", "stopped", "failed"].includes(job.state.status);
+const busy = () => !!job && !ENDED.includes(job.state.status);
 
 /** Where new versions are. Only a build made for release has this file; one from the source could not check them. */
 const feed = () => { const f = join(root, "update-feed"); return process.env.HANGARDIVE_TEST_FEED ?? (app.isPackaged && existsSync(f) ? readFileSync(f, "utf8").trim() : ""); };
@@ -256,11 +256,12 @@ const free = () => { if (closing) throw new Error("HangarDive is closing."); if 
 function begin(make: () => Work): Work {
   free();
   const now = make();                                       // if this fails, the list stays as it is
-  if (job) { past = [listed(job), ...past].slice(0, 30); send("past", past); }
+  if (job) { past = [listed(job), ...past].slice(0, 30); }
   job = now; if (begins) fromQueue.add(now);
   now.on("state", changed);
   last = null; now.on("screen", (s) => { if (job === now) { last = s; panel.picture(s); } send("screen", s); });
-  changed();
+  // It runs from here on. If a window cannot be told, that must not look as if no job had started: a program would start it again.
+  try { send("past", past); changed(); } catch (e) { console.error("a window was not told about the new job:", (e as Error).message); }
   return now;
 }
 /** Jobs in words begin with an empty page and may use the network. The two test jobs, and jobs in the app's own tests, stay on the test page without any. */

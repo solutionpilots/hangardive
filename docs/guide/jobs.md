@@ -24,6 +24,10 @@ A job has no time limit: while it is paused or waits for you, the machine stays 
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="../images/answer-dark.png"><img src="../images/answer.png" alt="A finished job with its answer"></picture>
 
+## Outcome unclear
+
+Sometimes a job ends while a step is on its way, for example because the machine stopped answering or you pressed **Stop** in that moment. Then nobody knows whether the step happened, and HangarDive does not repeat it. The job ends as **Outcome unclear** and shows that step. Look where it would show, such as your orders, your sent messages or your account, before you start the job again.
+
 ## Asking more
 
 After the answer the page stays open for 15 minutes, unless another job waits, with the machine and everything you are signed in to. Write into the same field to ask more about it, for example “show me the whole list”. The agent goes on from there. **Finish**, in the list or beside the arrow for sending, ends the job at once and deletes the machine, and so does starting another job.

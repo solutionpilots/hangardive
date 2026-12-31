@@ -117,3 +117,64 @@ test("a program waiting for a job hears at once that it paused, and why", async 
     job.state.notice = ""; assert.equal((await ask("job_status", { job: "j" })).ok.why, undefined); s.destroy();      // the person paused it
   } finally { bridge.close(); rmSync(folder, { recursive: true, force: true }); }
 });
+/** One connection of a program to a bridge, one call after the other. */
+async function program(bridge: Bridge, client = "Tester") {
+  const s = connect(bridge.path), lines = createInterface({ input: s })[Symbol.asyncIterator]();
+  const ask = async (tool: string, args: object) => { s.write(JSON.stringify({ id: 1, tool, client, args }) + "\n"); return JSON.parse(String((await lines.next()).value)); };
+  return { s, ask };
+}
+const jobNamed = (id: string) => Object.assign(new EventEmitter(), { state: { id, title: "x", status: "running", mode: "usual", why: "", answer: "" } });
+
+test("an unclear outcome is a status of its own over MCP, with the advice not to repeat the job", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "b-")), job = jobNamed("j");
+  const bridge = new Bridge(folder, { allowed: async () => "yes", mayAll: () => false, start: async () => job as any });
+  try {
+    await new Promise((ok) => setTimeout(ok, 100)); const { s, ask } = await program(bridge);
+    assert.equal((await ask("start_job", { task: "pay" })).ok.hint, undefined);
+    const waiting = ask("wait_for_job", { job: "j", seconds: 30 }); await new Promise((ok) => setTimeout(ok, 30));
+    Object.assign(job.state, { status: "unclear", why: "it is unclear whether the last step happened" }); job.emit("state");
+    for (const r of [await waiting, await ask("job_status", { job: "j" }), await ask("get_result", { job: "j" })]) { assert.equal(r.ok.status, "unclear"); assert.match(r.ok.hint, /may already have gone out.*Do not simply start this job again/); }
+    Object.assign(job.state, { status: "failed", why: "the VM is not reachable" }); assert.equal((await ask("job_status", { job: "j" })).ok.hint, undefined); s.destroy();
+  } finally { bridge.close(); rmSync(folder, { recursive: true, force: true }); }
+});
+
+test("the same request_id from the same program starts one job, and other content is refused", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "b-")), made: ReturnType<typeof jobNamed>[] = [];
+  const bridge = new Bridge(folder, { allowed: async () => "yes", mayAll: () => false, start: async () => { const j = jobNamed(`j${made.length}`); made.push(j); return j as any; } });
+  try {
+    await new Promise((ok) => setTimeout(ok, 100)); const { s, ask } = await program(bridge), first = { task: "pay", request_id: "a" };
+    assert.equal((await ask("start_job", first)).ok.job, "j0");
+    for (const same of [first, { ...first, task: " pay " }, { ...first, machine: "Browser" }, { ...first, workspace: "Default" }]) assert.equal((await ask("start_job", same)).ok.job, "j0");
+    for (const other of [{ task: "pay twice" }, { login: "Shop" }, { machine: "Linux" }, { workspace: "Accounting" }]) assert.match((await ask("start_job", { ...first, ...other })).error, /other content/);
+    // The words for a login in the job itself are not the same as a login.
+    assert.equal((await ask("start_job", { task: "send", login: "Shop", request_id: "l" })).ok.job, "j1"); assert.match((await ask("start_job", { task: "send\nUse the saved login “Shop” where a sign-in is needed.", request_id: "l" })).error, /other content/); made.pop();
+    for (const bad of ["", " ", 7, null, "x".repeat(201)]) assert.match((await ask("start_job", { task: "pay", request_id: bad })).error, /request_id/);
+    assert.equal(made.length, 1);
+    // Without an id, with a new one or from another program it is a new job.
+    assert.equal((await ask("start_job", { task: "pay" })).ok.job, "j1"); assert.equal((await ask("start_job", { task: "pay", request_id: "b" })).ok.job, "j2");
+    const another = await program(bridge, "Other"); assert.equal((await another.ask("start_job", first)).ok.job, "j3");
+    // A program that comes back over a new connection gets its job, also after many others, but not after the person deleted it.
+    s.destroy(); const back = await program(bridge);
+    Object.assign(made[0].state, { status: "done" }); for (let n = 0; n < 25; n++) await back.ask("start_job", { task: "more" });
+    assert.deepEqual([(await back.ask("start_job", first)).ok.job, (await back.ask("start_job", first)).ok.status], ["j0", "done"]);
+    const before = made.length; bridge.forget("j0"); assert.match((await back.ask("start_job", first)).error, /deleted.*not started again/); assert.equal(made.length, before);
+    back.s.destroy(); another.s.destroy();
+  } finally { bridge.close(); rmSync(folder, { recursive: true, force: true }); }
+});
+
+test("asked again while the first start still waits, no second job starts; a start that failed can be tried again", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "b-")), starts: { ok: () => void; no: () => void }[] = [];
+  const bridge = new Bridge(folder, { allowed: async () => "yes", mayAll: () => false, start: () => new Promise((ok, no) => { const n = starts.length; starts.push({ ok: () => ok(jobNamed(`j${n}`) as any), no: () => no(new Error("Another job is still running.")) }); }) });
+  const soon = () => new Promise((ok) => setTimeout(ok, 50)), args = { task: "pay", request_id: "a" };
+  try {
+    await new Promise((ok) => setTimeout(ok, 100));
+    // The first answer gets lost: the program connects again and asks again, while the first start is not done.
+    const lost = await program(bridge); void lost.ask("start_job", args).catch(() => {}); await soon(); lost.s.destroy();
+    const again = await program(bridge), third = await program(bridge), a = again.ask("start_job", args), b = third.ask("start_job", args); await soon();
+    assert.equal(starts.length, 1); starts[0].ok(); assert.deepEqual([(await a).ok.job, (await b).ok.job], ["j0", "j0"]);
+    // Both wait for one that fails: exactly one of them tries anew.
+    const one = again.ask("start_job", { task: "send", request_id: "b" }); await soon(); const two = third.ask("start_job", { task: "send", request_id: "b" }); await soon();
+    assert.equal(starts.length, 2); starts[1].no(); assert.match((await one).error, /still running/); await soon(); assert.equal(starts.length, 3); starts[2].ok(); assert.equal((await two).ok.job, "j2");
+    again.s.destroy(); third.s.destroy();
+  } finally { bridge.close(); rmSync(folder, { recursive: true, force: true }); }
+});

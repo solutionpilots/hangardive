@@ -10,7 +10,8 @@ import { MODES, sameAction, type Mode, type Verdict } from "./rules.ts";
 export const UNANSWERED = "Nobody answered for 30 minutes.";
 export const TAKEN = "the person took over";
 export const INSTRUCTION_LIMIT = 4000;
-export const ENDED: Status[] = ["done", "stopped", "failed"];
+/** "unclear": nobody knows whether the last step happened. It is not "failed", which reads as if nothing had happened. */
+export const ENDED: Status[] = ["done", "stopped", "failed", "unclear"];
 const MOST = 50;                                           // then an approval for the job is asked for again
 
 /** Of several moves in a row only the last one matters. Turns of the wheel add up if they go the same way at the same place. */
@@ -74,6 +75,8 @@ export abstract class Work extends EventEmitter {
   protected abstract end(): void;
   /** What was allowed for a while no longer is. */
   protected letGo() {}
+  /** The person was in control and has given back: they have seen what was there. */
+  protected looked() {}
   /** The agent has stopped and the person can begin. */
   protected quiet() {}
 
@@ -91,7 +94,7 @@ export abstract class Work extends EventEmitter {
   protected set(change: Partial<State>) { Object.assign(this.state, change); this.emit("state", this.state); }
 
   protected async main() {
-    let status: Status = "done", why = "";
+    let status: Status = "done", why = "", unclear: string | undefined;
     try {
       await this.ready();
       if (this.over) throw new Error("stopped");
@@ -99,16 +102,16 @@ export abstract class Work extends EventEmitter {
       void this.watch();
       const last = await this.work();
       // It may have happened. That is said in every case, also when the person pressed Stop meanwhile.
-      if (last?.result === "unknown") { status = "failed"; why = "it is unclear whether the last step happened"; }
+      if (last?.result === "unknown") { status = "unclear"; why = "it is unclear whether the last step happened"; unclear = last.step ?? ""; }
       if (last?.result === "refused") { status = "stopped"; why = "you refused the step"; }
     } catch (e) { status = "failed"; why = this.over ? "" : (e as Error).message; }
-    if (this.state.status === "stopping") { status = "stopped"; if (!why.includes("unclear")) why = ""; }
+    if (this.state.status === "stopping" && status !== "unclear") { status = "stopped"; why = ""; }
     this.answer = null;
     this.set({ status: "stopping", ask: null, help: "" });
     this.end();
     await this.gone;
     this.allowed.clear(); this.letGo();
-    this.set({ status, why, allowed: [] });
+    this.set({ status, why, allowed: [], ...(unclear === undefined ? {} : { unclear }) });
     this.kept = this.hidden();
     this.veil.clear();                                     // others may keep a finished job for its result, but not what it filled in
   }
@@ -116,7 +119,7 @@ export abstract class Work extends EventEmitter {
   /** For the list of earlier jobs, which is written to disk: without what a saved login filled in, also if a page or a model repeated it. */
   listed(): State { return this.kept ?? this.hidden(); }
   private kept: State | null = null;
-  private hidden(): State { const s = this.state, v = (t: string) => this.veil.over(t); return structuredClone({ ...s, title: v(s.title), why: v(s.why), answer: v(s.answer), steps: s.steps.map((x) => ({ ...x, text: v(x.text) })) }); }
+  private hidden(): State { const s = this.state, v = (t: string) => this.veil.over(t); return structuredClone({ ...s, title: v(s.title), why: v(s.why), answer: v(s.answer), ...(s.unclear === undefined ? {} : { unclear: v(s.unclear) }), steps: s.steps.map((x) => ({ ...x, text: v(x.text) })) }); }
 
   /** A model may take long. A lost VM or Stop does not wait for it. */
   protected orLost<T>(p: Promise<T>): Promise<T> { return Promise.race([p, this.lost.then((e) => { throw e; })]); }
@@ -193,7 +196,7 @@ export abstract class Work extends EventEmitter {
       if (this.over || !back) return;
       // They think it arrived. So they stay in control, see the notice, and hand back again.
       if (this.missed) { this.missed = 0; return this.set({ status: "takeover" }); }
-      this.back = null;
+      this.back = null; this.looked();
       this.set({ status: "running", notice: "" });
       back();
     });

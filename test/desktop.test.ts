@@ -88,7 +88,7 @@ function setup(turns: string[][] | null, o: { mode?: Mode; slow?: number; waits?
   });
   const job = new DesktopJob("test", () => machine, think, 5, o.parkMs, o.judge === undefined ? yes : o.judge, () => reader, { mode: o.mode, linger: o.linger });
   const late = setTimeout(() => job.stop(), 9000); void job.finished.then(() => clearTimeout(late));      // a test that waits for nothing ends
-  const until = async (...s: Status[]) => { while (!s.includes(job.state.status)) { assert.ok(!["done", "stopped", "failed"].includes(job.state.status), `the job ended: ${job.state.why}`); await once(job, "state"); } };
+  const until = async (...s: Status[]) => { while (!s.includes(job.state.status)) { assert.ok(!["done", "stopped", "failed", "unclear"].includes(job.state.status), `the job ended: ${job.state.why}`); await once(job, "state"); } };
   return { job, sent, released, answers, runs, show, resize, until, die: (why: string) => over(why), captures: () => captures, keys: () => sent.flat().map((e) => (e.t === "text" ? `"${e.text}"` : e.t === "key" ? (e.down ? e.key : "") : e.t === "down" ? `${e.button}@${e.x},${e.y}` : "")).filter(Boolean).join(" ") };
 }
 
@@ -307,13 +307,14 @@ test("our engine: an instruction or a pause while the step is on its way does no
   for (const meanwhile of ["instruct", "pause"]) {
     const asked: any[] = [], t: ReturnType<typeof setup> = setup(null, { screen: MAIL, mode: "all", think: own(['click 500 440', 'done "ok"'], asked), onInput: () => { if (meanwhile === "pause") t.job.pause("locked"); else t.job.instruct("more"); cutting()(); } });
     if (meanwhile === "pause") { await t.until("paused"); t.job.resume(); } while (!t.job.state.help) await once(t.job, "state");
-    assert.equal(asked.length, 1, meanwhile); t.job.take(); await t.until("takeover"); t.job.give(); await t.job.finished; assert.equal(t.job.state.answer, "ok");
+    assert.equal(asked.length, 1, meanwhile); t.job.take(); await t.until("takeover"); t.job.give(); await t.job.finished; assert.equal(t.job.state.answer, "ok"); assert.equal(t.job.state.status, "done");      // the person has looked
   }
 });
 test("our engine: where everything is allowed, a part of Enter, a click or several clicks is for the person", async () => {
   for (const [line, at, screen] of [["press enter", 1, EDITOR], ['type "a\\nb"', 2, EDITOR], ['click "Save"', 1, LOSE], ["double 500 300", 2, EDITOR]] as [string, number, Words][]) {
     const asked: any[] = [], t = setup(null, { screen, mode: "all", think: own([`${line}\ntype "never"`, 'done "ok"'], asked), onInput: cutting(at) }); while (!t.job.state.help) { assert.ok(!t.job.state.answer, line); await once(t.job, "state"); }
     assert.match(t.job.state.help, /only a part of it went out/, line); assert.equal(asked.length, 1, line); assert.doesNotMatch(t.keys(), /never/); t.job.stop(); await t.job.finished;
+    assert.equal(t.job.state.status, "unclear", line); assert.ok(t.job.state.unclear, line);      // nobody has looked yet
   }
 });
 test("our engine: a text without its Enter and some of several keys are told as a part, with what went out", async () => {
@@ -527,7 +528,7 @@ test("what stands on the screen never gets into the job", async () => {
 test("pause and go on while a step is on its way; a machine lost on the way", async () => {
   let free = () => {}; const t = setup([['type "one"', 'type "two"'], ["done ok"]], { onInput: () => new Promise<void>((r) => (free = r)) }); while (!t.sent.length) await new Promise((r) => setTimeout(r, 2));
   t.job.pause("locked"); t.job.resume(); free(); await t.job.finished; assert.equal(t.job.state.status, "done"); assert.equal(t.runs.length, 2);
-  const u: ReturnType<typeof setup> = setup([["click 500 440"]], { screen: LOSE, onInput: async () => { (u.job as any).machine.end(); await new Promise((r) => setTimeout(r, 20)); } }); await u.until("waiting"); u.job.reply(u.job.state.ask!.id, true); await u.job.finished; assert.equal(u.job.state.status, "failed"); assert.match(u.job.state.why, /unclear whether the last step happened/);
+  const u: ReturnType<typeof setup> = setup([["click 500 440"]], { screen: LOSE, onInput: async () => { (u.job as any).machine.end(); await new Promise((r) => setTimeout(r, 20)); } }); await u.until("waiting"); u.job.reply(u.job.state.ask!.id, true); await u.job.finished; assert.equal(u.job.state.status, "unclear"); assert.match(u.job.state.why, /unclear whether the last step happened/);
 });
 test("our engine: a sign is clicked by its place, also when both are given", async () => {
   const asked: any[] = [], t = setup(null, { think: own(['click "+"\ntype "never"', 'click "+" 90 40\nclick "File" 700 700\nlook', 'done "ok"'], asked) });
@@ -765,9 +766,45 @@ test("opening a table of text asks nothing, and a box about passwords is no fiel
 test("a machine that is lost while an approved step is on its way: it is unclear, not just failed", async () => {
   const t = setup([["click 500 440", "done ok"]], { screen: LOSE, onInput: () => { t.die("The VM stopped."); return new Promise(() => {}); } });
   await t.until("waiting"); t.job.reply(t.job.state.ask!.id, true); await t.job.finished;
-  assert.equal(t.job.state.status, "failed"); assert.match(t.job.state.why, /unclear whether the last step happened/);
+  assert.equal(t.job.state.status, "unclear"); assert.match(t.job.state.why, /unclear whether the last step happened/); assert.equal(t.job.state.unclear, "Clicked “Do not Save”");
   // Lost between two steps it is simply gone.
   const u = setup([["press tab", "wait 3000"]], { onInput: () => { setTimeout(() => u.die("The VM stopped."), 100); } }); await u.job.finished; assert.deepEqual([u.job.state.status, u.job.state.why], ["failed", "The VM stopped."]);
+  // Moving the pointer or the wheel does nothing that a person would have to check.
+  for (const line of ["move 500 300", "scroll 500 300 0 5"]) {
+    const v = setup([[line]], { onInput: () => { v.die("The VM stopped."); return new Promise(() => {}); } }); await v.job.finished; assert.deepEqual([v.job.state.status, v.job.state.why], ["failed", "The VM stopped."], line);
+  }
+});
+test("a text of several lines that is lost or stopped after its first Enter is unclear; the pointer that goes ahead of a double click is not", async () => {
+  for (const how of ["lost", "stop"]) {
+    const t: ReturnType<typeof setup> = setup([['type "send message\\nmore"']], { mode: "all", onInput: (e) => { if (e.some((x) => x.t === "key" && x.key === "enter")) setTimeout(() => (how === "lost" ? t.die("The VM stopped.") : t.job.stop()), 5); } });
+    await t.job.finished; assert.doesNotMatch(t.keys(), /more/); assert.equal(t.job.state.status, "unclear", how); assert.match(t.job.state.unclear!, /^Typed “send message/);
+  }
+  // Paused there it is known what went out, and the steps say so, also of a line too long to show whole.
+  const p: ReturnType<typeof setup> = setup([[`type "${"long ".repeat(20)}\\nmore"`]], { mode: "all", onInput: (e) => { if (e.some((x) => x.t === "key" && x.key === "enter")) setTimeout(() => p.job.pause("locked"), 5); } });
+  await p.until("paused"); p.job.stop(); await p.job.finished; assert.equal(p.job.state.status, "stopped"); assert.match(p.job.state.steps.map((s) => s.text).join("\n"), /”, with Enter, and not the rest/);
+  const d = setup([["double 500 440"]], { screen: LOSE, mode: "all", onInput: () => { d.die("The VM stopped."); return new Promise(() => {}); } }); await d.job.finished;
+  assert.deepEqual([d.sent.length, d.sent[0].map((e) => e.t).join(), d.job.state.status], [1, "move", "failed"]);
+});
+test("giving back that does not work, as some input got lost, does not count as having looked", async () => {
+  let bad = false; const think = loopWith(() => ({}) as any, undefined, async (_, __, add) => add('click "Save"'));
+  const t = setup(null, { screen: LOSE, mode: "all", think, onInput: () => { throw bad ? new Error("lost") : Object.assign(new Error("only a part"), { partial: true }); } });
+  while (!t.job.state.help) await once(t.job, "state"); t.job.take(); await t.until("takeover");
+  bad = true; t.job.input([{ t: "move", x: 1, y: 1, button: -1, buttons: 0, clicks: 0, mods: 0 } as any]); t.job.give(); await new Promise((r) => setTimeout(r, 30)); assert.equal(t.job.state.status, "takeover");
+  t.job.stop(); await t.job.finished; assert.equal(t.job.state.status, "unclear"); assert.match(t.job.state.unclear!, /Save/);
+});
+test("nobody knows whether a step arrived: an instruction does not answer that, the person has to look", async () => {
+  const asked: string[] = [], think = loopWith(() => ({}) as any, undefined, async (_, q, add) => { asked.push(q.text); add(asked.length > 1 ? 'done "ok"' : 'click "Save"'); });
+  const t = setup(null, { screen: LOSE, mode: "all", think, onInput: () => { throw new Error("no answer"); } }), asks = async () => { while (!/Nobody knows whether this step arrived: Clicked “Save”/.test(t.job.state.help)) await once(t.job, "state"); };
+  await asks(); assert.equal(t.job.instruct("go on"), true); assert.equal(t.job.state.help, ""); await asks(); assert.equal(asked.length, 1);
+  t.job.take(); await t.until("takeover"); t.job.give(); await t.job.finished; assert.equal(t.job.state.status, "done"); assert.equal(asked.length, 2);
+});
+test("nobody knows whether a step arrived: unclear if the job is stopped then, but not once the person has looked", async () => {
+  for (const looked of [false, true]) {
+    let n = 0; const think = loopWith(() => ({}) as any, undefined, async (_, __, add) => { if (n++) return new Promise(() => {}); add("click 500 440"); });
+    const t = setup(null, { screen: LOSE, mode: "all", think, onInput: () => { throw new Error("no answer"); } }); while (!t.job.state.help) await once(t.job, "state");
+    if (looked) { t.job.take(); await t.until("takeover"); t.job.give(); while (n < 2) await new Promise((r) => setTimeout(r, 2)); }
+    t.job.stop(); await t.job.finished; assert.equal(t.job.state.status, looked ? "stopped" : "unclear"); assert.equal(t.job.state.unclear, looked ? undefined : "Clicked “Do not Save”");
+  }
 });
 test("a job whose disk is still being copied can be stopped", async () => {
   let stopped = 0, no = (_: Error) => {}; const made = new Promise<Machine>((_, r) => (no = r)), reader: Reader = { words: async () => seen(EDITOR), cut: async () => "", end: () => {}, changed: async () => ({ columns: 0, all: 0 }) };

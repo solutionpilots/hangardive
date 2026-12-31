@@ -94,6 +94,28 @@ test("a long job is marked as shortened and can still be allowed", async () => {
   assert.doesNotMatch(await page.innerText("section"), /Job shortened/);
   assert.equal(await height(), short);
 });
+test("an unclear outcome shows the last step and asks the person to check it", async () => {
+  const win = await browser.newPage();
+  try {
+    await win.addInitScript(() => {
+      (window as any).hangardive = {
+        onState: (f: unknown) => { (window as any).sendState = f; },
+        onScreen() {}, onMachines() {}, onImage() {}, onFar() {}, onModels() {}, onPast() {}, onUpdate() {},
+        image: async () => ({ state: "ready" }), machines: async () => ({ machines: [], spaces: [] }),
+        models: async () => ({ providers: [], text: "Local.", mode: "usual" }),
+        past: async () => [], state: async () => null, update: async () => ({}), offer: async () => null,
+      };
+    });
+    await win.goto(pathToFileURL(resolve("src/app/window.html")).href);
+    const show = (s: object) => win.evaluate((s) => (window as any).sendState({ id: "1", title: "Pay", allowed: [], hosts: [], steps: [], why: "", answer: "", mode: "usual", ...s }), s);
+    await show({ status: "running" }); assert.equal(await win.isVisible("#unclear"), false);
+    await show({ status: "unclear", why: "it is unclear whether the last step happened", unclear: "Clicked “Pay now” on shop.example" });
+    assert.equal(await win.isVisible("#unclear"), true); assert.equal(await win.textContent("#unclear-step"), "Clicked “Pay now” on shop.example");
+    assert.match(await win.innerText("#unclear"), /Check whether this happened[^]*before you start the job again/i);
+    assert.equal(await win.textContent("#status"), "Outcome unclear"); assert.equal(await win.isVisible("#stop"), false); assert.equal(await win.isVisible("#jobs i"), true);
+    await show({ id: "2", status: "failed", why: "the VM is not reachable" }); assert.equal(await win.isVisible("#unclear"), false); assert.equal(await win.isVisible("#jobs i"), false);
+  } finally { await win.close(); }
+});
 test("the window follows the running job’s mode even when the job stays the same", async () => {
   const win = await browser.newPage();
   try {

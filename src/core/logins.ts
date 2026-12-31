@@ -69,7 +69,8 @@ export class Veil {
   add(value: string, name: string) {
     this.on = true;
     if (value.trim()) this.raw.set(value.trim(), `<${name}>`);
-    for (const v of [value, visible(value).normalize("NFKC").replace(/\s+/g, " ").trim(), encodeURIComponent(value), new URLSearchParams([["", value]]).toString().slice(1), Buffer.from(value).toString("base64")]) if (v) this.known.set(v, `<${name}>`);
+    const user = name === "user name";      // it never takes the place of a password that is the same
+    for (const v of [value, ...(user ? [] : [value.toUpperCase()]), visible(value).normalize("NFKC").replace(/\s+/g, " ").trim(), encodeURIComponent(value), new URLSearchParams([["", value]]).toString().slice(1), Buffer.from(value).toString("base64")]) if (v && !(user && this.known.has(v))) this.known.set(v, `<${name}>`);
   }
   /** A short one counts only as a whole word, or half of a page would go. */
   private find(v: string, flags: string) { const q = v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); return new RegExp(v.length > 4 ? q : `(?<![\\p{L}\\p{N}])${q}(?![\\p{L}\\p{N}])`, flags); }
@@ -89,7 +90,7 @@ export class Veil {
     if (!this.on) return x;
     if (typeof x === "string") {
       let s = x.replace(/https?:\/\/[^\s"<>]+/g, (a) => this.address(a));
-      for (const [v, name] of [...this.known].sort((a, b) => b[0].length - a[0].length)) s = s.replace(this.find(v, "gu"), () => name);
+      for (const [v, name] of [...this.known].sort((a, b) => b[0].length - a[0].length)) s = s.replace(this.find(v, name === "<user name>" ? "gu" : "giu"), () => name);      // a page may show a password in capitals. A user name can be an ordinary word
       return s as T;
     }
     if (Array.isArray(x)) return x.map((y) => this.over(y)) as T;

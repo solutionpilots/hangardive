@@ -68,6 +68,6 @@ For Keychain logins, the small program that reads them asks for Touch ID or your
 - An allowed target can carry data out, that is what it is for. With `*.example.com`, the names asked for reach the name servers of example.com. With “Internet”, a machine can send anything to any public address.
 - An address found for an allowed name stays open until the machine ends, also if the name moves on.
 - A machine with access to your internal network can do there what any computer in it can do.
-- The virtual machine rarely stops answering. The job then ends. Whether the last step happened is reported as unknown, never guessed.
+- The virtual machine rarely stops answering. The job then ends. If a step was on its way, the outcome is reported as unclear, never guessed.
 - The Linux desktop starts from the newest Debian image, and its checksum comes from the same server. That finds a broken download, but not an exchange of both files.
 - HangarDive has not been examined by an outside security firm.

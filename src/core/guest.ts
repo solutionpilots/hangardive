@@ -34,7 +34,8 @@ export type Input =
   | { t: "key"; down: boolean; key: string; code: string; vk: number; text: string; repeat: boolean; mods: number };
 /** Decides about one action. `true` means yes, a text says why it is not possible, anything else means no. */
 export type Decide = (facts: Facts) => Promise<boolean | string>;
-export type Outcome = { result: "done" | "refused" | "changed" | "unknown"; why?: string; takeover?: boolean; unsure?: boolean };
+/** `step`: with "unknown", what may have happened, in words for the person. */
+export type Outcome = { result: "done" | "refused" | "changed" | "unknown"; why?: string; takeover?: boolean; unsure?: boolean; step?: string };
 
 /** The VM is not trusted: what it says about an element is only used in exactly the expected shape. */
 function isFacts(f: any): f is Facts {
@@ -110,6 +111,13 @@ export class Guest {
     return next;
   }
 
+  /** For what cannot be taken back. After an error nobody knows whether it happened, unless it had not even left: then it did not. */
+  private async once(body: object, still: () => boolean): Promise<any> {
+    let left = false;
+    try { return await this.ask(body, () => (left = still())); }
+    catch (e) { if (!left) throw e; return { ok: false, unsure: true, why: (e as Error).message }; }
+  }
+
   async view(): Promise<View> {
     const v = await this.ask({ do: "view" });
     if (!v.ok) throw new Error(v.why);
@@ -176,13 +184,9 @@ export class Guest {
     if (!now.ok) return { result: "changed", why: now.why };
     if (JSON.stringify(now.facts) !== JSON.stringify(first.facts)) return { result: "changed", why: "the page changed" };
     if (!still()) return { result: "changed", why: "the approval was taken back before the step" };
-    try {
-      const r = await this.ask({ do: "commit", nonce: now.nonce, action: randomUUID(), ...(text === undefined ? {} : { text }), ...(left ? { within: Math.max(0, left()) } : {}) }, still);
-      if (r.ok) return r.note ? { result: "done", why: String(r.note).slice(0, 200) } : { result: "done" };
-      return { result: r.unsure ? "unknown" : "changed", why: r.why };
-    } catch (e) {
-      return { result: "unknown", why: (e as Error).message }; // it may have happened: never try again by itself
-    }
+    const r = await this.once({ do: "commit", nonce: now.nonce, action: randomUUID(), ...(text === undefined ? {} : { text }), ...(left ? { within: Math.max(0, left()) } : {}) }, still);
+    if (r.ok) return r.note ? { result: "done", why: String(r.note).slice(0, 200) } : { result: "done" };
+    return { result: r.unsure ? "unknown" : "changed", why: r.why };      // unknown: it may have happened, never try again by itself
   }
 
   private async open(doc: string, text: string, decide: Decide, still: () => boolean): Promise<Outcome> {
@@ -196,7 +200,9 @@ export class Guest {
     const yes = await decide(facts);
     if (typeof yes === "string") return { result: "changed", why: yes };
     if (yes !== true) return { result: "refused" };
-    const r = await this.ask({ do: "open", doc, url: u.href, from: [from.page, from.query] }, still);
-    return r.ok ? { result: "done" } : r.unsure ? { result: "unknown", why: "the page may still open" } : { result: "changed", why: r.why };
+    const r = await this.once({ do: "open", doc, url: u.href, from: [from.page, from.query] }, still);      // opening an address can do something on a website, too
+    return r.ok ? { result: "done" } : r.unsure ? { result: "unknown", why: "the page may still open" }
+      // The website may have got the request all the same, as with a download or an empty answer. Too common to end the job, but the agent must not take it for nothing.
+      : { result: "changed", why: r.why, ...(/^the page did not open/.test(String(r.why)) ? { unsure: true } : {}) };
   }
 }
