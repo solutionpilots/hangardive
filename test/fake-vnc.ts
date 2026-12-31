@@ -14,7 +14,7 @@ export function answer(challenge: Buffer, password: string) {
 
 export async function fakeVnc(o: FakeOptions = {}) {
   let width = o.width ?? 320, height = o.height ?? 200, colour = 0x336699, wake = () => {};
-  const heard: Heard[] = [], sockets = new Set<Socket>(), said: string[] = []; let connections = 0, updates = 0;
+  const heard: Heard[] = [], sockets = new Set<Socket>(), said: string[] = []; let connections = 0, updates = 0, full = 0;
   const pixels = (w: number, h: number) => { const b = Buffer.alloc(w * h * 4); for (let i = 0; i < w * h; i++) b.writeUInt32LE(colour, i * 4); return b; };
   const server = createServer((s) => void talk(s).catch(() => s.destroy()));
   async function talk(s: Socket) {
@@ -49,7 +49,7 @@ export async function fakeVnc(o: FakeOptions = {}) {
       const kind = (await read(1))[0];
       if (kind === 0) await read(19);
       else if (kind === 2) { const n = (await read(3)).readUInt16BE(1); said.push(`encodings ${Array.from({ length: n }, (_, i) => i).length}`); await read(n * 4); }
-      else if (kind === 3) { asked = { all: (await read(9))[0] === 0 }; await draw(); }
+      else if (kind === 3) { asked = { all: (await read(9))[0] === 0 }; if (asked.all) full++; await draw(); }
       else if (kind === 4) { const b = await read(7); heard.push({ down: b[0] === 1, key: b.readUInt32BE(3) }); }
       else if (kind === 5) { const b = await read(5); heard.push({ mask: b[0], x: b.readUInt16BE(1), y: b.readUInt16BE(3) }); }
       else throw new Error(`unknown message ${kind}`);
@@ -57,7 +57,7 @@ export async function fakeVnc(o: FakeOptions = {}) {
   }
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   return {
-    port: (server.address() as AddressInfo).port, heard, said, connections: () => connections, updates: () => updates, open: () => sockets.size,
+    port: (server.address() as AddressInfo).port, heard, said, connections: () => connections, updates: () => updates, full: () => full, quiet: (c: number) => { colour = c; }, open: () => sockets.size,
     paint: (c: number) => { colour = c; wake(); }, resize: (w: number, h: number) => { width = w; height = h; wake(); },
     write: (b: Buffer) => { for (const s of sockets) s.write(b); }, drop: () => { for (const s of sockets) s.destroy(); },
     close: () => { for (const s of sockets) s.destroy(); server.close(); },

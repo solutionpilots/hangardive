@@ -14,6 +14,11 @@ struct Held: Codable { var keys: [String] = [], buttons: [String] = [], x = 0, y
 final class Hand {
     private let send: ([UInt8]) throws -> Void
     private(set) var held = Held()
+    /// Let go, but nobody knows yet whether that has arrived.
+    private var loose = Held()
+    /// What may still be pressed there if the connection breaks now.
+    var open: Held { Held(keys: held.keys + loose.keys.filter { !held.keys.contains($0) }, buttons: held.buttons + loose.buttons.filter { !held.buttons.contains($0) }, x: held.x, y: held.y) }
+    func landed() { loose = Held() }
     init(_ send: @escaping ([UInt8]) throws -> Void) { self.send = send }
 
     static let codes: [String: Int] = {
@@ -59,7 +64,7 @@ final class Hand {
         if held.keys.contains(name) == down { return }
         // With Shift held the sign that comes out is named, as other VNC programs do.
         let code = held.keys.contains("shift") ? Self.upper[name] ?? Self.codes[name]! : Self.codes[name]!
-        if down { held.keys.append(name) }                  // before it goes out: if that fails, nobody knows
+        if down { held.keys.append(name) } else if !loose.keys.contains(name) { loose.keys.append(name) }      // before it goes out: if that fails, nobody knows
         try send([4, down ? 1 : 0, 0, 0] + big32(code))
         if !down { held.keys.removeAll { $0 == name } }
     }
@@ -71,9 +76,11 @@ final class Hand {
     }
     private func pointer(_ more: Int = 0) throws { try send([5, UInt8(held.buttons.reduce(more) { $0 | Self.bits[$1]! })] + big16(held.x) + big16(held.y)) }
     func move(_ x: Int, _ y: Int) throws { held.x = x; held.y = y; try pointer() }
-    func button(_ name: String, _ down: Bool) throws {
+    /// Place and button in one message, so that the button never goes down at the place before.
+    func button(_ name: String, _ down: Bool, _ x: Int, _ y: Int) throws {
+        held.x = x; held.y = y
         if down { if !held.buttons.contains(name) { held.buttons.append(name) }; try pointer() }
-        else { let was = held.buttons; held.buttons.removeAll { $0 == name }; do { try pointer() } catch { held.buttons = was; throw error } }
+        else { let was = held.buttons; if !loose.buttons.contains(name) { loose.buttons.append(name) }; held.buttons.removeAll { $0 == name }; do { try pointer() } catch { held.buttons = was; throw error } }
     }
     private var rest = (x: 0.0, y: 0.0)
     /// A notch is a press of button 4 to 7. Parts of a notch, from a trackpad, add up.
@@ -87,7 +94,7 @@ final class Hand {
     }
     func release() throws {
         for k in held.keys.reversed() { try key(k, false) }
-        if !held.buttons.isEmpty { let was = held.buttons; held.buttons = []; do { try pointer() } catch { held.buttons = was; throw error } }
+        if !held.buttons.isEmpty { let was = held.buttons; loose.buttons += was.filter { !loose.buttons.contains($0) }; held.buttons = []; do { try pointer() } catch { held.buttons = was; throw error } }
     }
     func take(_ from: Held) throws {
         held = from; held.keys = from.keys.filter { Self.codes[$0] != nil }; held.buttons = from.buttons.filter { Self.bits[$0] != nil }

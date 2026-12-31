@@ -1,10 +1,11 @@
 // The helper for connected computers against a VNC server played by the test. Needs swift.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { execFile, execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
+import { promisify } from "node:util";
 import { connectTo, type Guard } from "../src/platform/remote-mac.ts";
 import type { Place } from "../src/platform/place.ts";
 import { fakeVnc, type FakeOptions } from "./fake-vnc.ts";
@@ -41,6 +42,18 @@ test("says what is wrong, and never sends the password to a computer that wants 
   const { port } = s, d = connectTo(place, async () => ({ host: "127.0.0.1", port, password: "x" }), () => ({ check: async () => "", end: () => {} })); await assert.rejects(d.frame(), /Nothing answers on port/);
   const e = connectTo(place, async () => ({ host: "no-such-computer.invalid", port: 5900, password: "x" }), () => ({ check: async () => "", end: () => {} })); await assert.rejects(e.frame(), /no computer with this name/);
 });
+test("the program that listens on this Mac is found by address, port and kind, so that a tunnel is not taken for the Mac's own screen", async () => {
+  // As netstat writes them, with a name that has a space in it.
+  const row = (kind: string, local: string, state: string, name: string) => `${kind}       0      0  ${local.padEnd(22)} *.*                    ${state.padEnd(11)}            0            0  131072  131072 ${name.padStart(18)}  00100 00000006 000000000b03e715 00000000 00000800      1      0 000000`;
+  const table = [row("tcp4", "127.0.0.1.5901", "LISTEN", "ssh:41"), row("tcp4", "*.5900", "LISTEN", "launchd:1"), row("tcp6", "*.5900", "LISTEN", "other:7"), row("tcp4", "127.0.0.1.5902", "LISTEN", "ssh:42"), row("tcp4", "*.5902", "LISTEN", "Vine Server:9"),
+    row("tcp46", "*.5903", "LISTEN", "screensharingd:12"), row("tcp6", "fe80::1%lo0.5904", "LISTEN", "ssh:43"), row("tcp4", "127.0.0.1.5905", "ESTABLISHED", "screensharingd:12"), row("tcp4", "127.0.0.1.15900", "LISTEN", "ssh:44")].join("\n");
+  const asks: [string, number, string][] = [["127.0.0.1", 5901, "ssh"], ["127.0.0.1", 5900, "launchd"], ["::1", 5900, "other"], ["127.0.0.1", 5902, "ssh"], ["192.168.1.5", 5902, "Vine Server"], ["::1", 5903, "screensharingd"], ["127.0.0.1", 5903, "screensharingd"], ["fe80::1", 5904, "ssh"], ["127.0.0.1", 5905, "nobody"], ["192.168.1.5", 5901, "nobody"]];
+  const main = join(bin, "main.swift"), run = promisify(execFile);
+  writeFileSync(main, `let table = CommandLine.arguments[1]\nfor a in CommandLine.arguments.dropFirst(2) { let p = a.split(separator: " "); print(Here.listener(String(p[0]), Int(p[1])!, table) ?? "nobody") }\n`);
+  await run("swiftc", ["-swift-version", "5", "Sources/remote/Line.swift", "Sources/remote/Here.swift", main, "-lz", "-o", join(bin, "listener")]);
+  const { stdout } = await run(join(bin, "listener"), [table, ...asks.map(([a, p]) => `${a} ${p}`)]);
+  assert.deepEqual(stdout.trim().split("\n"), asks.map((a) => a[2]));
+});
 test("a password with more than 8 characters counts as its first 8", async () => { const { c } = await meet({ with: "secret12 and more" }); await c.frame(); c.end(); });
 test("a computer that sends nonsense is left, without a crash", async () => {
   await fails({ badRectangle: true }, /outside its screen/);
@@ -59,9 +72,9 @@ test("keys go out as on a US keyboard, with Shift where it needs it, and the whe
 test("mouse, drag and wheel", async () => {
   const { server, c } = await meet(), size = { width: 320, height: 200 }; await c.frame();
   await c.input([{ t: "down", x: 10, y: 20, button: "right" }, { t: "up", x: 10, y: 20, button: "right" }, { t: "wheel", x: 5, y: 6, dx: 0, dy: 2 }, { t: "wheel", x: 5, y: 6, dx: -1, dy: 0 }], size);
-  await until(() => server.heard.length === 12); assert.deepEqual(server.heard.map((h) => ("mask" in h ? h.mask : -1)), [0, 4, 4, 0, 0, 16, 0, 16, 0, 0, 32, 0]);
+  await until(() => server.heard.length === 10); assert.deepEqual(server.heard.map((h) => ("mask" in h ? h.mask : -1)), [4, 0, 0, 16, 0, 16, 0, 0, 32, 0]);
   await assert.rejects(c.input([{ t: "move", x: 320, y: 0 }], size), /outside the screen/); await assert.rejects(c.input([{ t: "text", text: "ü" }], size), /US keyboard/); await assert.rejects(c.input([{ t: "move", x: 1, y: 1 }], { width: 300, height: 200 }), /screen size changed/);
-  assert.equal(server.heard.length, 12);
+  assert.equal(server.heard.length, 10);
 });
 test("a large screen is made smaller, and a click lands on the place it was meant for", async () => {
   const { server, c } = await meet({ width: 3840, height: 2160, zrle: true }), p = await c.frame(); assert.deepEqual([p.width, p.height], [1920, 1080]);
@@ -70,6 +83,20 @@ test("a large screen is made smaller, and a click lands on the place it was mean
 test("a new size of the screen comes with a new picture", async () => {
   const { server, c } = await meet(), p = await c.frame(); server.resize(400, 300);
   let q = p; for (let i = 0; i < 20 && q.width !== 400; i++) q = await c.frame({ after: q.seq, waitMs: 500 }); assert.deepEqual([q.width, q.height], [400, 300]);
+  await assert.rejects(c.input([{ t: "text", text: "a" }], p), /screen size changed/); assert.equal(server.heard.length, 0, "keys count for a picture, too"); await c.input([{ t: "text", text: "a" }], q);
+});
+test("nothing goes out for a picture of another layout, also if both look equally large here", async () => {
+  const { server, c } = await meet({ width: 3840, height: 2160, zrle: true }), p = await c.frame(); server.resize(2560, 1440); const q = await c.frame({ after: p.seq, waitMs: 3000 });
+  assert.deepEqual([p.width, p.height], [q.width, q.height]); assert.ok(q.seq > p.seq); await assert.rejects(c.input([{ t: "move", x: 1919, y: 1079 }], p), /screen size changed/); await c.input([{ t: "move", x: 1919, y: 1079 }], q);
+  await until(() => server.heard.length === 1); assert.deepEqual(server.heard, [{ mask: 0, x: 2559, y: 1439 }]);
+});
+test("a computer that has the screen drawn a thousand times over is left", async () => {
+  const { server, c } = await meet(); await c.link.checked; let said = ""; c.link.dropped((w) => { said = w; });
+  const one = Buffer.alloc(16); one.writeUInt16BE(320, 4); one.writeUInt16BE(200, 6); one.writeInt32BE(1, 8); server.write(Buffer.concat([Buffer.from([0, 0, 3, 232]), ...Array<Buffer>(1000).fill(one)])); await until(() => !!said); assert.match(said, /far too much/); c.end(); await c.gone;
+});
+test("the check for this Mac gets a picture that was asked for anew", async () => {
+  let seqs: number[] = []; const { server, c } = await meet({ look: async (frame) => { const before = server.full(); server.quiet(0x123456); const p = await frame(); assert.ok(server.full() >= before + 2); seqs.push(p.seq); return ""; } });
+  await c.link.checked; assert.ok(seqs[0] > 1, "what the server had not told by itself is in it"); c.end(); await c.gone;
 });
 test("Stop lets go of what is pressed and disconnects, also in the middle of a long input", async () => {
   const { server, c } = await meet(), size = { width: 320, height: 200 }; await c.frame();
@@ -79,7 +106,7 @@ test("Stop lets go of what is pressed and disconnects, also in the middle of a l
 });
 test("release stops what is on its way", async () => {
   const { server, c } = await meet(); await c.frame(); const going = c.input([{ t: "down", x: 1, y: 1, button: "left" }, { t: "pause", ms: 20000 }], { width: 320, height: 200 }); going.catch(() => {});
-  await until(() => server.heard.length === 2); await c.release(); await assert.rejects(going, /cancelled/); await until(() => server.heard.length === 3); assert.deepEqual(server.heard.at(-1), { mask: 0, x: 1, y: 1 });
+  await until(() => server.heard.length === 1); await c.release(); await assert.rejects(going, /cancelled/); await until(() => server.heard.length === 2); assert.deepEqual(server.heard.at(-1), { mask: 0, x: 1, y: 1 });
 });
 test("a lost connection is told once, before what is on its way fails; the next one lets go of the keys and counts its pictures on", async () => {
   const { server, c, asked } = await meet(), p = await c.frame(), order: string[] = []; await c.link.checked; c.link.dropped((w) => order.push(w));

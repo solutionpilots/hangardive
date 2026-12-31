@@ -5,16 +5,17 @@ import type { Duplex } from "node:stream";
 import type { Link, Machine, Picture } from "../core/machine.ts";
 import type { Place } from "./place.ts";
 
-export type Address = { host: string; port: number; password: string };
+/** `local`: the person was told that this address is on this Mac, as with a tunnel. The helper refuses it if it leads somewhere else. */
+export type Address = { host: string; port: number; password: string; local?: boolean };
 /** `code`: what went wrong, for the settings: "unreachable", "refused", "password", "security", "server", "this-mac", "lost". */
 export class NotConnected extends Error { code: string; constructor(why: string, code = "") { super(why); this.code = code; } }
-/** Begins with every connection. `check` looks for the code this Mac shows in the first picture, and says why this must not go on, or "". */
+/** Begins with every connection. `check` looks for the code this Mac shows in a new picture, and says why this must not go on, or "". */
 export type Guard = { check: (frame: () => Promise<Picture>) => Promise<string>; end: () => void };
 type Held = Record<string, unknown> | null;
 const SLOW = 30000;
 
 /** One connection. `lost`: it was there and is gone. Never called after `end`, and not when it never came about: then `ready` fails. */
-function connection(place: Place, to: Address, held: Held, lost: (why: string) => void) {
+function connection(place: Place, to: Address, lost: (why: string) => void) {
   const child = spawn(join(place.bin, "hangardive-remote"), [], { stdio: ["ignore", "ignore", "ignore", "pipe"] });
   const line = child.stdio[3] as Duplex, pending = new Map<number, PromiseWithResolvers<Picture | undefined>>(), gone = Promise.withResolvers<void>();
   let id = 0, width = 0, height = 0, why = "", up = false, ended = false, bytes: Buffer = Buffer.alloc(0), left: Held = null;
@@ -52,7 +53,7 @@ function connection(place: Place, to: Address, held: Held, lost: (why: string) =
     const p = Promise.withResolvers<Picture | undefined>(); pending.set(n, p); line.write(Buffer.concat([head, body])); return p.promise;
   }
   const slow = setTimeout(() => { if (!up) { why = "This computer takes too long to answer."; child.kill("SIGKILL"); } }, SLOW);
-  const ready = ask("connect", { ...to, ...(held ? { held } : {}) }).then(() => { up = true; }).finally(() => clearTimeout(slow));
+  const ready = ask("connect", to).then(() => { up = true; }).finally(() => clearTimeout(slow));
   return { ask, end, ready, gone: gone.promise, held: () => left, size: () => ({ width, height }) };
 }
 
@@ -61,26 +62,27 @@ export function connectTo(place: Place, to: () => Promise<Address>, guard: () =>
   const gone = Promise.withResolvers<string>(), heard: ((why: string) => void)[] = [];
   let own: Guard | null = null, line: ReturnType<typeof connection> | null = null, left: Held = null, over = false, cut = "", base = 0, seq = 0, safe = false, trying: Promise<void> | null = null;
   function end(why = "") { if (over) return; over = true; if (!line) return gone.resolve(why); line.end(); void line.gone.then(() => gone.resolve(why)); }
-  async function open(held: Held) {
+  async function open() {
     own = guard(); const address = await to(); if (over) throw new Error("stopped");
-    const made = connection(place, address, held, (why) => { if (line !== made || over) return; cut = why; if (!safe) return end(why); for (const f of heard) f(why); });
+    const made = connection(place, address, (why) => { if (line !== made || over) return; cut = why; if (!safe) return end(why); for (const f of heard) f(why); });
     line = made; base = seq;
     try { await made.ready; } catch (e) { made.end(); throw e; }
     if (over) throw new Error("stopped");
   }
-  async function frame(o: { after?: number; waitMs?: number } = {}): Promise<Picture> {
+  async function frame(o: { after?: number; waitMs?: number; fresh?: boolean } = {}): Promise<Picture> {
     await first; if (cut || over || !line) throw new NotConnected(cut || "The connection is closed.", "lost");
-    const from = base, p = (await line.ask("frame", { ...(o.after !== undefined && o.after > from ? { after: o.after - from } : {}), waitMs: o.waitMs }))!;
+    const from = base, p = (await line.ask("frame", { ...(o.after !== undefined && o.after > from ? { after: o.after - from } : {}), waitMs: o.waitMs, ...(o.fresh ? { fresh: true } : {}) }))!;
     seq = Math.max(seq, p.seq + from); return { ...p, seq: p.seq + from };      // a new connection counts on, so that no picture of it looks like an old one
   }
   /** The connection stands once it is there and leads to another computer. */
-  const whole = async (opened: Promise<void>) => { try { await opened; const no = await own!.check(() => frame()); if (no) throw new NotConnected(no, "this-mac"); } finally { own?.end(); } };
-  const first = open(null); first.catch((e) => end((e as Error).message));
+  const whole = async (opened: Promise<void>) => { try { await opened; const no = await own!.check(() => frame({ fresh: true })); if (no) throw new NotConnected(no, "this-mac"); } finally { own?.end(); } };
+  const first = open(); first.catch((e) => end((e as Error).message));
   const checked = whole(first).then(() => { safe = true; }); checked.catch((e) => end((e as Error).message));
   const live = async () => { await first; if (cut || over || !line) throw new NotConnected(cut || "The connection is closed.", "lost"); return line; };
   return {
     frame,
-    input: async (events, size) => { const l = await live(); await l.ask("input", { events, ...(size ? { width: size.width, height: size.height } : l.size()) }); },
+    input: async (events, size) => { const l = await live(); const seen = (size as Partial<Picture> | undefined)?.seq;
+      await l.ask("input", { events, ...(size ? { width: size.width, height: size.height } : l.size()), ...(seen !== undefined ? { on: Math.max(0, seen - base) } : {}) }); },
     release: async () => { await (await live()).ask("release"); },
     show: async () => {}, shutdown: async () => { end(); await gone.promise; }, end: () => end(), gone: gone.promise,
     link: {
@@ -88,7 +90,7 @@ export function connectTo(place: Place, to: () => Promise<Address>, guard: () =>
       again: () => trying ??= (async () => {
         if (over || !cut) return;
         const was = line!, why = cut; await Promise.race([was.gone, new Promise((r) => setTimeout(r, 1000))]); was.end(); left = was.held() ?? left;
-        try { cut = ""; await whole(open(left).then(() => { left = null; })); }
+        try { cut = ""; await whole(open()); if (left) { await line!.ask("release", { held: left }); left = null; } }
         catch (e) { cut = cut || why; line?.end(); throw e; }
       })().finally(() => { trying = null; }),
     },

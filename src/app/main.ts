@@ -219,7 +219,7 @@ async function clicked(id: string, what: Click): Promise<boolean> {
 }
 
 /** Jobs of the person that wait for the one before them. They start one after the other, as they were written. `problem`: this one could not start and lets the others pass. */
-type Waiting = { id: string; what: string; agreed: string; machine?: string; space: string; on: string; problem: string };
+type Waiting = { id: string; what: string; agreed: string; machine?: string; to?: string; space: string; on: string; problem: string };
 let queue: Waiting[] = [], loggingOut = false, moving = false, direct = 0, numbered = 0;
 const fromQueue = new WeakSet<Work>();
 const queueShown = () => queue.map(({ id, what, on, problem }) => ({ id, title: what, on, problem }));
@@ -242,7 +242,7 @@ async function next() {
     // The machine of the job before is given back first.
     if (job && !busy()) { await job.finished.catch(() => {}); await dropped; }
     const roles = await rolesForJob(n.space); if (n.agreed !== terms(roles)) throw new Error("The models changed since you wrote this job. Send it again.");
-    await startOn(n.what, roles, null, n.machine, n.space, undefined, true); queue = queue.filter((q) => q !== n);
+    await startOn(n.what, roles, null, n.machine, n.space, undefined, true, n.to); queue = queue.filter((q) => q !== n);
   } catch (e) { if (!closing && !loggingOut && !(busy() && job!.state.status !== "open") && !preparing) n.problem = (e as Error).message; }        // another program was faster: it waits on
   finally { moving = false; going = null; tellQueue(); send("state", shown()); setImmediate(() => void next()); }
 }
@@ -302,7 +302,8 @@ function warm() {
   const reader = startReader(place); void reader.words(nativeImage.createFromPath(join(root, "assets/icon.png")).resize({ width: 200 }).toJPEG(80)).catch(() => { warmed = false; }).finally(() => reader.end());
 }
 const PARTS = { DesktopJob, loopWith, startReader };
-const reachFar = async (id: string): Promise<Far> => ({ parts: await part(PARTS, process.env.HANGARDIVE_TEST_DESKTOP), computer: computers.get(id) });
+/** `to`: the address when the person wrote the job. */
+const reachFar = async (id: string, to: string): Promise<Far> => { const parts = await part(PARTS, process.env.HANGARDIVE_TEST_DESKTOP), computer = computers.get(id); if (to && to !== computers.address(id)) throw new Error(`The address of “${computer.name}” was changed after you wrote this job. Send it again.`); return { parts, computer }; };
 const prepare = (id: string): Promise<Desktop> => desk.store.track(async (quit) => {
   const parts = await part(PARTS, process.env.HANGARDIVE_TEST_DESKTOP), start = await driver();
   const spec = desk.store.get(id), stop = new AbortController(), lease = desk.store.lease(id, stop.signal);
@@ -317,7 +318,7 @@ const linger = () => (process.env.HANGARDIVE_TEST_PAGE ? Number(process.env.HANG
 let dropped: Promise<unknown> = Promise.resolve();
 const CHANGED = "The models or the permission changed meanwhile. Try again.";
 /** The one way a job in words starts. The slot is taken before anything is prepared. */
-async function startOn(what: string, roles: Roles, client: Caller | null, machine?: string, space = "", still: (at: Workspace) => boolean = () => true, waited = false): Promise<Work> {
+async function startOn(what: string, roles: Roles, client: Caller | null, machine?: string, space = "", still: (at: Workspace) => boolean = () => true, waited = false, to = ""): Promise<Work> {
   const no = client ? full() : ""; if (no) throw new Error(no);
   // A job that has given its answer makes room.
   if (job?.state.status === "open") {
@@ -326,7 +327,7 @@ async function startOn(what: string, roles: Roles, client: Caller | null, machin
   const at = spaceOf(space); if (!at) throw new Error("This workspace was deleted.");       // never another one instead
   if (client && isComputer(machine)) throw new Error("Other programs cannot use a connected computer.");
   free(); let desktop: Desktop | undefined, far: Far | undefined;
-  if (isComputer(machine)) { preparing = true; try { far = await reachFar(machine); } finally { preparing = false; setImmediate(() => void next()); } }
+  if (isComputer(machine)) { preparing = true; try { far = await reachFar(machine, to); } finally { preparing = false; setImmediate(() => void next()); } }
   else if (machine) { preparing = true; try { desktop = await prepare(machine); } finally { preparing = false; setImmediate(() => void next()); } }
   // Making room and preparing take a moment. What another program was allowed must still be so, and the models must still be the chosen ones, at the same addresses.
   try {
@@ -350,7 +351,7 @@ function startWords(what: string, roles: Roles, by: Caller | null, space: Worksp
   const plan = planWith(() => using.roles.acts, words, log, undefined, hide), second: Judge = (f, signal, act) => judgeWith(using.roles.checks, words, machine ? () => now?.state.steps.filter((s) => s.kind !== "answer").map((s) => s.text) ?? [] : log, undefined, hide)(f, signal, act);
   if (far) {
     const { parts, computer } = far;
-    now = begin(() => { const made = new parts.DesktopJob(what, () => computers.open(computer.id), parts.loopWith(() => using.roles.acts, () => ON_REAL), undefined, undefined, second, () => parts.startReader(place), { words: extra().words, client, mode: "ask", linger: linger() }); linked.set(made, { id: computer.id, name: computer.name, local: isHere(computer.host) }); return made; });
+    now = begin(() => { const made = new parts.DesktopJob(what, () => computers.open(computer), parts.loopWith(() => using.roles.acts, () => ON_REAL), undefined, undefined, second, () => parts.startReader(place), { words: extra().words, client, mode: "ask", linger: linger() }); linked.set(made, { id: computer.id, name: computer.name, local: isHere(computer.host) }); return made; });
     dropped = now.finished.then(() => {}, () => {}).then(() => { send("machines", null); tellSettings("machines"); }); send("machines", null); tellSettings("machines");
   } else if (desktop) {
     const { lease, parts, spec, stop } = desktop;
@@ -545,15 +546,15 @@ else {
       catch (e) { return { ...choices(null, space), missing: true, mode: at.mode, agreed: "", text: (e as Error).message }; }
     });
     handle("job", async (text: unknown, agreed: unknown, machine: unknown) => {
-      const space = spaceIn(machine);
+      const space = spaceIn(machine), to = isComputer(machine) ? computers.address(machine) : "";      // a connected computer: the one it is now
       const what = String(text).trim().slice(0, 4000);
       if (!what) throw new Error("no job");
       if (space && !spaceOf(space)) throw new Error("This workspace was deleted.");
       const roles = await rolesForJob(space);
       if (agreed !== terms(roles)) throw new Error("the models changed");          // the person agreed to others
       const on = machine && !space ? String(machine) : undefined;
-      if (!taken() && !queued()) { direct++; try { await startOn(what, roles, null, on, space); return false; } finally { direct--; setImmediate(() => void next()); } }
-      enqueue({ what, agreed, machine: on, space, on: on ? (isComputer(on) ? computers : desk.store).get(on).name : space ? spaceOf(space)!.name : "" }); return true;
+      if (!taken() && !queued()) { direct++; try { await startOn(what, roles, null, on, space, undefined, false, to); return false; } finally { direct--; setImmediate(() => void next()); } }
+      enqueue({ what, agreed, machine: on, space, to, on: on ? (isComputer(on) ? computers : desk.store).get(on).name : space ? spaceOf(space)!.name : "" }); return true;
     });
     handle("role", async (which: unknown, role: unknown, fresh: unknown, place: unknown) => {
       const running = fresh === true ? null : active(), at = current;

@@ -81,6 +81,9 @@ export abstract class Work extends EventEmitter {
   protected letGo() {}
   /** The person was in control and has given back: they have seen what was there. */
   protected looked() {}
+  /** The person gives back, and all they did is out: whatever they still hold down is let go before the agent goes on. */
+  protected settle(): Promise<void> { return Promise.resolve(); }
+  protected round = 0;                                     // counts what ends a takeover from outside, so that an old Give Back does not end a new one
   /** The agent has stopped and the person can begin. */
   protected quiet() {}
 
@@ -204,10 +207,11 @@ export abstract class Work extends EventEmitter {
     // Whatever the person did before this moment still arrives, and no mouse button stays down. Then the agent goes on.
     if (this.held) this.typed.push({ ...this.held, t: "up", buttons: 0 } as Input);
     this.held = null;
-    void this.sendInput().then(() => {
+    const { round } = this;
+    void this.sendInput().then(() => this.settle()).then(() => {
       const back = this.back;
       this.giving = false;
-      if (this.over || !back || this.state.status !== "takeover") return;      // a connection that was lost meanwhile has paused the job
+      if (round !== this.round || this.over || !back || this.state.status !== "takeover") return;      // a connection that was lost meanwhile has paused the job
       // They think it arrived. So they stay in control, see the notice, and hand back again.
       if (this.missed) { this.missed = 0; return this.set({ status: "takeover" }); }
       this.back = null; this.looked();

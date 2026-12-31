@@ -7,13 +7,13 @@ import type { Machine } from "../core/machine.ts";
 import type { Address, Guard } from "../platform/remote-mac.ts";
 
 export const NOTICE = "This is a real computer, not an isolated machine. HangarDive cannot reset it, undo changes or limit its network. The agent can reach everything the signed-in account can reach. You are responsible for securing the computer and the connection, and for backups.";
-/** `kind`: how it is reached. "rdp" may follow, see issue 19. `agreed`: the address the person has confirmed the notice for. */
-export type Computer = { id: string; kind: "vnc"; name: string; host: string; port: number; agreed: string; password: string };
+/** `kind`: how it is reached. "rdp" may follow, see issue 19. `password`: sealed together with the address it was tested with, and good for no other. */
+export type Computer = { id: string; kind: "vnc"; name: string; host: string; port: number; password: string };
 export type Entered = { id?: unknown; name?: unknown; host?: unknown; port?: unknown; password?: unknown };
 export type Crypt = { ready: () => Promise<boolean>; seal: (text: string) => Promise<string>; open: (sealed: string) => Promise<string> };
 const PRE = "computer:", MOST = 30;
 export const isComputer = (id: unknown): id is string => typeof id === "string" && id.startsWith(PRE);
-export const isHere = (host: string) => /^(localhost|127(\.\d{1,3}){3}|::1)$/i.test(host);
+export const isHere = (host: string) => /^(localhost|::1)$/i.test(host) || /^127(\.(0|[1-9]\d{0,2})){3}$/.test(host) && host.split(".").every((n) => Number(n) < 256);
 const at = ({ host, port }: { host: string; port: number }) => `${host.toLowerCase()} ${port}`;
 
 export function readAddress(x: Entered): { host: string; port: number } {
@@ -26,7 +26,7 @@ export function readAddress(x: Entered): { host: string; port: number } {
 }
 const readName = (x: unknown, host: string) => { const n = String(x ?? "").replace(/\p{C}/gu, "").trim().slice(0, 50); return n || host; };
 function read(c: any): Computer[] {
-  try { return typeof c.id === "string" && c.id.startsWith(PRE) && c.kind === "vnc" && typeof c.password === "string" && typeof c.agreed === "string" ? [{ id: c.id, kind: "vnc", name: readName(c.name, c.host), ...readAddress(c), agreed: c.agreed, password: c.password }] : []; } catch { return []; }
+  try { return typeof c.id === "string" && c.id.startsWith(PRE) && c.kind === "vnc" && typeof c.password === "string" ? [{ id: c.id, kind: "vnc", name: readName(c.name, c.host), ...readAddress(c), password: c.password }] : []; } catch { return []; }
 }
 
 /** `connect`: the real way there. `ask`: a dialog where the person is. `used`: the computer the running job works on. */
@@ -41,7 +41,7 @@ export function computerDesk(file: string, o: { crypt: Crypt; connect: (to: () =
   }
   function save(next: Computer[]) { writeFileSync(`${file}.new`, JSON.stringify({ computers: next }, null, 1), { mode: 0o600 }); renameSync(`${file}.new`, file); list = next; }
   const get = (id: unknown) => { const c = list.find((x) => x.id === id); if (!c) throw new Error("This computer was removed."); return c; };
-  const secret = async (c: Computer) => { try { return await o.crypt.open(c.password); } catch { throw new Error(`The saved password of “${c.name}” cannot be read any more. Enter it again in the settings.`); } };
+  const secret = async (c: Computer) => { try { const [to, password] = JSON.parse(await o.crypt.open(c.password)); if (to === at(c) && typeof password === "string") return password; } catch { /* told below */ } throw new Error(`The saved password of “${c.name}” cannot be read any more. Enter it again in the settings.`); };
   const free = (name: string, id: string) => { if (list.some((c) => c.id !== id && c.name.toLowerCase() === name.toLowerCase())) throw new Error("There is already a computer with this name."); return name; };
   const idle = (id: string) => { if (id && o.used() === id) throw new Error("A job is using this computer."); };
 
@@ -72,9 +72,9 @@ export function computerDesk(file: string, o: { crypt: Crypt; connect: (to: () =
         const { id, old, to, name, same, typed } = await entered(x); idle(id);
         if (!typed && !same) throw new Error(old ? "Enter the password again: the address is another one." : "Enter the VNC password of the computer.");
         const key = `${id} ${at(to)}`;
-        if (!agreed.has(key) && !(same && old!.agreed === at(old!))) { if (!await confirm(name, to)) throw new Error("Not connected."); agreed.add(key); }
+        if (!agreed.has(key) && !(same && await secret(old!).then(() => true, () => false))) { if (!await confirm(name, to)) throw new Error("Not connected."); agreed.add(key); }
         const password = typed || await secret(old!);
-        const m = testing = o.connect(async () => ({ ...to, password }), o.guard); m.link!.checked.catch(() => {});
+        const m = testing = o.connect(async () => ({ ...to, password, local: isHere(to.host) }), o.guard); m.link!.checked.catch(() => {});
         try { const p = await m.frame(); await m.link!.checked; tested = { id, at: at(to), password }; return { picture: p.jpeg.toString("base64"), width: p.width, height: p.height }; }
         finally { m.end(); await m.gone; testing = null; }
       } finally { busy = false; }
@@ -88,8 +88,10 @@ export function computerDesk(file: string, o: { crypt: Crypt; connect: (to: () =
         if (!t || t.id !== id || t.at !== at(to) || t.password !== password) throw new Error("Test the connection first.");
         if (!old && list.length >= MOST) throw new Error(`There can be at most ${MOST} connected computers.`);
         if (!await o.crypt.ready()) throw new Error("The Keychain is not available, so nothing was saved.");
-        const made: Computer = { id: id || PRE + randomUUID(), kind: "vnc", name, ...to, agreed: at(to), password: await o.crypt.seal(password) };
-        if (old) { get(id); idle(id); }
+        const made: Computer = { id: id || PRE + randomUUID(), kind: "vnc", name, ...to, password: await o.crypt.seal(JSON.stringify([at(to), password])) };
+        // The Keychain took a moment, and another card may have been saved meanwhile.
+        if (tested !== t || old && get(id) !== old || !old && list.length >= MOST) throw new Error("The list changed meanwhile. Test the connection again.");
+        free(name, id); idle(id);
         save(old ? list.map((c) => (c.id === id ? made : c)) : [...list, made]); tested = null; agreed.delete(` ${at(to)}`); problem = "";
       }
       o.changed();
@@ -99,8 +101,10 @@ export function computerDesk(file: string, o: { crypt: Crypt; connect: (to: () =
       if ((await o.ask({ type: "question", message: `Remove “${c.name}”?`, detail: "HangarDive forgets its address and password. Nothing changes on the computer itself.", buttons: ["Remove", "Cancel"], defaultId: 1, cancelId: 1 })).response !== 0) return;
       idle(c.id); save(list.filter((o) => o.id !== c.id)); o.changed();
     },
-    /** The way to it for one job. It cannot change while a job uses it. */
-    open: (id: string): Machine => { const c = get(id); if (c.agreed !== at(c)) throw new Error("Test the connection to this computer in the settings first."); return o.connect(async () => { const now = get(id); return { host: now.host, port: now.port, password: await secret(now) }; }, o.guard); },
+    /** Which address the person means when they choose it now. */
+    address: (id: string) => at(get(id)),
+    /** The way to it for one job, exactly as it was when the job was prepared. It cannot change while a job uses it. */
+    open: (c: Computer): Machine => { if (get(c.id) !== c) throw new Error(`“${c.name}” was changed just now. Send the job again.`); return o.connect(async () => ({ host: c.host, port: c.port, password: await secret(c), local: isHere(c.host) }), o.guard); },
     close: () => testing?.end(),
   };
 }

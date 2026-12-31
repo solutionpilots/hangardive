@@ -32,7 +32,7 @@ Leave that window open, and enter `localhost` as address and `5901` as port in H
 4. Press **Test Connection**, read the notice and confirm it. You then see the screen of that computer. Nothing is typed or clicked in the test.
 5. If it is the right one, press **Save**.
 
-If you change the address, the port or the password, you test again before you can save, and another address asks for your confirmation again. A saved password is never sent to another address, so enter it again there. **Remove** forgets the address and the password. Nothing changes on the computer.
+If you change the address, the port or the password, you test again before you can save, and another address asks for your confirmation again. A saved password belongs to the address it was tested with and is never sent to another one, so enter it again there. A job that waits under Next does not start if the address was changed after you wrote it. **Remove** forgets the address and the password. Nothing changes on the computer.
 
 Only the classic VNC password works so far. A server without a password, or one that insists on a user name or on another kind of sign-in, is refused, and the message names what it offered.
 
@@ -45,18 +45,18 @@ Only the classic VNC password works so far. A server without a password, or one 
 
 ## The Mac HangarDive runs on
 
-HangarDive does not control the Mac it runs on. It refuses the connection if the screen sharing of this Mac answers at that address, and shows a number in the corner of your displays for a moment at the start of each connection: if that number is in the picture of the other computer, it is this Mac. If the number is not found, that is no proof, for example while your display is locked. So look at the picture of the test.
+HangarDive does not control the Mac it runs on. It refuses the connection if the screen sharing of this Mac answers at that address, and shows a number in the corner of your displays for a moment at the start of each connection: if that number is in the picture of the other computer, it is this Mac. If the number is not found, that proves nothing, for example while your display is locked. So look at the picture of the test.
 
 ## Jobs on it
 
 Choose the computer next to the text field on the start page. The job says all the time that it runs on a real computer. Some things are different from a machine:
 
-- **Every step asks you**, one by one, also scrolling, moving the pointer and turning a page. There is no Auto, no “Everything allowed” and no approval for the rest of the job. While you are in control yourself, you are not asked.
-- **Stop** lets go of all keys and buttons and disconnects. The computer keeps running, and everything the job did there stays.
-- **If the connection is lost, the job pauses.** An open question is gone. Press **Continue**: HangarDive connects again and shows the screen. Look at it, then press **Continue** once more. A step that was on its way is never repeated by itself. HangarDive tells you which one it was and asks you to check what it did.
+- **Every step asks you**, one by one, also scrolling, moving the pointer and turning a page. Text is one step, and each Enter or Tab in it is one more. There is no Auto, no “Everything allowed” and no approval for the rest of the job. While you are in control yourself, you are not asked.
+- **Stop** lets go of all keys and buttons and disconnects. The computer keeps running, and everything the job did there stays. If the connection is already gone in that moment, a key such as Shift can stay pressed there: press it once on the computer itself.
+- **If the connection is lost, the job pauses.** (If the answer was there already, the job is finished.) An open question is gone. Press **Continue**: HangarDive connects again and shows the screen. Look at it, then press **Continue** once more. A step that was on its way, or went out within the last two seconds, is never repeated by itself. HangarDive tells you which one it was and asks you to check what it did.
 - **The keyboard is a US keyboard.** If another layout is chosen on the computer, other characters arrive. Choose the US layout there. Letters such as ä and é cannot be typed.
 - **Signing in** is up to you: press **Take Over**, as on a machine.
 - The size of the picture is what the computer sends. A very large screen is made smaller for the models, so small text is harder to read for them.
 - [Other programs](other-programs.md) cannot use connected computers and do not learn that there are any.
 
-Only the first screen that the VNC server shows is used, without sound and without the clipboard. While a job runs, somebody who sits at the computer can move the mouse and type at the same time. HangarDive cannot prevent that, so agree on it before.
+You and the agent see what the VNC server sends: with several monitors that can be all of them side by side, or one. There is no sound and no clipboard. While a job runs, somebody who sits at the computer can move the mouse and type at the same time. HangarDive cannot prevent that, so agree on it before.

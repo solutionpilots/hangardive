@@ -8,7 +8,7 @@ struct Canvas {
     private(set) var width = 0, height = 0
     private(set) var pixels: [UInt32] = []
     private(set) var changed = false
-    static let most = 16384, area = 40_000_000
+    static let most = 16384, area = 24_000_000      // a 6K display has 20 million
 
     mutating func resize(_ w: Int, _ h: Int) throws {
         guard w > 0, h > 0, w <= Self.most, h <= Self.most, w * h <= Self.area else { throw Fail("server", "The screen of this computer has a size that HangarDive cannot use: \(w) by \(h).") }
@@ -37,45 +37,58 @@ struct Canvas {
     }
 }
 
-/// One zlib stream for the whole connection, as ZRLE wants it.
+private let unreadable = Fail("server", "The computer sent a picture that cannot be read.")
+/// The packed bytes of a rectangle, unpacked only as far as they are asked for, so that a small message cannot fill the memory. One zlib stream for the whole connection, as ZRLE wants it.
 final class Unpacker {
     private var z = z_stream()
-    init() throws { guard inflateInit_(&z, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else { throw Fail("server", "The picture cannot be unpacked.") } }
+    private let line: Line
+    private var packed: [UInt8] = [], used = 0, left = 0, full = false
+    private var out = [UInt8](repeating: 0, count: 1 << 16), at = 0, end = 0
+    init(_ line: Line) throws { self.line = line; guard inflateInit_(&z, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else { throw Fail("server", "The picture cannot be unpacked.") } }
     deinit { inflateEnd(&z) }
-    func unpack(_ packed: [UInt8], most: Int) throws -> [UInt8] {
-        var input = packed, out: [UInt8] = [], piece = [UInt8](repeating: 0, count: 1 << 16)
-        try input.withUnsafeMutableBufferPointer { p in
-            z.next_in = p.baseAddress; z.avail_in = UInt32(p.count)
-            while true {
-                let (n, state): (Int, Int32) = piece.withUnsafeMutableBufferPointer { o in
-                    z.next_out = o.baseAddress; z.avail_out = UInt32(o.count)
-                    let state = inflate(&z, Z_SYNC_FLUSH)
-                    return (o.count - Int(z.avail_out), state)
-                }
-                guard state == Z_OK || state == Z_BUF_ERROR, out.count + n <= most else { throw Fail("server", "The computer sent a picture that cannot be read.") }
-                out.append(contentsOf: piece[..<n])
-                if n < 1 << 16 { break }
-            }
-            z.next_in = nil; z.avail_in = 0
-        }
-        return out
-    }
-}
 
-/// Reads bytes that are there already.
-private struct Bytes {
-    let all: [UInt8]; var at = 0
-    init(_ all: [UInt8]) { self.all = all }
-    mutating func one() throws -> Int { guard at < all.count else { throw Fail("server", "The computer sent a picture that cannot be read.") }; at += 1; return Int(all[at - 1]) }
-    mutating func pixel() throws -> UInt32 { guard at + 3 <= all.count else { throw Fail("server", "The computer sent a picture that cannot be read.") }; at += 3; return UInt32(all[at - 3]) | UInt32(all[at - 2]) << 8 | UInt32(all[at - 1]) << 16 }
-    mutating func run() throws -> Int { var n = 1; while true { let b = try one(); n += b; if b != 255 { return n }; guard n <= 4096 else { throw Fail("server", "The computer sent a picture that cannot be read.") } } }
+    func begin(_ count: Int) { left = count; packed = []; used = 0; at = 0; end = 0; full = false }
+    /// False: there is nothing left of this rectangle.
+    private func fill() throws -> Bool {
+        while true {
+            if used == packed.count && !full {
+                guard left > 0 else { return false }
+                packed = try line.read(min(left, 1 << 16)); left -= packed.count; used = 0
+            }
+            let before = used
+            let (n, state): (Int, Int32) = packed.withUnsafeMutableBufferPointer { p in out.withUnsafeMutableBufferPointer { o in
+                z.next_in = p.baseAddress.map { $0 + used }; z.avail_in = UInt32(p.count - used)
+                z.next_out = o.baseAddress; z.avail_out = UInt32(o.count)
+                let state = inflate(&z, Z_SYNC_FLUSH)
+                used = p.count - Int(z.avail_in)
+                return (o.count - Int(z.avail_out), state)
+            } }
+            z.next_in = nil; z.avail_in = 0
+            guard state == Z_OK || state == Z_BUF_ERROR, n > 0 || full || used > before else { throw unreadable }
+            full = n == out.count
+            if n > 0 { at = 0; end = n; return true }
+        }
+    }
+    func one() throws -> Int {
+        if at == end { guard try fill() else { throw unreadable } }
+        at += 1
+        return Int(out[at - 1])
+    }
+    func pixel() throws -> UInt32 {
+        if end - at < 3 { let b = try one(), g = try one(), r = try one(); return UInt32(b | g << 8 | r << 16) }
+        at += 3
+        return UInt32(out[at - 3]) | UInt32(out[at - 2]) << 8 | UInt32(out[at - 1]) << 16
+    }
+    func run() throws -> Int { var n = 1; while true { let b = try one(); n += b; if b != 255 { return n }; guard n <= 4096 else { throw unreadable } } }
+    /// What is left still belongs to the stream, though nothing is drawn from it.
+    func finish() throws { var over = end - at; while try fill() { over += end; guard over <= 1 << 16 else { throw unreadable } }; at = end }
 }
 
 enum Zrle {
     static func most(_ w: Int, _ h: Int) -> Int { w * h * 4 + ((w + 63) / 64) * ((h + 63) / 64) * 400 }
-    static func draw(_ data: [UInt8], _ x: Int, _ y: Int, _ w: Int, _ h: Int, _ canvas: inout Canvas) throws {
-        let bad = Fail("server", "The computer sent a picture that cannot be read.")
-        var b = Bytes(data), tile = [UInt32](repeating: 0, count: 64 * 64)
+    static func draw(_ b: Unpacker, _ x: Int, _ y: Int, _ w: Int, _ h: Int, _ canvas: inout Canvas) throws {
+        let bad = unreadable
+        var tile = [UInt32](repeating: 0, count: 64 * 64)
         for ty in stride(from: 0, to: h, by: 64) {
             for tx in stride(from: 0, to: w, by: 64) {
                 let tw = min(64, w - tx), th = min(64, h - ty), count = tw * th, kind = try b.one()
@@ -112,6 +125,7 @@ enum Zrle {
                 tile.withUnsafeBufferPointer { t in for r in 0..<th { canvas.row(x + tx, y + ty + r, t.baseAddress! + r * tw, tw) } }
             }
         }
+        try b.finish()
     }
 }
 
@@ -132,8 +146,15 @@ enum Secret {
 final class Rfb {
     let line: Line
     private(set) var canvas = Canvas()
-    private var unpacker: Unpacker
-    init(_ line: Line) throws { self.line = line; unpacker = try Unpacker() }
+    private let unpacker: Unpacker
+    /// Told at once when the size of the screen changes, before anything else is read.
+    var resized: (Int, Int) -> Void = { _, _ in }
+    /// How many pixels the computer has sent so far. With that somebody who asks for the whole screen knows when it is there.
+    private(set) var covered = 0
+    private var work = 0                                     // what one update has cost so far
+    private var owed = false                                 // the whole screen was asked for and has to come
+    private var others = (count: 0, bytes: 0)                // messages without a picture, since the last one with it
+    init(_ line: Line) throws { self.line = line; unpacker = try Unpacker(line) }
 
     /// Words of the other computer, for the person: short and without control characters.
     private func reason() -> String {
@@ -144,7 +165,7 @@ final class Rfb {
     private func says(_ r: String) -> String { r.isEmpty ? "" : " It says: “\(r)”" }
 
     func greet(_ password: String) throws {
-        line.patience(10)
+        line.within(20, "What answers there does not go on as a VNC server does.")
         let hello = String(decoding: try line.read(12), as: UTF8.self)
         guard let m = hello.wholeMatch(of: #/RFB (\d{3})\.(\d{3})\n/#), let major = Int(m.1), let minor = Int(m.2), major >= 3 else { throw Fail("server", "What answers there is not a VNC server.") }
         let v = major > 3 || minor >= 8 ? 8 : minor == 7 ? 7 : 3
@@ -174,38 +195,53 @@ final class Rfb {
         try line.write([0, 0, 0, 0, 32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0, 0, 0, 0])
         let ways = [16, 1, 0, -223]
         try line.write([2, 0] + big16(ways.count) + ways.flatMap { big32($0 & 0xffff_ffff) })
-        try ask(all: true)
+        try demand()
     }
-    func ask(all: Bool) throws { try line.write([3, all ? 0 : 1, 0, 0, 0, 0] + big16(canvas.width) + big16(canvas.height)) }
+    func ask(all: Bool, _ w: Int, _ h: Int) throws { try line.write([3, all ? 0 : 1, 0, 0, 0, 0] + big16(w) + big16(h)) }
+    private func demand() throws { owed = true; line.within(20, "The computer does not send its screen."); try ask(all: true, canvas.width, canvas.height) }
 
-    /// Reads up to the end of the next update. True: something looks different.
+    /// Reads up to the end of the next update. True: something looks different. It may take long until a message begins, but not until it ends.
     func update() throws -> Bool {
         while true {
-            switch try line.u8() {
-            case 0:
+            if !owed { line.within(nil) }
+            let kind = try line.u8()
+            if !owed || kind == 0 { line.within(30, "The computer stopped in the middle of a picture.") }
+            if kind == 0 {
+                owed = false; others = (0, 0); work = 0
                 _ = try line.u8()
-                let n = try line.u16(), before = canvas.width * 65536 + canvas.height
+                let n = try line.u16(), before = (canvas.width, canvas.height)
                 for _ in 0..<n { try rectangle() }
-                try ask(all: before != canvas.width * 65536 + canvas.height)
+                if before == (canvas.width, canvas.height) { try ask(all: false, canvas.width, canvas.height) } else { try demand() }
                 let changed = canvas.changed
                 canvas.seen()
                 return changed
-            case 1: _ = try line.read(3); try line.skip(try line.u16() * 6)
+            }
+            var size = 0
+            switch kind {
+            case 1: _ = try line.read(3); size = try line.u16() * 6
             case 2: break
-            case 3:                                          // its clipboard: read and forgotten
-                _ = try line.read(3)
-                let n = try line.u32()
-                guard n <= 64 << 20 else { throw Fail("server", "The computer sent something that HangarDive does not know.") }
-                try line.skip(n)
+            case 3: _ = try line.read(3); size = try line.u32()      // its clipboard: read and forgotten
             default: throw Fail("server", "The computer sent something that HangarDive does not know.")
             }
+            others.count += 1; others.bytes += size
+            guard others.bytes <= 64 << 20, others.count <= 100_000 else { throw Fail("server", "The computer sent something that HangarDive does not know.") }
+            try line.skip(size)
         }
     }
 
+    /// One update may draw the screen a few times over, and not thousands of times.
+    private func costs(_ n: Int) throws { work += n; guard work <= 8 * max(canvas.width * canvas.height, 1 << 20) else { throw Fail("server", "The computer sent far too much for one picture.") } }
     private func rectangle() throws {
         let x = try line.u16(), y = try line.u16(), w = try line.u16(), h = try line.u16(), kind = Int32(truncatingIfNeeded: try line.u32())
-        if kind == -223 { return try canvas.resize(w, h) }
+        if kind == -223 {
+            if w == canvas.width && h == canvas.height { return }
+            try costs(w * h)
+            try canvas.resize(w, h)
+            return resized(w, h)
+        }
         try canvas.check(x, y, w, h)
+        try costs(w * h + 64)
+        covered += w * h
         switch kind {
         case 0:
             guard w > 0 else { return }
@@ -219,9 +255,11 @@ final class Rfb {
             try canvas.check(sx, sy, w, h)
             canvas.copy(sx, sy, x, y, w, h)
         case 16:
-            let n = try line.u32(), most = Zrle.most(w, h)
-            guard n <= most + 65536 else { throw Fail("server", "The computer sent a picture that cannot be read.") }
-            try Zrle.draw(try unpacker.unpack(try line.read(n), most: most), x, y, w, h, &canvas)
+            let n = try line.u32()
+            guard n <= Zrle.most(w, h) + 65536 else { throw unreadable }
+            try costs(n / 4)
+            unpacker.begin(n)
+            try Zrle.draw(unpacker, x, y, w, h, &canvas)
         default: throw Fail("server", "The computer sends its picture in a way that HangarDive does not know (\(kind)).")
         }
     }

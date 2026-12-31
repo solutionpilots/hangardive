@@ -34,7 +34,7 @@ test("a computer is added only after the notice, a test and a look at its screen
   await until(() => vnc.open() === 0); await c.locator(".save").click(); await settings.waitForFunction(() => document.querySelector(".computer summary b")?.textContent === "Lab"); assert.ok(!readFileSync(join(data, "computers.json"), "utf8").includes("secret12"));
   await settings.waitForFunction(() => !(document.getElementById("computer-add") as HTMLElement).hidden); await shot(settings, "computers");
 });
-test("a job on it is marked as one on a real computer, always asks, and Stop disconnects", async () => {
+test("a job on it is marked as one on a real computer, offers no other mode, and Stop disconnects", async () => {
   await new Promise<void>((r) => models.listen(0, "127.0.0.1", r));
   await settings.evaluate(async (url) => { const w = (window as any).settings, r = { provider: "local", model: "fake" }; await w.save({ id: "local", name: "Local", style: "chat", url, models: ["fake"] }, ""); await w.role("acts", r); await w.role("checks", r); }, `http://127.0.0.1:${(models.address() as AddressInfo).port}`);
   await win.click("#machine"); await win.locator(".places button", { hasText: "Lab" }).click(); await shot(win, "computer-chosen"); assert.match((await win.locator("#models").textContent())!, /every step asks/);

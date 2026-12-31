@@ -10,6 +10,7 @@ struct Fail: Error, CustomStringConvertible {
 final class Line {
     let fd: Int32
     private let writing = NSLock()
+    private var until: ContinuousClock.Instant?, late = ""
     private init(_ fd: Int32) { self.fd = fd }
 
     /// Tries every address of the name, IPv4 and IPv6.
@@ -56,13 +57,13 @@ final class Line {
         setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &times, four)
         var limit = timeval(tv_sec: 5, tv_usec: 0)
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
-    }
-
-    /// 0: wait as long as the connection lasts.
-    func patience(_ seconds: Int) {
-        var limit = timeval(tv_sec: seconds, tv_usec: 0)
+        // A read wakes up this often, to look whether its time is over.
+        limit = timeval(tv_sec: 1, tv_usec: 0)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
     }
+
+    /// By when everything that is read from now on has to be there, however slowly it comes. nil: a screen on which nothing happens may be silent as long as the connection lasts. Only for the thread that reads.
+    func within(_ seconds: Int?, _ why: String = "The computer stopped in the middle of an answer.") { until = seconds.map { ContinuousClock.now + .seconds($0) }; late = why }
 
     func read(_ count: Int) throws -> [UInt8] {
         guard count > 0 else { return [] }
@@ -70,10 +71,11 @@ final class Line {
         var why: Fail?
         let all = [UInt8](unsafeUninitializedCapacity: count) { buffer, done in
             while at < count {
+                if let until, ContinuousClock.now >= until { why = Fail("server", late); break }
                 let n = recv(fd, buffer.baseAddress! + at, count - at, 0)
                 if n > 0 { at += n; continue }
-                if n < 0 && errno == EINTR { continue }
-                why = n == 0 ? Fail("lost", "The computer closed the connection.") : errno == EAGAIN ? Fail("server", "What answers there does not go on as a VNC server does.") : Fail("lost", "The connection to the computer was lost.")
+                if n < 0 && (errno == EINTR || errno == EAGAIN) { continue }
+                why = n == 0 ? Fail("lost", "The computer closed the connection.") : Fail("lost", "The connection to the computer was lost.")
                 break
             }
             done = at
@@ -99,13 +101,13 @@ final class Line {
     }
 
     /// Waits until the other end has everything that was sent. With a tunnel that is the end of the tunnel on this Mac.
-    func arrived(within ms: Int) -> Bool {
+    func arrived(within ms: Int, unless off: () -> Bool = { false }) -> Bool {
         let end = ContinuousClock.now + .milliseconds(ms)
         while true {
             var left: Int32 = 0, n = socklen_t(4)
             guard getsockopt(fd, SOL_SOCKET, SO_NWRITE, &left, &n) == 0 else { return false }
             if left == 0 { return true }
-            if ContinuousClock.now >= end { return false }
+            if off() || ContinuousClock.now >= end { return false }
             usleep(500)
         }
     }

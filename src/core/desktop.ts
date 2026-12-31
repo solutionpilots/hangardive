@@ -75,7 +75,10 @@ export class DesktopJob extends Work {
   private offline = "";                                    // why its connection is gone
   private linking = false;
   private newest = 0;                                      // the number of its last picture
-  private unseen: { seq: number; did: string } | null = null;      // the last step there, until a picture after it has come
+  private unseen: { seq: number; at: number; did: string } | null = null;      // the last step there. If the connection breaks before a picture after it has come, or within two seconds, nobody knows what it did
+  private flying = "";                                     // the step that is going out right now
+  private cuts = 0;                                        // how often the connection was lost
+  private backAt = -Infinity;                              // when the screen was shown again
   protected readonly lost: Promise<Error>;
   protected readonly gone: Promise<string>;
 
@@ -86,7 +89,7 @@ export class DesktopJob extends Work {
     this.gone = this.machine.gone; this.real = !!this.machine.link;
     if (this.machine.link) {
       this.state.real = true; this.state.mode = "ask"; this.machine.link.dropped((why) => this.dropped(why));
-      const { frame } = this.machine; this.machine = { ...this.machine, frame: async (o) => { const p = await frame(o); this.newest = Math.max(this.newest, p.seq); if (this.unseen && p.seq > this.unseen.seq) this.unseen = null; return p; } };
+      const { frame } = this.machine; this.machine = { ...this.machine, frame: async (o) => { const p = await frame(o); this.newest = Math.max(this.newest, p.seq); return p; } };
     }
     this.lost = this.gone.then((why) => new Error(why === "shutdown" ? "The machine was shut down." : why || "The machine ended."));
     void this.lost.then(() => this.ended.abort());
@@ -104,10 +107,12 @@ export class DesktopJob extends Work {
   setMode(mode: Parameters<Work["setMode"]>[0], why = "") { if (!this.real) super.setMode(mode, why); }
   /** The connection to a real computer is gone. The job waits, and nothing is sent again by itself: a step whose effect no picture has shown yet counts as unclear. */
   private dropped(why: string) {
-    if (this.over || this.offline) return;
-    this.offline = why; if (this.state.status === "open") return this.stop();
+    if (this.over) return; this.cuts++;
+    if (this.offline) { this.offline = why; return; }      // while it was coming back
+    this.offline = why; this.round++; if (this.state.status === "open") return this.stop();
     if (this.state.status === "starting") return;          // the next picture fails, and the job with it
-    if (this.unseen && !this.half) this.half = nobodyKnows(this.going = this.unseen.did);
+    const u = this.unseen, open = [u && (this.newest <= u.seq || performance.now() - u.at < 2000) ? u.did : "", this.flying].filter((d, i, all) => d && all.indexOf(d) === i);
+    if (open.length && !this.half) this.half = nobodyKnows(this.going = open.join(", then: "));
     const notice = `${why} The computer keeps running. Continue connects again.`;
     if (this.back) { this.typed = []; this.held = null; this.letGo(); return this.set({ status: "paused", ask: null, help: "", notice }); }
     if (this.wanted === "takeover") this.wanted = null;    // there is nothing to take over any more
@@ -118,14 +123,19 @@ export class DesktopJob extends Work {
     if (this.linking) return false;
     this.linking = true; this.set({ notice: "Connecting again…" });
     try {
-      await this.machine.link!.again(); this.offline = ""; this.unseen = null;
-      const p = await this.machine.frame(); if (this.over) return false;
-      this.size = p; this.show(p, null); this.set({ notice: LOOK }); return true;
+      await this.machine.link!.again(); const { cuts } = this, p = await this.machine.frame(); if (this.over) return false;
+      if (cuts !== this.cuts) throw new Error(this.offline);
+      this.offline = ""; this.unseen = null; this.backAt = performance.now(); this.size = p; this.show(p, null); this.set({ notice: LOOK }); return true;
     } catch (e) { this.offline = (e as Error).message; if (!this.over) this.set({ notice: `${this.offline} Continue tries again.` }); return false; }
     finally { this.linking = false; }
   }
-  resume() { if (!this.offline) return super.resume(); if (!this.over && this.state.status === "paused") void this.reconnect(); }
+  /** Until the screen is back, Continue only connects. A second click right after the first one is not meant for what is seen by then. */
+  resume() {
+    if (this.offline) { if (!this.over && this.state.status === "paused") void this.reconnect(); return; }
+    if (performance.now() - this.backAt > 1000) super.resume();
+  }
   take() { if (!this.offline) return super.take(); if (!this.over && this.state.status === "paused") void this.reconnect().then((ok) => { if (ok && this.state.status === "paused") super.take(); }); }
+  protected async settle() { if (this.real) await this.machine.release().catch(() => {}); }      // what fails here has also lost the connection
   inputLost(notice?: string) { if (!this.offline) super.inputLost(notice); }
 
   /** Up when something is written on the screen and stands still. A machine without any text is given to the agent after a while too. */
@@ -212,6 +222,8 @@ export class DesktopJob extends Work {
     const several = presses(line); if (several) return this.each(several, gone);
     let s = readStep(line);
     if (typeof s === "string") return this.miss(s);
+    // On a real computer each Enter and each Tab is a step of its own: it can send something, or lead to another field.
+    if (this.real && s.act?.do === "type" && /[\n\t]/.test(s.act.text)) { const c = COMPOSED.exec(s.act.text); return c ? this.miss(`“${c[0]}” cannot be typed here: ${ONLY_US}.`) : this.each(s.act.text.split(/([\n\t])/).filter(Boolean).map((t) => (t === "\n" ? "press enter" : t === "\t" ? "press tab" : `type "${t.replace(/["\\]/g, "\\$&")}"`)), gone); }
     if (s.ms) await this.rest(s.ms, gone);
     if (s.look) { this.old = null; const p = await this.rest(800, gone, 250); this.brain.look(p, await this.text(p)); }
     if (s.expect) {
@@ -266,6 +278,7 @@ export class DesktopJob extends Work {
       else {
         let events = s.events;
         if ((s.count ?? 1) > 1) {                          // several clicks in a row: the pointer goes first, and if that opens something, none follows
+          if (this.real) this.going = `Began: ${told(s, l)}`;
           if (!await this.out([events[0]], before)) return unsent(); events = events.slice(1);
           const other = await this.other(before, seen, await this.machine.frame(), s);
           if (gone()) return "stopped"; if (other) return this.miss(`The screen changed before the click: ${other}.`);
@@ -387,10 +400,11 @@ export class DesktopJob extends Work {
   /** Every input goes out here, for a screen of the size it was meant for. False: the guest has changed that by now, and nothing was pressed, or only a part of it: `partly`. */
   private partly = false;
   private async out(events: HostInput[], on: ScreenSize) {
-    this.leaving = true;
+    this.leaving = true; if (this.real) this.flying = this.going;
     // Any other error means that nobody knows whether it arrived: `leaving` stays. The job ends with that, or the person looks first. An instruction does not answer it.
-    try { await this.machine.input(events, on); if (this.real && this.going) this.unseen = { seq: this.newest, did: this.going }; this.leaving = false; this.tapped = performance.now(); return true; }
-    catch (e) { this.partly = !!(e as { partial?: boolean }).partial; if (!this.partly && (e as Error).message !== RESIZED) { if (this.going) this.half = nobodyKnows(this.going); throw e; } this.leaving = false; this.letLoose(); return false; }
+    try { await this.machine.input(events, on); if (this.real && this.going) this.unseen = { seq: this.newest, at: performance.now(), did: this.going }; this.leaving = false; this.tapped = performance.now(); return true; }
+    catch (e) { this.partly = !!(e as { partial?: boolean }).partial; if (!this.partly && (e as Error).message !== RESIZED) { if (this.going && !(this.real && this.half)) this.half = nobodyKnows(this.going); throw e; } this.leaving = false; this.letLoose(); return false; }
+    finally { this.flying = ""; }
   }
   private inside([x, y]: [number, number]) { return x >= 0 && y >= 0 && x < this.size.width && y < this.size.height; }
   /** With `there` it waits for that, as long as something moves: a big program may take ten seconds, and a screen that has reacted and then stands still for two, or for three without any reaction, will not change by itself.
@@ -462,8 +476,8 @@ export class DesktopJob extends Work {
   protected async pass(events: Input[]) {
     // What came before a pasted text goes out in any case.
     const from = events.findLastIndex((e) => this.asks.has(e)); if (from > 0) { const lost = this.missed; await this.pass(events.slice(0, from)); if (!this.back || lost !== this.missed) return; events = events.slice(from); }
-    const picture = await this.machine.frame(), { width, height } = picture, out: HostInput[] = [];
-    const put = async (list: HostInput[]) => { if (this.over) { this.letLoose(); return false; } if (list.length) await this.machine.input(list, { width, height }); this.tapped = performance.now(); return true; };
+    const picture = await this.machine.frame(), { width, height } = picture, on = this.real ? picture : { width, height }, out: HostInput[] = [];
+    const put = async (list: HostInput[]) => { if (this.over) { this.letLoose(); return false; } if (list.length) await this.machine.input(list, on); this.tapped = performance.now(); return true; };
     // Keys and clicks after which the text may go somewhere else.
     const leaves = (e: Input) => e.t === "down" || e.t === "key" && e.down && ((e.mods & 1) > 0 || (e.mods & 2 ? !WITH_CTRL.test(e.key) : !(e.text >= " ") && !STAYS.test(e.key)));
     try {

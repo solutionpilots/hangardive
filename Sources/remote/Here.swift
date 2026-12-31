@@ -6,8 +6,11 @@ enum Here {
     /// These show the screen of the Mac they run on. launchd listens for the first two until somebody connects.
     static let mirrors = ["screensharingd", "launchd", "ARDAgent", "AppleVNCServer", "OSXvnc-server", "Vine Server"]
 
-    static func check(_ line: Line, _ port: Int) throws {
-        guard let peer = address(line.fd), own().contains(peer) || peer.hasPrefix("127.") || peer == "::1" else { return }
+    /// `local`: the person was told that the address is on this Mac, so it has to be.
+    static func check(_ line: Line, _ port: Int, local: Bool) throws {
+        let peer = address(line.fd), loop = peer.map { $0.hasPrefix("127.") || $0 == "::1" } ?? false
+        if local && !loop { throw Fail("unreachable", "This address does not lead to this Mac itself. Enter the address of the other computer.") }
+        guard let peer, loop || own().contains(peer) else { return }
         if let name = listener(peer, port, tables()), mirrors.contains(where: { name.hasPrefix($0) || $0.hasPrefix(name) && name.count > 6 }) {
             throw Fail("this-mac", "This is the screen of the Mac that HangarDive runs on. It cannot control itself.")
         }

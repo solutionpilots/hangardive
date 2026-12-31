@@ -13,7 +13,9 @@ private struct Request: Decodable {
     var waitMs, width, height, port: Int?
     var host, password: String?
     var held: Held?
-    enum CodingKeys: String, CodingKey { case id, command = "do", events, after, waitMs, width, height, port, host, password, held }
+    var on: UInt32?                                          // the picture an input is meant for
+    var fresh, local: Bool?
+    enum CodingKeys: String, CodingKey { case id, command = "do", events, after, waitMs, width, height, port, host, password, held, on, fresh, local }
 }
 
 private enum Wire {
@@ -59,7 +61,9 @@ private final class Remote {
     private let rfb: Rfb, hand: Hand
     private let state = NSCondition()
     // Under `state`: the newest whole picture, and the size the screen has right now.
-    private var shown: Canvas, seq: UInt32 = 0, size: (Int, Int), stop = 0, ending = false, lost = false
+    private var shown: Canvas, seq: UInt32 = 0, size: (Int, Int), covered = 0, stop = 0, ending = false, lost = false
+    // The first picture of the screen as it is laid out now. nil: it has just got another size, and nobody has seen it yet. Nothing goes out for an older one.
+    private var layout: UInt32? = 1
     private let drawing = NSLock()
     private var jpeg: (seq: UInt32, data: Data, width: Int, height: Int)?, told = (0, 0)
     private let inputs = DispatchQueue(label: "inputs"), pictures = DispatchQueue(label: "pictures", attributes: .concurrent)
@@ -67,28 +71,25 @@ private final class Remote {
     init(_ r: Request) throws {
         guard let host = r.host, let port = r.port, let password = r.password, (1...65535).contains(port) else { throw Fail("input", "Missing address.") }
         let line = try Line.open(host, port)
-        try Here.check(line, port)
+        try Here.check(line, port, local: r.local ?? false)
         rfb = try Rfb(line)
         try rfb.greet(password)
         while try !rfb.update() {}                          // the first whole picture
-        line.patience(0)
         hand = Hand { try line.write($0) }
         shown = rfb.canvas; seq = 1; size = (shown.width, shown.height)
-        if let held = r.held { try hand.take(held) }
+        rfb.resized = { [unowned self] w, h in state.lock(); size = (w, h); layout = nil; state.broadcast(); state.unlock() }
     }
 
     func start() {
         Thread.detachNewThread { [self] in
-            var late = false
             do {
                 while true {
-                    let began = ContinuousClock.now, changed = try rfb.update()
+                    let began = ContinuousClock.now, was = (rfb.canvas.width, rfb.canvas.height), changed = try rfb.update()
                     let c = rfb.canvas
                     state.lock()
-                    let resized = c.width != size.0 || c.height != size.1
-                    size = (c.width, c.height)
+                    covered = rfb.covered
                     // Right after a new size the picture is still empty. It comes with the next update.
-                    if resized { late = true } else if changed || late { late = false; shown = c; seq &+= 1 }
+                    if was == (c.width, c.height), changed || layout == nil { shown = c; seq &+= 1; if layout == nil { layout = seq } }
                     state.broadcast()
                     state.unlock()
                     // A film on the other screen must not fill the network: 30 pictures a second are enough.
@@ -109,7 +110,7 @@ private final class Remote {
         rfb.line.close()
         guard first else { return }
         inputs.async { [self] in                             // after the step on its way has its answer
-            let held = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(hand.held))) ?? [:]
+            let held = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(hand.open))) ?? [:]
             Wire.json(["event": "dropped", "why": String(describing: e), "held": held])
             exit(1)
         }
@@ -121,12 +122,37 @@ private final class Remote {
         case "input": state.lock(); let mine = stop; state.unlock(); inputs.async { self.input(r, mine) }
         case "release":
             state.lock(); stop += 1; state.broadcast(); state.unlock()
-            inputs.async { do { try self.hand.release(); Wire.json(["id": r.id, "ok": true]) } catch { Wire.no(r.id, error); self.drop(error) } }
+            inputs.async { [self] in
+                do {
+                    if let held = r.held { try hand.take(held) } else { try hand.release() }
+                    guard rfb.line.arrived(within: 5000, unless: isEnding) else { throw Fail("lost", "The connection to the computer was lost.") }
+                    hand.landed()
+                    Wire.json(["id": r.id, "ok": true])
+                } catch { Wire.no(r.id, error); drop(error) }
+            }
         default: Wire.no(r.id, Fail("input", "Unknown command."))
         }
     }
 
+    private func isEnding() -> Bool { state.lock(); defer { state.unlock() }; return ending }
+
+    /// Asks for the whole screen as it is now. Twice, as the first answer may have been on its way already.
+    private func renew() -> Bool {
+        let end = Date(timeIntervalSinceNow: 5)
+        for _ in 0..<2 {
+            state.lock(); let (w, h) = size, need = covered + w * h; state.unlock()
+            guard (try? rfb.ask(all: true, w, h)) != nil else { return false }
+            state.lock()
+            while !lost, !ending, covered < need || layout == nil, Date() < end { state.wait(until: end) }
+            let ok = covered >= need && layout != nil
+            state.unlock()
+            guard ok else { return false }
+        }
+        return true
+    }
+
     private func frame(_ r: Request) {
+        if r.fresh == true, !renew() { return Wire.no(r.id, Fail("server", "The computer does not send a new picture, so HangarDive cannot check that it is not this Mac.")) }
         let end = Date(timeIntervalSinceNow: Double(min(60_000, max(0, r.waitMs ?? 0))) / 1000)
         state.lock()
         while !lost, !ending, r.after == seq, Date() < end { state.wait(until: end) }
@@ -175,31 +201,36 @@ private final class Remote {
         func now() throws -> (Int, Int) { state.lock(); defer { state.unlock() }; if lost { throw Fail("lost", "The connection to the computer was lost.") }; if ending || stop != mine { throw Cancelled() }; return size }
         do {
             guard let events = r.events, let w = r.width, let h = r.height else { throw Fail("input", "Missing input.") }
-            func full() throws -> (Int, Int) { let s = try now(); guard fitting(s.0, s.1) == (w, h) else { throw Resized() }; return s }
-            _ = try now()
-            if events.contains(where: { ["move", "down", "up", "wheel"].contains($0.t) }) { _ = try full() }
+            func full() throws -> (Int, Int) {
+                let s = try now()
+                state.lock(); let first = layout; state.unlock()
+                guard let first, r.on.map({ $0 >= first }) ?? true, fitting(s.0, s.1) == (w, h) else { throw Resized() }
+                return s
+            }
+            _ = try full()
             try Hand.check(events, w, h)
             for e in events {
                 _ = try now()
                 switch e.t {
                 case "text":
                     let shift = hand.held.keys.contains("shift")
-                    for c in e.text! { _ = try now(); sent = true; try hand.type(c); usleep(2000) }
+                    for c in e.text! { _ = try full(); sent = true; try hand.type(c); usleep(2000) }
                     try hand.key("shift", shift)
-                case "key": sent = true; try hand.key(e.key!.lowercased(), e.down!); usleep(2000)
+                case "key": _ = try full(); sent = true; try hand.key(e.key!.lowercased(), e.down!); usleep(2000)
                 case "pause":
                     let end = Date(timeIntervalSinceNow: Double(e.ms!) / 1000)
                     state.lock(); while !lost, !ending, stop == mine, Date() < end { state.wait(until: end) }; state.unlock()
                     _ = try now()
                 default:
-                    let s = try full()
+                    let s = try full(), x = Int((Double(e.x!) + 0.5) * Double(s.0) / Double(w)), y = Int((Double(e.y!) + 0.5) * Double(s.1) / Double(h))
                     sent = true
-                    try hand.move(Int((Double(e.x!) + 0.5) * Double(s.0) / Double(w)), Int((Double(e.y!) + 0.5) * Double(s.1) / Double(h)))
+                    if e.t == "down" || e.t == "up" { try hand.button(e.button!, e.t == "down", x, y); continue }
+                    try hand.move(x, y)
                     if e.t == "wheel" { try hand.wheel(e.dx!, e.dy!) { _ = try full(); usleep(5000) } }
-                    else if e.t != "move" { try hand.button(e.button!, e.t == "down") }
                 }
             }
-            guard rfb.line.arrived(within: 5000) else { throw Fail("lost", "The connection to the computer was lost.") }
+            guard rfb.line.arrived(within: 5000, unless: isEnding) else { throw Fail("lost", "The connection to the computer was lost.") }
+            hand.landed()
             Wire.json(["id": r.id, "ok": true])
         } catch {
             if error is Resized { try? hand.release() }
