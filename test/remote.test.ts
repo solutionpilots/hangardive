@@ -36,7 +36,7 @@ test("says what is wrong, and never sends the password to a computer that wants 
   await fails({ with: "wrong" }, /password is wrong.*8th character/);
   await fails({ version: "RFB 003.003\n", with: "wrong" }, /password is wrong/);
   await fails({ kinds: [1] }, /without a password/);
-  await fails({ kinds: [30, 33, 99] }, /classic VNC password.*a Mac account \(30\), a Mac account \(33\), number 99/);
+  await fails({ kinds: [30, 33, 99] }, /classic VNC password.*It offers: a Mac account, one that HangarDive does not know\.$/);
   await fails({ refuse: "Too many \u001b[31mtries\u202e" }, /refused the connection, because there were too many tries/);
   await fails({ with: "wrong", denied: "Too many authentication failures" }, /too many tries. Wait a little/);
   await fails({ greeting: Buffer.from("HTTP/1.1 400 Bad\r\n\r\n") }, /not a VNC server/);
@@ -49,6 +49,10 @@ test("what a computer writes when it refuses is not passed on: it may hold a pas
   for (const version of ["RFB 003.003\n", "RFB 003.007\n", "RFB 003.008\n"]) for (const o of [{ refuse: "secret12 is not allowed" }, { refuse: "Too many tries with secret12" }, { with: "typed-it", denied: "typed-it is wrong, it is secret12" }, { with: "typed-it", denied: "Too many failures: typed-it, not secret12" }]) {
     const { c } = await meet({ version, ...o }), said = [await c.frame().then(() => "", (e) => e.message), await c.link.checked.then(() => "", (e) => e.message), await c.gone];
     for (const s of said) { assert.match(s, /refused|password is wrong/); assert.doesNotMatch(s, /secret|typed/, version); }
+  }
+  // A password of digits could stand in any number the computer sends.
+  for (const o of [{ version: "RFB 003.003\n", kinds: [19283746] }, { kinds: [192, 83, 74, 30] }, { encoding: 19283746 }, { width: 19283, height: 7465 }]) {
+    const { c } = await meet(o); for (const s of [await c.frame().then(() => "", (e) => e.message), await c.gone]) { assert.match(s, /does not know|cannot use/); assert.doesNotMatch(s, /\d/); }
   }
 });
 test("the program that listens on this Mac is found by address, port and kind, so that a tunnel is not taken for the Mac's own screen", async () => {
@@ -67,7 +71,7 @@ test("a password with more than 8 characters counts as its first 8", async () =>
 test("a computer that sends nonsense is left, without a crash", async () => {
   await fails({ badRectangle: true }, /outside its screen/);
   await fails({ width: 60000, height: 60000 }, /size that HangarDive cannot use/);
-  for (const [bytes, why] of [[[9], /does not know/], [[3, 0, 0, 0, 255, 255, 255, 255], /does not know/], [[0, 0, 0, 1, 0, 0, 0, 0, 0, 10, 0, 10, 0, 0, 0, 16, 0, 0, 0, 4, 1, 2, 3, 4], /cannot be read/], [[0, 0, 0, 1, 0, 0, 0, 0, 0, 10, 0, 10, 0, 0, 0, 7], /way that HangarDive does not know \(7\)/]] as [number[], RegExp][]) {
+  for (const [bytes, why] of [[[9], /does not know/], [[3, 0, 0, 0, 255, 255, 255, 255], /does not know/], [[0, 0, 0, 1, 0, 0, 0, 0, 0, 10, 0, 10, 0, 0, 0, 16, 0, 0, 0, 4, 1, 2, 3, 4], /cannot be read/], [[0, 0, 0, 1, 0, 0, 0, 0, 0, 10, 0, 10, 0, 0, 0, 7], /way that HangarDive does not know\.$/]] as [number[], RegExp][]) {
     const { server, c } = await meet(); await c.link.checked; let said = ""; c.link.dropped((w) => { said = w; });
     server.write(Buffer.from(bytes)); await until(() => !!said); assert.match(said, why); c.end(); await c.gone;
   }

@@ -20,12 +20,15 @@ const GONE = "HangarDive was closed or the Mac was asleep at that time.", SLEPT 
 export function scheduler(dir: string, crypt: Crypt, doors: Doors, now: () => number = () => Date.now()) {
   const file = join(dir, "schedules");
   /** `watching`: since when the app is there and the Mac awake. */
-  let watching = now(), asleep = false, slept = 0, known: { good: Schedule[]; other: unknown[] } | null = null, turn: Promise<unknown> = Promise.resolve(), open = 0;
+  let watching = now(), asleep = false, slept = 0, known: { good: Schedule[]; other: unknown[] } | null = null, turn: Promise<unknown> = Promise.resolve();
   /** How often the Mac has fallen asleep, and how often for more than a few minutes. */
   let naps = 0, nights = 0;
   /** `began`: the two counts when the run of a schedule began to line up. `behind`: another job was in its way, so it may start late. `changing`: the person is changing it right now. */
   const began = new Map<string, [number, number]>(), behind = new Set<string>(), changing = new Map<string, number>(), blocked = new Map<string, string>();
-  function inLine<T>(f: () => Promise<T>): Promise<T> { open++; const done = turn.then(f); turn = done.catch(() => {}).then(() => { open--; }); return done; }
+  /** Changes on their way to the disk, from the moment they are asked for. */
+  const coming = new Set<Promise<unknown>>();
+  function track<T>(p: Promise<T>): Promise<T> { const end = p.catch(() => {}).then(() => { coming.delete(end); }); coming.add(end); return p; }
+  function inLine<T>(f: () => Promise<T>): Promise<T> { const done = track(turn.then(f)); turn = done.catch(() => {}); return done; }
   const mark = (ids: string[], n: number) => ids.forEach((id) => changing.set(id, (changing.get(id) ?? 0) + n));
   /** A change by the person. While it is being written, no job of this schedule is made. */
   const change = <T>(id: string, f: () => Promise<T>) => { mark([id], 1); return inLine(f).finally(() => mark([id], -1)); };
@@ -214,16 +217,18 @@ export function scheduler(dir: string, crypt: Crypt, doors: Doors, now: () => nu
     /** `act` saves or deletes a template: what then is no longer what the person confirmed stops right away, and until that is known no job of it is made. */
     recheck: (template: string, act: () => Promise<unknown> = async () => {}) => {
       const its = (known?.good ?? []).filter((s) => s.template === template).map((s) => s.id); mark(its, 1);
-      return act().then(() => inLine(async () => {
+      return track(act().then(() => inLine(async () => {
         let all: Schedule[]; try { all = (await read()).good; } catch { return; }
         for (const s of all) if (s.template === template && !s.stopped) { const why = await doors.check(s); if (why) await halt(s.id, why); }
-      })).finally(() => mark(its, -1));
+      })).finally(() => mark(its, -1)));
     },
     /** As it is at this moment, for the person's press. */
     now: (id: string) => known?.good.find((s) => s.id === id),
     /** Once nothing is being written any more. */
-    idle: async () => { while (open) await turn; },
-    writing: () => open > 0,
+    idle: async () => { while (coming.size) await Promise.all(coming); },
+    writing: () => coming.size > 0,
+    /** The app does not quit before this is through, or before it has waited long enough. */
+    track,
   };
   return api;
 }

@@ -100,10 +100,10 @@ test("held files follow the list of jobs: gone ones are shown as gone, saving wr
     return { line: host, gone: new Promise<void>((r) => (gone = r)), end: () => { host.destroy(); gone(); } };
   };
   await call("start", "pay"); await until(async () => (await now()).status === "waiting" && (await now()).files?.length === 2);
-  const running = await now(), [first, second] = running.files, entry = async () => (await jobList(copied(), crypt).load()).jobs.find((j) => j.id === running.id)!.files!;
+  const running = await now(), [first, second] = running.files, entry = async () => { const to = copied(); try { return (await jobList(to, crypt).load()).jobs.find((j) => j.id === running.id)?.files ?? []; } finally { rmSync(to, { recursive: true }); } };
   // Read from a copy, as after a crash: a start of the app changes what it finds.
   const copied = () => { const to = mkdtempSync(join(tmpdir(), "crash-")); for (const n of readdirSync(data)) if (n.startsWith("jobs")) cpSync(join(data, n), join(to, n)); return to; };
-  await until(async () => (await entry())?.length === 2);
+  await until(async () => (await entry()).length === 2);
   refused = true; assert.match(await call("save-files", running.id, first.id), /Saved to/); refused = false;
   assert.deepEqual([(await entry())[0].saved, existsSync(held(first.id))], [undefined, true], "what is not written as saved is still held");
   assert.match(await call("save-files", running.id, second.id), /Saved to/); await until(() => !existsSync(held(second.id)));

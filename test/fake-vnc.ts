@@ -4,7 +4,7 @@ import { createServer, type AddressInfo, type Socket } from "node:net";
 import { constants, createDeflate } from "node:zlib";
 
 export type Heard = { key: number; down: boolean } | { x: number; y: number; mask: number };
-export type FakeOptions = { version?: string; kinds?: number[]; password?: string; width?: number; height?: number; zrle?: boolean; refuse?: string; denied?: string; greeting?: Buffer; silent?: boolean; badRectangle?: boolean };
+export type FakeOptions = { version?: string; kinds?: number[]; password?: string; width?: number; height?: number; zrle?: boolean; refuse?: string; denied?: string; greeting?: Buffer; silent?: boolean; badRectangle?: boolean; encoding?: number };
 const u16 = (...n: number[]) => { const b = Buffer.alloc(n.length * 2); n.forEach((x, i) => b.writeUInt16BE(x, i * 2)); return b; }, u32 = (n: number) => { const b = Buffer.alloc(4); b.writeInt32BE(n | 0); return b; }, text = (t: string) => Buffer.concat([u32(Buffer.byteLength(t)), Buffer.from(t)]);
 /** DES with the bits of each byte turned round. Node only has the triple one, which with three times the same key is the same. */
 export function answer(challenge: Buffer, password: string) {
@@ -40,7 +40,7 @@ export async function fakeVnc(o: FakeOptions = {}) {
       if (all && half) { const one = Buffer.concat([u16(0, 0, width, height / 2), u32(0), pixels(width, height / 2)]); return void s.write(Buffer.concat([Buffer.from([0, 0]), u16(2), one, one])); }
       drawn = colour; const w = o.badRectangle ? width + 1 : width;
       if (!o.zrle) {
-        const all = Buffer.concat([Buffer.from([0, 0]), u16(1), u16(0, 0, w, height), u32(0), pixels(w, height)]), n = stuck ? all.length >> 1 : all.length;
+        const all = Buffer.concat([Buffer.from([0, 0]), u16(1), u16(0, 0, w, height), u32(o.encoding ?? 0), pixels(w, height)]), n = stuck ? all.length >> 1 : all.length;
         s.write(all.subarray(0, n)); if (stuck) finish = () => { s.write(all.subarray(n)); }; return;
       }
       const c = Buffer.from([colour & 255, colour >> 8 & 255, colour >> 16 & 255]), tiles: Buffer[] = [];

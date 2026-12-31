@@ -10,7 +10,7 @@ struct Canvas {
     private(set) var changed = false
     static let most = 16384, area = 24_000_000      // a 6K display has 20 million
 
-    static func fits(_ w: Int, _ h: Int) throws { guard w > 0, h > 0, w <= most, h <= most, w * h <= area else { throw Fail("server", "The screen of this computer has a size that HangarDive cannot use: \(w) by \(h).") } }
+    static func fits(_ w: Int, _ h: Int) throws { guard w > 0, h > 0, w <= most, h <= most, w * h <= area else { throw Fail("server", "The screen of this computer has a size that HangarDive cannot use.") } }
     mutating func resize(_ w: Int, _ h: Int) throws {
         try Self.fits(w, h)
         if w == width && h == height { return }
@@ -157,7 +157,8 @@ enum Zrle {
 
 enum Secret {
     static let kinds: [Int: String] = [1: "no password at all", 2: "VNC password", 5: "RA2", 6: "RA2ne", 13: "RealVNC RSA-AES", 16: "Tight", 17: "UltraVNC", 18: "TLS", 19: "VeNCrypt", 20: "SASL", 22: "xvp", 30: "a Mac account", 33: "a Mac account", 35: "a Mac account", 36: "a Mac account", 113: "MS-Logon", 129: "RSA-AES-256"]
-    static func name(_ kind: Int) -> String { kinds[kind].map { "\($0) (\(kind))" } ?? "number \(kind)" }
+    /// Each name once and in a fixed order, and no number: whatever the other computer chooses could be its password.
+    static func names(_ offered: [Int]) -> String { Set(offered.map { kinds[$0] ?? "one that HangarDive does not know" }).sorted().joined(separator: ", ") }
     /// The 16 bytes of the computer, encrypted with the password. VNC turns the bits of each byte of the key round and uses 8 characters at most.
     static func answer(_ challenge: [UInt8], _ password: String) -> [UInt8] {
         var key = Array(password.utf8.prefix(8)); key += [UInt8](repeating: 0, count: 8 - key.count)
@@ -196,7 +197,7 @@ final class Rfb {
     private var others = (count: 0, bytes: 0)                // messages without a picture, since the last one with it
     init(_ line: Line) throws { self.line = line; unpacker = try Unpacker(line) }
 
-    /// The reason the other computer gives is only looked at and never passed on: it may hold a password, also one that nobody here knows, and what the app says about a lost connection stays with the job.
+    /// The reason the other computer gives is only looked at and never passed on, and no number of it either: it may hold a password, also one that nobody here knows, and what the app says about a lost connection stays with the job.
     private func tooMany() -> Bool {
         guard let n = try? line.u32(), n > 0, n <= 65536, let b = try? line.read(n) else { return false }
         return String(decoding: b.prefix(500), as: UTF8.self).contains(#/too many .*(fail|tries|attempt|login|auth|error)/#.ignoresCase())
@@ -214,7 +215,7 @@ final class Rfb {
         if kinds.isEmpty { throw Fail("refused", tooMany() ? "The computer refused the connection, because there were too many tries. Wait a little." : "The computer refused the connection. Its VNC settings or its log may say why.") }
         guard kinds.contains(2) else {
             throw Fail("security", kinds == [1] ? "This computer lets everybody in without a password. HangarDive does not connect to it. Set a VNC password there."
-                : "This computer does not offer the classic VNC password, the only way HangarDive can sign in. It offers: \(kinds.prefix(12).map(Secret.name).joined(separator: ", ")).")
+                : "This computer does not offer the classic VNC password, the only way HangarDive can sign in. It offers: \(Secret.names(kinds)).")
         }
         if v > 3 { try line.write([2]) }
         try line.write(Secret.answer(try line.read(16), password))
@@ -313,7 +314,7 @@ final class Rfb {
             unpacker.begin(n)
             try Zrle.draw(unpacker, x, y, w, h, &canvas)
             try costs(unpacker.made / 4); cover.add(x, y, w, h)
-        default: throw Fail("server", "The computer sends its picture in a way that HangarDive does not know (\(kind)).")
+        default: throw Fail("server", "The computer sends its picture in a way that HangarDive does not know.")
         }
     }
 }

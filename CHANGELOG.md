@@ -14,9 +14,9 @@
 - You can speak a job or an instruction: a button at the field records, and the words appear there for you to send. Choose under Settings, Voice: Parakeet on this Mac (a 483 MB download), Apple's recognition (macOS 26), or a provider such as OpenAI or OpenRouter, after the app has asked. A list of words helps with names.
 - On a connected computer the agent no longer takes a text for still being there while the next picture is on its way
 - If a machine sends no picture any more, or the text recognition gives no answer, the job pauses after a while and says so. Before, it waited until you pressed Stop
-- If a connected computer refuses the connection, what it writes as the reason is no longer shown, as it can hold its VNC password. Before, that went into the outcome of the job
-- A schedule that you pause, change or delete right before you quit HangarDive is saved before it closes
-- If a file is saved while its job runs and that cannot be noted in the list, the app keeps its own copy, so after a crash the file can still be saved
+- If a connected computer refuses the connection, HangarDive says so in its own words. What the computer wrote as the reason, which can hold its VNC password, went into the outcome of the job before
+- If you pause, change or delete a schedule right before you quit, HangarDive waits up to three seconds until that is saved. Before, it could close at once and the change was lost
+- If a file is saved while its job runs and that cannot be noted in the list, the app keeps its own copy. Before, a file could be listed as not saved after a crash and be gone
 
 ## 0.4.0 (2026-12-31)
 

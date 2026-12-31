@@ -683,12 +683,12 @@ function scheduleChannels() {
     catch (e) { return { list: [], problem: (e as Error).message }; }
   });
   handle("schedule-preview", async (x: unknown) => { const { job, text, shown } = await preview(x); return { job, text, shown }; });
-  handle("schedule-save", async (x: unknown, shown: unknown) => {
+  handle("schedule-save", (x: unknown, shown: unknown) => schedules.track((async () => {
     const p = await preview(x);
     if (p.shown !== shown) throw new Error("The template, the models or what the job may do changed meanwhile. Look at it again.");
     if (p.unasked && !(await present(place, "confirm what a schedule does without asking", AbortSignal.timeout(120000)))) throw new Error("Not confirmed, so nothing was saved.");
     await schedules.save(p.entry, p.agreed);
-  });
+  })()));
   handle("schedule-pause", (id: unknown, on: unknown) => schedules.pause(String(id), on === true));
   handle("schedule-remove", (id: unknown) => schedules.remove(String(id)));
   handle("schedule-run", (id: unknown) => schedules.runNow(String(id)));
@@ -852,6 +852,8 @@ else {
   const stayed = () => { leaving = false; if (loggingOut) { loggingOut = false; void next(); } };
   app.on("browser-window-focus", stayed);
   app.on("will-quit", () => { void stopBuilding(); bridge?.close(); });
+  /** Also what is asked for while it waits. */
+  const written = async () => { while (saving || schedules.writing()) await Promise.all([saving, schedules.idle()]); };
   app.on("before-quit", (e) => {
     voice?.cancel();      // nothing is sent once the app is on its way out
     if (!leaving && !closing && queue.list.length) { e.preventDefault(); void sureToQuit(); return; }
@@ -862,7 +864,7 @@ else {
     quitting = true;
     const running = busy() ? job : null;
     running?.stop(); computers?.close();
-    void Promise.all([running?.finished, desk.close(), stopBuilding()]).then(() => Promise.race([Promise.all([saving, schedules.idle()]), new Promise((r) => setTimeout(r, 3000))])).finally(() => { done = true; app.quit(); });
+    void Promise.all([running?.finished, desk.close(), stopBuilding()]).then(() => Promise.race([written(), new Promise((r) => setTimeout(r, 3000))])).finally(() => { done = true; app.quit(); });
   });
   void app.whenReady().then(() => {
     const drawn = nativeImage.createFromPath(join(root, "assets/menuTemplate.png")); drawn.setTemplateImage(true);     // black on clear, macOS colours it
