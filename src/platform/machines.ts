@@ -512,13 +512,24 @@ export class Machines {
   lease(id: string, signal?: AbortSignal): Promise<Lease> {
     return this.track((signal) => this.prepare(id, signal), signal);
   }
-  private async prepare(id: string, signal: AbortSignal): Promise<Lease> {
-    const m = this.read(id);
-    if (this.used(id) === "setup") throw new Error("This machine is being set up. Shut it down in its window first.");
+  /** Why no job can have this machine at the moment, or "". `room`: a job on it is about to make room. */
+  taken(id: string, room = false): string {
+    const m = this.read(id), used = this.used(id);
+    return used === "setup" ? "This machine is being set up. Shut it down in its window first." : used && m.after === "keep" && !room ? "A job is using this machine." : "";
+  }
+  /** Throws a sentence if no job can start on this machine as it is. Only looks. */
+  check(id: string) { this.fit(this.read(id)); }
+  private fit(m: Stored) {
+    const { id } = m;
     if (m.os !== "linux") throw new Error("Only Linux machines start so far.");
     if (existsSync(join(this.folder, id, "install.iso"))) throw new Error(`“${m.name}” still has its installation disk in. Install the system with “Set Up”, then take the disk out.`);
     if (blank(this.state(id))) throw new Error(`No system is installed on “${m.name}” yet. Attach an installation disk and install it with “Set Up”.`);
     this.options(m, "");                                    // fails here, not in the middle of the job
+  }
+  private async prepare(id: string, signal: AbortSignal): Promise<Lease> {
+    const m = this.read(id);
+    if (this.used(id) === "setup") throw new Error(this.taken(id));
+    this.fit(m);
     let disk: string, begin = () => {}, release: (why: string | null) => void, trouble: ReturnType<Lease["trouble"]> = "";
     if (m.after === "keep") {
       this.lock(id, "job");

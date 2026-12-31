@@ -199,8 +199,8 @@ export async function unlock(name: string, page: string, reason: string, signal:
 }
 function keep(id: string, secret: Secret) { lock(); opened = { id, secret, until: Date.now() + 180000 }; shut = setTimeout(lock, 180000); }
 const held = (s: Secret): Part[] => (["user", "password", "code"] as const).filter((p) => s[p]);
-/** A program may hand over jobs with the models the person agreed to, as long as the browser reaches nothing it did not reach then. Without a note of that it was the public web. */
-export const isAllowed = (who: Caller, agreed: string) => more.clients.some((c) => isClient(who)(c) && c.agreed === agreed && !widens(c.reach === undefined ? savedReach({ more: {} }) : readReach(c.reach), more.browser, true));
+/** A program may hand over jobs with the models the person agreed to, as long as the browser reaches nothing it did not reach then. Without a note of that it was the public web. `agreed` null: with any models, for when none are chosen now. */
+export const isAllowed = (who: Caller, agreed: string | null) => more.clients.some((c) => isClient(who)(c) && (agreed === null ? !!c.agreed : c.agreed === agreed) && !widens(c.reach === undefined ? savedReach({ more: {} }) : readReach(c.reach), more.browser, true));
 /** `reach`: what the person was shown. */
 export const allowClient = (who: Caller, agreed: string, reach: Reach) => inTurn(() => { if (!who.id || more.links.some((l) => l.id === who.id)) save(settings, keys, { ...more, clients: [...more.clients.filter((c) => !isClient(who)(c)), { name: who.name, ...(who.id ? { id: who.id } : {}), agreed, reach }] }); })();
 /** The same for a workspace the person had opened to this program. */
@@ -336,11 +336,17 @@ export async function modelFor(role: Role): Promise<Model> {
   return m;
 }
 export async function rolesForJob(space = ""): Promise<{ acts: Model; checks: Model }> {
-  const settled = settings, chosen = rolesIn(space), find = async (r: Role) => { const p = settings.providers.find((o) => o.id === r?.provider); return p && r ? { provider: p, model: r.model, key: await keyFor(p) } : null; };
-  const acts = await find(chosen.acts), checks = await find(chosen.checks);
+  const settled = settings, chosen = rolesIn(space), { acts, checks } = rolesChosen(space);
+  const keyed = { acts: { ...acts, key: await keyFor(acts.provider) }, checks: { ...checks, key: await keyFor(checks.provider) } };
   if (settled !== settings || rolesIn(space) !== chosen) return rolesForJob(space);          // changed while the Keychain answered
+  return keyed;
+}
+/** The same without the keys, for a look that opens none. */
+export function rolesChosen(space = ""): { acts: Omit<Model, "key">; checks: Omit<Model, "key"> } {
+  const chosen = rolesIn(space), find = (r: Role) => { const p = settings.providers.find((o) => o.id === r?.provider); return p && r ? { provider: p, model: r.model } : null; };
+  const acts = find(chosen.acts), checks = find(chosen.checks);
   if (!acts || !checks) throw new Error(nothing() ? NONE : chosen === settings ? "Choose both models first." : `Choose the models of “${spaceOf(space)!.name}” again.`);
-  for (const m of [acts, checks]) if (!m.key && !isLocal(m.provider.url)) throw new Error(`${m.provider.name} has no API key yet. Add one in the settings, or choose another model.`);
+  for (const m of [acts, checks]) if (!usable(m.provider)) throw new Error(`${m.provider.name} has no API key yet. Add one in the settings, or choose another model.`);
   return { acts, checks };
 }
 

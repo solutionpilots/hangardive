@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { State } from "../core/job.ts";
 import { INSTRUCTION_LIMIT, type Work } from "../core/work.ts";
-import { programName, TOOLS, type Request } from "../mcp/tools.ts";
+import { programName, TOOLS, type Check, type Request } from "../mcp/tools.ts";
 
 /** Who hands over jobs. `id`: known by the key it got when the person connected it. "" for one that only says its name. */
 export type Caller = { name: string; id: string };
@@ -24,9 +24,17 @@ export type Desk = {
   /** Whether this program may still give work to this job. The person can take away its machine or workspace. */
   mayAdd?: (client: Caller, job: Work) => boolean;
   mayAll: (client: Caller, agreed: string, job: Work) => boolean;
+  /** Whether `start` could work now, for the same names. Only looks, and tells a program that is not allowed nothing but that. */
+  check?: (client: Caller, machine: string, space: string) => Check;
   /** Starts a job, or throws a sentence for the program. `machine`: the name of a saved one, else the browser. `space`: the name of a workspace, else "Default". */
   start: (task: string, client: Caller, agreed: string, machine: string, space: string, gone: AbortSignal) => Promise<Work>;
 };
+/** Where a job shall run, as the program wrote it. `whole`: on a machine of its own, not in the browser. */
+function target(a: Request["args"]) {
+  const machine = typeof a.machine === "string" ? a.machine.trim().slice(0, 60) : "", space = typeof a.workspace === "string" ? a.workspace.trim().slice(0, 60) : "";
+  return { machine, space, whole: !!machine && machine.toLowerCase() !== "browser" };
+}
+const BOTH = "A machine has its own settings and takes no workspace.";
 const ENDED = ["open", "done", "stopped", "failed"], KEPT = 20;
 /** Paused for a reason, such as a model that does not answer. The person's own pause gives none. */
 const halted = (s: State) => s.status === "paused" && !!s.notice;
@@ -63,14 +71,18 @@ export class Bridge {
     try { return await this.answer(r, s, client, own, a, gone.signal); } finally { s.off("close", end); }
   }
   private async answer(r: Request, s: Socket, client: Caller, own: string, a: Request["args"], gone: AbortSignal): Promise<unknown> {
+    if (r.tool === "check_job") {                            // before anything that asks the person
+      const { machine, space, whole } = target(a), c = this.desk.check?.(client, machine, space); if (!c) throw new Error("There is no such tool.");
+      if (whole && space && c.reason !== "needs_permission") throw new Error(BOTH);
+      return { ...c, why: plain(c.why) };
+    }
     const agreed = await this.desk.allowed(client, gone); if (s.destroyed) throw new Error("The program is gone.");      // nobody is left who wants this
     if (!agreed) throw new Error("The person did not allow this program to hand over jobs.");
     const mine = () => this.jobs.filter((j) => this.from.get(j) === own);
     if (r.tool === "list_jobs") return mine().map((j) => this.say(j.state));
     if (r.tool === "start_job") {
       const task = String(a.task).trim(); if (task.length > 4000) throw new Error("The job is longer than 4,000 characters.");
-      const machine = typeof a.machine === "string" ? a.machine.trim().slice(0, 60) : "", whole = !!machine && machine.toLowerCase() !== "browser", space = typeof a.workspace === "string" ? a.workspace.trim().slice(0, 60) : "";
-      if (whole && space) throw new Error("A machine has its own settings and takes no workspace.");
+      const { machine, space, whole } = target(a); if (whole && space) throw new Error(BOTH);
       // Saved logins belong to websites in the browser. On a machine the person signs in.
       const j = await this.desk.start(task + (typeof a.login === "string" && a.login.trim() && !whole ? `\nUse the saved login “${a.login.trim().slice(0, 80)}” where a sign-in is needed.` : ""), client, agreed, machine, space, gone);
       this.from.set(j, own);
