@@ -1,14 +1,16 @@
 #!/bin/sh
 # Measures one pair of local models with the fixed jobs, on a Mac with nothing else running:
-#   test/jobs/local.sh ACTS CHECKS [RUNS]      for example: test/jobs/local.sh qwen3.8:latest d3.1-nano:latest 3
+#   test/jobs/local.sh ACTS CHECKS [RUNS [HOURS]]      for example: test/jobs/local.sh qwen3.8:latest d3.1-nano:latest 3
 # It may run with nobody there, so what it cannot see stops it, also a command that gives no answer. It starts only with 70 % of the memory free and no model
-# loaded, holds the lock of the app tests and stops below 25 % free or at 4 GB more swap. See docs/development/testing.md.
-[ $# -ge 2 ] || { echo "usage: test/jobs/local.sh ACTS CHECKS [RUNS]" >&2; exit 2; }
+# loaded, holds the lock of the app tests and stops below 25 % free, at 4 GB more swap or after HOURS, 8 if not given. See docs/development/testing.md.
+usage() { echo "usage: test/jobs/local.sh ACTS CHECKS [RUNS [HOURS]]" >&2; exit 2; }
+[ $# -ge 2 ] || usage
 cd "$(dirname "$0")/../.." || exit 1
 acts=$1 checks=$2 runs=${3:-3} lock=${HD_LOCK:-/tmp/hd-uitest.lock} dir=${HD_OUT:-.work} every=${HD_EVERY:-4} grace=${HD_GRACE:-20} seconds=${HD_LIMIT:-5}
 export OLLAMA_HOST=127.0.0.1:11434      # the ollama command and the jobs speak to the same Ollama
 url=http://$OLLAMA_HOST/v1
 number() { case $1 in ''|*[!0-9]*) return 1 ;; esac; }
+hours=${4:-8}; number "$hours" || usage
 # No command of the guard waits for long: after $seconds it is ended, with all it started. KILL, as ollama ignores an alarm.
 limit() { perl -e '$t = shift; $p = fork; if (!$p) { setpgrp; exec @ARGV; exit 127 } $SIG{ALRM} = sub { kill "-KILL", $p; waitpid $p, 0; exit 124 }; alarm $t; waitpid $p, 0; exit($? ? 1 : 0)' "$seconds" "$@"; }
 free() { limit memory_pressure | sed -n 's/.*free percentage: *\([0-9]*\)%.*/\1/p'; }
@@ -57,11 +59,14 @@ now=$(loaded) || { echo "ollama ps does not answer, so nothing starts." >&2; exi
 [ -z "$now" ] || { echo "A model is loaded already, see: ollama ps" >&2; exit 1; }
 mkdir -p "$dir"
 out=$dir/jobs-$(echo "$acts+$checks" | tr ':/' '--')-$(date +%Y%m%d-%H%M%S).json
+echo "The run stops after $hours hours, if it has not ended by then."
+started=$(date +%s)
 set -m      # the jobs get a process group of their own, so that all of it can be stopped
 HD_CALLED="$out.called" scripts/test.sh "node test/jobs/bench.ts --pay --times $runs --save '$out' --acts 'ollama $url $acts' --checks 'ollama $url $checks decides'" &
 job=$!
 while kill -0 "$job" 2>/dev/null; do
   sleep "$every"
+  [ $(($(date +%s) - started)) -lt $((hours * 3600)) ] || { echo "Stopped: the run took longer than $hours hours." >&2; exit 3; }
   now=$(free) used=$(swap)
   number "$now" && number "$used" || { echo "Stopped: cannot read the memory any more." >&2; exit 3; }
   [ "$now" -ge "$least" ] || least=$now

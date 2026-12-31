@@ -113,12 +113,13 @@ function updated(now: Provider, got: Awaited<ReturnType<typeof listModels>>): Pr
 }
 /** Asks one provider for its models. The answer changes only the list, and only if the provider is still the same. A chosen model stays in it. */
 async function refresh(p: Provider, byItself = false): Promise<string> {
+  const since = loads;
   let got: Awaited<ReturnType<typeof listModels>>, key = ""; const by = keys[p.id]?.data;
   try { key = await keyFor(p); got = await listModels(p, key); if (!got.models.length && !got.cloud) return "The provider named no usable models."; } catch (e) { return explain(e, key); }
   await inTurn(() => {
     const now = settings.providers.find((o) => o.id === p.id);
     if (!now || now.url !== p.url || now.style !== p.style || keys[p.id]?.data !== by) return;      // another account may have other models
-    if (byItself && loading) return;      // a download began meanwhile: nothing of it shows before its end
+    if (byItself && (loading || loads !== since)) return void (asked = 0);      // a download began meanwhile, also one that is over again: the next look asks anew
     const next = updated(now, got);
     if (JSON.stringify(next) !== JSON.stringify(now)) save(filled(readSettings({ ...settings, providers: settings.providers.map((o) => (o === now ? next : o)) })), keys);
   })();
@@ -128,15 +129,16 @@ async function refresh(p: Provider, byItself = false): Promise<string> {
 const OLLAMA = process.env.HANGARDIVE_OLLAMA ?? (process.env.HANGARDIVE_TEST_PAGE ? "" : "http://127.0.0.1:11434");
 async function findOllama() {
   if (!OLLAMA || !isLocal(OLLAMA)) return;
+  const since = loads;
   const port = new URL(OLLAMA).port, there = () => settings.providers.find((p) => isLocal(p.url) && new URL(p.url).port === port);
   if (!there()) {
     const p: Provider = { id: "ollama", name: "Ollama on this Mac", style: "ollama", url: `${OLLAMA}/v1`, models: [] };
     const got = await listModels(p, "", 1500).catch(() => null);
     if (!got?.models.length) return;
-    await inTurn(() => { if (!loading && !there() && !settings.providers.some((o) => o.id === p.id)) save(readSettings({ ...settings, providers: [...settings.providers, { ...p, ...got, listed: true }] }), keys); })();
+    await inTurn(() => { if (!loading && loads === since && !there() && !settings.providers.some((o) => o.id === p.id)) save(readSettings({ ...settings, providers: [...settings.providers, { ...p, ...got, listed: true }] }), keys); })();
   } else await refresh(there()!, true);
 }
-let asked = 0;
+let asked = 0, loads = 0;      // when the lists were asked for last, and how many downloads have begun
 /** Local models may come and go at any time, the lists of the others are asked for now and then. */
 export async function lookForModels(all = false) {
   if (loading) return;      // while local models are loaded, the next look is soon enough
@@ -168,6 +170,7 @@ export const stopLoading = () => loading?.stop.abort();
 async function getLocal(key: unknown): Promise<Local> {
   if (loading) return loading.view;      // pressed again: what goes on is shown, with its Stop
   // From the press on, before anything is waited for, so that Stop and quitting always find it.
+  loads++;
   const stop = new AbortController(), before = chose, run = (loading = { stop, view: { state: "busy" as const, text: "Asking Ollama once more.", button: "Stop", done: 0 } });
   const end = (v: Local) => { loading = null; tellSettings("local", v); return v; };
   tellSettings("local", run.view);
@@ -178,8 +181,8 @@ async function getLocal(key: unknown): Promise<Local> {
     run.view = { ...run.view, text: `Loading ${pair.acts.model} and ${pair.checks.model}. You can close this window.` }; tellSettings("local", run.view);
     await fetchPair(OLLAMA, pair, missing!, (done) => { run.view = { ...run.view, done }; tellSettings("local", run.view); }, stop.signal);
     // Only an Ollama provider at this address is used again. Its list is asked for anew, and the versions are looked at once more after it.
-    // At [::1] another server may listen on the same port, with other versions.
-    const port = new URL(OLLAMA).port, there = () => settings.providers.find((p) => p.style === "ollama" && ["127.0.0.1", "localhost"].includes(new URL(p.url).hostname) && new URL(p.url).port === port);
+    // Only the very address that was checked: at another, [::1] behind "localhost" too, another server may listen with other versions.
+    const at = new URL(OLLAMA).host, there = () => settings.providers.find((p) => p.style === "ollama" && new URL(p.url).host === at);
     const fresh: Provider = { id: settings.providers.some((o) => o.id === "ollama") ? randomUUID() : "ollama", name: "Ollama on this Mac", style: "ollama", url: `${OLLAMA}/v1`, models: [] };
     const got = await listModels(there() ?? fresh, "", 10000);
     await verify(OLLAMA, pair);

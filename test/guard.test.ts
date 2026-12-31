@@ -32,7 +32,7 @@ cp "$D/then" "$D/loaded"
 [ "$mode" = stubborn ] && { trap '' TERM; while :; do sleep 0.1; done; }
 sleep "$(cat "$D/takes")"`,
 };
-type Set = { free?: string; swap?: string; takes?: string; mode?: string; loaded?: string; then?: string; psfail?: boolean; hang?: string; calls?: string; missing?: string; env?: Record<string, string> };
+type Set = { free?: string; swap?: string; takes?: string; mode?: string; loaded?: string; then?: string; psfail?: boolean; hang?: string; calls?: string; missing?: string; more?: string[]; env?: Record<string, string> };
 /** One run of the script. `during` changes what it sees while the jobs run. */
 async function guard(set: Set = {}, during?: (put: (name: string, text: string) => void) => void) {
   const d = mkdtempSync(join(top, "run-")), at = (n: string) => join(d, n), put = (n: string, t: string) => { writeFileSync(at(`${n}.new`), t); renameSync(at(`${n}.new`), at(n)); }, read = (n: string) => (existsSync(at(n)) ? readFileSync(at(n), "utf8") : "");
@@ -41,7 +41,7 @@ async function guard(set: Set = {}, during?: (put: (name: string, text: string) 
   for (const f of ["desk.raw", "desk.raw.efi", "bin/hangardive-vm", "bin/hangardive-read"]) if (f !== set.missing) writeFileSync(at(f), "", { mode: 0o755 });
   put("free", set.free ?? "80"); put("swap", set.swap ?? "100"); put("takes", set.takes ?? "1"); put("mode", set.mode ?? ""); put("then", set.then ?? "a:9b id 5GB\nc:latest id 1GB\n");
   if (set.loaded) put("loaded", set.loaded); if (set.psfail) put("psfail", ""); if (set.hang) put(`${set.hang}hang`, ""); put("calls", set.calls ?? "a:9b\nc\n");
-  const p = spawn("test/jobs/local.sh", ["a:9b", "c"], { env: { ...process.env, ...set.env, PATH: `${at("bin")}:${process.env.PATH}`, D: d, REAL_NODE: process.execPath, CHROMIUM: "x", HD_LOCK: at("lock"), HD_OUT: at("out"), HD_EVERY: "0.2", HD_GRACE: "1", HD_LIMIT: "1", HD_DESKTOP: at("desk.raw"), HD_BIN: at("bin") }, stdio: ["ignore", "pipe", "pipe"] });
+  const p = spawn("test/jobs/local.sh", ["a:9b", "c", ...(set.more ?? [])], { env: { ...process.env, ...set.env, PATH: `${at("bin")}:${process.env.PATH}`, D: d, REAL_NODE: process.execPath, CHROMIUM: "x", HD_LOCK: at("lock"), HD_OUT: at("out"), HD_EVERY: "0.2", HD_GRACE: "1", HD_LIMIT: "1", HD_DESKTOP: at("desk.raw"), HD_BIN: at("bin") }, stdio: ["ignore", "pipe", "pipe"] });
   let said = ""; for (const s of [p.stdout, p.stderr]) s.setEncoding("utf8").on("data", (t) => (said += t));
   const ended = new Promise<number | null>((ok) => p.once("exit", ok));      // not "close": jobs that were left behind keep the pipes open
   if (during) { while (!existsSync(at("pid")) && p.exitCode === null) await new Promise((r) => setTimeout(r, 50)); await new Promise((r) => setTimeout(r, 500)); during(put); }
@@ -88,6 +88,13 @@ test("a command that gives no answer is a missing value: nothing starts, or the 
   // The memory is looked at first: an Ollama that says nothing does not hold that up.
   const r = await guard({ takes: "15" }, (put) => { put("free", "20"); put("pshang", ""); });
   assert.equal(r.code, 3, r.said); assert.match(r.said, /Stopped: 20 % of the memory free/); assert.deepEqual(r.stops, []); assert.match(r.said, /may still be loaded: a:9b c\b/);
+});
+
+test("the whole run has a time limit, 8 hours if no other is given, and is stopped as at low memory", async () => {
+  const usual = await guard(); assert.match(usual.said, /stops after 8 hours/);
+  const r = await guard({ takes: "15", more: ["3", "0"] });
+  assert.equal(r.code, 3, r.said); assert.match(r.said, /Stopped: the run took longer than 0 hours/); assert.deepEqual([r.runs, r.locked, r.stops.length], [false, false, 2]);
+  const none = await guard({ more: ["3", "soon"] }); assert.deepEqual([none.code, none.args, none.locked], [2, "", false], none.said);
 });
 
 test("only what the jobs have begun to call is unloaded", async () => {

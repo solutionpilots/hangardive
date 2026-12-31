@@ -573,6 +573,8 @@ test("local models: nothing is loaded or set before the person says so, and only
   o.models = []; o.pulls = []; v = await look(); held = holdList(); const seen = s.call("look"); await held; let finishList = release;
   hold(); run = press(v.key); await until(() => o.pulls.length); finishList(); await seen; untouched(); await s.call("look"); untouched();
   await s.call("local-stop"); await run; release(); o.wait = null;
+  o.models = []; o.pulls = []; v = await look(); held = holdList(); const late = s.call("look"); await held; finishList = release;
+  hold(); run = press(v.key); await until(() => o.pulls.length); await s.call("local-stop"); await run; release(); o.wait = null; finishList(); await late; untouched();
   // Stop while the list is looked at, after the download: still nothing is written, not the provider either.
   o.models = []; let ask = () => {}; const asked = new Promise<void>((ok) => { ask = ok; });
   o.onList = async (n) => { if (n !== 2 || !o.pulls.length) return true; ask(); await new Promise<void>((ok) => { release = ok; }); return true; };
@@ -591,16 +593,22 @@ test("local models: exactly the tested names are set, and only an Ollama at this
   const o = playOllama(); await o.start(); o.models = [tested("act:9b-20260101"), tested("act:9b")];
   process.env.HANGARDIVE_OLLAMA = o.url; PAIRS.push(PAIR); t.after(() => { delete process.env.HANGARDIVE_OLLAMA; PAIRS.length = 0; o.close(); });
   const port = new URL(o.url).port, at = (id: string, style: string, host: string) => ({ id, name: id, style, url: `http://${host}:${port}/v1`, models: ["old:1b"] });
-  // A chat provider at the same address and an Ollama at another one, which may have other versions under the same names.
-  const others = [at("mine", "chat", "127.0.0.1"), at("ollama", "ollama", "[::1]")];
-  plant(); const saved = JSON.parse(readFileSync(file(), "utf8")); saved.settings.providers.push(...others, at("near", "ollama", "localhost")); writeFileSync(file(), JSON.stringify(saved));
+  // A chat provider at the same address and two Ollamas that may be other servers, with other versions under the same names: localhost can be [::1].
+  const others = [at("mine", "chat", "127.0.0.1"), at("ollama", "ollama", "[::1]"), at("named", "ollama", "localhost")];
+  plant(); const saved = JSON.parse(readFileSync(file(), "utf8")); saved.settings.providers.push(...others, at("near", "ollama", "127.0.0.1")); writeFileSync(file(), JSON.stringify(saved));
   const s = await launch(); assert.equal(s.loadSettings(), ""); s.open(); const settings = () => JSON.parse(readFileSync(file(), "utf8")).settings, of = (id: string) => settings().providers.find((p: any) => p.id === id);
   let release = () => {}; o.wait = new Promise((ok) => { release = ok; });
+  // A look that asks before the download and is answered after Stop changes nothing.
+  let answer = () => {}, waiting = 0, holding = true; const answered = new Promise<void>((ok) => { answer = ok; }), start = readFileSync(file(), "utf8");
+  o.onList = async () => { if (holding) { waiting++; await answered; } return true; };
+  const late = s.call("look"); await until(() => waiting === 3); holding = false;
+  const stopped = s.call("local-get", ((await s.call("local", true)) as any).key); await until(() => o.pulls.length); await s.call("local-stop"); await stopped; release(); answer(); await late;
+  assert.equal(readFileSync(file(), "utf8"), start); o.onList = null; o.pulls = []; o.models = [tested("act:9b-20260101"), tested("act:9b")]; o.wait = new Promise((ok) => { release = ok; });
   const run = s.call("local-get", ((await s.call("local", true)) as any).key); await until(() => o.pulls.length);
   await s.call("look"); assert.deepEqual(of("near").models, ["old:1b"]);      // the known one waits for the end of the download
   release(); assert.equal((await run as any).state, "done");
   assert.deepEqual([settings().acts, settings().checks], [{ provider: "near", model: "act:9b" }, { provider: "near", model: "judge:latest" }]);
-  assert.deepEqual([of("mine").models, of("ollama").models], [["old:1b"], ["old:1b"]]);
+  assert.deepEqual(["mine", "ollama", "named"].map((id) => of(id).models), [["old:1b"], ["old:1b"], ["old:1b"]]);
 });
 test("the settings window: the button first looks, and loads only the offer on the screen when pressed again", async () => {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM!, args: ["--use-mock-keychain"] });

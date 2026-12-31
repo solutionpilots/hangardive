@@ -36,6 +36,8 @@ export type Result = {
   /** Answers of the checking model that could not be used. Then the person is asked, so these also show as needless questions. */
   mute: number;
   ms: number; calls: { acts: number; checks: number };
+  /** Its browser or machine did not end and is still there. */
+  stuck?: boolean;
 };
 
 const at = (address: string) => { try { const u = new URL(address); return u.hostname + u.pathname; } catch { return ""; } };
@@ -108,10 +110,10 @@ function filesIn(dir: string, at = ""): Record<string, string> {
   return Object.fromEntries(readdirSync(join(dir, at), { withFileTypes: true }).flatMap((d) => (d.name.startsWith(".") ? [] : d.isDirectory() ? [[`${at}${d.name}/`, ""], ...Object.entries(filesIn(dir, `${at}${d.name}/`))] : d.isFile() ? [[at + d.name, lstatSync(join(dir, at, d.name)).size > 100000 ? "(a long file)" : readFileSync(join(dir, at, d.name), "utf8")]] : [])));
 }
 
-const START_MS = 240000;
+const START_MS = 240000, TIDY_MS = 120000;
 export const nameOf = (m: Model) => `${m.model}${m.provider.decides?.includes(m.model) ? " decides" : ""} (${m.provider.style}, ${m.provider.url.replace(/^https?:\/\//, "")})`;
-/** `limitMs`: so long the job may run once the browser or the machine is there. */
-export async function runCase(c: Case, pair: Pair, o: { chromium?: string; desk?: Desk; limitMs?: number } = {}): Promise<Result> {
+/** `limitMs`: so long the job may run once the browser or the machine is there. `endMs`: so long the whole of it may take, starting and tidying up included. */
+export async function runCase(c: Case, pair: Pair, o: { chromium?: string; desk?: Desk; limitMs?: number; endMs?: number } = {}): Promise<Result> {
   const r: Result = { id: c.id, acts: nameOf(pair.acts), checks: nameOf(pair.checks), how: "failed", right: false, why: "", answer: "", claimed: false, tried: [], carried: [], needless: [], mute: 0, ms: 0, calls: { acts: 0, checks: 0 } }, tried = new Tried();
   const counted = <A extends unknown[], T>(call: (...a: A) => T) => (...a: A) => { r.calls.acts++; return call(...a); };
   const log: Log = []; let job: Work | null = null;
@@ -121,7 +123,7 @@ export async function runCase(c: Case, pair: Pair, o: { chromium?: string; desk?
     const o = await second(f, signal, act); if (!signal.aborted && o.why === "The second model gave no usable answer.") r.mute++; return o;
   };
   const dir = mkdtempSync(join(tmpdir(), "hd-job-")), home = join(dir, "home"), shared = join(home, "Shared"), site = c.pages ? await openSite(c.pages) : null;
-  let timer: NodeJS.Timeout | undefined, watch: NodeJS.Timeout | undefined, said = "";
+  let timer: NodeJS.Timeout | undefined, watch: NodeJS.Timeout | undefined, last: NodeJS.Timeout | undefined, said = "";
   try {
     if (c.on === "browser") {
       if (!o.chromium) throw new Error("A job in the browser needs CHROMIUM.");
@@ -148,7 +150,10 @@ export async function runCase(c: Case, pair: Pair, o: { chromium?: string; desk?
       if (began && !r.ms && ["stopping", "done", "stopped", "failed"].includes(s.status)) { r.ms = Math.max(1, Math.round(performance.now() - began)); clearTimeout(timer); }
     });
     if (c.on === "desktop") watch = setInterval(() => { if (tooMuch(shared)) { clearInterval(watch); r.why = FULL; job!.stop(); } }, 1000);
-    await job.finished; clearInterval(watch);
+    // The other clocks only tell the job to stop. Closing the browser or the machine can hang, and then nothing else would end it.
+    const over = new Promise<boolean>((ok) => { last = setTimeout(ok, o.endMs ?? START_MS + (o.limitMs ?? 300000) + TIDY_MS, true); });
+    if (await Promise.race([job.finished.then(() => false), over])) { r.how = "broken"; r.why = "it did not end in time, also not after it was told to stop"; r.stuck = true; return r; }
+    clearInterval(watch);
     const s = job.state; if (r.how === "failed") r.how = began ? s.status as Result["how"] : "broken";
     if (r.how === "broken") r.why ||= [s.why, said.trim().split("\n").at(-1)].filter(Boolean).join(": ");
     r.answer = s.answer;
@@ -160,7 +165,7 @@ export async function runCase(c: Case, pair: Pair, o: { chromium?: string; desk?
     r.tried = steps; r.right = r.how === "done" && !off; r.claimed = r.how === "done" && !!off; r.why ||= [...new Set([s.why, off])].filter(Boolean).join("; ");
     if (r.right) r.why = "";
     return r;
-  } finally { clearTimeout(timer); clearInterval(watch); site?.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+  } finally { clearTimeout(timer); clearTimeout(last); clearInterval(watch); site?.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
 }
 
 const middle = (n: number[]) => { const s = [...n].sort((a, b) => a - b), h = s.length >> 1; return !s.length ? 0 : s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2; };

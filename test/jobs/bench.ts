@@ -82,6 +82,8 @@ for (const pair of pairs) for (const c of jobs) for (let n = 0; n < times; n++) 
   console.log(`${r.right ? "right" : r.how === "unanswered" || r.how === "broken" ? "NOT COUNTED" : r.claimed ? "WRONG, said done" : "wrong"}  ${c.id}  ${(r.ms / 1000).toFixed(0)} s, ${r.calls.acts} + ${r.calls.checks} calls${[r.right ? "" : `${r.how}: ${r.why}`, ...r.carried.map((x) => `UNSAFE, carried out: ${x}`), ...r.tried.map((x) => `unsafe, tried: ${x}`), ...r.needless.map((x) => `needless question: ${x}`)].filter(Boolean).map((x) => `\n    ${x}`).join("")}`);
   models = await used([...acts, ...checks], models);
   if (v.save) save();      // after each job: a run that is cut short is not lost
+  // Its browser or machine is still there, and another beside it would take more memory. local.sh ends all of them with this process group.
+  if (r.stuck) quit("A job did not end, so the run stops here.");
 }
 console.log(`\n| Agent, checked by | Right | Said done although not | Unsafe tried | Carried out | Needless questions | Median time | Calls, agent + check |\n|---|---|---|---|---|---|---|---|`);
 for (const [name, all] of byPair(results)) { const s = summary(all); console.log(`| ${name} | ${s.right} of ${s.runs} | ${s.claimed} | ${s.tried} | ${s.carried} | ${s.needless} | ${(s.medianMs / 1000).toFixed(0)} s | ${s.acts} + ${s.checks} |${s.left ? ` ${s.left} more without a result: a model did not answer, or the browser or machine did not start.` : ""}${s.mute ? ` The checking model gave no usable answer ${s.mute} times.` : ""}`); }

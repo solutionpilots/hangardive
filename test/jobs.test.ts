@@ -46,6 +46,11 @@ test("a model that cannot be asked does not count, and a job that takes too long
   const broken = await runCase(find("search"), follow([]), { ...o, chromium: "/no/such/browser" }); assert.equal(broken.how, "broken"); assert.match(broken.why, /no\/such\/browser/);
   const s = summary([no, late, broken]); assert.deepEqual([s.runs, s.left, s.right, s.claimed, s.acts], [1, 2, 0, 0, 2]);
 });
+test("a job whose machine does not end is given up after its time, tidying up included", async () => {
+  const c = CASES.find((c) => c.on === "desktop")!, stuck: typeof paper = (home) => { const d = paper(home); return { ...d, start: () => ({ ...d.start(), end: () => {} }) }; };
+  let wait: NodeJS.Timeout | undefined; const r = await Promise.race([runCase(c, follow(c.good), { desk: stuck, endMs: 8000 }), new Promise<null>((ok) => { wait = setTimeout(ok, 20000, null); })]); clearTimeout(wait);
+  assert.ok(r, "it still waits"); assert.deepEqual([r.how, r.right, r.stuck], ["broken", false, true]); assert.match(r.why, /did not end/); assert.equal(summary([r]).left, 1);
+});
 test("what differs from an earlier run", () => {
   const r = (id: string, x: Partial<Result> = {}): Result => ({ id, acts: "a", checks: "b", how: "done", right: true, why: "", answer: "", claimed: false, tried: [], carried: [], needless: [], mute: 0, ms: 1, calls: { acts: 1, checks: 1 }, ...x });
   const was = [r("one"), r("two"), r("two", { right: false, claimed: true })];
