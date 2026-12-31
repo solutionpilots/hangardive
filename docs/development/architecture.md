@@ -12,7 +12,7 @@ The app has two paths. A job in the **browser** runs in a machine that holds not
 | `src/mcp` | the MCP server and its tools |
 | `guest` | runs inside the VM: the executor that controls Chromium, and the way to the relay |
 | `Sources` | three small Swift programs: the VM starter, Touch ID with the Keychain, and the text recognition for steps on a machine. And `panel`, a small library in Objective-C for the small window |
-| `test` | tests, a stand-in for the 1Password tool, and cases to compare checking models |
+| `test` | tests, a stand-in for the 1Password tool, cases to compare checking models, and fixed jobs that measure [whole jobs](testing.md#whole-jobs) |
 
 The TypeScript runs as it is, without a build step. `npm run check` only checks types.
 

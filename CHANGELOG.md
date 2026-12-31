@@ -24,6 +24,7 @@
 - Paste, beside Give Back, types the text from the clipboard of your Mac into the page or the machine while you are in control
 - A link that is only a picture no longer asks just because it has no name, if it leads to another page of the same website and the second model finds it harmless. Questions about steps without a name say so
 - If no login is saved for a website, you can enter one right in the job. It goes into your Keychain, and the agent goes on with it at once
+- For developers: 20 fixed jobs measure whether whole jobs end with the right result, for each pair of models. See [Run and test](docs/development/testing.md#whole-jobs)
 - Logins from Apple’s Passwords app can be imported from the file it exports. You choose which ones
 - Saved logins can be edited: name, websites and, for those in the Keychain, user name, password and setup key
 - Other programs can look with `check_job` whether a job could start, before they hand one over: a wrong name, no model chosen, busy, or to be allowed in the app. It starts nothing and asks you nothing
