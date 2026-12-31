@@ -664,6 +664,15 @@ test("quotes and confirmations show the person the number, and no model and no o
   const u = setup(bank({ title: "Bill of GB82 WEST 1234 5698 7654 32" }), async () => ({ done: "x", quotes: [{ text: "Pay to <IBAN 2>", action: 0 }] }), undefined, undefined, 0, { hide: { given: "" } }); await u.job.finished; assert.equal(u.job.state.proof!.quotes[0].text, `Pay to ${IBAN}`); assert.equal(u.job.forPrograms()!.quotes[0].text, "Pay to <IBAN 2>"); assert.equal(u.job.listed().proof!.quotes[0].text, `Pay to ${IBAN}`);
   const off = setup(bank(), async () => ({ done: "x", quotes: [{ text: `Pay to ${IBAN}`, action: 0 }] })); await off.job.finished; assert.equal(off.job.forPrograms()!.quotes[0].text, `Pay to ${IBAN}`, "switched off");
 });
+test("a user name that is a few digits of a bank number breaks it up neither in a quote nor in a step", async () => {
+  const label = `Pay 3704 to ${IBAN}`, answers: any = bank({ page: "https://a.example/pay", text: `3704, pay to ${IBAN} by Friday`, frames: [], elements: [{ id: 1, label }] }), seen: unknown[] = []; answers.prepare.facts = { ...facts, page: "https://a.example/pay", label };
+  const says: any[] = [{ id: 1 }, { done: "Paid.", quotes: [{ text: "pay to <IBAN 1> by Friday", action: 0 }, { text: "Paid to <IBAN 1>", action: 1 }] }];
+  const t = setup(answers, async (v, last) => { seen.push([v, last]); return says.shift(); }, undefined, async (f, _, act) => { seen.push([f, act]); return { level: "important", covered: true, why: "" }; }, 0, { hide: { given: "" } });
+  (t.job as any).veil.add("3704", "user name");
+  t.job.on("state", (s) => { if (s.ask) setImmediate(() => t.job.reply(s.ask!.id, true, true)); if (s.steps.some((x: any) => x.text.startsWith("Clicked"))) answers.view = { ...answers.view, text: `Paid to ${IBAN}` }; });
+  await t.job.finished; const p = t.job.state.proof!; assert.deepEqual(p.quotes.map((q) => q.text), [`pay to ${IBAN} by Friday`]); assert.equal(p.deeds[0].step, `Clicked “Pay <user name> to ${IBAN}”`); assert.equal(p.deeds[0].confirmed!.text, `Paid to ${IBAN}`);
+  for (const x of [...seen, t.job.forPrograms()]) assert.doesNotMatch(JSON.stringify(x), /DE89|3704|0044|0532/); assert.match(JSON.stringify(seen.at(-1)), /"step":"Clicked “Pay <user name> to <IBAN 1>”"/); assert.equal(t.job.forPrograms()!.quotes[0].text, "pay to <IBAN 1> by Friday");
+});
 test("a page that did not open after a step with an effect is open, not carried out, and confirms nothing", async () => {
   const run = async (open: object, url: string) => { let n = 0; const view: any = { page: "https://shop.example/", text: "Shop" }, t = setup({ view, open }, async () => (n++ ? { done: "Deleted.", quotes: [{ text: "Entry deleted", action: 1 }] } : { id: 0, act: { do: "open", text: url } }), undefined, undefined, 0, { mode: "all" }); t.job.on("state", () => { if (t.seen.includes("open")) view.text = "Entry deleted"; }); await t.job.finished; return t.job.state; };
   const lost = await run({ ok: false, why: "the page did not open: net::ERR_ABORTED" }, "https://shop.example/delete/entry"); assert.equal(lost.status, "done", lost.why);

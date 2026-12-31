@@ -204,7 +204,7 @@ export class DesktopJob extends Work {
       if (this.over || takes !== this.takes || this.wanted) return "stopped";
       if (this.recalled) return this.miss("The approvals keep changing.");      // one was taken back: it is asked for again
       const t3 = performance.now(); this.sent = before.seq; this.old = seen;
-      if (s.act!.do === "type") { this.going = told(s, l); const why = await this.write(s.act!.text, before, seen, s, gone, !!l.term, unsent); if (why) return why; }
+      if (s.act!.do === "type") { this.going = told(s, l); const why = await this.write(s.act!.text, before, seen, s, gone, !!l.term, unsent, risky); if (why) return why; }
       else {
         let events = s.events;
         if ((s.count ?? 1) > 1) {                          // several clicks in a row: the pointer goes first, and if that opens something, none follows
@@ -226,7 +226,7 @@ export class DesktopJob extends Work {
     }
   }
   /** A line end is the Enter key, and a program can answer it, or the text before it, with a window. So the screen is looked at again before every Enter, and before the text after it. */
-  private async write(text: string, before: Picture, seen: Seen, s: Step, gone: () => boolean, term: boolean, unsent: () => string): Promise<string> {
+  private async write(text: string, before: Picture, seen: Seen, s: Step, gone: () => boolean, term: boolean, unsent: () => string, risky: boolean): Promise<string> {
     let sent = "", last = before, i = 0;
     const stop = (why: string) => { if (!this.over) this.leaving = false; if (sent) { const n = sent.split("\n").length - 1; this.note(`Typed “${short(sent, 60)}”${n ? `, with Enter${n > 1 ? ` ${n} times` : ""}` : ""}, and not the rest`); this.focus = { ...this.focus, typed: sent.slice(sent.lastIndexOf("\n") + 1) }; } return why; };
     const cut = (why: string) => stop(this.miss(`“${short(sent, 60)}” was typed, and not the rest. ${why}`, CUT));
@@ -245,7 +245,11 @@ export class DesktopJob extends Work {
       for (const [n, run] of runs(part).entries()) {
         if (n && gone()) return stop("stopped"); if (n && this.recalled) return cut("The approvals keep changing.");
         if (COMPOSED.test(run)) {
-          const { why, sent: some } = await this.compose(run, async (e) => { const ok = await this.out(e, before); if (ok) this.leaving = true; return ok; }, () => gone() || this.recalled), says = `“${run}” cannot be typed here: ${why}.`; if (!this.over) this.leaving = false;
+          const { why, sent: some } = await this.compose(run, async (e) => { const ok = await this.out(e, before); if (ok) this.leaving = true; return ok; }, () => gone() || this.recalled, gone), says = `“${run}” cannot be typed here: ${why}.`; if (!this.over) this.leaving = false;
+          if (why && some && !this.over) {                 // the letter is known to be out only in part
+            this.note(`Began to type “${run}”, and did not finish it`);
+            if (risky) { this.half = `Only a part of a step went out: ${this.going}. It stopped in the middle of “${run}”, and a marked u or its number may stand there: Escape removes it. Please take over, check what the step did, and give back.`; this.brain.halt(); return stop("stopped"); }
+          }
           if (why && (gone() || this.over)) return stop("stopped"); if (why === "stopped") return sent ? cut("The approvals keep changing.") : this.miss("The approvals keep changing.");
           if (why) return sent ? cut(says) : this.miss(says, some ? CUT : STALE);
         }
@@ -260,8 +264,8 @@ export class DesktopJob extends Work {
   /** More than a caret looks different, or the screen has another size. */
   private async moved(a: Picture, b: Picture) { return a.seq !== b.seq && (a.width !== b.width || a.height !== b.height || (await this.reader.changed(a.jpeg, b.jpeg, { x: 0, y: 0, w: a.width, h: a.height })).columns > 4); }
   /** The first picture that differs from this one, or null. */
-  private async differing(p: Picture, ms: number): Promise<Picture | null> {
-    for (let now = p, until = performance.now() + ms; performance.now() < until && !this.over;) {
+  private async differing(p: Picture, ms: number, off: () => boolean): Promise<Picture | null> {
+    for (let now = p, until = performance.now() + ms; performance.now() < until && !off();) {
       now = await this.machine.frame({ after: now.seq, waitMs: 100 }); if (await this.moved(p, now)) return now;
       await wait(10);
     }
@@ -278,27 +282,27 @@ export class DesktopJob extends Work {
     return p;
   }
   /** Types one character that a US keyboard lacks: Ctrl+Shift+U, its number and Space. A program that does not know these keys would take the number for text or shortcuts, and Space for a click. So the number goes out only once the u is on the screen, and Space once the number is there behind it, and neither after another window has opened.
-   *  Says why not, or "". `sent`: some of the keys went out. `off`: it is no longer wanted. */
-  private async compose(c: string, put: (events: HostInput[]) => Promise<boolean>, off: () => boolean): Promise<{ why: string; sent: boolean }> {
+   *  Says why not, or "". `sent`: some of the keys went out. `off`: it is no longer wanted. `left`: also not the rest of it, once the first keys are out. */
+  private async compose(c: string, put: (events: HostInput[]) => Promise<boolean>, off: () => boolean, left = off): Promise<{ why: string; sent: boolean }> {
     const no = (why: string, sent = false) => ({ why, sent }), p = await this.still(); if (!p) return no("the screen does not stand still, so nobody can see whether it arrives");
     const seen = await this.text(p), why = composes(seen); if (why) return no(why);
     if (off()) return no("stopped");
     if (!await put(["ctrl", "shift"].reduceRight((inner, key) => [{ t: "key", down: true, key }, ...inner, { t: "key", down: false, key }], tap("u")))) return no(RESIZED);
     const number = c.codePointAt(0)!.toString(16), after = ". If a marked u is there or comes up later, Escape removes it"; let last = p, marked = p, first: Seen | null = null, near = false;
     for (let until = performance.now() + 2500; ;) {
-      const now = await this.differing(last, Math.min(until - performance.now(), first && !near ? 300 : Infinity)); if (this.over) return no("stopped", true);
+      const now = await this.differing(last, Math.min(until - performance.now(), first && !near ? 300 : Infinity), left); if (left()) return no("stopped", true);
       if (!now && first && !near && performance.now() < until) { near = true; if (await this.closer(marked, last, number) && !await this.moved(last, await this.machine.frame())) break; continue; }      // a window may have opened meanwhile
       if (!now) return no(`the program does not show that it takes it${first ? `, and “${number}” may stand somewhere else now` : ""}${after}`, true);
       // It may be something else that is new: a window that has just opened would get what follows.
       const read = await this.text(now), moved = async (box: Box) => (await this.reader.changed(p.jpeg, now.jpeg, box)).columns > 4;
       const other = await this.other(p, seen, now, { events: [] }, "u", false) || (await switched(seen, read, moved) ? "another window is there" : "") || composes(read); if (other) return no(other + after, true);
-      if (this.over) return no("stopped", true);
+      if (left()) return no("stopped", true);
       last = now; near = false;
       if (first) { const u = marked; if (await numbered(read, number, [seen, first], async (box) => (await this.reader.changed(u.jpeg, now.jpeg, box)).columns > 1)) break; continue; }      // the digits come up one by one
       if (!await put([{ t: "text", text: number }])) return no(`the screen size changed${after}`, true);
       first = read; marked = now; until = performance.now() + 2500;
     }
-    if (this.over) return no("stopped", true);
+    if (left()) return no("stopped", true);
     return await put(tap("space")) ? no("", true) : no(`the screen size changed${after}`, true);
   }
   /** Looks for the number once more, only at the places that have changed since the u: on the whole picture the text recognition leaves out a word now and then. */

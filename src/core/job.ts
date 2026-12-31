@@ -171,7 +171,7 @@ export class Job extends Work {
       if (this.signIn && !this.signIn.sent && view.doc !== this.signIn.top) this.endSignIn();      // another page came before the form was sent
       const names = this.extra.read ? loginsAt(this.extra.logins?.() ?? [], view.page) : [];
       // The app looks up quotes in the page as it is. The models get it without bank and card numbers.
-      const deeds = this.pages.open(), real = this.veil.over(view), given = this.forModels({ ...view, ...(names.length ? { logins: names } : {}), ...(deeds.length ? { actions: deeds } : {}) });
+      const deeds = this.pages.open(), real = this.forPerson(view), given = this.forModels({ ...view, ...(names.length ? { logins: names } : {}), ...(deeds.length ? { actions: deeds } : {}) });
       this.pages.saw(real, FRAME_TEXT, view);
       let next: Awaited<ReturnType<Planner>>;
       try { next = await this.thisTurn((signal) => this.planner(given, this.forModels(last), signal, picture, (x) => this.forModels(x))); }
@@ -190,7 +190,7 @@ export class Job extends Work {
       if (this.over) return last;
       if (takes !== this.takes) continue;                  // the page may be another one by now
       if (!next) { await this.keep(); return last; }
-      if ("done" in next) { this.set({ answer: next.done, proof: this.veil.over(this.pages.proof(next.quotes)) }); await this.keep(); if (takes !== this.takes || this.over) { if (!this.over) this.set(this.turned()); continue; } if (await this.stay()) continue; return last; }
+      if ("done" in next) { this.set({ answer: next.done, proof: this.forPerson(this.pages.proof(next.quotes)) }); await this.keep(); if (takes !== this.takes || this.over) { if (!this.over) this.set(this.turned()); continue; } if (await this.stay()) continue; return last; }
       if ("wait" in next || "help" in next) {
         // Between two pages of a sign-in there is often one that only says "Connecting". Nobody is needed for that, and a call for help that came too early goes away once the page has moved on.
         const help = "help" in next ? next.help : waits++ < WAITS ? "" : "The page does not get ready.";
@@ -226,12 +226,12 @@ export class Job extends Work {
       this.target = { doc: view.doc, id: next.id };
       this.effect = null;
       last = await this.guest.act(view.doc, next.id, act, (f) => this.decide(f, act, takes), () => !this.recalled && takes === this.takes && (!this.leaning || this.valid(this.leaning)), (f) => this.fill(f, act), this.leaves);
-      const did = told(this.veil.over(act), this.veil.over(view.elements.find((e) => e.id === next.id)?.label ?? "")), effect = this.effect as { sites: string[] | null } | null;
+      const did = told(this.forPerson(act), this.forPerson(view.elements.find((e) => e.id === next.id)?.label ?? "")), effect = this.effect as { sites: string[] | null } | null;
       // A page that did not open may have got the request all the same: that is a step nobody is certain of, not one that did not happen.
-      const lost = last.result === "changed" && !!last.unsure && !!effect, but = lost ? ", but the page did not open" : last.why ? `, but ${this.veil.over(last.why)}` : "";
+      const lost = last.result === "changed" && !!last.unsure && !!effect, but = lost ? ", but the page did not open" : last.why ? `, but ${this.forPerson(last.why)}` : "";
       if (last.result === "done" || lost) this.note(did + but);
-      if (last.result === "done") { tried.set(again, times + 1); if (act.do === "type") this.pages.wrote(this.veil.over(act.text)); }              // one that did not happen counts as a miss below
-      if (last.result === "done" || last.unsure) { if (effect) this.pages.did(withoutPaths(act.do === "open" ? `Opened ${safeAddress(this.veil.over(act.text)) || "a page"}${but}` : did + but), last.result === "done" && !last.why, effect.sites); else this.pages.moved(); }
+      if (last.result === "done") { tried.set(again, times + 1); if (act.do === "type") this.pages.wrote(this.forPerson(act.text)); }              // one that did not happen counts as a miss below
+      if (last.result === "done" || last.unsure) { if (effect) this.pages.did(withoutPaths(act.do === "open" ? `Opened ${safeAddress(this.forPerson(act.text)) || "a page"}${but}` : did + but), last.result === "done" && !last.why, effect.sites); else this.pages.moved(); }
       const s = this.signIn;
       if (s && last.result === "done") {
         if (this.leaning !== s) { if (!this.within && (s.sent || !this.beside)) this.endSignIn(); }              // the agent went on to something else
@@ -355,7 +355,7 @@ export class Job extends Work {
     if (!value) throw new Error("the saved login has no such part");
     this.veil.add(value, { user: "user name", password: "password", code: "one-time code" }[part]);
     // A quote below an earlier answer can be a piece of it, too.
-    const left = this.pages.cover((t) => this.veil.over(t)); if (left) this.set({ ...(this.state.proof ? { proof: left(this.state.proof) } : {}), steps: this.state.steps.map((x) => (x.proof ? { ...x, proof: left(x.proof) } : x)) });
+    const left = this.pages.cover((t) => this.forPerson(t)); if (left) this.set({ ...(this.state.proof ? { proof: left(this.state.proof) } : {}), steps: this.state.steps.map((x) => (x.proof ? { ...x, proof: left(x.proof) } : x)) });
     return value;
   }
   private async decide(facts: Facts, act: Action, takes: number): Promise<boolean | string> {
@@ -395,7 +395,7 @@ export class Job extends Work {
     if (yes && !login && matters(facts, act, reasons, this.level)) {
       // While the question was open the page can have changed: what it says by now is not the answer to this step.
       this.effect = { sites: null };
-      try { const v = await this.guest.view(); this.pages.saw(this.veil.over(v), FRAME_TEXT, v); this.effect.sites = (act.do === "open" ? [act.text] : [facts.page, facts.top ?? "", facts.submits_to, facts.href]).map(siteOf).filter(Boolean); } catch { /* then nobody can say what is new after the step */ }
+      try { const v = await this.guest.view(); this.pages.saw(this.forPerson(v), FRAME_TEXT, v); this.effect.sites = (act.do === "open" ? [act.text] : [facts.page, facts.top ?? "", facts.submits_to, facts.href]).map(siteOf).filter(Boolean); } catch { /* then nobody can say what is new after the step */ }
     }
     this.beside = yes && !login && !this.needed && act.do !== "open" && top === this.signIn?.top && !facts.submits_to && (!facts.href || facts.href.split("#")[0] === `${facts.page}${facts.query}`.split("#")[0]);
     return yes;
