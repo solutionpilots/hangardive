@@ -564,3 +564,33 @@ test("voice: a question before the first recording goes to a provider, both ways
   await win.fill("#what", ""); await s.evaluate(() => (window as any).settings.remove("voicefake")); await s.close();
   await app.evaluate(({ dialog }) => { (dialog as any).showMessageBox = (globalThis as any).show; });
 });
+test("voice: a change, a lock, a new question or quitting throws the recording away, and words for a job that ended start nothing", async () => {
+  let sent = 0;
+  const server = createServer((q, r) => { q.resume().on("end", () => { if (q.method === "POST") sent++; r.setHeader("content-type", "application/json"); r.end(JSON.stringify(q.url!.includes("/models") ? { data: [{ id: "gpt-6-luna" }, { id: "whisper-1" }] } : { text: "words for that job" })); }); });
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok)); server.unref();
+  await app.evaluate(({ dialog }) => { const g = globalThis as any; g.show = dialog.showMessageBox; (dialog as any).showMessageBox = async () => ({ response: 0 }); });
+  await win.click("#fresh"); await win.fill("#what", "");
+  const opened = app.waitForEvent("window"); await win.evaluate(() => (window as any).hangardive.settings("voice")); const s = await opened;
+  await s.waitForSelector("#voice-kind");
+  await s.evaluate((url) => (window as any).settings.save({ id: "voicetwo", name: "Voice two", style: "chat", url, models: [] }, ""), `http://127.0.0.1:${(server.address() as any).port}/v1`);
+  const choose = async () => { await s.evaluate(() => (window as any).settings.voiceSet({ kind: "provider", to: "voicetwo", model: "whisper-1" })); };
+  // With both models chosen a job could start: so the last part shows that it is the ended job that stops Enter.
+  await win.evaluate(async () => { for (const which of ["acts", "checks"]) await (window as any).hangardive.role(which, { provider: "voicetwo", model: "gpt-6-luna" }, true, ""); });
+  await choose();
+  const label = (t: string) => win.waitForFunction((t) => document.getElementById("mic-to")!.textContent!.includes(t), t);
+  const record = async () => { await win.click("#mic"); await label("Stop"); };
+  const gone = async (what: string) => { await label("Voice two").catch(() => assert.fail(`${what}: still recording`)); assert.equal(sent, 0, what); };
+  await label("Voice two");
+  await record(); await s.evaluate(() => (window as any).settings.voiceSet({ words: ["Zynqora"] })); await gone("another list of words");
+  await record(); await app.evaluate(({ powerMonitor }) => { (powerMonitor as any).emit("lock-screen"); }); await gone("a locked Mac");
+  await app.evaluate(({ powerMonitor }) => { (powerMonitor as any).emit("unlock-screen"); });
+  await record(); await start("pay"); await win.waitForSelector("#yes", { state: "visible", timeout: 60000 }); await gone("a new question");
+  // Speaking while the question is already open is fine. The job then ends during the recording.
+  await record(); await win.click("#stop"); await win.waitForFunction(() => document.getElementById("stop")!.offsetParent === null); await win.click("#mic");
+  await win.waitForFunction(() => (document.getElementById("what") as HTMLTextAreaElement).value === "words for that job");
+  await win.waitForFunction(() => !(document.getElementById("go") as HTMLButtonElement).disabled); await win.press("#what", "Enter"); await win.waitForFunction(() => /That job has ended/.test(document.getElementById("models")!.textContent!));
+  assert.equal(await win.inputValue("#what"), "words for that job"); await win.fill("#what", "");
+  sent = 0; await record(); await app.evaluate(({ app }) => { app.emit("before-quit", { preventDefault() {} }); }); await gone("quitting");
+  await win.click("#mic"); await win.waitForTimeout(500); assert.equal(await win.textContent("#mic-to"), "Voice two"); assert.equal(sent, 0);
+  await s.close(); await app.evaluate(({ dialog }) => { (dialog as any).showMessageBox = (globalThis as any).show; });
+});

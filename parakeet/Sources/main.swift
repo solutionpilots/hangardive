@@ -10,6 +10,9 @@ func fail(_ why: String) -> Never { say(["error": why]); exit(1) }
 let args = Array(CommandLine.arguments.dropFirst())
 guard args.count == 2, args[0] == "transcribe" else { fail("usage: transcribe FOLDER") }
 ModelHub.offlineMode = true
+// Nothing of what is said, and no word of the list, goes into a log.
+AppLogger.minimumLevel = .fault
+AppLogger.mirrorsToConsole = false
 do {
     let sound = (try FileHandle.standardInput.readToEnd()) ?? Data()
     var samples = sound.withUnsafeBytes { $0.bindMemory(to: Int16.self).map { Float($0) / 32768 } }

@@ -21,7 +21,7 @@ import { granted, jobText, type Workspace } from "../core/workspaces.ts";
 import { allOf, allowClient, allowIn, answerOffer, autoUpdate, choices, chooseRole, extra, isAllowed, keyless, known, lock, lookForModels, machineChannels, mayAll, offer, openSettings, panelWanted, poses, spaceNamed, spaceOf, spacesShown, settingsWindow, tellSettings, unlock, modelFor, rolesChosen, rolesForJob, settingsChannels, startSettings, updateChannels, addRefused, offers, voiceChannels, voiceDeps, voiceWhere } from "./settings.ts";
 import { refuseMedia, Voice } from "../core/voice.ts";
 import { macVoice, recogniser } from "../platform/voice-mac.ts";
-import { LOCAL_MODELS, SpeechStore } from "../core/speech-model.ts";
+import { LOCAL_MODELS, localModels, SpeechStore } from "../core/speech-model.ts";
 import { Updates } from "./updates.ts";
 import { jobList, type Listed } from "./history.ts";
 import { openReport, startReport } from "./report.ts";
@@ -86,8 +86,8 @@ function show() {
   } else { win.show(); win.focus(); }
 }
 const HOME = "https://solutionpilots.com/";
-/** The one recording there may be. It ends when the field it was meant for goes away. */
-let voice: Voice | null = null;
+/** The one recording there may be. It is thrown away when the field it was meant for goes away, when something new asks the person, and when the Mac or the app is on its way out. */
+let voice: Voice | null = null, asked_ = "";      // `asked_`: the question there was at the last look
 let info: BrowserWindow | null = null;
 function about() {
   if (info) { info.show(); info.focus(); return; }
@@ -196,7 +196,8 @@ const attention = new Attention({
   },
 });
 function look() {
-  const open = waiting(), front = !!win?.isFocused() && win.isVisible() && !win.isMinimized() && (open?.id === reviewed || !panel.under());
+  const open = waiting(); if (open && open.id !== asked_) voice?.cancel(); asked_ = open?.id ?? "";
+  const front = !!win?.isFocused() && win.isVisible() && !win.isMinimized() && (open?.id === reviewed || !panel.under());
   attention.look(open, { front, locked, answering: checking?.from === "window", panel: panelWanted() });
   if (program && front && !locked) askHere();
 }
@@ -469,6 +470,7 @@ else {
   app.on("browser-window-focus", stayed);
   app.on("will-quit", () => { void stopBuilding(); bridge?.close(); });
   app.on("before-quit", (e) => {
+    voice?.cancel();      // nothing is sent once the app is on its way out
     if (!leaving) closing = true;
     if (leaving || done || (!quitting && !busy() && !desk?.pending() && !isBuilding() && !saving)) return;
     e.preventDefault();
@@ -491,12 +493,11 @@ else {
     machineChannels(desk);
     const mac = macVoice(place, process.env.HANGARDIVE_VOICE_FILE), test = process.env.HANGARDIVE_SPEECH_MODEL;
     const stores = (test ? [JSON.parse(readFileSync(test, "utf8"))] : LOCAL_MODELS).map((m) => new SpeechStore(join(app.getPath("userData"), "speech"), m, (url, signal) => net.fetch(url, { signal, credentials: "omit", cache: "no-store" })));
-    const programOf = (s: SpeechStore) => process.env.HANGARDIVE_RECOGNIZER ?? join(place.bin, s.model.program), runs = (s: SpeechStore) => existsSync(programOf(s)), storeOf = (id: string) => stores.find((s) => s.model.id === id);
-    const missing = (id: string) => { const s = storeOf(id); return !s ? "Choose the model again under Settings, Voice." : !runs(s) ? `This version cannot run ${s.model.name} yet. Choose another way under Settings, Voice.` : s.installed ? "" : "Download the speech model under Settings, Voice first."; };
-    const local = { missing, transcribe: (id: string, pcm: Buffer, words: string[], signal?: AbortSignal) => { const s = storeOf(id)!; return recogniser(programOf(s)).transcribe(pcm, s.folder, words, signal); } };
+    const programOf = (s: SpeechStore) => process.env.HANGARDIVE_RECOGNIZER ?? join(place.bin, s.model.program), runs = (s: SpeechStore) => existsSync(programOf(s));
+    const local = localModels(stores, runs, (s, pcm, words, signal) => recogniser(programOf(s)).transcribe(pcm, s.folder, words, signal));
     voice = new Voice({ ...voiceDeps(), record: mac.record, apple: mac.apple, local, ask: async (message, detail, yes) => (await dialog.showMessageBox(win!, { type: "question", message, detail, buttons: [yes, "Cancel"], defaultId: 1, cancelId: 1 })).response === 0 });
-    voiceChannels(mac.apple, stores, runs, async (s) => { if (runs(s)) await recogniser(programOf(s)).transcribe(Buffer.alloc(32000), s.folder, []); });
-    handle("voice", async () => { try { return { text: await voice!.listen((s) => send("voice", s)) }; } catch (e) { return { error: (e as Error).message }; } });
+    voiceChannels(mac.apple, stores, runs, async (s) => { if (runs(s)) await recogniser(programOf(s)).transcribe(Buffer.alloc(32000), s.folder, []); }, () => voice?.check());
+    handle("voice", async () => { if (closing || loggingOut) return { text: "" }; try { return { text: await voice!.listen((s) => send("voice", s)) }; } catch (e) { return { error: (e as Error).message }; } });
     handle("voice-stop", () => voice!.stop()); handle("voice-cancel", () => voice!.cancel());
     handle("machines", async () => ({ ...(await desk.view()), spaces: spacesShown() }));
     handle("get-desktop", async () => { const r = await desk.desktop(); warm(); return r; });
@@ -570,7 +571,7 @@ else {
     handle("answer-offer", async (id: unknown) => { try { await answerOffer(id); return ""; } catch (e) { return (e as Error).message; } });
     handle("stop", (id: unknown) => { if (id === undefined || job?.state.id === id) job?.stop(); });      // a late press never ends the job after it
     powerMonitor.on("suspend", () => { voice?.cancel(); leave(); }); powerMonitor.on("resume", comeBack);
-    powerMonitor.on("shutdown", () => { leaving = loggingOut = true; job?.stop(); setTimeout(stayed, 60000); });      // logging out: a machine that keeps its disk is shut down by its own program, macOS waits for that
+    powerMonitor.on("shutdown", () => { voice?.cancel(); leaving = loggingOut = true; job?.stop(); setTimeout(stayed, 60000); });      // logging out: a machine that keeps its disk is shut down by its own program, macOS waits for that
     powerMonitor.on("lock-screen", () => { voice?.cancel(); locked = true; checking?.end.abort(); if (program?.box) { program.box.abort(); program.box = null; } look(); });
     powerMonitor.on("unlock-screen", () => { locked = false; attention.again(); unlocked(); look(); });
     handle("resume", () => job?.resume());

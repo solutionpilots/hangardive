@@ -60,12 +60,15 @@ export function startSettings(): string | null {
     if (press !== 0) return null;
   }
 }
+/** Told after every save, so that a recording for a choice that no longer counts ends. */
+let saved = () => {};
 function save(next: Settings, nextKeys: Record<string, Stored>, nextMore = more) {
   nextMore = { ...nextMore, spaces: nextMore.spaces.map((w) => fitModels(w, next.providers)) };
   // Written next to it first, so that a crash leaves the old file whole.
   writeFileSync(`${file()}.new`, JSON.stringify({ settings: next, keys: nextKeys, more: nextMore }, null, 1), { mode: 0o600 });
   renameSync(`${file()}.new`, file());
   settings = next; keys = nextKeys; more = nextMore; notice = ""; changed();
+  saved();
 }
 const hasKey = (p: Provider, by = keys) => !!by[p.id] && sameServer(by[p.id].url, p.url);
 /** For calls from this process only. */
@@ -365,11 +368,13 @@ async function speechProvider(id: string) {
   const key = await keyFor(provider); if (!key && !isLocal(provider.url)) throw new Error(`${provider.name} has no API key yet. Add one in the settings, or choose another one for voice.`);
   return { provider, key };
 }
-export const voiceDeps = () => ({ choice: () => more.voice, agree: async (agreed: string) => { await inTurn(() => save(settings, keys, { ...more, voice: { ...more.voice, agreed } }))(); }, provider: speechProvider });
+export const voiceDeps = () => ({ choice: () => more.voice, agree: async (agreed: string) => { await inTurn(() => save(settings, keys, { ...more, voice: { ...more.voice, agreed } }))(); }, provider: speechProvider,
+  account: (id: string) => { const p = settings.providers.find((o) => o.id === id); return p ? JSON.stringify([p.url, p.style, keys[id]?.data]) : ""; } });
 /** Where a recording would go, as the button says it. "": voice is off. */
 export const voiceWhere = () => { const v = more.voice; return !v.kind ? "" : v.kind !== "provider" ? "This Mac" : settings.providers.find((p) => p.id === v.to && speaks(p))?.name ?? "Choose in Settings"; };
 /** The "Voice" page. `stores`: the models the app knows for this Mac. `there`: whether this build can run one. */
-export function voiceChannels(apple: Apple & { languages(): Promise<string[]> }, stores: SpeechStore[], there: (s: SpeechStore) => boolean, prepare: (s: SpeechStore) => Promise<unknown>) {
+export function voiceChannels(apple: Apple & { languages(): Promise<string[]> }, stores: SpeechStore[], there: (s: SpeechStore) => boolean, prepare: (s: SpeechStore) => Promise<unknown>, changed: () => void) {
+  saved = changed;
   const view = async () => {
     const v = more.voice, os = await apple.status("").then((s) => s.os, () => false), at = stores.find((s) => s.model.id === v.local);
     return { ...v, note: wordsNote(v, settings.providers.find((p) => p.id === v.to), at?.model), providers: settings.providers.filter((p) => usable(p) && speaks(p)).map(({ id, name }) => ({ id, name })),

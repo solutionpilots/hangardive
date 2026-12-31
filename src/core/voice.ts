@@ -46,7 +46,7 @@ export function wav(pcm: Buffer): Buffer {
 }
 /** The recording goes to this address and to no other one, also not if the server there asks for that. */
 export async function transcribe(p: Provider, key: string, model: string, pcm: Buffer, words: string[] = [], signal?: AbortSignal): Promise<string> {
-  const client = new OpenAI({ baseURL: p.url, apiKey: key || "none", organization: null, project: null, maxRetries: 0, timeout: 120000, fetchOptions: { redirect: "error" } });
+  const client = new OpenAI({ baseURL: p.url, apiKey: key || "none", organization: null, project: null, maxRetries: 0, timeout: 120000, logLevel: "off", fetchOptions: { redirect: "error" } });
   // The newest ones of OpenAI have a field for single words, the others the usual one for context.
   const list = !words.length || !takesWords(p, model) ? {} : !isRouter(p) && /^gpt-transcribe/.test(model) ? { keywords: words } : { prompt: words.join(", ") };
   const r = await client.audio.transcriptions.create({ file: await toFile(wav(pcm), "speech.wav", { type: "audio/wav" }), model, ...list }, { signal });
@@ -60,11 +60,13 @@ export type Apple = {
   status(lang: string): Promise<{ os: boolean; language: string | null; installed: boolean }>;
   load(lang: string, signal: AbortSignal): Promise<void>; transcribe(lang: string, pcm: Buffer, signal?: AbortSignal): Promise<string>;
 };
-/** The models on this Mac. `missing`: why this one cannot be used yet, else "". */
-export type Local = { missing(id: string): string; transcribe(id: string, pcm: Buffer, words: string[], signal?: AbortSignal): Promise<string> };
+/** The models on this Mac, see speech-model.ts. `missing`: why this one cannot be used yet, else "". */
+export type Local = { missing(id: string): Promise<string>; transcribe(id: string, pcm: Buffer, words: string[], signal?: AbortSignal): Promise<string> };
 export type Deps = {
   choice(): VoiceChoice; agree(address: string): Promise<void>;
   provider(id: string): Promise<{ provider: Provider; key: string }>;
+  /** Changes when the provider's address or key does, "" if there is none. */
+  account(id: string): string;
   /** A question of the app itself. */
   ask(message: string, detail: string, yes: string): Promise<boolean>;
   record(): Recording; apple: Apple; local: Local;
@@ -74,14 +76,18 @@ export type Stage = { stage: "preparing" | "recording" | "working"; to: string }
 
 /** One recording at a time, from the press of the button to the text. */
 export class Voice {
-  private now: { end: AbortController; rec?: Recording } | null = null;
+  private now: { end: AbortController; stamp: string; rec?: Recording } | null = null;
   private deps: Deps;
   constructor(deps: Deps) { this.deps = deps; }
   get busy() { return !!this.now; }
+  /** Everything a recording depends on. The yes for an address is given on the way and is not part of it. */
+  private stamp() { const c = this.deps.choice(); return JSON.stringify([{ ...c, agreed: "" }, c.kind === "provider" ? this.deps.account(c.to) : ""]); }
+  /** After a setting changed: a recording made for what was chosen before is thrown away. */
+  check() { if (this.now && this.stamp() !== this.now.stamp) this.cancel(); }
   /** The text, or "" if the person cancelled or said no. */
   async listen(tell: (s: Stage) => void): Promise<string> {
     if (this.now) throw new Error("A recording is running already.");
-    const me: NonNullable<Voice["now"]> = { end: new AbortController() }, signal = me.end.signal; this.now = me;
+    const me: NonNullable<Voice["now"]> = { end: new AbortController(), stamp: this.stamp() }, signal = me.end.signal; this.now = me;
     let limit: NodeJS.Timeout | undefined;
     try {
       const to = await this.ready(tell, signal);
@@ -93,6 +99,7 @@ export class Voice {
       const pcm = await rec.audio; if (signal.aborted) return "";
       if (pcm.length < RATE / 2) throw new Error("The recording was too short.");
       tell({ stage: "working", to: to.name });
+      if (this.stamp() !== me.stamp) return "";      // what counts now is compared right before the recording leaves this class
       const text = (await to.text(pcm, signal)).trim();
       if (signal.aborted) return "";
       if (!text) throw new Error("No words were heard.");
@@ -110,13 +117,14 @@ export class Voice {
       if (!c.model) throw new Error("Choose a model for voice under Settings, Voice.");
       if (c.agreed !== address) {
         if (signal.aborted || !(await this.deps.ask(`Send your recordings to ${p.name}?`, `What you say is sent to ${address} and becomes text there with ${c.model}. Your list of words for voice goes with it, if you keep one. HangarDive keeps no copy of the sound.`, "Send Recordings"))) return null;
+        if (signal.aborted) return null;
         await this.deps.agree(address);
       }
       return { name: p.name, text: (pcm, s) => transcribe(p, key, c.model, pcm, c.words, s).catch((e) => { throw new Error(`${p.name}: ${explain(e, key)}`); }) };
     }
     tell({ stage: "preparing", to: "This Mac" });
     if (c.kind === "model") {
-      const missing = local.missing(c.local); if (missing) throw new Error(missing);
+      const missing = await local.missing(c.local); if (missing) throw new Error(missing);
       return { name: "This Mac", text: (pcm, s) => local.transcribe(c.local, pcm, c.words, s) };
     }
     const s = await apple.status(c.lang);

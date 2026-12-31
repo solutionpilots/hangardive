@@ -3,10 +3,10 @@
 // The last test needs the helper (scripts/build.sh); it reads a generated file, never the microphone.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
 import { createHash } from "node:crypto";
-import { LOCAL_MODELS, PARAKEET, sizeOf, SpeechStore, type SpeechModel } from "../src/core/speech-model.ts";
+import { LOCAL_MODELS, localModels, PARAKEET, sizeOf, SpeechStore, type SpeechModel } from "../src/core/speech-model.ts";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, test } from "node:test";
@@ -16,13 +16,14 @@ import { readSaved } from "../src/app/saved.ts";
 import { macVoice, recogniser } from "../src/platform/voice-mac.ts";
 
 const calls: { url: string; headers: IncomingMessage["headers"]; body: Buffer }[] = [];
-let move = "";      // where the fake server sends the next request on to
+let move = "", plain_ = "";      // where the fake server sends the next request on to, and what it answers as plain text
 const FILES: Record<string, string> = { "Encoder.mlmodelc/weights/weight.bin": "w".repeat(5000), "vocab.json": "{}" };
 const server = createServer((q, r) => {
   const parts: Buffer[] = []; q.on("data", (d) => parts.push(d)); q.on("end", () => {
     calls.push({ url: q.url!, headers: q.headers, body: Buffer.concat(parts) });
     if (q.url!.startsWith("/model/")) { const name = q.url!.slice(7); if (name in FILES) return r.end(FILES[name]); r.writeHead(404); return r.end(); }
     if (move) { r.writeHead(307, { location: move }); return r.end(); }
+    if (plain_) { r.setHeader("content-type", "text/plain"); return r.end(plain_); }
     r.setHeader("content-type", "application/json");
     r.end(JSON.stringify(q.url!.includes("/models") ? { data: ["gpt-6-luna", "whisper-1", "gpt-4o-mini-transcribe", "gpt-4o-realtime-transcribe", "gpt-4o-transcribe-diarize", "tts-1"].map((id) => ({ id })).concat(q.url!.includes("output_modalities=transcription") ? [{ id: "deepgram/nova-3" }, { id: "x/voxtral:batch" }] : []) } : { text: " Open the orders page. " }));
   });
@@ -33,7 +34,7 @@ const provider: Provider = { id: "fake", name: "Fake", style: "chat", url: at, m
 
 /** A recorder that has heard one second when it is stopped, and everything around it. */
 function world(choice: Partial<VoiceChoice> = {}, o: { missing?: string; yes?: boolean; os?: boolean; installed?: boolean } = {}) {
-  const w = { choice: { ...NO_VOICE, kind: "model", local: "tiny", ...choice } as VoiceChoice, asked: [] as string[], done: [] as string[], installed: o.installed ?? true, yes: o.yes ?? true, provider: { ...provider }, voice: null as unknown as Voice, listen: () => w.voice.listen((s) => { if (s.stage === "recording") w.done.push(`to ${s.to}`); }) };
+  const w = { choice: { ...NO_VOICE, kind: "model", local: "tiny", ...choice } as VoiceChoice, asked: [] as string[], done: [] as string[], installed: o.installed ?? true, yes: o.yes ?? true, provider: { ...provider }, key: "secret", voice: null as unknown as Voice, listen: () => w.voice.listen((s) => { if (s.stage === "recording") w.done.push(`to ${s.to}`); }) };
   const record = (): Recording => {
     let end!: (b: Buffer) => void, fail!: (e: Error) => void; const audio = new Promise<Buffer>((ok, no) => { end = ok; fail = no; });
     w.done.push("record");
@@ -41,9 +42,9 @@ function world(choice: Partial<VoiceChoice> = {}, o: { missing?: string; yes?: b
   };
   const deps: Deps = {
     choice: () => w.choice, agree: async (address) => { w.choice = { ...w.choice, agreed: address }; },
-    provider: async () => ({ provider: w.provider, key: "secret" }), ask: async (message) => { w.asked.push(message); return w.yes; }, record,
+    provider: async () => ({ provider: w.provider, key: w.key }), account: () => JSON.stringify([w.provider.url, w.provider.style, w.key]), ask: async (message) => { w.asked.push(message); return w.yes; }, record,
     apple: { status: async () => ({ os: o.os ?? true, language: "en_US", installed: w.installed }), load: async () => { w.done.push("load"); w.installed = true; }, transcribe: async () => { w.done.push("apple"); return "apple words"; } },
-    local: { missing: () => o.missing ?? "", transcribe: async (id, _, words) => { w.done.push(`${id} ${words.join("+")}`.trim()); return "local words"; } },
+    local: { missing: async () => o.missing ?? "", transcribe: async (id, _, words) => { w.done.push(`${id} ${words.join("+")}`.trim()); return "local words"; } },
   };
   w.voice = new Voice(deps);
   return w;
@@ -89,6 +90,33 @@ test("cancel: nothing is sent, also while the question is open", async () => {
   const early = world({ kind: "provider", to: "fake", model: "whisper-1" });
   const s = early.listen(); early.voice.cancel();
   assert.equal(await s, ""); assert.deepEqual(early.done, []);
+});
+const CHANGES: [string, (w: ReturnType<typeof world>) => void][] = [
+  ["off", (w) => { w.choice = { ...w.choice, kind: "" }; }], ["this Mac", (w) => { w.choice = { ...w.choice, kind: "model" }; }], ["another model", (w) => { w.choice = { ...w.choice, model: "other" }; }],
+  ["other words", (w) => { w.choice = { ...w.choice, words: ["new"] }; }], ["another address", (w) => { w.provider = { ...w.provider, url: at.replace("/v1", "/v2") }; }], ["another key", (w) => { w.key = "other"; }],
+];
+test("a change of the voice setting, the provider, its address or its key ends the recording, and nothing is sent", async () => {
+  for (const [what, change] of CHANGES) {
+    const before = calls.length, told = world({ kind: "provider", to: "fake", model: "whisper-1" }), r = told.listen(); await tick();
+    change(told); told.voice.check();
+    assert.equal(await Promise.race([r, tick().then(() => "still recording")]), "", what); assert.equal(calls.length, before, what);
+    // Also if nobody said so: what counts now is compared right before sending.
+    const untold = world({ kind: "provider", to: "fake", model: "whisper-1" }), q = untold.listen(); await tick();
+    change(untold); untold.voice.stop();
+    assert.equal(await q, "", what); assert.equal(calls.length, before, what);
+  }
+});
+test("a yes that comes after the recording was thrown away is not kept", async () => {
+  const w = world({ kind: "provider", to: "fake", model: "whisper-1" }); let answer!: (yes: boolean) => void;
+  (w.voice as any).deps.ask = () => new Promise<boolean>((ok) => { answer = ok; });
+  const r = w.listen(); await tick(); w.voice.cancel(); answer(true);
+  assert.equal(await r, ""); assert.equal(w.choice.agreed, "");
+});
+test("no transcript in a log, also if the environment asks the library for one", async (t) => {
+  const lines: string[] = []; for (const f of ["log", "debug", "info", "warn", "error"] as const) t.mock.method(console, f, (...a: unknown[]) => { lines.push(JSON.stringify(a)); });
+  process.env.OPENAI_LOG = "debug"; plain_ = "my secret words";
+  try { await assert.rejects(transcribe(provider, "secret", "whisper-1", Buffer.alloc(3200), ["Zynqora"]), /no text/); } finally { delete process.env.OPENAI_LOG; plain_ = ""; }
+  assert.doesNotMatch(lines.join(), /secret words|Zynqora/);
 });
 test("after five minutes the recording stops by itself and becomes text", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -183,6 +211,62 @@ test("the recogniser gets the sound and the folder of the model", async () => {
   assert.equal(await r.transcribe(Buffer.alloc(32000), tmpdir(), []), "words heard on this Mac");
   assert.equal(await r.transcribe(Buffer.alloc(32000), tmpdir(), ["Zynqora"]), "words heard on this Mac, with Zynqora");
   await assert.rejects(r.transcribe(Buffer.alloc(32000), "/nowhere", []), /no model/);
+});
+
+test("the recogniser gets none of the environment, so that nothing in it can switch a log on", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "env-")), program = join(folder, "p");
+  writeFileSync(program, `#!${process.execPath}\nconsole.log(JSON.stringify({ text: Object.keys(process.env).join(" ") }));\n`, { mode: 0o755 });
+  process.env.FLUIDAUDIO_BIAS_LOG = "1";
+  try { const got = await recogniser(program).transcribe(Buffer.alloc(32), folder, []); assert.match(got, /HANGARDIVE_WORDS/); assert.doesNotMatch(got, /FLUIDAUDIO/); }
+  finally { delete process.env.FLUIDAUDIO_BIAS_LOG; rm(folder); }
+});
+const weights = "Encoder.mlmodelc/weights/weight.bin";
+test("the finished files on the disk are what is checked", async () => {
+  // The first file changes while the second is on its way: what was received was right, what lies there is not.
+  const { dir, s } = store(), bad = new SpeechStore(dir, tiny, (url, signal) => { if (url.endsWith("vocab.json")) writeFileSync(join(dir, "tiny-model.part", weights), "x".repeat(5000)); return plain(url, signal); });
+  await assert.rejects(bad.load(), /does not match/); assert.equal(s.installed, false); assert.ok(!existsSync(join(dir, "tiny-model")));
+});
+test("a damaged model is noticed before its first use, never handed on, and Download repairs it", async () => {
+  const { dir, s } = store(); await s.load();
+  writeFileSync(join(dir, "tiny-model", weights), "x".repeat(5000));      // the same length
+  const after = new SpeechStore(dir, tiny, plain), ran: string[] = [], local = localModels([after], () => true, async () => { ran.push("ran"); return "text"; });
+  assert.match(await local.missing("tiny"), /damaged/); await assert.rejects(local.transcribe("tiny", Buffer.alloc(2), []), /damaged/); assert.deepEqual(ran, []);
+  assert.equal(after.installed, false);
+  const before = calls.length; await after.load();
+  assert.equal(after.installed, true); assert.equal(calls.length - before, 1);      // only the damaged file
+  assert.equal(await local.missing("tiny"), ""); assert.equal(await local.transcribe("tiny", Buffer.alloc(2), []), "text");
+});
+test("no link is followed, neither when the model is written nor when it is deleted", async () => {
+  const outside = mkdtempSync(join(tmpdir(), "outside-")), victim = join(outside, "weight.bin");
+  try {
+    for (const place of ["tiny-model.part", "tiny-model"]) {
+      writeFileSync(victim, "mine");
+      const { dir, s } = store(); mkdirSync(join(dir, place, "Encoder.mlmodelc"), { recursive: true }); symlinkSync(outside, join(dir, place, "Encoder.mlmodelc", "weights"));
+      await assert.rejects(s.load(), /link/); s.remove();
+      assert.equal(readFileSync(victim, "utf8"), "mine", place);
+    }
+    writeFileSync(victim, "mine");
+    const { dir, s } = store(); mkdirSync(join(dir, "tiny-model.part"), { recursive: true }); symlinkSync(victim, join(dir, "tiny-model.part", "vocab.json"));
+    await s.load(); assert.equal(s.installed, true); assert.equal(readFileSync(victim, "utf8"), "mine");
+  } finally { rm(outside); }
+});
+test("only the files of the app's own list are deleted", async () => {
+  const { dir, s } = store(); mkdirSync(join(dir, "tiny-model"), { recursive: true }); writeFileSync(join(dir, "tiny-model", "mine.txt"), "mine");
+  await s.load(); assert.equal(readFileSync(join(dir, "tiny-model", "mine.txt"), "utf8"), "mine");
+  s.remove(); assert.equal(readFileSync(join(dir, "tiny-model", "mine.txt"), "utf8"), "mine"); assert.ok(!existsSync(join(dir, "tiny-model", "vocab.json")) && !existsSync(join(dir, "tiny-model", "Encoder.mlmodelc")));
+});
+test("the recogniser is built only from the source of the named commit, also from what is kept from before", () => {
+  const folder = mkdtempSync(join(tmpdir(), "build-"));
+  try {
+    const put = (path: string, text: string, mode = 0o644) => { mkdirSync(join(folder, path, ".."), { recursive: true }); writeFileSync(join(folder, path), text, { mode }); };
+    put("scripts/build-parakeet.sh", readFileSync("scripts/build-parakeet.sh", "utf8"), 0o755);
+    put("bin/swift", `#!/bin/sh\necho built >> "${folder}/ran"\nmkdir -p "${folder}/.build/parakeet/release"; touch "${folder}/.build/parakeet/release/hangardive-parakeet"\n`, 0o755);
+    put("bin/git", "#!/bin/sh\nexit 1\n", 0o755);      // nothing is fetched here
+    put("other/Package.swift", "// another source\n");
+    put(".build/fluidaudio/FluidAudio/Package.swift", "// kept from before\n"); put(".build/fluidaudio/FluidAudio/.commit", "7e73ea3099706a21cf06e478c4440d1e9cdd0830\n"); put(".build/fluidaudio/source/Package.swift", "// kept from before\n");
+    for (const FLUIDAUDIO of [join(folder, "other"), ""]) assert.throws(() => execFileSync(join(folder, "scripts/build-parakeet.sh"), { env: { ...process.env, PATH: `${folder}/bin:${process.env.PATH}`, FLUIDAUDIO }, stdio: "pipe" }));
+    assert.ok(!existsSync(join(folder, "ran")));
+  } finally { rm(folder); }
 });
 
 const bin = resolve(".build/release");

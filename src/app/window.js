@@ -40,7 +40,8 @@ const over = (s) => !s || ENDED.includes(s.status);
 let cur = null, past = [], chosen = "", drawn = "", shownKept = "", shownModels = "";      // shownKept: the quotes below the earlier answers. One can go when a login comes in. shownModels: the job whose models are on show, or "" for the next one
 function state(s) {
   // A new job, or one that needs the person, also to check its last step, comes to the front. Not while they write the next one, else its words would go to this job, and not if it only moved up from the queue.
-  if (!voicing && (sending === "job" || running() || !$("what").value.trim()) && (s && s.id !== cur?.id && !s.queued || s?.ask && s.ask.id !== cur?.ask?.id || s?.help && !cur?.help || s?.status === "unclear" && cur?.status !== "unclear")) view(s.id);
+  if (s?.ask && s.ask.id !== cur?.ask?.id || s?.help && !cur?.help) hush();      // a new question ends a recording
+  if ((!voicing || voicing.dropped) && (sending === "job" || running() || !$("what").value.trim()) && (s && s.id !== cur?.id && !s.queued || s?.ask && s.ask.id !== cur?.ask?.id || s?.help && !cur?.help || s?.status === "unclear" && cur?.status !== "unclear")) view(s.id);
   const ended = cur && !over(cur) && over(s), before = shownModels, mode = cur?.mode;
   cur = s && { ...s }; draw(); if (ended || before !== (running() ? cur.id : "")) void models();      // a running job may have other models than the next one
   if (running() && mode !== cur.mode) tellAbout();
@@ -383,13 +384,14 @@ function hush() { if (voicing && !voicing.dropped) { voicing.dropped = true; voi
 window.hangardive.onVoice((s) => { if (!voicing) return; Object.assign(voicing, s); if (s.stage === "recording") voicing.since = Date.now(); voiceShows(); });
 $("mic").onclick = async () => {
   if (voicing) return void window.hangardive.voiceStop();
-  const mine = voicing = { stage: "preparing" }; ticking = setInterval(voiceShows, 500); voiceShows(); go();
+  const mine = voicing = { stage: "preparing" }, job = running() ? cur.id : "";      // job: the one the words are spoken for
+  ticking = setInterval(voiceShows, 500); voiceShows(); go();
   try {
     const r = await window.hangardive.voice();
     if (r.error) said(new Error(r.error));
     else if (r.text && !mine.dropped) {
       const had = $("what").value, all = had && !/\s$/.test(had) ? `${had} ${r.text}` : had + r.text;
-      $("what").value = running() ? all : all.slice(0, LIMIT); $("what").oninput(); $("what").focus();
+      $("what").value = running() ? all : all.slice(0, LIMIT); $("what").oninput(); if (job) meant = job; $("what").focus();      // also if that job has ended meanwhile: then one Enter starts nothing
       if (!running() && all.length > LIMIT) said(new Error("The text was cut at 4,000 characters."));
     }
   } catch (x) { said(x); }

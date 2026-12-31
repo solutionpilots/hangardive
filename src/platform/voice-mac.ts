@@ -15,7 +15,7 @@ const GONE = "The recording failed. If macOS has blocked the microphone, allow H
 export function macVoice(place: Pick<Place, "bin">, from?: string) {
   const bin = () => join(place.bin, "hangardive-voice");
   /** One question, one line of JSON back. */
-  const run = (args: string[], signal?: AbortSignal, input?: Buffer) => ask(bin(), args, {}, signal, input);
+  const run = (args: string[], signal?: AbortSignal, input?: Buffer) => ask(bin(), args, process.env, signal, input);
   const apple: Apple & { languages(): Promise<string[]> } = {
     status: (lang) => run(["status", lang || Intl.DateTimeFormat().resolvedOptions().locale]),
     languages: async () => (await run(["languages"])).languages,
@@ -38,16 +38,18 @@ export function macVoice(place: Pick<Place, "bin">, from?: string) {
   return { record, apple };
 }
 /** One program, one answer. */
-const ask = (program: string, args: string[], env: Record<string, string>, signal?: AbortSignal, input?: Buffer) => new Promise<any>((resolve, reject) => {
-  const p = spawn(program, args, { stdio: ["pipe", "pipe", "ignore"], env: { ...process.env, ...env }, signal }); let out = "";
+const ask = (program: string, args: string[], env: NodeJS.ProcessEnv, signal?: AbortSignal, input?: Buffer) => new Promise<any>((resolve, reject) => {
+  const p = spawn(program, args, { stdio: ["pipe", "pipe", "ignore"], env, signal }); let out = "";
   p.on("error", reject); p.stdin.on("error", () => {});
   p.stdout.setEncoding("utf8").on("data", (d) => { out += d; });
   p.on("close", (code) => { let v: any; try { v = JSON.parse(out); } catch { v = null; } if (code === 0 && v) resolve(v); else reject(new Error(`Speech recognition on this Mac failed${v?.error ? `: ${v.error}` : "."}`)); });
   p.stdin.end(input);
 });
+/** Only what a program needs to run, and what is meant for it. A library in there may write what it hears into a log if a variable asks for that. */
+const bare = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => ["PATH", "HOME", "TMPDIR"].includes(k) || k.startsWith("HANGARDIVE_")));
 /** The recogniser of a model: `transcribe FOLDER_OF_THE_MODEL`, the sound on standard input, the list of words as JSON in HANGARDIVE_WORDS, not among the arguments which every program can see. One line of JSON back. */
 export function recogniser(program: string) {
   return {
-    transcribe: async (pcm: Buffer, model: string, words: string[], signal?: AbortSignal): Promise<string> => (await ask(program, ["transcribe", model], { HANGARDIVE_WORDS: JSON.stringify(words) }, signal, pcm)).text,
+    transcribe: async (pcm: Buffer, model: string, words: string[], signal?: AbortSignal): Promise<string> => (await ask(program, ["transcribe", model], { ...bare(), HANGARDIVE_WORDS: JSON.stringify(words) }, signal, pcm)).text,
   };
 }
