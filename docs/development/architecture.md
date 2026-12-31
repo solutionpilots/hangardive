@@ -46,6 +46,10 @@ One job runs at a time. `src/app/queue.ts` holds the jobs of the person that wai
 
 `src/core/receivers.ts` says who gets text by a step: the page of the field and where its form sends (`goes` and `texts`, which `guest/executor.py` adds only while the question is on, and `submits_to`), or the address that is opened. `mayGet` in `job.ts` asks before every other check, and `approve` in `work.ts` judges the step afterwards as if nobody had been asked. Right before the step, `still` looks again whether a website it relied on is still allowed. What the guest does not say counts as an unknown receiver.
 
+## Templates
+
+`src/core/templates.ts` turns a template and the entered values into the words of a job; `startTemplate` in `main.ts` starts it without the window. A value is the person's own word, as the rest of the instruction is: it is not marked or checked apart from it. So whatever starts a template by itself, such as a weekly start, must take the values from the person, never from a page, a model or another program.
+
 ## A model that does not answer
 
 `models.ts` turns every failure of a call into a `ModelError`, which says whether waiting may help (429, 408, 5xx, no answer in time, a lost connection, an answer that breaks off) and how long the provider asks to wait. `PATIENCE` holds the pauses. The SDKs do not repeat anything themselves (`maxRetries: 0`), so that Stop, a takeover and an instruction end the wait at once and a new choice of model counts at the next try.
@@ -66,6 +70,10 @@ What `spend` returns hears once what the request took. `models.ts` reads that fr
 `proof.ts` keeps the text of every page of a job, without what a saved login filled in, also if that comes in later. With `done` the planner names quotes, and `Pages.proof` keeps those that stand in what the model really got (`got` says how much that was), whole words and numbers only, in the spelling of the page. It keeps the text with its bank and card numbers, while the planner knows them only by their names: `Numbers.unite` makes each number one unit in both, the same for every way to write it, and the place found leads back to the text of the page. `State.proof` has the numbers, for the person. What the app keeps goes through `forPerson`, which hides what a login filled in but leaves each number whole, also if a user name is a few digits of it. The planner gets the steps through `forModels`, and `forPrograms` in `work.ts` is what the bridge gives to other programs. Words that stood on several pages get the part their addresses share, and on several websites they are left out. `safeAddress` decides what is shown of an address.
 
 `matters` in `rules.ts` says which steps have an effect, from the reasons of the rules and the opinion of the second model. The planner gets them numbered and may name words of the website that confirm one. They count only if no page had them before the step, and if a page had them before any other step, scrolling or input of the person. Right before such a step, after the question to the person, the job reads the page once more, so that what came up meanwhile is not taken for its result. Another website than the one of the step or the one it leads to confirms nothing, also inside the page, nor do words with something the agent typed. Everything else is open. An address that did not open counts as a step that is not certain, as the website may have got the request. A step of unclear outcome ends the job and stands in `State.unclear`, never among those that were carried out. All of this stands in `State.proof`, which only jobs in the browser have, and an earlier answer in the thread keeps its own.
+
+## Files of a job
+
+The executor has the browser save downloads inside its profile, under a name the browser makes up, and says in `view` what there is. The app asks for the list with `files` and for a finished one with `fetch`, 256 KiB at a time, so that no folder is shared. The size of a part fits into one line in either direction. `core/files.ts` cleans the name, decides what is fetched and what is listed as missing, and `app/files.ts` holds the files encrypted and writes them out when the person asks. Nothing else writes a downloaded file to the Mac.
 
 ## Jobs on a machine
 

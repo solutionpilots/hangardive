@@ -42,6 +42,10 @@ test("a job on it is marked as one on a real computer, offers no other mode, and
   await until(() => vnc.heard.filter((h) => "key" in h).length >= 4); await win.locator("#real").waitFor(); assert.match((await win.locator("#real").textContent())!, /not isolated.*cannot tell/); assert.ok(await win.locator("#mode").isHidden()); await shot(win, "computer-job");
   await settings.waitForFunction(() => (document.querySelector(".computer .test") as HTMLButtonElement).disabled && /A job is using it/.test(document.querySelector(".computer summary small")!.textContent!));
   await win.click("#stop"); await until(() => vnc.open() === 0); await win.waitForFunction(() => /keeps running/.test(document.body.innerText)); await shot(win, "computer-stopped"); assert.ok(await win.locator("#real").isHidden());
+  // A template cannot run there: saved from this job, the person has to choose where. It is never the browser by itself.
+  const d = win.locator("#templates"); await win.click("#to-template"); await d.locator("#t-edit").waitFor(); assert.equal(await d.locator("#t-place").inputValue(), ""); await d.locator(".back:visible").click(); await d.locator("#t-close").click();
+  const id = JSON.parse(readFileSync(join(data, "computers.json"), "utf8")).computers[0].id;
+  await assert.rejects(win.evaluate((place) => (window as any).hangardive.templateSave({ name: "n", text: "t", place, acts: { provider: "local", model: "fake" }, checks: { provider: "local", model: "fake" }, want: "", columns: [] }), id), /cannot run on a connected computer/);
 });
 test("a job that waits does not start at another address than the one it was written for, and does not end the job before it", async () => {
   type Shown = { id: string; status: string }; type Waits = { jobs: { id: string; title: string; on: string; problem: string }[] };

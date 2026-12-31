@@ -4,7 +4,7 @@ There is one store for jobs, `src/app/history.ts`. Features that keep jobs or po
 
 | Question | Decision |
 |---|---|
-| What | the person's words, steps, answers, times, outcome, workspace or machine, program and the two models. No pictures and no whole pages. Steps and answers can quote a page |
+| What | the person's words, steps, answers, times, outcome, workspace or machine, program, the two models and the names of downloaded files. No pictures and no whole pages. Steps and answers can quote a page |
 | On by default | yes. The app says so once |
 | Protection | encrypted, the key is in the Keychain. Without it nothing is written as plain text: the app says that new jobs are only in memory, and tries again with the next change |
 | How long | the last 30 jobs across all workspaces, with no time limit. Archived jobs do not count and stay until they are deleted |
@@ -29,13 +29,23 @@ A job that was cut off has no `ended`, and nobody has checked its machine.
 | `jobs` | the list, written when a job gives an answer or ends, and when one is deleted |
 | `jobs.running-ID` | the job that runs, as it is to be read if the app ends now |
 | `jobs.unreadable-N` | a list that could not be read, tried again at every start |
-| `jobs.deleted-ID` | an empty file for each job deleted while such a list is there, so that it does not come back with it. The name is all there is to read. Gone with the last such list |
+| `files/ID` | a download that is not saved yet, see below |
+| `files.notes` | copies into a folder that are not finished, and files that could not be deleted. Dealt with at the next start |
+| `jobs.deleted-ID` | an empty file for a job deleted while such a list or its running entry is there, so that it does not come back with them. The name is all there is to read. Gone with the last such list |
 
-Each is written beside itself first and then moved into place.
+The first three are written beside themselves first and then moved into place.
 
-The entry of a running job is written at the start, after each step, when the job goes on after an answer, and before a step with an effect goes out. That step waits until it is written, at most two seconds. If writing takes longer, the step goes out and the app says so. A step stays in the entry until its outcome is known, also when the person adds an instruction meanwhile. One whose page did not open stays until the job ends or the person takes over and gives back. On a machine that is every step the person was asked about or the second model did not find harmless. On a connected computer it is every step. If its connection breaks, the steps whose effect no picture has shown yet stay in the entry until the person has looked. The entry goes away once the list has the job with its end. Each entry has a random number, and the list that replaces it names that number: if the app ends before the entry is removed, the list counts. The number is also kept with the cut-off job itself, so that the list wins too if it can only be read at a later start. If an entry that no list names is there at a start, the app ended first: the job comes into the list as **Outcome unclear** with that step, or as **Failed** if no step was on its way, and the person is told to check before repeating anything.
+The entry of a running job is written at the start, after each step, when the job goes on after an answer, and before a step with an effect goes out. That step waits until it is written, at most two seconds. If writing takes longer, the step goes out and the app says so. An entry takes its place in the list by when its job started, so an old one that is left over drops out of the last 30 like any other. Deleting a job marks it first and then removes it from the list and its entry. If the list cannot be changed, the mark is taken back and the job is there as before; if only the entry cannot be removed, the mark keeps the job away until it can. A step stays in the entry until its outcome is known, also when the person adds an instruction meanwhile. One whose page did not open stays until the job ends or the person takes over and gives back. On a machine that is every step the person was asked about or the second model did not find harmless. On a connected computer it is every step. If its connection breaks, the steps whose effect no picture has shown yet stay in the entry until the person has looked. The entry goes away once the list has the job with its end. Each entry has a random number, and the list that replaces it names that number: if the app ends before the entry is removed, the list counts. The number is also kept with the cut-off job itself, so that the list wins too if it can only be read at a later start. If an entry that no list names is there at a start, the app ended first: the job comes into the list as **Outcome unclear** with that step, or as **Failed** if no step was on its way, and the person is told to check before repeating anything.
 
 What cannot be read is never taken as empty and never removed, so the next start may find more than the last one did. One record counts for each job, whichever is read first: the end of a job wins over a record from while it was open or running, and a job that was archived or deleted stays so.
+
+A downloaded file (`src/app/files.ts`) is encrypted with AES-256-GCM, with a key of its own that the Keychain seals and that stands at the start of the file. It is written in parts, each bound to its place, so that a file that was cut or changed is not saved. It goes once it is saved, when its job is deleted or falls out of the list, and 30 days after it arrived. While a list of jobs cannot be read, only the age counts, and the files of a job that is deleted still go.
+
+Order: the entry is written first, then the file is removed, when saving and when deleting. An entry without its file is shown as gone. A copy into a chosen folder is private until it is complete, marked before it has its name, and never replaces anything. On a disk without hard links the name is taken with an empty file first and the finished copy moves onto it; if the app ends between the two, the empty file stays. At a start the app removes from a folder only what is surely its own: a random name of its own form and the very file it made. In doubt it leaves it.
+
+What the machine says about a download is not trusted: names, types and addresses have a longest length, and what was announced under an id stays. Each file has to come at 256 KB a second or faster, and all that is fetched before one answer shares ten minutes.
+
+A program that runs with your own rights on this Mac could swap the folder or the file while a file is being saved. During a job, a download lies on the disk of its machine like everything else the browser keeps, and goes with it.
 
 Versions before 0.4.0 kept no list. Lists of 0.4.0 have no times and no models and are read as they are.
 

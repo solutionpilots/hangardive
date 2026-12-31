@@ -13,8 +13,19 @@ function rich(text) {
     return e;
   };
   let list = null, block = [];
+  const cells = (l) => l.trim().replace(/^\||(?<!\\)\|$/g, "").split(/(?<!\\)\|/).map((c) => c.replace(/\\\|/g, "|").trim()), rows = text.split("\n");     // `\|` is a bar inside a cell
+  // A row with more cells than there are names shows a few of them, marked, and says how many more there were: one odd row does not widen all.
+  const row = (tag, words, named) => { const tr = document.createElement("tr"), n = Math.max(named, Math.min(words.length, named + 5)); for (let i = 0; i < n; i++) { const c = make(tag, words[i] ?? ""); if (tag === "td") c.className = i >= named ? (words[i] === undefined ? "" : "extra") : /^[-–—]*$/.test(words[i] ?? "") ? "empty" : ""; tr.append(c); } if (words.length > n) { const c = make(tag, `… ${words.length - n} more cells`); c.className = "extra"; tr.append(c); } return tr; };
   const flush = () => { if (block.length) out.push(make("p", block.join("\n"))); block = []; };
-  for (const l of text.split("\n")) {
+  for (let n = 0; n < rows.length; n++) {
+    const l = rows[n];
+    // A table: a line of names, a line of dashes, then the rows.
+    if (l.includes("|") && rows[n + 1]?.includes("|") && /^[\s|:-]*-[\s|:-]*$/.test(rows[n + 1])) {
+      flush(); list = null; const head = cells(l), body = [], table = document.createElement("table");
+      for (n += 2; n < rows.length && rows[n].includes("|"); n++) body.push(cells(rows[n]));
+      table.append(row("th", head, head.length), ...body.map((r) => row("td", r, head.length)));
+      n--; out.push(table); continue;
+    }
     const h = /^#{1,4}\s+(.+)/.exec(l), li = /^\s*(?:[-*•]|(\d{1,3})[.)])\s+(.+)/.exec(l);
     if (li) { flush(); const tag = li[1] ? "ol" : "ul"; if (list?.localName !== tag) { list = document.createElement(tag); out.push(list); } const e = make("li", li[2]); if (li[1]) e.value = Number(li[1]); list.append(e); continue; }          // the numbers stay as written
     if (!l.trim()) { flush(); continue; }                  // a list goes on after an empty line
@@ -66,7 +77,8 @@ function queue(now) {
   $("next").replaceChildren(...list.map((q, i) => {
     const d = document.createElement("div"), b = document.createElement("button"), t = document.createElement("span"), x = document.createElement("button"); d.role = "listitem";
     t.textContent = q.title; b.append(t); b.title = `${q.title.slice(0, 300)}\n\nClick to change it`; if (q.on || q.problem) { const s = document.createElement("small"); s.textContent = q.problem || `On ${q.on}`; s.className = q.problem ? "bad" : ""; t.append(s); }
-    b.onclick = async () => { if ($("what").readOnly) return; hush(); view(""); draw(); if ($("what").value.trim()) return said(new Error("Send or delete the text here first. Then this job can be changed.")); $("what").readOnly = true; const was = await window.hangardive.unqueue(q.id).finally(() => { $("what").readOnly = false; }); if (!was) return; view(""); $("what").value = was.what; chosenName = was.on; choosePlace(was.place); };
+    b.onclick = async () => { if (q.template) return window.templateAgain(q);      // filled in again: it keeps its models
+      if ($("what").readOnly) return; hush(); view(""); draw(); if ($("what").value.trim()) return said(new Error("Send or delete the text here first. Then this job can be changed.")); $("what").readOnly = true; const was = await window.hangardive.unqueue(q.id).finally(() => { $("what").readOnly = false; }); if (!was) return; view(""); $("what").value = was.what; chosenName = was.on; choosePlace(was.place); };
     x.className = "remove"; x.textContent = "×"; x.title = "Remove"; x.setAttribute("aria-label", `Remove ${q.title.slice(0, 80)}`); x.onclick = () => window.hangardive.unqueue(q.id);
     const order = document.createElement("div"); order.className = "order"; order.hidden = list.length < 2;
     for (const [up, sign] of [[true, "▴"], [false, "▾"]]) { const o = document.createElement("button"); o.textContent = sign; o.title = up ? "Move up" : "Move down"; o.setAttribute("aria-label", `${o.title}: ${q.title.slice(0, 80)}`); o.dataset.does = `${q.id} ${up}`; o.disabled = up ? !i : i === list.length - 1; o.onclick = () => window.hangardive.moveQueued(q.id, up); order.append(o); }
@@ -129,10 +141,11 @@ function turns(s) {
   if (turn.answer) { before.push(turn); turn = { asked: "", steps: [], answer: "" }; }
   return { before, turn };
 }
-function earlier(t) {
+/** `note`: what this answer lacks of the table that was asked for. */
+function earlier(t, note = "") {
   const d = document.createElement("div"), a = document.createElement("p"), r = document.createElement("div"); d.className = "turn"; a.className = "asked"; a.textContent = t.asked; r.className = "result"; r.append(...rich(t.answer)); if (t.asked) d.append(a);
   if (t.steps.length) { const f = document.createElement("details"), h = document.createElement("summary"), l = document.createElement("ol"), n = t.steps.filter((x) => x.kind !== "person").length; h.textContent = `${n} ${n === 1 ? "step" : "steps"}`; l.className = "steps"; l.append(...t.steps.map((x) => item(x.text, x.kind === "person" ? "person" : ""))); f.append(h, l); d.append(f); }
-  const p = document.createElement("div"); p.className = "proof"; p.append(...proof(t.proof)); d.append(r, p); return d;
+  const p = document.createElement("div"); p.className = "proof"; p.append(...proof(t.proof)); d.append(r); if (note) { const m = document.createElement("p"); m.className = "missing"; m.textContent = note; d.append(m); } d.append(p); return d;
 }
 /** What the two models of a job took so far, a line each. All requests count, also those in vain. Every amount is an estimate. */
 const many = (n) => (n < 1000 ? `${n}` : n < 1e6 ? `${(n / 1000).toFixed(1)}k` : `${(n / 1e6).toFixed(1)}M`);
@@ -161,6 +174,33 @@ function add(li, job, o) {
   }
   if (b.hidden !== o.added) { b.hidden = o.added; t.textContent = o.added ? "Added, counts from the next job on" : ""; }
 }
+/** What the job downloaded. A name comes from a website: it is text, and nothing here opens a file. */
+const bytes = (n) => (n < 1000 ? `${n} B` : n < 1e6 ? `${Math.round(n / 1000)} KB` : n < 1e9 ? `${(n / 1e6).toFixed(1)} MB` : `${(n / 1e9).toFixed(1)} GB`);
+const can = (f) => !f.why && !f.saved && f.until > Date.now();
+let filesShown = "", filesOf = "";
+async function save(job, file, button) {
+  button.disabled = true;
+  try { $("files-said").textContent = await window.hangardive.saveFiles(job, file); } catch (e) { $("files-said").textContent = e.message.replace(/^.*?Error: /, ""); }
+  button.disabled = false;
+}
+/** Rows are made again only if a file changes: a button that is replaced while it is pressed would not hear the click. */
+function files(s) {
+  const all = s?.files ?? [], unsure = !!s?.filesUnsure, now = JSON.stringify([s?.id, all, all.map(can), unsure]);
+  if (filesOf !== (s?.id ?? "")) { filesOf = s?.id ?? ""; $("files-said").textContent = ""; }
+  $("files").hidden = !all.length && !unsure; if (now === filesShown) return; filesShown = now;
+  $("files-unsure").hidden = !unsure;
+  $("save-all").hidden = all.filter(can).length < 2; $("save-all").onclick = (e) => save(s.id, undefined, e.currentTarget);
+  $("files").querySelector("ul").replaceChildren(...all.map((f) => {
+    const li = document.createElement("li"), text = document.createElement("span"), name = document.createElement("strong"), about = document.createElement("small"), type = /\.([^. ]{1,16})$/.exec(f.name)?.[1]?.toUpperCase() ?? "File";
+    name.textContent = f.name;
+    about.textContent = [type, ...(f.why ? [] : [bytes(f.size)]), ...(f.site ? [f.site] : []), f.why ? `Not fetched: ${f.why}` : f.saved ? "Saved" : can(f) ? `kept until ${new Date(f.until).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}` : "No longer kept"].join(" · ");
+    text.append(name, about);
+    if (f.risky && !f.why) { const w = document.createElement("small"); w.className = "unsure"; w.textContent = "A program or a script: open it only if you know what it does."; text.append(w); }
+    li.append(text);
+    if (can(f)) { const b = document.createElement("button"); b.textContent = "Save…"; b.setAttribute("aria-label", `Save ${f.name}`); b.onclick = () => save(s.id, f.id, b); li.append(b); }
+    return li;
+  }));
+}
 /** For which job and website a login can be entered right now. What was typed goes away with that. */
 let loginFor = "";
 const LOGIN = ["user", "password", "code"], clearLogin = () => { for (const f of LOGIN) $(`login-${f}`).value = ""; $("login-problem").textContent = ""; };
@@ -173,7 +213,7 @@ function show(s) {
   $("what").placeholder = open ? "Ask more about this" : live ? "Add an instruction" : s ? "Describe another job" : chosenMachine === null ? "Describe a job" : `Describe a job for ${machine()?.name ?? space()?.name ?? "the browser"}`;
   $("take").hidden = !["running", "waiting", "paused", "open"].includes(s?.status); $("give").hidden = $("paste").hidden = s?.status !== "takeover";
   $("allowed").hidden = !live || !s.allowed.length; $("sites").hidden = !live || !s.hosts.length;
-  sites(s);
+  sites(s); files(s);
   const real = live ? s.machine?.real : ""; $("real").hidden = !real; $("real").textContent = real ? `A real computer, not isolated. ${real === "local" ? "HangarDive cannot tell whether the connection is encrypted." : "The connection is not encrypted."}` : "";
   $("allowed").querySelector("ul").replaceChildren(...(s?.allowed ?? []).map((t) => item(t || "Button without a name")));
   $("title").textContent = s?.title ?? "HangarDive"; const { before, turn } = turns(s);
@@ -184,7 +224,7 @@ function show(s) {
   $("mode").hidden = !live || !!s.machine?.real; $("mode").value = s?.mode ?? "usual"; $("mode").className = s?.mode === "all" ? "all" : ""; $("mode").disabled = s?.status === "stopping";
   $("screen").alt = s?.machine ? "Screen of the machine" : "Browser in the VM";
   $("goes").textContent = `Mouse and keyboard go to the ${s?.machine?.real ? "real computer" : s?.machine ? "machine" : "browser"} while you are in the live view. The agent waits.`;
-  const list = $("steps"), steps = turn.steps, kept = JSON.stringify(before.map((t) => t.proof ?? 0)); if ($("earlier").children.length !== before.length || other || shownKept !== kept) { shownKept = kept; $("earlier").replaceChildren(...before.map(earlier)); list.replaceChildren(); } $("asked").textContent = turn.asked; if (other || steps.length < list.children.length || steps.length >= 300) list.replaceChildren();
+  const list = $("steps"), steps = turn.steps, kept = JSON.stringify([s?.missing, before.map((t) => t.proof ?? 0)]); if ($("earlier").children.length !== before.length || other || shownKept !== kept) { shownKept = kept; $("earlier").replaceChildren(...before.map((t, i) => earlier(t, i ? "" : s.missing))); list.replaceChildren(); } $("asked").textContent = turn.asked; if (other || steps.length < list.children.length || steps.length >= 300) list.replaceChildren();
   steps.slice(list.children.length).forEach((x) => list.append(item(x.text, x.kind === "person" ? "person" : "")));
   const n = steps.filter((x) => x.kind !== "person").length, end = s && (!live || open) ? s.answer : "", fold = !!end && (open || s.status === "done");
   $("trail").classList.toggle("none", !steps.length); $("trail").querySelector("summary").textContent = `${n} ${n === 1 ? "step" : "steps"}`;
@@ -193,6 +233,8 @@ function show(s) {
   $("page").textContent = s?.page || (s?.machine?.name ?? "");
   if (!live || s.status === "starting") { $("screen").hidden = true; $("screen").removeAttribute("src"); }
   $("ended").textContent = open ? `The ${s.machine?.real ? "computer stays connected" : `${s.machine ? "machine" : "page"} stays open`} for 15 minutes${ahead.keep ? "" : ", or until a waiting job starts,"} so you can ask more.${ahead.keep && !ahead.paused && !ahead.unclear.length && ahead.jobs.some((q) => !q.problem) ? " Then the next job starts." : ""} Finish ${s.machine?.real ? "disconnects" : s.machine?.keep ? "shuts it down" : `deletes the ${s.machine ? "copy" : "VM"}`} now.${s.machine?.real ? " The computer keeps running." : ""}` : s && !live ? `${text}. ${after(s.machine, s.times?.started && !s.times.ended)}` : ""; $("finish").hidden = !open; $("finish").title = s?.machine?.real ? "End the job and disconnect" : s?.machine?.keep ? "End the job and shut down the machine" : "End the job and delete its virtual machine"; body.toggle("open", open); $("back").hidden = live || s?.machine?.trouble !== "unclean"; if (other || shownAnswer !== end) { shownAnswer = end; $("result").replaceChildren(...rich(end)); $("proof").replaceChildren(...proof(end ? s.proof : null)); $("copy").textContent = "Copy"; } $("copy").hidden = !end; $("put-away").hidden = !s || live || !!s.archived;
+  $("to-template").hidden = !s || live && !open;
+  $("missing").textContent = end && !before.length ? s.missing ?? "" : "";      // the note belongs to the first answer
   $("unclear").hidden = !check; $("unclear-step").textContent = check ? s.unclear ?? "" : ""; $("unclear-end").hidden = !check || !ahead.unclear.some((u) => u.id === s.id);
   // A button of its own for each job: a press, also with the keyboard, that began on the one before never counts for a job that came forward meanwhile.
   if (check && $("checked").dataset.job !== s.id) { const b = $("checked").cloneNode(true), { id } = s; b.dataset.job = id; b.onclick = () => window.hangardive.checked(id); $("checked").replaceWith(b); }
@@ -312,7 +354,8 @@ $("login").onsubmit = async (e) => {
   $("login-save").disabled = false; if (was !== loginFor) return;
   if (bad) $("login-problem").textContent = bad; else clearLogin();
 };
-$("copy").onclick = async () => { await navigator.clipboard.writeText(shownAnswer); $("copy").textContent = "Copied"; };
+// A tab from a page would start a new cell in a spreadsheet: it is copied as a space.
+$("copy").onclick = async () => { await navigator.clipboard.writeText(shownAnswer.replace(/\t/g, " ")); $("copy").textContent = "Copied"; };
 window.hangardive.onState(state);
 window.hangardive.onScreen((s) => { if (over(cur) || cur.status === "starting" || chosen !== cur.id) return; point = s.point; $("screen").src = `data:image/jpeg;base64,${s.jpeg}`; $("screen").hidden = false; });
 $("screen").addEventListener("load", () => { const i = $("screen"), r = `${i.naturalWidth} / ${i.naturalHeight}`; if ($("stage").style.aspectRatio !== r) $("stage").style.aspectRatio = r; place(); });
