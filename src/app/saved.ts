@@ -4,7 +4,7 @@ import { DEFAULTS, readProvider, readSettings, type Settings } from "../core/mod
 import { forBrowser, readReach, savedReach, type Reach } from "../core/reach.ts";
 import { readMode, type Mode } from "../core/rules.ts";
 import { CALLS } from "../core/work.ts";
-import { fitModels, readInstructions, readWorkspace, type Workspace } from "../core/workspaces.ts";
+import { fitModels, readInstructions, readNewSites, readWorkspace, type Workspace } from "../core/workspaces.ts";
 
 export type Stored = { url: string; data: string };     // a key belongs to one server and is not sent to another
 /** Everything besides models. `token`: a service account of 1Password, encrypted, if the person uses one. `clients`: programs that may hand over jobs, each with the models and the reach of the browser the person agreed to; `all`: also where everything is allowed.
@@ -12,7 +12,7 @@ export type Stored = { url: string; data: string };     // a key belongs to one 
  *  `calls`: the limit of model calls of one job, the same in every workspace.
  *  `money`: the limit in USD of one job, null if there is none. `prices`: what the person entered for a model, see `priceKey`.
  *  All of these are the workspace "Default", together with `base`. `spaces`: the further ones. `opened`: like `released`, for the workspaces that use a login without asking. `links`: programs connected with the button, each known by a secret of its own, of which only the hash is kept; a client with an `id` is one of them. */
-export type Base = Pick<Workspace, "instructions" | "stay" | "remember" | "hide">;
+export type Base = Pick<Workspace, "instructions" | "stay" | "remember" | "hide" | "newSites" | "receivers">;
 export type Link = { id: string; program: string; hash: string };
 export type More = { browser: Reach; logins: Login[]; words: string[]; clients: { name: string; id?: string; agreed: string; reach?: Reach; all?: boolean }[]; token: string; mode: Mode; released: { id: string; data: string }[]; updates: boolean; offer: boolean; panel: boolean; base: Base; spaces: Workspace[]; links: Link[]; opened: { id: string; data: string }[]; calls: number; money: number | null; prices: Record<string, [number, number]> };
 export const readWords = (x: unknown) => [...new Set((Array.isArray(x) ? x : []).map((w) => String(w).normalize("NFKC").trim()).filter((w) => w && w.length <= 60))].slice(0, 100);
@@ -23,7 +23,7 @@ export const priceKey = (provider: string, model: string) => `${provider}\n${mod
 export const readPrice = (x: unknown): [number, number] | null => (Array.isArray(x) && x.length === 2 && x.every((n) => typeof n === "number" && n >= 0 && n < 1e6) ? [x[0], x[1]] : null);
 /** A limit of model calls as the person can set it, else null. */
 export const readCalls = (x: unknown): number | null => (Number.isInteger(x) && (x as number) >= 1 && (x as number) <= 100000 ? (x as number) : null);
-export const FRESH: More = { browser: savedReach({ more: {} }), logins: [], words: [], clients: [], token: "", mode: "usual", released: [], updates: true, offer: true, panel: true, base: { instructions: "", stay: false, remember: false, hide: true }, spaces: [], links: [], opened: [], calls: CALLS, money: null, prices: {} };
+export const FRESH: More = { browser: savedReach({ more: {} }), logins: [], words: [], clients: [], token: "", mode: "usual", released: [], updates: true, offer: true, panel: true, base: { instructions: "", stay: false, remember: false, hide: true, newSites: false, receivers: [] }, spaces: [], links: [], opened: [], calls: CALLS, money: null, prices: {} };
 
 /** A file that was cut off, up to its last whole value. */
 function mend(text: string): any {
@@ -50,7 +50,7 @@ export function readSaved(text: string): { settings: Settings; keys: Record<stri
   /** Files from before 0.3 have none of these, later ones have all. */
   const newer = [m.base, m.spaces, m.links, m.opened].some((v) => v !== undefined);
   const later = <T>(list: unknown, what: string, read: (e: any) => T) => (list === undefined ? [] : each(list, what, read));
-  const base = (b: any): Base => { let instructions = ""; try { instructions = readInstructions(b?.instructions); } catch { lost.add("the instructions for every job"); } if (newer && typeof b?.stay !== "boolean") lost.add("whether sign-ins are kept"); return { instructions, stay: b?.stay === true, remember: b?.remember === true, hide: b?.hide !== false }; };
+  const base = (b: any): Base => { let instructions = ""; try { instructions = readInstructions(b?.instructions); } catch { lost.add("the instructions for every job"); } if (newer && typeof b?.stay !== "boolean") lost.add("whether sign-ins are kept"); return { instructions, stay: b?.stay === true, remember: b?.remember === true, hide: b?.hide !== false, ...readNewSites(b, (what) => lost.add(what)) }; };
   const text1 = (...v: unknown[]) => { if (!v.every((t) => typeof t === "string")) throw new Error("not valid"); };
   let settings = DEFAULTS; try { settings = readSettings(x?.settings); } catch {
     lost.add("the providers and the chosen models"); const seen = new Set<string>();

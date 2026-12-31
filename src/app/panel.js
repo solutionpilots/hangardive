@@ -16,7 +16,7 @@ function ask(r) {
   $("from").textContent = [r.machine && `On ${r.machine}`, r.space && `In ${r.space}`, r.client && `From ${r.client}`].filter(Boolean).join(" · ");
   $("job").textContent = r.job ? `Job: ${r.job}` : ""; $("review").textContent = r.kind === "help" ? "Open" : "Review"; $("no").hidden = r.kind === "help" || r.kind === "paused"; $("yes").hidden = false;
   if (r.ask) {
-    shortened = false; const a = r.ask, facts = glance(a.facts, a.act, a.reasons, a.has); $("question").textContent = headline(a);
+    shortened = false; const a = r.ask, facts = a.to ? entering(a) : glance(a.facts, a.act, a.reasons, a.has); $("question").textContent = headline(a);
     // Something left out: here the person can only refuse, or look at the whole in the window.
     $("why").textContent = because(a); $("yes").hidden = shortened; if (shortened) $("said").textContent = "There is more to see. Review shows everything.";
     $("facts").replaceChildren(...facts.map(([k, v]) => { const d = document.createElement("div"), t = document.createElement("dt"), b = document.createElement("dd"); t.textContent = k; b.textContent = v; d.append(t, b); return d; }));
