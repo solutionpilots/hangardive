@@ -6,7 +6,7 @@ export type HostInput =
   | { t: "down" | "up"; x: number; y: number; button: "left" | "right" | "middle" }
   | { t: "wheel"; x: number; y: number; dx: number; dy: number }     // notches, positive is down and right
   | { t: "key"; down: boolean; key: string }                          // "a", "enter", "ctrl", "shift", "alt", "super", "f5", "left" …
-  | { t: "text"; text: string }                                       // typed on a US layout
+  | { t: "text"; text: string }                                       // typed on a US layout, other characters are refused
   | { t: "pause"; ms: number };
 
 export type Picture = { jpeg: Buffer; seq: number; width: number; height: number };

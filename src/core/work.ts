@@ -220,9 +220,11 @@ export abstract class Work extends EventEmitter {
     if (text.includes("\n")) { const how = await lines(); if (!how || !may() || this.pasting) return; if (how === "join") text = text.replace(/\s*\n\s*/g, " "); }
     if (!this.missed) this.set({ notice: "" });
     const all = [...text].flatMap((c) => (c === "\n" ? key("Enter", "Enter", 13, "\r", this.breaks) : key(c, "", 0, c)));
-    this.pasting = all.length; this.typed.push(...all);
+    this.pasting = all.length; this.pasted(all); this.typed.push(...all);
     void this.sendInput();
   }
+  /** A pasted text on its way into the queue. */
+  protected pasted(_: Input[]) {}
   /** Why this text cannot be typed here, or "". */
   protected unpastable(_: string) { return ""; }
   /** The keys held for a line break. With Shift most chats begin a new line and do not send. */

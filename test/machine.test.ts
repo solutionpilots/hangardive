@@ -7,10 +7,12 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { after, before, test } from "node:test";
+import { after, before, describe, test } from "node:test";
+import { DesktopJob } from "../src/core/desktop.ts";
 import type { HostInput, Machine, MachineOptions, Picture } from "../src/core/machine.ts";
 import { startMachine } from "../src/platform/machine-mac.ts";
 import { placeFor } from "../src/platform/place.ts";
+import { startReader } from "../src/platform/read-mac.ts";
 
 const place = placeFor(process.cwd(), ".work");
 const base = process.env.HD_DESKTOP ?? join(place.work, "desktop.raw");
@@ -530,6 +532,55 @@ test("the ready desktop runs its applications offline", { skip: !!cycles || proc
     await launch(m, "firefox-esr about:blank");
     await see(m, /Firefox/i);
   });
+});
+
+/** A whole job on the ready desktop: the person opens a program and writes, then the agent does. What arrived is read from files in the shared folder. */
+async function writes(name: string, command: string, menu: RegExp, use: (o: { job: DesktopJob; terminal: () => Promise<void>; type: (t: string) => Promise<void>; press: (key: string, mods?: number) => Promise<void>; screen: (t: RegExp) => Promise<void>; agent: (...lines: string[]) => Promise<string[]>; file: (n: string) => Promise<string> }) => Promise<void>, files: Record<string, string> = {}) {
+  const share = join(dir, name); mkdirSync(share, { mode: 0o700 }); for (const [f, t] of Object.entries(files)) writeFileSync(join(share, f), t);
+  const reader = startReader(place), wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  let m!: Machine, hands: (line: string) => Promise<string>, turn: (end: { how: "asked"; text: string }) => void = () => {}, ran = () => {};
+  const job = new DesktopJob("Write", () => (m = startMachine(place, { disk: clone(name), cpus: 2, memoryMb: 4096, width: 1280, height: 800, net: false, share: { path: share, write: true } })),
+    (h) => { hands = h; return { look() {}, end() {}, halt() {}, run: () => new Promise((ok) => { turn = ok; ran(); }) }; }, 100, 1800000, null, () => reader, { mode: "all" });
+  const status = async (s: string) => { for (let n = 0; job.state.status !== s; n++) { assert.ok(n < 900, `${job.state.status}: ${job.state.why}`); await wait(50); } };
+  const send = async (key: string, text: string, mods: number) => { job.input([true, false].map((down) => ({ t: "key", down, key, code: "", vk: 0, text: down ? text : "", repeat: false, mods }))); await wait(30); };
+  const screen = async (t: RegExp) => { let all = ""; for (const until = performance.now() + 25000; performance.now() < until; await wait(200)) if (t.test(all = (await reader.words((await m.frame()).jpeg)).words.map((w) => w[0]).join(" "))) return; assert.fail(`Expected ${t}, saw ${all}; ${job.state.notice}`); };
+  try {
+    await status("running"); await desktop(m); turn({ how: "asked", text: "take over" }); await status("waiting"); job.take();
+    await launch(m, command); await screen(menu); await wait(1500);
+    await use({ job, screen, terminal: () => launch(m, "xfce4-terminal"), type: async (t) => { for (const c of t) await send(c, c, 0); }, press: (key, mods = 0) => send(key, "", mods),
+      agent: async (...lines) => { const on = new Promise<void>((r) => (ran = r)); job.give(); await Promise.race([on, wait(5000).then(() => assert.fail(`did not go on: ${job.state.notice}`))]); const said: string[] = []; for (const l of lines) said.push(await hands(l)); turn({ how: "asked", text: "ready" }); await status("waiting"); job.take(); return said; },
+      file: async (n) => { for (let i = 0; i < 100 && !existsSync(join(share, n)); i++) await wait(100); await wait(500); return readFileSync(join(share, n), "utf8"); } });
+  } finally { job.stop(); await job.finished; }
+}
+const LETTERS = "äöüß€é", apps = { skip: !!cycles || process.env.HD_APPS !== "1" };
+describe("letters a US keyboard does not have", { concurrency: true }, () => {
+  test("the text editor, its window for a new name, and a terminal beside it", apps, () => writes("write-editor", "mousepad", /Mousepad/, async ({ job, type, terminal, agent, screen, file }) => {
+    await type(`Müller ${LETTERS} 20 €!`); await job.paste("\nu\u0308ber", async () => "keep"); await new Promise((r) => setTimeout(r, 1500));
+    assert.deepEqual(await agent(`type "\\nAgent ${LETTERS} 5 €."`, "press ctrl+s", 'expect "Save As"', "press ctrl+a", 'type "Shared/Grüße.txt\\n"'), ["", "", "", "", ""]); assert.equal(job.state.notice, "");
+    assert.equal((await file("Grüße.txt")).normalize("NFC").trimEnd(), `Müller ${LETTERS} 20 €!\nüber\nAgent ${LETTERS} 5 €.`);
+    await terminal(); await screen(/user@desktop/);
+    await type("echo a"); await type("ü"); await new Promise((r) => setTimeout(r, 3000)); assert.match(job.state.notice, /a terminal is open/); await screen(/echo a$|echo a /);
+    assert.match((await agent('type "ü"'))[0], /^stale_target: “ü” cannot be typed here: a terminal is open/);
+  }));
+  test("LibreOffice Writer", apps, () => writes("write-writer", "lowriter", /Tools.*Window/, async ({ job, type, agent, press, file }) => {
+    await press("Escape"); await type(`Müller ${LETTERS} 20 €`); await new Promise((r) => setTimeout(r, 3000));
+    assert.deepEqual(await agent(`type "\\nAgent ${LETTERS} 5 €"`, "press ctrl+shift+s", 'expect "Name"', "press ctrl+a", 'type "/home/user/Shared/a.fodt\\n"'), ["", "", "", "", ""]); assert.equal(job.state.notice, "");
+    const saved = (await file("a.fodt")).replace(/<[^>]+>/g, ""); assert.ok(saved.includes(`Müller ${LETTERS} 20 €`) && saved.includes(`Agent ${LETTERS} 5 €`), saved.slice(-300));
+  }));
+  test("LibreOffice Calc, right into a cell", apps, () => writes("write-calc", "localc", /Tools.*Window/, async ({ job, type, agent, press, file }) => {
+    await press("Escape"); await type(LETTERS); await press("Enter"); await new Promise((r) => setTimeout(r, 3000));
+    assert.deepEqual(await agent(`type "Agent ${LETTERS}\\n"`, "press ctrl+shift+s", 'expect "Name"', "press ctrl+a", 'type "/home/user/Shared/a.fods\\n"'), ["", "", "", "", ""]); assert.equal(job.state.notice, "");
+    const saved = (await file("a.fods")).replace(/<[^>]+>/g, "|"); assert.ok(saved.includes(`|${LETTERS}|`) && saved.includes(`|Agent ${LETTERS}|`), saved.slice(-300));
+  }));
+  // Text recognition confuses such letters, so the page shows their numbers.
+  const page = (title: string) => `<!doctype html><meta charset=utf-8><title>${title}</title><body style="font:20px monospace"><textarea autofocus id=t rows=3 cols=60></textarea><p id=o><script>t.oninput=()=>o.textContent="length "+t.value.length+" codes "+[...t.value].filter(c=>c>"~").map(c=>c.codePointAt(0)).join(" ")</script>`;
+  test("Firefox, also with a title too long for the bar of windows, and a field for a password", apps, () => writes("write-firefox", "firefox-esr file:///home/user/Shared/form.html", /codes|form\.html/, async ({ job, type, agent, press, screen }) => {
+    const codes = [...LETTERS].map((c) => c.codePointAt(0)).join(" ");
+    await screen(/Mozilla Firefox|Rechnungen/); await new Promise((r) => setTimeout(r, 2000)); await type(LETTERS); await screen(new RegExp(`length 6 codes ${codes}(?! \\d+ )`)); assert.equal(job.state.notice, "");
+    assert.deepEqual(await agent(`type "${LETTERS}"`), [""]); await screen(new RegExp(`length 12 codes ${codes} ${codes}`));
+    await press("l", 2); await type("file:///home/user/Shared/secret.html"); await press("Enter"); await screen(/Passwort/); await new Promise((r) => setTimeout(r, 800));
+    await type("aü"); await new Promise((r) => setTimeout(r, 800)); assert.match(job.state.notice, /password field/); await screen(/length 1(?!\d)/);
+  }, { "form.html": page("Rechnungen bearbeiten und freigeben im Kundenportal"), "secret.html": `<!doctype html><meta charset=utf-8><title>Anmelden</title><body style="font:20px monospace"><input type=password autofocus id=t placeholder=Passwort><p id=o><script>t.oninput=()=>o.textContent="length "+t.value.length</script>` }));
 });
 
 test("NAT, DNS, a download, apt and a local Debian package", { skip: process.env.HD_NET !== "1" }, async () => {

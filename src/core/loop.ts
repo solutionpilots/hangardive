@@ -33,7 +33,7 @@ click "4" 640 400     both, for a text that is short or there more than once
                       also with: right, double, triple. For example: double "Report.pdf"
 drag X1 Y1 X2 Y2
 scroll X Y DX DY      in pixels, DY > 0 goes down
-type "words"          \\n is Enter, \\t is Tab, \\" is a quote
+type "words"          \\n is Enter, \\t is Tab, \\" is a quote. Letters such as ä, é and € work only in a text editor, LibreOffice and Firefox, with no terminal or other program open
 press ctrl+s          ctrl alt shift super enter tab escape space backspace delete up down left right home end pageup pagedown f1 to f12. press down 5 is five times
 expect "text"         waits until this text is on the screen, and ends your answer if it does not come. It has to be new: what was there before the last step or what you just typed does not count
 gone "text"           the same for a text that has to disappear, such as the title of a window you closed
