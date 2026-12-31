@@ -355,7 +355,8 @@ function warm() {
 }
 const PARTS = { DesktopJob, loopWith, startReader };
 /** `to`: the address when the person wrote the job. */
-const reachFar = async (id: string, to: string): Promise<Far> => { const parts = await part(PARTS, process.env.HANGARDIVE_TEST_DESKTOP), computer = computers.get(id); if (to && to !== computers.address(id)) throw new Error(`The address of “${computer.name}” was changed after you wrote this job. Send it again.`); return { parts, computer }; };
+const agreedOn = (id: string, to: string) => { const computer = computers.get(id); if (to && to !== computers.address(id)) throw new Error(`The address of “${computer.name}” was changed after you wrote this job. Send it again.`); return computer; };
+const reachFar = async (id: string, to: string): Promise<Far> => { const parts = await part(PARTS, process.env.HANGARDIVE_TEST_DESKTOP); return { parts, computer: agreedOn(id, to) }; };
 const prepare = (id: string): Promise<Desktop> => desk.store.track(async (quit) => {
   const parts = await part(PARTS, process.env.HANGARDIVE_TEST_DESKTOP), start = await driver();
   const spec = desk.store.get(id), stop = new AbortController(), lease = desk.store.lease(id, stop.signal);
@@ -378,12 +379,13 @@ async function startNow(what: string, roles: Roles, client: Caller | null, machi
   /** The person may have paused the queue, changed its order or taken this job out meanwhile. Asked before the page of the last job goes away, and again right before the start. */
   const turn = () => { if (waited && queue.first !== waited) throw new Later(); };
   turn(); if (waited && working()) throw new Later();
+  if (client && isComputer(machine)) throw new Error("Other programs cannot use a connected computer.");
+  if (isComputer(machine)) agreedOn(machine, to);           // before the last job has to make room for one that cannot start
   // A job that has given its answer makes room.
   if (job?.state.status === "open") {
     const last = job; last.stop(); await last.finished; await dropped;
   }
   const at = spaceOf(space); if (!at) throw new Error("This workspace was deleted.");       // never another one instead
-  if (client && isComputer(machine)) throw new Error("Other programs cannot use a connected computer.");
   free(); turn(); let desktop: Desktop | undefined, far: Far | undefined;
   if (isComputer(machine)) { preparing = true; try { far = await reachFar(machine, to); } finally { preparing = false; } }
   else if (machine) { preparing = true; try { desktop = await prepare(machine); } finally { preparing = false; } }
