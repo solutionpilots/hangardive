@@ -34,16 +34,15 @@ export function jobList(dir: string, crypt: Crypt, pause = 2000) {
   }
   /** `lost`: an older list could not be read this time. */
   async function load(): Promise<{ jobs: Listed[]; lost: boolean }> {
-    const lists: Listed[][] = []; let lost = false, fresh = "", holds: string[] = [], old: string[] = [];
+    const lists: Listed[][] = []; let lost = false, fresh = "", old: string[] = []; const held = new Set<string>();
     if (existsSync(file)) {
       let now = await open(file); if (!now) { await new Promise((ok) => setTimeout(ok, pause)); now = await open(file); }
-      if (now) { lists.push(now.jobs); holds = now.holds; } else { lost = block = true; try { fresh = putAside(); } catch { /* before the next save */ } }
+      if (now) { lists.push(now.jobs); now.holds.forEach((n) => held.add(n)); } else { lost = block = true; try { fresh = putAside(); } catch { /* before the next save */ } }
     }
     try { old = readdirSync(dir).filter((n) => ASIDE.test(n) && n !== fresh).sort().reverse(); } catch { lost = true; }
-    for (const n of old) {
-      if (holds.includes(n)) { back.push(join(dir, n)); continue; }          // the app ended before it could clean up: not read again, or a job deleted since would come back
-      const l = await open(join(dir, n)); if (l) { lists.push(l.jobs); back.push(join(dir, n)); } else lost = true;
-    }
+    // Newest first. One whose jobs a newer list holds already is left from an app that ended before it could clean up: not read again, or a job deleted since would come back.
+    for (const n of old) if (!held.has(n)) { const l = await open(join(dir, n)); if (l) { lists.push(l.jobs); [n, ...l.holds].forEach((x) => held.add(x)); } else lost = true; }
+    back = [...held].map((n) => join(dir, n));
     const ids = new Set<string>(), jobs = lists.flat().filter((j) => !ids.has(j.id) && ids.add(j.id)).slice(0, 30);
     if (back.length) try { await save(jobs); } catch { /* they stay until a save works */ }
     return { jobs, lost };
