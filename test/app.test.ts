@@ -650,6 +650,7 @@ test("a job killed while it was paused is kept with the calls it made, also thos
 test("Activity: what happened in a job and what another program did, with who decided, kept encrypted, and gone with the job", async () => {
   await app.evaluate(() => { (globalThis as any).confirm = true; });
   await start("pay"); await status(/Waiting for approval/); await win.click("#yes"); await status(/^Done/); const id = (await win.evaluate(() => (window as any).hangardive.state())).id;
+  const s = await openSettings(); await s.evaluate(async () => { const w = (window as any).settings, r = { provider: "local", model: "fake" }; await w.save({ id: "local", name: "Local", style: "chat", url: "http://127.0.0.1:9/v1", models: ["fake"] }, ""); await w.role("acts", r); await w.role("checks", r); }); await s.close();      // nobody asks them anything
   // A program that is not allowed yet only looks, and it says what it likes: that is not in the log.
   const line = await new Promise<string>((ok, no) => { const p = spawn("scripts/hangardive-mcp", { env: { ...process.env, HANGARDIVE_SOCKET: join(data, "mcp/app.sock") }, stdio: ["pipe", "pipe", "inherit"] }); createInterface({ input: p.stdout }).on("line", (l) => { if (JSON.parse(l).id === 2) { p.kill(); ok(l); } }); p.once("error", no);
     for (const m of [{ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", clientInfo: { name: "Looker" } } }, { id: 2, method: "tools/call", params: { name: "get_result", arguments: { job: "private-words" } } }]) p.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\n");
@@ -657,7 +658,7 @@ test("Activity: what happened in a job and what another program did, with who de
   assert.match(line, /did not allow/);
   const open = async (button: string) => { const opened = app.waitForEvent("window"); await win.click(button); const a = await opened; await a.waitForSelector("#rows li"); return a; }, words = (a: Page) => a.locator("#rows li p").allTextContents();
   let a = await open("#job-activity"); assert.equal(await a.inputValue("#job"), id); const own = (await words(a)).reverse(); if (pictures) await a.screenshot({ path: `${pictures}/activity-job.png` });
-  assert.equal(own[0], "Started by you"); assert.equal(own[1], "Pay the invoice on the test page"); assert.equal(own.at(-1), "Ended: done"); assert.ok(own.some((t) => /^Asked: Click “Pay invoice”.*Reasons: .*paying/.test(t)), own.join("\n")); assert.ok(own.includes("You allowed it, with Touch ID or your password"));
+  assert.equal(own[0], "Started by you"); assert.equal(own[1], "Pay the invoice on the test page"); assert.equal(own.at(-1), "Ended: done"); assert.ok(own.some((t) => /^Asked: Click “Pay invoice”.*Reasons: Paying/.test(t)), own.join("\n")); assert.ok(own.includes("You allowed it, with Touch ID or your password"));
   assert.match((await a.locator("#rows li.step", { hasText: "Clicked “Pay invoice”" }).textContent())!, /You allowed it/);
   // The window has no way to anything else, and the file is written only where the person says.
   assert.deepEqual(await a.evaluate(() => [typeof (globalThis as any).require, Object.keys((window as any).activity).sort().join()]), ["undefined", "first,get,onChanged,onJob,save"]);
