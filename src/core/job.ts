@@ -5,6 +5,7 @@ import { declinesStay, judge, type Mode, type Verdict } from "./rules.ts";
 import { loginsAt, matchLogin, PARTS, readSite, siteOf, type Login, type Part, type ReadPart } from "./logins.ts";
 import { Guest, type Action, type Facts, type Input, type Outcome, type Screen, type View } from "./guest.ts";
 import { TAKEN, Work } from "./work.ts";
+import { CONTINUE, ModelError } from "./models.ts";
 
 /** A running VM. `gone` resolves when it has ended and its disk copy is deleted. */
 export type Vm = { line: Duplex; gone: Promise<void>; end: () => void };
@@ -149,7 +150,12 @@ export class Job extends Work {
       const names = this.extra.read ? loginsAt(this.extra.logins?.() ?? [], view.page) : [];
       let next: Awaited<ReturnType<Planner>>;
       try { next = await this.thisTurn((signal) => this.planner(this.veil.over(names.length ? { ...view, logins: names } : view), this.veil.over(last), signal, picture)); }
-      catch (e) { if (takes !== this.takes && !this.over) continue; throw e; }
+      catch (e) {
+        if (takes !== this.takes && !this.over) continue;
+        if (this.over || !(e instanceof ModelError)) throw e;
+        // The model could not be asked. The VM stays: the person goes on later, perhaps with another model.
+        this.pause(`${e.message} ${CONTINUE}`); last = null; picture = undefined; continue;
+      }
       picture = undefined;
       if (this.over) return last;
       if (takes !== this.takes) continue;                  // the page may be another one by now

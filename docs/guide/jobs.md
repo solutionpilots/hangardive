@@ -18,6 +18,8 @@ The last 30 jobs stay in the list on the left until you quit the app. Point at o
 
 One job runs at a time. You can write the next ones meanwhile: press **New job**. They wait under **Next** and start by themselves in that order, as soon as the job before has given its answer or has ended, also if you stopped it. A job that waits takes the settings that count when it starts. If one cannot start, for example because you chose other models meanwhile, it stays there with the reason and lets the others pass. Click it to change it, or press × to remove it. The list is gone when you quit the app. While jobs wait, a page with an answer does not stay open for more questions, and other programs cannot start a job.
 
+If the model that acts does not answer, for example because of too many requests or a lost connection, the agent asks it again up to five times, with growing pauses. If the provider says how long to wait, it waits that long, up to two minutes. **Stop** and **Take Over** work meanwhile. Only the question to the model is repeated, never a step. If it still fails, or waiting cannot help, as with a refused key, the job pauses and says why. Its machine stays. Press **Continue** to try again; you can choose another model first. Until you continue or stop it, the jobs under **Next** wait, too.
+
 A job has no time limit: while it is paused or waits for you, the machine stays as it is, with the page and what is filled in.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="../images/answer-dark.png"><img src="../images/answer.png" alt="A finished job with its answer"></picture>

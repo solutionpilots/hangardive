@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { after, before, test } from "node:test";
-import { DEFAULTS, readSettings, readUrl, tryModel, warnings, type Provider, type Style, sameModel, listModels, decide, decidesOnly, ask, readProvider, sameServer, findOut, readTyped, withNames, suggest } from "../src/core/models.ts";
+import { DEFAULTS, readSettings, readUrl, tryModel, warnings, type Provider, type Style, sameModel, listModels, decide, decidesOnly, ask, readProvider, sameServer, findOut, readTyped, withNames, suggest, write, modelError, patiently, ModelError } from "../src/core/models.ts";
 import { loopWith } from "../src/core/loop.ts";
 
 let server: Server, base = "", mode = "ok", seen: { url: string; headers: IncomingMessage["headers"]; body: any }[] = [];
@@ -17,6 +17,16 @@ before(async () => {
     if (mode === "500") { r.writeHead(500, { "content-type": "application/json" }); return r.end(JSON.stringify({ error: { message: "broken, key was sk-secret" } })); }
     if (mode === "redirect") { r.writeHead(307, { location: `${base}/elsewhere` }); return r.end(); }
     if (mode === "silent") return;
+    const no = (status: number, error: object, headers: Record<string, string> = {}) => { r.writeHead(status, { "content-type": "application/json", ...headers }); return r.end(JSON.stringify({ error })); };
+    if (mode === "429") return no(429, { message: "slow down" }, { "retry-after": "7" });
+    if (mode === "529") return no(529, { message: "overloaded" }, { "retry-after-ms": "1500" });
+    if (mode === "503") return no(503, { message: "away" }, { "retry-after": new Date(Date.now() + 30000).toUTCString() });
+    if (mode === "quota") return no(429, { message: "You exceeded your current quota", type: "insufficient_quota", code: "insufficient_quota" });
+    if (mode === "400") return no(400, { message: "the request is not valid" });
+    if (mode === "drop") return q.socket.destroy();
+    if (mode === "cut off") { r.writeHead(200, { "content-type": "text/event-stream" }); r.write("\n"); setTimeout(() => r.socket?.destroy(), 20); return; }
+    if (mode === "nothing") { r.writeHead(200, { "content-type": "text/event-stream" }); return r.end(); }
+    if (mode === "overloaded") { r.writeHead(200, { "content-type": "text/event-stream" }); return r.end(`event: error\ndata: ${JSON.stringify({ type: "error", error: { type: "overloaded_error", message: "Overloaded" } })}\n\n`); }
     if (mode === "stuck" || (mode === "stuck once" && seen.length === 1)) { r.writeHead(200, { "content-type": "text/event-stream" }); r.write(`data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", choices: [{ index: 0, delta: { content: '{"colour":"red"' + " ".repeat(300) }, finish_reason: null }] })}\n\n`); return; }
     if (q.url === "/api/chat") {
       r.writeHead(200, { "content-type": "application/x-ndjson" });
@@ -194,4 +204,49 @@ test("a role is filled in only with a model that can be used, wherever it is off
   // A choice stays, also beside a better known model. One whose provider has no key is none.
   const mine = { provider: "g", model: "gpt-6-luna" }, s = { providers: [direct, gate], acts: mine, checks: { provider: "a", model: "claude-haiku-5-5" } };
   assert.deepEqual(suggest(s, (p) => p.id === "g"), { ...s, acts: mine, checks: { provider: "g", model: "typesafe/jev-1.16" } }); assert.equal(suggest(s, (p) => p.id === "g", false).checks, null);
+});
+
+const Q = { system: "s", text: "t", name: "n", schema: {} };
+/** What both ways of asking make of a model that does not answer. */
+async function failures(style: Style, how: string) {
+  const p: Provider = { id: "p", name: "P", style, url: style === "anthropic" || how === "refused" ? base : `${base}/v1`, models: ["m"] };
+  if (how === "refused") { const s = createServer(); await new Promise<void>((ok) => s.listen(0, "127.0.0.1", ok)); p.url = `http://127.0.0.1:${(s.address() as any).port}`; await new Promise((ok) => s.close(ok)); }
+  mode = how;
+  const one = await ask(p, "sk-secret", "m", Q, 300).then(() => assert.fail(`${style} ${how}: ask worked`), (e) => modelError("P", e, "sk-secret"));
+  const two = await write({ provider: p, key: "sk-secret", model: "m" }, Q, () => {}, new AbortController().signal, 300).then(() => assert.fail(`${style} ${how}: write worked`), (e) => e as ModelError);
+  return [one, two];
+}
+for (const style of ["anthropic", "responses", "chat", "ollama"] as Style[]) test(`${style}: what waiting may help with is told apart from what it cannot help with`, async () => {
+  const short = ["429", "529", "503", "drop", "cut off", "silent", "refused", ...(style === "ollama" ? [] : ["nothing", "overloaded"])];
+  for (const how of short) for (const e of await failures(style, how)) { assert.ok(e instanceof ModelError && e.again, `${how}: ${e.message}`); assert.match(e.message, /^P: /); }
+  for (const how of ["401", "400", "redirect", ...(style === "ollama" ? [] : ["quota"])]) for (const e of await failures(style, how)) { assert.ok(e instanceof ModelError && !e.again, `${how}: ${e.message}`); assert.ok(!e.message.includes("sk-secret"), how); }
+});
+test("the reason for a pause is a whole sentence, also in the words of a provider", () => {
+  assert.equal(modelError("P", new Error("out of memory"), "").message, "P: out of memory."); assert.equal(modelError("P", { status: 401 }, "").message, "P: The provider refused the key (401).");
+});
+test("the wait time of the provider is read, in seconds, milliseconds or as a date", async () => {
+  for (const style of ["anthropic", "responses", "chat", "ollama"] as Style[]) {
+    for (const e of await failures(style, "429")) assert.equal(e.after, 7000, style);
+    for (const e of await failures(style, "529")) assert.equal(e.after, 1500, style);
+    for (const e of await failures(style, "503")) assert.ok(e.after > 27000 && e.after <= 30000, `${style} ${e.after}`);
+  }
+});
+const never = new AbortController().signal, failing = (n: number, e: () => Error) => { let calls = 0; return { call: async () => { if (calls++ < n) throw e(); return "answer"; }, calls: () => calls }; };
+test("a call that failed for a short while is tried again, with growing pauses or the longer one the provider asks for", async () => {
+  const at: number[] = [], f = failing(3, () => new ModelError("P: busy", true, at.length === 2 ? 120 : 0));
+  assert.equal(await patiently(() => { at.push(performance.now()); return f.call(); }, never, { pauses: [20, 40, 60], most: 5000 }), "answer");
+  const gaps = at.slice(1).map((t, i) => t - at[i]); assert.equal(f.calls(), 4); assert.ok(gaps[0] >= 18 && gaps[1] >= 110 && gaps[2] >= 55, gaps.join());
+});
+test("it gives up after the last pause, at once for what waiting cannot fix, and when the wait would take too long", async () => {
+  const busy = () => new ModelError("P: busy", true);
+  let f = failing(9, busy); await assert.rejects(patiently(f.call, never, { pauses: [1, 1], most: 5000 }), /^Error: P: busy$/); assert.equal(f.calls(), 3);
+  f = failing(9, () => new ModelError("P: refused")); await assert.rejects(patiently(f.call, never, { pauses: [1, 1], most: 5000 }), /refused/); assert.equal(f.calls(), 1);
+  f = failing(9, () => new Error("not from a provider")); await assert.rejects(patiently(f.call, never, { pauses: [1, 1], most: 5000 }), /not from a provider/); assert.equal(f.calls(), 1);
+  f = failing(9, busy); await assert.rejects(patiently(f.call, never, { pauses: [50, 50, 50, 50], most: 120 }), /busy/); assert.equal(f.calls(), 3);
+  f = failing(9, () => new ModelError("P: busy.", true, 600000)); await assert.rejects(patiently(f.call, never, { pauses: [1], most: 5000 }), /^Error: P: busy\. It asks to wait 10 minutes\.$/); assert.equal(f.calls(), 1);
+});
+test("the wait ends at once when the job no longer needs the answer", async () => {
+  const end = new AbortController(), f = failing(9, () => new ModelError("P: busy", true)), start = performance.now();
+  setTimeout(() => end.abort(), 20);
+  await assert.rejects(patiently(f.call, end.signal, { pauses: [60000], most: 120000 })); assert.ok(performance.now() - start < 1000); assert.equal(f.calls(), 1);
 });

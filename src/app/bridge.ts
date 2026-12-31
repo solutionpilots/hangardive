@@ -28,6 +28,8 @@ export type Desk = {
   start: (task: string, client: Caller, agreed: string, machine: string, space: string, gone: AbortSignal) => Promise<Work>;
 };
 const ENDED = ["open", "done", "stopped", "failed"], KEPT = 20;
+/** Paused for a reason, such as a model that does not answer. The person's own pause gives none. */
+const halted = (s: State) => s.status === "paused" && !!s.notice;
 /** A path of this Mac would tell a program the person's name and folders. */
 const plain = (text: string) => (/file:|(^|[\s“"'(=:])(~|\/[^\s/]+)\/[^\s/]/.test(text) ? "HangarDive could not do this. The person can try it in the app to see why." : text);
 export class Bridge {
@@ -93,10 +95,10 @@ export class Bridge {
   }
   private say(s: State) {
     const status = s.ask || s.help ? "waiting_for_person" : s.status === "takeover" ? "person_in_control" : s.status === "open" ? "done" : s.status;
-    return { job: s.id, status, task: s.title, ...(s.status === "open" ? { still_open: "send_instruction can ask more about the same page for about 15 minutes" } : {}), ...(s.why ? { why: plain(s.why) } : {}), ...(s.ask ? { waiting_for: "an approval in the app" } : s.help ? { waiting_for: "a step only the person can do" } : {}) };
+    return { job: s.id, status, task: s.title, ...(s.status === "open" ? { still_open: "send_instruction can ask more about the same page for about 15 minutes" } : {}), ...(s.why || halted(s) ? { why: plain(s.why || s.notice) } : {}), ...(halted(s) ? { waiting_for: "the person, who can continue the job in the app" } : s.ask ? { waiting_for: "an approval in the app" } : s.help ? { waiting_for: "a step only the person can do" } : {}) };
   }
   private quiet(j: Work, ms: number, s: Socket) {
-    const settled = () => ENDED.includes(j.state.status) || !!j.state.ask || !!j.state.help;
+    const settled = () => ENDED.includes(j.state.status) || !!j.state.ask || !!j.state.help || halted(j.state);
     return new Promise<void>((resolve) => {
       if (settled()) return resolve();
       const end = () => { clearTimeout(t); j.off("state", look); s.off("close", end); resolve(); }, look = () => { if (settled()) end(); }, t = setTimeout(end, ms);

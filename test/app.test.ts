@@ -224,6 +224,23 @@ test("logins: from 1Password and into the Keychain, no secret in the settings fi
   for (let n = 2; n; n--) { await s.locator("#logins").getByRole("button", { name: "Remove" }).first().click(); await s.waitForFunction((k) => document.querySelectorAll("#logins select").length === k, n - 1); }
   await s.close();
 });
+test("a model that does not answer: a short failure is waited out, a refused key pauses the job with its machine, and Continue goes on with the corrected one", async () => {
+  const seen: string[] = [], server = createServer(async (q, r) => {
+    if (q.method === "GET") { r.writeHead(404); return r.end(); }
+    for await (const _ of q); const key = String(q.headers.authorization).split(" ")[1]!; seen.push(key);
+    if (seen.length === 1) { r.writeHead(429, { "content-type": "application/json", "retry-after": "1" }); return r.end("{}"); }
+    if (key !== "sk-new") { r.writeHead(401, { "content-type": "application/json" }); return r.end("{}"); }
+    r.writeHead(200, { "content-type": "text/event-stream" }); r.end(`data: ${JSON.stringify({ model: "fake", choices: [{ index: 0, delta: { content: JSON.stringify({ step: "done", id: 0, text: "", note: "All read", more: [] }) }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
+  });
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok)); const url = `http://127.0.0.1:${(server.address() as any).port}/v1`, s = await openSettings();
+  const save = (key: string) => s.evaluate(async ([url, key]) => { const w = (window as any).settings, r = { provider: "local", model: "fake" }; await w.save({ id: "local", name: "Local", style: "chat", url, models: ["fake"] }, key); await w.role("acts", r); await w.role("checks", r); }, [url, key]);
+  await save("sk-old"); await win.click("#fresh"); await win.fill("#what", "Read the page"); await win.waitForFunction(() => !(document.getElementById("go") as HTMLButtonElement).disabled); await win.click("#go");
+  await status(/^Paused/); assert.equal(await win.textContent("#paused-why"), "Local: The provider refused the key (401). Continue tries again. You can choose another model first."); assert.deepEqual(seen, ["sk-old", "sk-old"]); assert.equal(copies().length, 1); await shot("no-answer");
+  await save("sk-new"); await s.close(); await win.evaluate(() => (window as any).hangardive.role("acts", { provider: "local", model: "fake" }, false)); await win.click("#resume");
+  await status(/^Done/); assert.equal((await win.textContent("#result"))!.trim(), "All read"); assert.deepEqual(seen, ["sk-old", "sk-old", "sk-new"]); assert.deepEqual(copies(), []);
+  // Without a key again, as the other tests expect it.
+  const last = await openSettings(); await last.evaluate(() => (window as any).settings.remove("local")); await last.close(); server.closeAllConnections(); server.close();
+});
 test("after the answer the page stays open: ask more in the same thread, start another job, or finish", async () => {
   const server = createServer(async (q, r) => {
     if (q.method === "GET") { r.writeHead(404); return r.end(); }
