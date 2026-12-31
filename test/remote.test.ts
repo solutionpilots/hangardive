@@ -127,7 +127,7 @@ test("a write that is stuck is given up after five seconds, but not after Stop",
     let other = s[1], all = 1 << 20, line = Line(s[0]); line.ending = { stop }
     Thread.detachNewThread { usleep(6_200_000); var b = [UInt8](repeating: 0, count: all), n = 0; while n < all { let k = Darwin.read(other, &b, all); if k <= 0 { break }; n += k } }
     do { try line.write([UInt8](repeating: 1, count: all)); return "out" } catch { return "lost" }
-}\nlet done = DispatchGroup(); var said = ["", ""]\nfor i in 0..<2 { DispatchQueue.global().async(group: done) { said[i] = stuck(i == 1) } }\ndone.wait(); print(said.joined(separator: " "))\n`);
+}\nlet done = DispatchGroup(); var one = "", two = ""\nDispatchQueue.global().async(group: done) { one = stuck(false) }\nDispatchQueue.global().async(group: done) { two = stuck(true) }\ndone.wait(); print(one, two)\n`);
   await run("swiftc", ["-swift-version", "5", "Sources/remote/Line.swift", main, "-o", join(bin, "stuck", "run")]); assert.equal((await run(join(bin, "stuck", "run"))).stdout.trim(), "lost out");
 });
 test("Stop also lets go while the other side has not taken everything yet", async () => {

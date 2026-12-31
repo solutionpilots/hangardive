@@ -15,15 +15,16 @@ struct Pressed: Codable, Equatable { let name: String, code: Int }
 struct Held: Codable { var keys: [Pressed] = [], buttons: [String] = [], wheel = false, x = 0, y = 0 }
 
 final class Hand {
-    private let send: ([UInt8]) throws -> Void
-    private let size: () -> (Int, Int)                       // of the screen as it is now
+    /// Makes the message only when it goes out, for the size the screen has in that moment.
+    private let write: ((Int, Int) -> [UInt8]) throws -> Void
+    private func send(_ bytes: [UInt8]) throws { try write { _, _ in bytes } }
     private(set) var held = Held()
     /// Let go, but nobody knows yet whether that has arrived.
     private var loose = Held()
     /// What may still be pressed there if the connection breaks now.
     var open: Held { Held(keys: held.keys + loose.keys.filter { !held.keys.contains($0) }, buttons: held.buttons + loose.buttons.filter { !held.buttons.contains($0) }, wheel: held.wheel || loose.wheel, x: held.x, y: held.y) }
     func landed() { loose = Held() }
-    init(_ size: @escaping () -> (Int, Int), _ send: @escaping ([UInt8]) throws -> Void) { self.size = size; self.send = send }
+    init(_ write: @escaping ((Int, Int) -> [UInt8]) throws -> Void) { self.write = write }
 
     static let codes: [String: Int] = {
         var t = ["enter": 0xff0d, "tab": 0xff09, "space": 0x20, "backspace": 0xff08, "escape": 0xff1b, "super": 0xffeb, "shift": 0xffe1, "alt": 0xffe9, "ctrl": 0xffe3,
@@ -85,7 +86,10 @@ final class Hand {
         try key(name, false)
     }
     /// Letting go may come after the screen has become smaller, so the place is kept inside it.
-    private func pointer(_ more: Int = 0) throws { let (w, h) = size(); held.x = min(max(0, held.x), w - 1); held.y = min(max(0, held.y), h - 1); try send([5, UInt8(held.buttons.reduce(more) { $0 | Self.bits[$1]! })] + big16(held.x) + big16(held.y)) }
+    private func pointer(_ more: Int = 0) throws {
+        let mask = UInt8(held.buttons.reduce(more) { $0 | Self.bits[$1]! })
+        try write { w, h in self.held.x = min(max(0, self.held.x), w - 1); self.held.y = min(max(0, self.held.y), h - 1); return [5, mask] + big16(self.held.x) + big16(self.held.y) }
+    }
     func move(_ x: Int, _ y: Int) throws { held.x = x; held.y = y; try pointer() }
     /// Place and button in one message, so that the button never goes down at the place before.
     func button(_ name: String, _ down: Bool, _ x: Int, _ y: Int) throws {

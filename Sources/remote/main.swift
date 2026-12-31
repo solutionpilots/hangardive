@@ -79,18 +79,16 @@ private final class Remote {
         rfb = try Rfb(line)
         try rfb.greet(password)
         repeat { _ = try rfb.update() } while rfb.owed      // the first whole picture
-        var out: ([UInt8]) throws -> Void = { _ in }
-        var now: () -> (Int, Int) = { (1, 1) }
-        hand = Hand({ now() }) { try out($0) }
+        var out: ((Int, Int) -> [UInt8]) throws -> Void = { _ in }
+        hand = Hand { try out($0) }
         shown = rfb.canvas; seq = 1; size = (shown.width, shown.height)
-        out = { [unowned self] bytes in
+        out = { [unowned self] message in
             gate.lock(); defer { gate.unlock() }
-            state.lock(); let now = layout; state.unlock()
+            state.lock(); let now = layout, (w, h) = size; state.unlock()
             if let aim, aim != now { throw Resized() }
             sent = true
-            try rfb.line.write(bytes)
+            try rfb.line.write(message(w, h))
         }
-        now = { [unowned self] in state.lock(); defer { state.unlock() }; return size }
         line.ending = { [unowned self] in isEnding() }
         rfb.resized = { [unowned self] w, h in gate.lock(); defer { gate.unlock() }; state.lock(); size = (w, h); layout = nil; state.broadcast(); state.unlock() }
     }
@@ -122,8 +120,8 @@ private final class Remote {
         lost = true
         state.broadcast()
         state.unlock()
+        guard first else { return }                          // during Stop `end` closes it, once the keys are let go
         rfb.line.close()
-        guard first else { return }
         inputs.async { [self] in                             // after the step on its way has its answer
             let held = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(hand.open))) ?? [:]
             Wire.json(["event": "dropped", "why": String(describing: e), "held": held])
