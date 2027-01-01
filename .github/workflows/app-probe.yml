@@ -1,6 +1,7 @@
 name: App probe
 # Temporary, while the app tests move to GitHub. Removed before the pull request.
-# One job to find where a test hangs. It ends green whatever comes out: a red run sends a mail.
+# The five jobs of Macs as in test.yml, but they end green whatever comes out, with the findings as warnings: a red run sends a mail.
+# The second app job repeats its half five times, as the hang that was found there did not come every time.
 on:
   push:
     branches: [maximilianredt/app-tests-on-github]
@@ -10,10 +11,39 @@ concurrency:
   group: app-probe
   cancel-in-progress: true
 jobs:
-  app:
+  part:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ["1/3", "2/3", "3/3"]
     runs-on: macos-26
     timeout-minutes: 30
     env:
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: node node_modules/electron/install.js
+      - run: npx playwright-core install chromium
+      - run: |
+          export CHROMIUM="$(node -p 'require("playwright-core").chromium.executablePath()')"
+          npm test || echo "::warning::npm test failed"
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: "1/2", times: "1" }
+          - { part: "2/2", times: "1 2 3 4 5" }
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      PART: ${{ matrix.part }}
       HANGARDIVE_TEST_WINDOWS: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -27,10 +57,8 @@ jobs:
       - run: npx playwright-core install chromium
       - run: scripts/build.sh
       - run: |
-          # Up to six times, until the app does not exit once.
-          for i in 1 2 3 4 5 6; do
+          for i in ${{ matrix.times }}; do
             echo "=== try $i"
-            perl -e 'alarm shift; exec @ARGV' 300 npm run test:app -- --test-timeout=90000 test/computers-app.test.ts test/machines-app.test.ts > out.txt 2>&1 || echo "::warning::try $i failed"
-            grep -E '^# (pass|fail|cancelled)|^ *not ok|HUNG' out.txt || true
-            if grep -q HUNG out.txt; then break; fi
+            if ! perl -e 'alarm shift; exec @ARGV' 600 npm run test:app > out.txt 2>&1; then echo "::warning::try $i failed"; cat out.txt; break; fi
+            grep -E '^# (tests|pass|fail|cancelled|duration_ms)' out.txt
           done

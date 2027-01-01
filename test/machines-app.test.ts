@@ -478,76 +478,46 @@ test("the one job is taken before its machine is prepared, the second one waits"
 
 test("the queue: order, pause, an unclear outcome, the page of an answer, other programs and a logout", async () => {
   type Q = { jobs: { title: string }[]; paused: boolean; keep: boolean; unclear: { title: string; step: string }[] };
-  console.log("STEP 2");
   const queue = () => win.evaluate(() => (window as any).hangardive.queue()) as Promise<Q>, state = () => win.evaluate(() => (window as any).hangardive.state()), rows = () => win.locator("#next > div > button:first-child span").allTextContents();
-  console.log("STEP 3");
   const give = (...all: string[]) => win.evaluate(async (all) => { const h = (window as any).hangardive, { agreed } = await h.models(true), m = (await h.machines()).machines.find((m: any) => m.ready); for (const t of all) await h.job(t, agreed, m.id); }, all);
-  console.log("STEP 4");
   const says = (text: string) => win.evaluate(async (t) => { const h = (window as any).hangardive; await h.instruct(t, (await h.state()).id); }, text), runs = (t: string, how = "running") => until(async () => { const s = await state(); return s.title === t && s.status === how; }), row = (t: string) => win.locator("#next > div", { hasText: t });
-  console.log("STEP 5");
   await give("one", "two", "three", "four"); await runs("one"); assert.deepEqual(await rows(), ["two", "three", "four"].map((t) => `${t}On Linux desktop`));
-  console.log("STEP 6");
   await row("four").locator("[title='Move up']").click(); await until(async () => (await rows())[1]?.startsWith("four")); await win.keyboard.press("Enter"); await until(async () => (await rows())[0]?.startsWith("four")); assert.equal(await row("four").locator("[title='Move up']").isDisabled(), true);
   // Paused, the running job ends and no other one starts.
-  console.log("STEP 8");
   await win.click("#pause"); await until(async () => (await queue()).paused); await shot(win, "queue-paused"); await says("finish"); await runs("one", "done"); await win.waitForTimeout(400); assert.equal((await state()).title, "one"); assert.equal((await queue()).jobs.length, 3);
-  console.log("STEP 9");
   await win.click("#pause"); await runs("four");
   // Nobody knows whether the last step happened: the next job waits until the person has checked it, also a new one.
-  console.log("STEP 11");
   await says("unclear"); await runs("four", "unclear"); await give("five"); await win.waitForTimeout(400); assert.equal((await state()).title, "four"); assert.deepEqual((await queue()).unclear.map((u) => [u.title, u.step]), [["four", "Clicked “Send”"]]);
-  console.log("STEP 12");
   assert.match((await win.textContent("#checks-first"))!, /“four” happened:Clicked “Send”/); assert.equal(await win.isVisible("#checked"), true); await shot(win, "queue-unclear"); await win.click("#checked"); await runs("two"); assert.equal(await win.isVisible("#checks-first p"), false); assert.equal(await win.isVisible("#checked"), false);
   // The page of an answer stays, if the person wants that, until they press Finish. A question about it goes first.
-  console.log("STEP 14");
   await win.selectOption("#keep-page", "keep"); await until(async () => (await queue()).keep); assert.equal(JSON.parse(readFileSync(join(data, "settings.json"), "utf8")).more.keep, true);
-  console.log("STEP 15");
   await says("answer"); await runs("two", "open"); await win.waitForTimeout(400); assert.equal((await state()).title, "two"); await says("and more?"); await runs("two"); await says("answer"); await runs("two", "open");
-  console.log("STEP 16");
   await win.evaluate(async () => { const h = (window as any).hangardive; await h.stop((await h.state()).id); }); await runs("three"); assert.deepEqual((await rows()).length, 1);
-  console.log("STEP 17");
   await says("answer"); await runs("three", "open"); await win.waitForTimeout(300); assert.equal((await state()).title, "three"); await win.selectOption("#keep-page", ""); await runs("five");      // right away again: that also counts for the page that is open now
   // Paused or taken out while its machine is being prepared: it does not start.
-  console.log("STEP 19");
   await give("six"); await app.evaluate(() => { (globalThis as any).quick = (process as any).getBuiltinModule("node:child_process").execFile; }); await slowCopies();
-  console.log("STEP 20");
   await app.evaluate(({ BrowserWindow }) => { const cp = (process as any).getBuiltinModule("node:child_process"), slow = cp.execFile, w = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith("/window.html"))!; cp.execFile = (file: string, ...a: unknown[]) => { if (file === "/bin/cp") void w.webContents.executeJavaScript("hangardive.pauseQueue(true)"); return slow(file, ...a); }; (process as any).getBuiltinModule("node:module").syncBuiltinESMExports(); });
-  console.log("STEP 21");
   await says("finish"); await until(async () => (await queue()).paused); await win.waitForTimeout(700); assert.equal(await copies(), 1); assert.equal((await state()).title, "five"); assert.deepEqual((await queue()).jobs.map((q: any) => [q.title, q.problem]), [["six", ""]]); assert.deepEqual(left()[1], []);
-  console.log("STEP 22");
   await app.evaluate(() => { (process as any).getBuiltinModule("node:child_process").execFile = (globalThis as any).quick; (process as any).getBuiltinModule("node:module").syncBuiltinESMExports(); });
-  console.log("STEP 23");
   await row("six").locator(".remove").click(); await until(async () => !(await queue()).jobs.length); assert.equal(await win.isVisible("#pause"), true);
   // Other programs get a clear answer, also with an empty list. The one whose job ended unclear waits for the check, another one does not.
-  console.log("STEP 25");
-  const program = (client: string) => { const s = connect(join(data, "mcp/app.sock")), wait: ((x: any) => void)[] = []; createInterface({ input: s }).on("line", (l) => { const r = JSON.parse(l); wait.shift()!(r.error ?? r.ok); }); return { s, call: (tool: string, args = {}) => new Promise<any>((ok) => { console.log("CALL", client, tool); wait.push((r) => { console.log("REPLY", client, tool, JSON.stringify(r).slice(0, 200)); ok(r); }); s.write(JSON.stringify({ id: 1, client, tool, args }) + "\n"); }) }; };
-  console.log("STEP 26");
+  const program = (client: string) => { const s = connect(join(data, "mcp/app.sock")), wait: ((x: any) => void)[] = []; createInterface({ input: s }).on("line", (l) => { const r = JSON.parse(l); wait.shift()!(r.error ?? r.ok); }); return { s, call: (tool: string, args = {}) => new Promise<any>((ok) => { wait.push(ok); s.write(JSON.stringify({ id: 1, client, tool, args }) + "\n"); }) }; };
   await dialogs({ answers: [0, 0] }); const a = program("Tester"), b = program("Second"); await a.call("list_jobs"); await b.call("list_jobs"); const office = { machine: "Office" };
-  console.log("STEP 27");
   assert.match(await a.call("start_job", { task: "x", ...office }), /has paused their list/); assert.deepEqual([(await b.call("check_job", office)).reason, (await b.call("check_job", office)).why], ["busy", "The person has paused their list of jobs. Try again later."]); await win.click("#pause"); await until(async () => !(await queue()).paused);
-  console.log("STEP 28");
   const sent = { task: "send it", request_id: "r1", ...office }, j = await a.call("start_job", sent); assert.equal(j.status, "starting", String(j)); await runs("send it"); await says("unclear"); await runs("send it", "unclear");
-  console.log("STEP 29");
   assert.match(await a.call("start_job", { task: "send it", ...office }), /has to check it in the app first/); assert.equal((await a.call("check_job", office)).reason, "busy"); const again = await a.call("start_job", sent); assert.deepEqual([again.job, again.status], [j.job, "unclear"]); assert.match(await a.call("start_job", { ...sent, task: "other" }), /other content/);
-  console.log("STEP 30");
   assert.equal((await b.call("check_job", office)).can_start, true); assert.equal((await b.call("start_job", { task: "by another", ...office })).status, "starting"); await runs("by another");
-  console.log("STEP 31");
   await win.locator("#jobs button", { hasText: "send it" }).first().click();
-  console.log("STEP 32");
   await win.waitForFunction((id) => document.getElementById("checked")!.dataset.job === id, j.job); assert.equal(await win.evaluate(() => { const old = document.getElementById("checked")!; old.focus(); return document.activeElement === old; }), true); await win.keyboard.down("Space");
-  console.log("STEP 33");
   await says("unclear"); await runs("by another", "unclear"); await win.waitForFunction((id) => document.getElementById("checked")!.dataset.job !== id, j.job); await win.keyboard.up("Space"); await win.waitForTimeout(150); assert.deepEqual((await queue()).unclear.map((u) => u.title), ["send it", "by another"], "a key held since the job before confirms nothing"); assert.match(await a.call("start_job", { task: "x", ...office }), /has to check it/);
-  console.log("STEP 34");
   for (const n of [1, 0]) { await win.locator("#checks-first button").click(); await until(async () => (await queue()).unclear.length === n); } assert.equal((await a.call("check_job", office)).can_start, true); a.s.destroy(); b.s.destroy();
   // A logout is not held up by a question, also not by one that is open already.
-  console.log("STEP 36");
   await give("seven", "eight"); await dialogs({ hold: "Quit anyway" }); await app.evaluate(({ app }) => app.quit()); await until(async () => (await asked()).length === 1);
-  console.log("STEP 37");
-  const gone = new Promise((ok) => app.process().once("exit", ok));
-  await app.evaluate(({ app }) => { const g = globalThis as any, t = Date.now(); g.seen = []; for (const n of ["browser-window-focus", "before-quit", "will-quit", "window-all-closed"]) app.on(n as any, (e: any) => g.seen.push([n, Date.now() - t, !!e?.defaultPrevented])); });
-  await app.evaluate(({ app, powerMonitor }) => { powerMonitor.emit("shutdown" as any); setTimeout(() => app.quit(), 50); }).catch(() => {}); console.log("STEP wait-for-exit");
-  if (!(await Promise.race([gone.then(() => true), new Promise((ok) => setTimeout(ok, 15000, false))]))) { console.log("HUNG", JSON.stringify(await app.evaluate(({ BrowserWindow }) => ({ seen: (globalThis as any).seen, boxes: (globalThis as any).boxes, windows: BrowserWindow.getAllWindows().map((w) => [w.webContents.getURL().split("/").pop(), w.isVisible()]) })))); app.process().kill("SIGKILL"); }
-  await gone; console.log("STEP exited"); await launch(); console.log("STEP launched");
+  const gone = new Promise((ok) => app.process().once("exit", () => ok(true)));
+  // Told and asked to quit in one step: a window that got the focus in between would call the logout off.
+  await app.evaluate(({ app, powerMonitor }) => { setTimeout(() => { powerMonitor.emit("shutdown" as any); app.quit(); }, 50); }).catch(() => {});
+  if (!(await Promise.race([gone, new Promise((ok) => setTimeout(ok, 15000, false))]))) { app.process().kill("SIGKILL"); assert.fail("the open question held up the logout"); }
+  await launch();
 });
 
 test("quitting while something is copied or saved stops it, waits and leaves nothing half made", async () => {
