@@ -520,7 +520,7 @@ test("the queue: order, pause, an unclear outcome, the page of an answer, other 
   await row("six").locator(".remove").click(); await until(async () => !(await queue()).jobs.length); assert.equal(await win.isVisible("#pause"), true);
   // Other programs get a clear answer, also with an empty list. The one whose job ended unclear waits for the check, another one does not.
   console.log("STEP 25");
-  const program = (client: string) => { const s = connect(join(data, "mcp/app.sock")), wait: ((x: any) => void)[] = []; createInterface({ input: s }).on("line", (l) => { const r = JSON.parse(l); wait.shift()!(r.error ?? r.ok); }); return { s, call: (tool: string, args = {}) => new Promise<any>((ok) => { wait.push(ok); s.write(JSON.stringify({ id: 1, client, tool, args }) + "\n"); }) }; };
+  const program = (client: string) => { const s = connect(join(data, "mcp/app.sock")), wait: ((x: any) => void)[] = []; createInterface({ input: s }).on("line", (l) => { const r = JSON.parse(l); wait.shift()!(r.error ?? r.ok); }); return { s, call: (tool: string, args = {}) => new Promise<any>((ok) => { console.log("CALL", client, tool); wait.push((r) => { console.log("REPLY", client, tool, JSON.stringify(r).slice(0, 200)); ok(r); }); s.write(JSON.stringify({ id: 1, client, tool, args }) + "\n"); }) }; };
   console.log("STEP 26");
   await dialogs({ answers: [0, 0] }); const a = program("Tester"), b = program("Second"); await a.call("list_jobs"); await b.call("list_jobs"); const office = { machine: "Office" };
   console.log("STEP 27");
@@ -543,7 +543,7 @@ test("the queue: order, pause, an unclear outcome, the page of an answer, other 
   console.log("STEP 36");
   await give("seven", "eight"); await dialogs({ hold: "Quit anyway" }); await app.evaluate(({ app }) => app.quit()); await until(async () => (await asked()).length === 1);
   console.log("STEP 37");
-  const gone = new Promise((ok) => app.process().once("exit", ok)); await app.evaluate(({ app, powerMonitor }) => { powerMonitor.emit("shutdown" as any); setTimeout(() => app.quit(), 50); }).catch(() => {}); await gone; await launch();
+  const gone = new Promise((ok) => app.process().once("exit", ok)); await app.evaluate(({ app, powerMonitor }) => { powerMonitor.emit("shutdown" as any); setTimeout(() => app.quit(), 50); }).catch(() => {}); console.log("STEP wait-for-exit"); await gone; console.log("STEP exited"); await launch(); console.log("STEP launched");
 });
 
 test("quitting while something is copied or saved stops it, waits and leaves nothing half made", async () => {
