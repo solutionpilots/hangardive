@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Another program can no longer start HangarDive in a way that lets it read and click in the app’s windows
 - **Shared folders**: share several folders with a workspace or a machine, and say for each what jobs may do there: **Add new files**, **Read** or **Read and write**. In the browser a job can look up a file by its name and give it to a website, after your yes with the file, the folder and the website, and downloads can go into a folder of yours by themselves. A machine that may only add gets an empty folder in place of yours; its new files come to you once it is closed, marked as downloaded. Folders you shared with a machine before stay as they were. Another program you allowed for the browser before needs a new yes once a folder there is shared or opened further
 - **Linux desktop**: its programs also say which buttons and fields are on the screen and where the keyboard goes. The agent gets that beside the picture, also for signs without words, and you are asked if the keyboard seems to be somewhere else than where the agent types. It never saves a question, and the text in fields is not asked for. For a new Linux desktop, which is built again for it. Under Settings, Machines, **Names of buttons and fields** switches it off
 

@@ -1,5 +1,5 @@
 // The built app from an empty start. Run: node test/packed.mjs FOLDER/HangarDive.app
-// The app for other people cannot be driven from outside: it has to start, answer over MCP and run nothing that NODE_OPTIONS or --inspect bring.
+// The app for other people has to start, answer over MCP, run nothing that NODE_OPTIONS or --inspect bring, and open no debugging port or pipe.
 // A test build (TEST_BUILD=1, see scripts/make-app.sh) sets up its VM, does the test job, deletes everything. Downloads about 350 MB.
 // DESKTOP=1 also gets the Linux desktop and lets real models write a file there. That needs ANTHROPIC_API_KEY and OPENROUTER_API_KEY, 12 GB of free space, and costs about a cent.
 import assert from "node:assert/strict";
@@ -23,10 +23,11 @@ async function mcp() {
 /** The app for other people. */
 async function shipped() {
   const hook = join(data, "hook.cjs"), hit = join(data, "hit"); writeFileSync(hook, `require("fs").writeFileSync(${JSON.stringify(hit)}, "")`);
-  const c = spawn(executablePath, ["--inspect=0", ...args], { cwd: "/", env: { ...env, NODE_OPTIONS: `--require=${hook}` }, stdio: ["ignore", "ignore", "pipe"] }), gone = new Promise((r) => c.once("exit", r)); let err = ""; c.stderr.on("data", (d) => { err += d; });
+  const c = spawn(executablePath, ["--inspect=0", "--remote-debugging-port=0", "--remote-debugging-pipe", ...args], { cwd: "/", env: { ...env, NODE_OPTIONS: `--require=${hook}` }, stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] }), gone = new Promise((r) => c.once("exit", r)); let err = "", piped = ""; c.stderr.on("data", (d) => { err += d; });
+  c.stdio[4].on("data", (d) => { piped += d; }); c.stdio[3].on("error", () => {}); c.stdio[3].write('{"id":1,"method":"Browser.getVersion"}\0');
   try {
     for (let n = 0; n < 300 && !existsSync(join(data, "mcp/app.sock")); n++) { assert.equal(c.exitCode ?? c.signalCode, null, err); await new Promise((r) => setTimeout(r, 100)); }
-    await mcp(); assert.doesNotMatch(err, /Debugger listening/); assert.equal(existsSync(hit), false); say("no code from outside");
+    await mcp(); assert.doesNotMatch(err, /Debugger listening|DevTools listening/); assert.equal(piped, ""); assert.equal(existsSync(hit), false); say("no code from outside, no debugging");
   } finally { c.kill(); await gone; }
 }
 try { if (!open(resolve(process.argv[2])).length) await shipped(); else {
