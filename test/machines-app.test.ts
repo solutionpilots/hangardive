@@ -147,9 +147,9 @@ test("options: each is saved at once, the folder only through the dialog of the 
   await c.locator("[name=name]").fill("Office"); await c.locator("[name=name]").press("Enter"); await card("Office").waitFor();
   const o = card("Office");
   await o.locator("[name=after]").selectOption("keep"); await o.locator("[name=network]").selectOption("all");
-  await o.locator("[name=memoryMb]").selectOption("8192"); await o.locator("[name=cpus]").selectOption("1"); await o.locator("[name=screen]").selectOption("1920x1080");
+  await o.locator("[name=memoryMb]").selectOption("2048"); await o.locator("[name=cpus]").selectOption("1"); await o.locator("[name=screen]").selectOption("1920x1080");
   await until(() => spec("Office")?.width === 1920);
-  assert.deepEqual([spec("Office").after, spec("Office").network, spec("Office").memoryMb, spec("Office").cpus, spec("Office").height], ["keep", "all", 8192, 1, 1080]);
+  assert.deepEqual([spec("Office").after, spec("Office").network, spec("Office").memoryMb, spec("Office").cpus, spec("Office").height], ["keep", "all", 2048, 1, 1080]);
   assert.match((await o.locator("small.network").textContent())!, /internet and your internal network, not your Mac itself/);
   await dialogs({ pick: shared }); await o.locator("[name=share]").click(); await until(() => spec("Office").folders.length);
   assert.equal(spec("Office").folders[0].use, "write"); assert.match((await o.locator(".folders li small").textContent())!, /empty folder in its place/);
@@ -195,7 +195,7 @@ test("set up: its own window, network only if switched on, and afterwards what i
   await o.locator("[name=during]").selectOption("internet"); await dialogs(); await starts(o.locator("[name=setup]")); assert.match((await details())[0], /but not your internal network/);
   await says("Office", /Being set up/);
   const run = (await fake())!;
-  assert.deepEqual([run.o.interactive, run.o.show, run.o.net, run.o.memoryMb, run.o.cdrom.endsWith("install.iso"), run.o.title], [true, true, { mode: "internet", only: [{ to: "*.example.com", ports: "", inside: true }] }, 8192, true, "Office"]);
+  assert.deepEqual([run.o.interactive, run.o.show, run.o.net, run.o.memoryMb, run.o.cdrom.endsWith("install.iso"), run.o.title], [true, true, { mode: "internet", only: [{ to: "*.example.com", ports: "", inside: true }] }, 2048, true, "Office"]);
   assert.equal(await o.locator("[name=after]").isDisabled(), true); assert.equal(await o.locator("[name=setup]").textContent(), "Show Window");
   await shot(settings, "machines-setup");
   await o.locator("[name=setup]").click(); await until(async () => (await fake())!.asked.includes("show true"));
