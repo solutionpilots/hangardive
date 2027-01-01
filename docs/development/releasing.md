@@ -30,7 +30,7 @@ TEAM=ABCDE12345 NOTARY="--keychain-profile PROFILE" scripts/make-release.sh
 - **Signing** happens in Apple's cloud, unless `SIGN` names a certificate in your keychain, such as `SIGN="Developer ID Application: …"`. In the cloud the key for the certificate stays with Apple and not on the Mac. Xcode has to be signed in with an account that may use cloud-managed Developer ID certificates: the Account Holder, or an Admin with that extra permission in App Store Connect.
 - **Notarising** needs its own sign-in. `PROFILE` is stored once with `xcrun notarytool store-credentials PROFILE`. An App Store Connect API key works too: `NOTARY="--key FILE --key-id ID --issuer ID"`.
 
-The script stops if a program inside the app is not signed by the team or lacks the hardened runtime, or if the app would take code from `NODE_OPTIONS` or `--inspect`. `scripts/fuses.ts` switches both off in Electron before signing. `ELECTRON_RUN_AS_NODE` stays on: `hangardive-mcp` needs it. The app and the DMG both carry Apple's ticket, so macOS can check them without asking Apple. The disk image is signed only with a certificate of your own: the cloud signs apps, not images.
+The script stops if a program inside the app is not signed by the team or lacks the hardened runtime, or if the app would take code from `NODE_OPTIONS` or `--inspect`. `scripts/fuses.ts` switches both off in Electron before signing. Chromium’s `--remote-debugging-port` and `--remote-debugging-pipe`, through which another program could work the windows, are dropped by the app itself when it starts, see `src/app/packaged.ts`. `ELECTRON_RUN_AS_NODE` stays on: `hangardive-mcp` needs it. The app and the DMG both carry Apple's ticket, so macOS can check them without asking Apple. The disk image is signed only with a certificate of your own: the cloud signs apps, not images.
 
 The signed app stays in `dist/release`. Test it before you publish:
 
@@ -38,7 +38,7 @@ The signed app stays in `dist/release`. Test it before you publish:
 node test/packed.mjs dist/release/HangarDive.app
 ```
 
-This starts the app that people get, with an empty profile. It checks that the app and its MCP server answer, and that neither `NODE_OPTIONS` nor `--inspect` gets anywhere. More is not possible from outside. The whole test, with the setup and jobs, runs on a test build that is made and signed in the same way:
+This starts the app that people get, with an empty profile. It checks that the app and its MCP server answer, that neither `NODE_OPTIONS` nor `--inspect` gets anywhere, and that no debugging port or pipe opens. More is not possible from outside. The whole test, with the setup and jobs, runs on a test build that is made and signed in the same way:
 
 ```sh
 TEST_BUILD=1 NOTARY=none TEAM=ABCDE12345 scripts/make-release.sh

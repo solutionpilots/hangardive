@@ -47,6 +47,7 @@ done < "$T/parts"
 codesign -d --entitlements - --xml "$APP/Contents/Resources/app/bin/hangardive-vm" > "$T/vm.plist" 2>/dev/null
 [ "$(plutil -extract 'com\.apple\.security\.virtualization' raw -o - "$T/vm.plist")" = true ] || bad "hangardive-vm lacks its entitlement"
 [ -n "$TEST_BUILD" ] || node scripts/fuses.ts "$APP" --check || bad "it would run code of other programs"
+[ -n "$TEST_BUILD" ] || [ ! -e "$APP/Contents/Resources/app/test-build" ] || bad "it is marked as a test build"
 notarise() {
   [ "$NOTARY" != none ] || return 0
   set -f; xcrun notarytool submit "$1" --wait --output-format json $NOTARY > "$T/notary" 2> "$T/notary.err" || { cat "$T/notary" "$T/notary.err" >&2; exit 1; }; set +f
