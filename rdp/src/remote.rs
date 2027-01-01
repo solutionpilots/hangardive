@@ -419,8 +419,7 @@ impl Remote {
             {
                 // No new layout begins before the request is out, and none for the old one goes out after that.
                 let _gate = lock(&self.gate);
-                let (redraw, now) = { let mut s = self.state(); s.asked += 1; (s.able.redraw.clone(), s.layout) };
-                if now != on { continue; }
+                let redraw = { let mut s = self.state(); if s.layout != on { continue; } s.asked += 1; s.able.redraw.clone() };
                 if redraw.is_empty() || redraw.iter().any(|m| self.out.write(m).is_err()) { let mut s = self.state(); s.got = s.asked; return None; }
             }
             s = self.state();
