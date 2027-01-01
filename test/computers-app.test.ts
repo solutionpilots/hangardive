@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, before, test } from "node:test";
 import { _electron, type ElectronApplication, type Page } from "playwright-core";
+import { buildRdp, fakeRdp, noRust, printOf } from "./fake-rdp.ts";
 import { fakeVnc } from "./fake-vnc.ts";
 
 const models = createServer((_, r) => { r.writeHead(404); r.end(); });      // two models have to be chosen, and nobody asks them anything
@@ -64,4 +65,15 @@ test("a job that waits does not start at another address than the one it was wri
 });
 test("it can be removed", async () => {
   await boxes([0]); const c = settings.locator(".computer"); await c.locator("summary").click(); await c.locator(".remove:enabled").click(); await until(async () => (await c.count()) === 0); assert.match((await boxes())[0].message, /Remove “Lab”/); assert.deepEqual(JSON.parse(readFileSync(join(data, "computers.json"), "utf8")).computers, []);
+});
+test("a Windows computer: its certificate is confirmed first, and a job on it says that the connection is encrypted", { skip: noRust }, async () => {
+  const bin = folder("rdp-"); buildRdp(bin); const rdp = await fakeRdp(bin); try {
+    await settings.click("#computer-add"); const c = settings.locator(".computer"), e = (n: string) => c.locator(`[name=${n}]`); assert.ok(await e("user").isHidden()); assert.ok(await e("password").isVisible());
+    await e("kind").selectOption("rdp"); assert.equal(await e("port").getAttribute("placeholder"), "3389"); assert.ok(await c.getByText("Often only the first 8 characters count").isHidden()); await e("name").fill("Windows"); await e("host").fill("localhost"); await e("port").fill(String(rdp.port)); await e("user").fill("tester"); await e("password").fill("right");
+    await boxes([0]); await c.locator(".test").click(); await says(/Not connected/); const asked = await boxes([0]); assert.equal(asked.length, 2); assert.match(asked[1].message, /Is this the certificate of “Windows”/); assert.ok(asked[1].detail.replace(/\n/g, "-").includes(printOf(bin))); assert.ok(!rdp.heard.some((v) => "client" in v), "nobody signed in");
+    await c.locator(".test:enabled").click(); await says(/connection works/); assert.match((await c.locator(".seen small").textContent())!, /1280 × 800/); await shot(settings, "computer-windows"); await c.locator(".save:enabled").click(); await settings.waitForFunction(() => /encrypted/.test(document.querySelector(".computer summary small")?.textContent ?? "")); assert.ok(!/right|not encrypted/.test(await c.locator("summary").textContent() ?? "")); assert.ok(!readFileSync(join(data, "computers.json"), "utf8").includes('"right"'));
+    await until(() => rdp.heard.some((v) => v.gone)); rdp.heard.length = 0; await win.click("#machine"); await win.locator(".places button", { hasText: "Windows" }).click(); await win.fill("#what", "ab"); await win.click("#go"); await until(() => rdp.heard.filter((v) => "unicode" in v).length >= 4);
+    await win.locator("#real").waitFor(); assert.match((await win.locator("#real").textContent())!, /not isolated\. The connection is encrypted\./); await shot(win, "computer-windows-job"); await win.click("#stop"); await until(() => rdp.heard.some((v) => v.gone));
+    await boxes([0]); if (!await c.locator(".remove").isVisible()) await c.locator("summary").click(); await c.locator(".remove:enabled").click(); await until(async () => (await c.count()) === 0);
+  } finally { rdp.close(); }
 });

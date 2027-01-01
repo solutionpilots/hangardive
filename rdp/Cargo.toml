@@ -1,0 +1,34 @@
+# hangardive-rdp: controls a Windows computer over RDP. Built by scripts/build-rdp.sh. See docs/development/machines.md.
+[package]
+name = "hangardive-rdp"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[dependencies]
+ironrdp-connector = { version = "0.14.0", default-features = false }
+ironrdp-core = "0.3.1"
+ironrdp-graphics = "0.12.0"
+ironrdp-pdu = "0.12.0"
+ironrdp-session = { version = "0.15.0", default-features = false }
+libc = "0.2"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+x509-cert = { version = "0.3", default-features = false }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true
+# A panic is caught and ends the connection cleanly, so the panics stay unwinding.
+panic = "unwind"
+
+# For the tests: built fast, and fast enough to measure.
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+[profile.dev.package."*"]
+opt-level = 2

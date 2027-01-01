@@ -7,6 +7,14 @@ updates:
     groups:
       npm:
         patterns: ["*"]
+  # hangardive-rdp talks to computers that may be hostile. Security updates come at once, the others here.
+  - package-ecosystem: cargo
+    directories: ["/rdp", "/test/rdp-server"]
+    schedule:
+      interval: monthly
+    groups:
+      cargo:
+        patterns: ["*"]
   - package-ecosystem: github-actions
     directory: /
     schedule:

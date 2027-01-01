@@ -4,7 +4,7 @@ import type { Input, Outcome, Screen } from "./guest.ts";
 import type { Extra, Judge } from "./job.ts";
 import { CUT, STALE, type Brain, type StartBrain } from "./loop.ts";
 import { ANSWER, Silent, type HostInput, type Link, type Machine, type Picture, type ScreenSize } from "./machine.ts";
-import { cell, COMPOSED, composes, differs, find, hasPassword, judgeStep, keepsPassword, look, MODIFIERS, nearly, numbered, placed, presses, readStep, settles, shows, SHOWS, switched, terminal, TYPES, written, type Box, type Focus, type Looked, type Reader, type Seen, type Step } from "./screen.ts";
+import { cell, COMPOSED, composes, differs, find, hasPassword, judgeStep, keepsPassword, look, MODIFIERS, nearly, numbered, placed, presses, readStep, settles, shows, SHOWS, switched, terminal, TYPES, WRITES, written, type Box, type Focus, type Looked, type Reader, type Seen, type Step } from "./screen.ts";
 import { elsewhere, GRACE, keyed, KEYS, LOOKS, readControls, readKeyboard, tellControls, tooLate } from "./controls.ts";
 import { RULE, typable, Work } from "./work.ts";
 import { CONTINUE } from "./models.ts";
@@ -73,6 +73,9 @@ export class DesktopJob extends Work {
   private going = "";                                      // that step, in words for the person. "" for one that only moves the pointer or the view
   private ran = false;                                     // the last step sent a command in a terminal
   private mouseKeys: string[] = [];                        // modifiers sent with the mouse button
+  /** The other computer takes characters, not only keys. */
+  private get writes() { return !!this.machine.link?.writes?.(); }
+  private async words(jpeg: Buffer): Promise<Seen> { const s = await this.reader.words(jpeg); return this.machine.link?.windows?.() ? { ...s, windows: true } : s; }
   private readonly real: boolean;                          // a connected computer: every step asks, and a lost connection pauses
   private offline = "";                                    // why its connection is gone
   private linking = false;
@@ -186,7 +189,7 @@ export class DesktopJob extends Work {
   private show(p: Picture, point: [number, number] | null) { this.emit("screen", { jpeg: p.jpeg.toString("base64"), point } satisfies Screen); }
   /** What is written on a picture. Read ahead for every new picture, so that a step rarely waits for it. */
   private text(p: Picture): Promise<Seen> {
-    if (this.read?.seq !== p.seq) { this.reading = true; const seen = this.reader.words(p.jpeg); this.read = { seq: p.seq, seen }; seen.then(() => true, () => false).then((ok) => { if (this.read?.seen !== seen) return; this.reading = false; if (!ok) this.read = null; }); }      // what failed is read again at the next look
+    if (this.read?.seq !== p.seq) { this.reading = true; const seen = this.words(p.jpeg); this.read = { seq: p.seq, seen }; seen.then(() => true, () => false).then((ok) => { if (this.read?.seen !== seen) return; this.reading = false; if (!ok) this.read = null; }); }      // what failed is read again at the next look
     return this.read!.seen;
   }
 
@@ -263,11 +266,11 @@ export class DesktopJob extends Work {
     if (gone()) return "stopped";
     this.recalled = this.leaving = false; this.going = this.by = "";
     this.nth++; const several = presses(line); if (several) return this.each(several, gone);
-    let s = readStep(line);
+    let s = readStep(line, this.writes);
     if (typeof s === "string") return this.miss(s);
     if (this.real && s.events.filter((e) => e.t === "key" && e.down && !MODIFIERS.includes(e.key)).length > 1) return this.miss("Only one key at a time can be pressed here, with ctrl, alt, shift or super.");
     // On a real computer each Enter and each Tab is a step of its own: it can send something, or lead to another field.
-    if (this.real && s.act?.do === "type" && /[\n\t]/.test(s.act.text)) { const c = COMPOSED.exec(s.act.text); return c ? this.miss(`“${c[0]}” cannot be typed here: ${ONLY_US}.`) : this.each(s.act.text.split(/([\n\t])/).filter(Boolean).map((t) => (t === "\n" ? "press enter" : t === "\t" ? "press tab" : `type "${t.replace(/["\\]/g, "\\$&")}"`)), gone); }
+    if (this.real && s.act?.do === "type" && /[\n\t]/.test(s.act.text)) { const c = this.writes ? null : COMPOSED.exec(s.act.text); return c ? this.miss(`“${c[0]}” cannot be typed here: ${ONLY_US}.`) : this.each(s.act.text.split(/([\n\t])/).filter(Boolean).map((t) => (t === "\n" ? "press enter" : t === "\t" ? "press tab" : `type "${t.replace(/["\\]/g, "\\$&")}"`)), gone); }
     if (s.ms) await this.rest(s.ms, gone);
     if (s.look) { this.old = null; const p = await this.rest(800, gone, 250), read = this.text(p), [words, said] = await Promise.all([read, this.says("look", LOOKS, read)]); this.brain.look(p, words, tellControls(readControls(said), words)); }
     if (s.expect) {
@@ -294,7 +297,7 @@ export class DesktopJob extends Work {
     if (gone()) return "stopped";
     if (![s.at, s.to].every((p) => !p || this.inside(p))) return this.miss(OUTSIDE);
     if (l.writes && l.facts.secret || fills && at?.secret) { this.stuck = SIGN_IN; this.brain.halt(); return "stopped"; }
-    const missing = s.act?.do === "type" ? COMPOSED.exec(s.act.text) : null, refuses = missing && (this.real ? ONLY_US : composes(seen)); if (refuses) return this.miss(`“${missing[0]}” cannot be typed here: ${refuses}.`);
+    const missing = s.act?.do === "type" && !this.writes ? COMPOSED.exec(s.act.text) : null, refuses = missing && (this.real ? ONLY_US : composes(seen)); if (refuses) return this.miss(`“${missing[0]}” cannot be typed here: ${refuses}.`);
     const free = l.free && !this.real && (this.state.mode !== "ask" || /^page(up|down)$/.test(s.keys!));
     this.by = free ? RULE : ""; let onDisk = false;          // the step is written down as on its way
     try {
@@ -365,7 +368,7 @@ export class DesktopJob extends Work {
         if (other) return cut(`The screen changed: ${other}.`);
         if (enter && words) this.echo = written(words, parts[i - 1].trim());
       }
-      for (const [n, run] of runs(part).flatMap((r) => (this.machine.controls && this.late < 3 ? r.split(/(?<=\t)/) : [r])).entries()) {
+      for (const [n, run] of (this.writes ? [part] : runs(part)).flatMap((r) => (this.machine.controls && this.late < 3 ? r.split(/(?<=\t)/) : [r])).entries()) {
         // After an Enter or a Tab the rest can go somewhere else, and a field can send the keyboard on by itself before the Enter. Only the machine knows.
         if (sent && (run === "\n" || /[\n\t]$/.test(sent)) && this.machine.controls && this.late < 3) {
           if (sent.endsWith("\t")) await wait(60);
@@ -374,7 +377,7 @@ export class DesktopJob extends Work {
           if (why) return cut(`${why}.`);
         }
         if (n && gone()) return stop("stopped"); if (n && this.recalled) return cut("The approvals keep changing.");
-        if (COMPOSED.test(run)) {
+        if (!this.writes && COMPOSED.test(run)) {
           const { why, sent: some } = await this.compose(run, async (e) => { const ok = await this.out(e, before); if (ok) this.leaving = true; return ok; }, () => gone() || this.recalled, gone, before), says = `“${run}” cannot be typed here: ${why}.`; if (!this.over) this.leaving = false;
           if (why && some && !this.over) {                 // the letter is known to be out only in part
             this.note(`Began to type “${run}”, and did not finish it`, { by: this.by });
@@ -445,7 +448,7 @@ export class DesktopJob extends Work {
       if (!await moved({ x: 0, y, w: d.width, h: size })) continue;
       let x = 0; while (x < d.width && !await moved({ x, y, w: size, h: size })) x += size;
       const left = Math.max(0, x - 120), top = Math.max(0, y - 40), box = { x: left, y: top, w: Math.min(320, d.width - left), h: Math.min(120, d.height - top) }; places++;
-      const [was, is] = await Promise.all([u, d].map(async (p) => this.reader.words(Buffer.from(await this.reader.cut(p.jpeg, box), "base64"))));
+      const [was, is] = await Promise.all([u, d].map(async (p) => this.words(Buffer.from(await this.reader.cut(p.jpeg, box), "base64"))));
       if (await numbered(is, number, [was], (b) => moved({ ...b, x: b.x + left, y: b.y + top }))) return true;
     }
     return false;
@@ -526,12 +529,12 @@ export class DesktopJob extends Work {
     }
   }
 
-  protected unpastable(text: string) { if (this.real) return US.test(text) ? "" : `Nothing was pasted: ${ONLY_US}.`; return TYPES.test(text) ? "" : "This text has characters that cannot be typed on a machine, so nothing was pasted."; }
+  protected unpastable(text: string) { if (this.real && !this.writes) return US.test(text) ? "" : `Nothing was pasted: ${ONLY_US}.`; return (this.writes ? WRITES : TYPES).test(text) ? "" : "This text has characters that cannot be typed on a machine, so nothing was pasted."; }
   /** The Finder writes “ü” as two characters. */
   async paste(clipboard: string, lines: () => Promise<"keep" | "join" | null>) { const text = clipboard.normalize("NFC"); if (this.unpasted) { this.unpasted = false; this.missed = 0; } return super.paste(text, lines); }
   private unpasted = false;                                // the notice is only about a text that did not go out at all: the next Paste answers it
   private asks = new WeakSet<Input>();                     // where a pasted text begins that has such a character: can all of it be typed here?
-  protected pasted(all: Input[]) { if (all.some(special)) this.asks.add(all[0]); }
+  protected pasted(all: Input[]) { if (!this.writes && all.some(special)) this.asks.add(all[0]); }
   protected breaks = 0;
   private began: { picture: Picture; seen?: Promise<Seen> } | null = null;      // the screen before the person began to type into this field: its name may stand in the field itself, and be gone after the first letter
   private fields: NonNullable<DesktopJob["began"]>[] = [];      // the last of these, as a click or Tab may lead back into a field
@@ -540,7 +543,7 @@ export class DesktopJob extends Work {
     for (const f of this.fields) if (keepsPassword(await this.fieldBefore(f), now)) return "there is a password field on this page";
     return "";
   }
-  private fieldBefore(b: NonNullable<DesktopJob["began"]>) { return (b.seen ??= this.reader.words(b.picture.jpeg)); }
+  private fieldBefore(b: NonNullable<DesktopJob["began"]>) { return (b.seen ??= this.words(b.picture.jpeg)); }
   /** The person's mouse and keys. The place of a key on their keyboard does not matter, only what it writes. */
   protected async pass(events: Input[]) {
     // What came before a pasted text goes out in any case.
@@ -559,13 +562,13 @@ export class DesktopJob extends Work {
         if (e.t === "key") {
           if (!e.down) continue;
           if ([...e.text].length === 1 && e.text >= " " && !held.some((k) => k !== "shift")) {
-            if (this.real && !US.test(e.text)) { await put(out.splice(0)); this.held = null; this.letLoose(); return this.inputLost(`This character was not typed, and nothing after it: ${ONLY_US}. Please check what arrived before you give back.`); }
+            if (this.real && !this.writes && !US.test(e.text)) { await put(out.splice(0)); this.held = null; this.letLoose(); return this.inputLost(`This character was not typed, and nothing after it: ${ONLY_US}. Please check what arrived before you give back.`); }
             // An Enter or a click just before may have opened the field.
             if (!this.began && !this.real) {
               const rest = [...events.slice(i), ...this.typed], matters = rest.some(special) || !rest.some(leaves);      // in a long text only where a character without a key can follow
               if (out.length) await put(out.splice(0)); this.began = { picture: matters ? await this.still(400, 120) ?? await this.machine.frame() : picture }; this.fields = [...this.fields, this.began].slice(-8);
             }
-            if (!COMPOSED.test(e.text)) { out.push({ t: "text", text: e.text }); continue; }
+            if (this.writes || !COMPOSED.test(e.text)) { out.push({ t: "text", text: e.text }); continue; }
             await put(out.splice(0));
             const why = await this.secret(await this.fieldBefore(this.began!)) || (await this.compose(e.text, put, () => this.over)).why;
             if (!why) continue;

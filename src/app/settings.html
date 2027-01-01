@@ -74,7 +74,7 @@
       </section>
     </details>
     <h3>Connected computers</h3>
-    <p class="soft">A real computer, or a machine that runs somewhere else, controlled over VNC. HangarDive cannot isolate or reset it, so every step of the agent asks you. <button type="button" class="link" id="computer-guide">How to set it up safely</button></p>
+    <p class="soft">A real computer, or a machine that runs somewhere else, controlled over VNC or, with Windows, over Remote Desktop (RDP). HangarDive cannot isolate or reset it, so every step of the agent asks you. <button type="button" class="link" id="computer-guide">How to set it up safely</button></p>
     <p id="computers-problem" class="bad" role="alert"></p>
     <div id="computers"></div>
     <div class="add"><button type="button" id="computer-add">Connect a Computer</button></div>
@@ -158,9 +158,11 @@
 <template id="computer">
   <form class="machine computer" autocomplete="off"><details><summary class="row"><span><b></b><small></small></span></summary>
     <label class="row"><span>Name</span><input name="name" maxlength="50" spellcheck="false"></label>
+    <label class="row"><span>Kind<small>How HangarDive reaches it</small></span><select name="kind"><option value="vnc">VNC</option><option value="rdp">Windows (RDP)</option></select></label>
     <label class="row"><span>Address<small>Name or IP address. With an SSH tunnel: localhost</small></span><input name="host" maxlength="260" spellcheck="false" required></label>
-    <label class="row"><span>Port<small>Usually 5900</small></span><input name="port" inputmode="numeric" maxlength="5" placeholder="5900"></label>
-    <label class="row"><span>VNC password<small>Often only the first 8 characters count. HangarDive saves it encrypted and never gives it to a model</small></span><input name="password" type="password" autocomplete="off" maxlength="200"></label>
+    <label class="row"><span>Port<small>Usually <span data-kind="vnc">5900</span><span data-kind="rdp" hidden>3389</span></small></span><input name="port" inputmode="numeric" maxlength="5" placeholder="5900"></label>
+    <label class="row user" hidden><span>User name<small>Best an account of its own without administrator rights. In a domain: DOMAIN\name</small></span><input name="user" maxlength="200" spellcheck="false" autocapitalize="off"></label>
+    <label class="row"><span>Password<small><span data-kind="vnc">The one for VNC. Often only the first 8 characters count. </span>HangarDive saves it encrypted and never gives it to a model</small></span><input name="password" type="password" autocomplete="off" maxlength="200"></label>
     <div class="row seen" hidden><span><b>Is this the right computer?</b><small></small><img alt="Screen of the connected computer"></span></div>
     <div class="row"><p class="result" role="status"></p><button type="button" class="remove stop">Remove…</button><button type="button" class="test">Test Connection…</button><button class="go save">Save</button></div>
   </details></form>

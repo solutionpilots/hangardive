@@ -13,6 +13,7 @@ The app has two paths. A job in the **browser** runs in a machine that holds not
 | `guest` | runs inside the VM: the executor that controls Chromium, and the way to the relay |
 | `Sources` | four small Swift programs: the VM starter, Touch ID with the Keychain, the text recognition for steps on a machine, and, for voice input, the recording and Apple's speech recognition. And `panel`, a small library in Objective-C for the small window |
 | `parakeet` | `hangardive-parakeet`, recognition with a model on this Mac. A program of its own: a separate Swift package, because it needs the source of [FluidAudio](https://github.com/FluidInference/FluidAudio): `scripts/build-parakeet.sh` fetches one commit of it, removes the prebuilt binary target and builds. `scripts/build.sh` does not need the network, `scripts/make-app.sh` runs both. The models the app knows are in `core/speech-model.ts`; another one is one more entry there and its recogniser. |
+| `rdp` | `hangardive-rdp`, the helper for Windows computers, in Rust on [IronRDP](https://github.com/Devolutions/IronRDP). `scripts/build-rdp.sh` builds it and collects the licences of its libraries |
 | `test` | tests, a stand-in for the 1Password tool, cases to compare checking models, and fixed jobs that measure [whole jobs](testing.md#whole-jobs) |
 
 The TypeScript runs as it is, without a build step. `npm run check` only checks types.

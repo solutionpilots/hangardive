@@ -222,7 +222,7 @@ function show(s) {
   $("allowed").hidden = !live || !s.allowed.length; $("sites").hidden = !live || !s.hosts.length;
   sites(s); files(s); showHeld();
   $("attached").textContent = s?.attached?.length ? `Attached: ${s.attached.map((f) => `${f.name} (${bytes(f.size)})`).join(", ")}` : "";
-  const real = live ? s.machine?.real : ""; $("real").hidden = !real; $("real").textContent = real ? `A real computer, not isolated. ${real === "local" ? "HangarDive cannot tell whether the connection is encrypted." : "The connection is not encrypted."}` : "";
+  const real = live ? s.machine?.real : ""; $("real").hidden = !real; $("real").textContent = real ? `A real computer, not isolated. ${real === "safe" ? "The connection is encrypted." : real === "local" ? "HangarDive cannot tell whether the connection is encrypted." : "The connection is not encrypted."}` : "";
   $("allowed").querySelector("ul").replaceChildren(...(s?.allowed ?? []).map((t) => item(t || "Button without a name")));
   $("title").textContent = s?.title ?? "HangarDive"; const { before, turn } = turns(s);
   const check = s?.status === "unclear", appears = check && $("unclear").hidden;
@@ -430,7 +430,7 @@ function drawPlaces() {
   offer.disabled = !!places.working;
   const manage = row("Manage Machines…", "", false, () => window.hangardive.settings("machines")); manage.role = "menuitem"; manage.removeAttribute("aria-checked");
   const spaces = row("Manage Workspaces…", "", false, () => window.hangardive.settings("spaces")); spaces.role = "menuitem"; spaces.removeAttribute("aria-checked");
-  menu.replaceChildren(row("Browser", "For websites, built in", chosenMachine === "", () => choosePlace("")), ...places.spaces.map((w) => row(w.name, w.about, chosenMachine === `space:${w.id}`, () => choosePlace(`space:${w.id}`))), ...(places.spaces.length ? [document.createElement("hr")] : []), ready ? own(ready) : offer, ...places.machines.filter((m) => m !== ready).map(own), ...(places.computers.length ? [document.createElement("hr"), ...places.computers.map((m) => row(m.name, m.used ? "Real computer, in use" : `Real computer${m.local ? "" : ", not encrypted"}`, m.id === chosenMachine, () => choosePlace(m.id)))] : []), line, ...(places.spaces.length ? [spaces] : []), manage);
+  menu.replaceChildren(row("Browser", "For websites, built in", chosenMachine === "", () => choosePlace("")), ...places.spaces.map((w) => row(w.name, w.about, chosenMachine === `space:${w.id}`, () => choosePlace(`space:${w.id}`))), ...(places.spaces.length ? [document.createElement("hr")] : []), ready ? own(ready) : offer, ...places.machines.filter((m) => m !== ready).map(own), ...(places.computers.length ? [document.createElement("hr"), ...places.computers.map((m) => row(m.name, m.used ? "Real computer, in use" : `Real computer${m.local || m.kind === "rdp" ? "" : ", not encrypted"}`, m.id === chosenMachine, () => choosePlace(m.id)))] : []), line, ...(places.spaces.length ? [spaces] : []), manage);
   setup(); showHeld();
 }
 const loadPlaces = async () => { const said = lasts(); places = await window.hangardive.machines(); drawPlaces(); if (lasts() !== said) tellAbout(); };
