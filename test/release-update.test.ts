@@ -1,9 +1,9 @@
 // The parts of test/release-update.ts that work without a GitHub runner. The update itself runs there, see .github/workflows/release.yml.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createServer as createTls, get } from "node:https";
 import { tmpdir } from "node:os";
@@ -11,11 +11,11 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Updates } from "../src/app/updates.ts";
-import { answer, certificate, checked, offer, redact } from "./release-update.ts";
+import { answer, caller, certificate, checked, offer, onlyOnRunner, redact, trust } from "./release-update.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "ru-")); after(() => rmSync(dir, { recursive: true, force: true }));
 const sum = (s: string) => createHash("sha256").update(s).digest("hex");
-const FEED = "https://github.test/o/r/releases/latest/download/update.json", URL_ = "https://github.test/o/r/releases/download/v0.5.0/HangarDive.zip";
+const BASE = "https://github.test/o/r", FEED = `${BASE}/releases/latest/download/update.json`, URL_ = `${BASE}/releases/download/v0.5.0/HangarDive.zip`, ASKED = { base: BASE, from: "0.4.0", to: "0.5.0" };
 /** A release as the workflow has it: the ZIP, update.json and their checksums. */
 function release(zip = "the new app", to: Record<string, unknown> = {}, version = "0.5.0") {
   const at = mkdtempSync(join(dir, "rel-")), json = JSON.stringify({ currentRelease: version, releases: [{ version, updateTo: { version, minimumSystemVersion: "15.0", sha256: sum(zip), url: URL_, ...to } }] });
@@ -25,9 +25,21 @@ function release(zip = "the new app", to: Record<string, unknown> = {}, version 
 }
 const listen = (server: ReturnType<typeof createServer> | ReturnType<typeof createTls>) => new Promise<number>((ok) => server.listen(0, "127.0.0.1", () => ok((server.address() as { port: number }).port)));
 
-test("it changes the system it runs on, so it refuses to run outside GitHub", () => {
-  const r = spawnSync(process.execPath, ["test/release-update.ts", "/nonexistent", "/nonexistent"], { env: { PATH: process.env.PATH }, encoding: "utf8", timeout: 60000 });
-  assert.equal(r.status, 1); assert.match(r.stderr, /only on a GitHub runner/); assert.equal(r.stdout, "");
+const RUNNER = { GITHUB_ACTIONS: "true", RUNNER_ENVIRONMENT: "github-hosted", RUNNER_OS: "macOS", GITHUB_JOB: "update" };
+test("it changes the system it runs on, so it runs in its own job on a Mac that GitHub hosts and nowhere else", () => {
+  onlyOnRunner(RUNNER);
+  for (const name of Object.keys(RUNNER)) for (const value of [undefined, "self-hosted"]) assert.throws(() => onlyOnRunner({ ...RUNNER, [name]: value }), new RegExp(`only on a GitHub runner.*${name}`), name);
+  // A Mac of one's own as a runner of GitHub has GITHUB_ACTIONS too. The folders do not exist, so nothing could happen here even without the guard.
+  const r = spawnSync(process.execPath, ["test/release-update.ts", "/nonexistent", "/nonexistent", "0.4.0", "0.5.0"], { env: { PATH: process.env.PATH, GITHUB_ACTIONS: "true" }, encoding: "utf8", timeout: 60000 });
+  assert.equal(r.status, 1); assert.match(r.stderr, /only on a GitHub runner.*RUNNER_ENVIRONMENT/); assert.equal(r.stdout, "");
+});
+test("the right to change what this Mac trusts is given back right after the certificate, also if that fails", () => {
+  for (const fails of [false, true]) {
+    const calls: [string, string?][] = [], sudo = (args: string[], input?: string) => { calls.push([args.join(" "), input]); if (fails && args.includes("add-trusted-cert")) throw new Error("no"); return args.includes("read") ? "<the rule before/>" : ""; };
+    if (fails) assert.throws(() => trust("/x/ca.pem", sudo), /no/); else trust("/x/ca.pem", sudo);
+    assert.deepEqual(calls.map(([c]) => c.split(" ").slice(0, 3).join(" ")), ["security authorizationdb read", "security authorizationdb write", "security add-trusted-cert -d", "security authorizationdb write"]);
+    assert.deepEqual(calls.at(-1), ["security authorizationdb write com.apple.trust-settings.admin", "<the rule before/>"]);
+  }
 });
 test("what was downloaded has the checksum of SHA256SUMS", () => {
   const at = release(); checked(at, ["HangarDive.zip", "update.json"]);
@@ -35,22 +47,35 @@ test("what was downloaded has the checksum of SHA256SUMS", () => {
   writeFileSync(join(at, "HangarDive.zip"), "the new apb"); assert.throws(() => checked(at, ["HangarDive.zip"]), /HangarDive\.zip does not have the checksum/);
 });
 test("a release that the published app would not take makes no draft", () => {
-  assert.equal(offer(release(), FEED, "0.4.0").version, "0.5.0");
-  assert.throws(() => offer(release(), FEED, "0.5.0"), /0\.5\.0 is not newer than 0\.5\.0/);
-  assert.throws(() => offer(release("x", { sha256: sum("y") }), FEED, "0.4.0"), /another checksum than the ZIP/);
-  assert.throws(() => offer(release("x", { url: "https://elsewhere.test/HangarDive.zip" }), FEED, "0.4.0"), /elsewhere\.test, not at github\.test/);
-  assert.throws(() => offer(release("x", { url: URL_.replace("https", "http") }), FEED, "0.4.0"), /https/);
-  assert.throws(() => offer(release("x", { version: "0.6.0" }), FEED, "0.4.0"), /does not say what it offers/);
+  assert.equal(offer(release(), FEED, ASKED).zip, "/o/r/releases/download/v0.5.0/HangarDive.zip");
+  assert.throws(() => offer(release(), FEED, { ...ASKED, from: "0.5.0" }), /0\.5\.0 is not newer than 0\.5\.0/);
+  assert.throws(() => offer(release("x", { sha256: sum("y") }), FEED, ASKED), /another checksum than the ZIP/);
+  assert.throws(() => offer(release("x", { version: "0.6.0" }), FEED, ASKED), /does not offer 0\.5\.0/);
+  assert.throws(() => offer(release("x", {}, "0.6.0"), FEED, ASKED), /does not offer 0\.5\.0/);
 });
-test("the server answers the app as GitHub does, and the app takes the file from it", async () => {
-  const at = release(), { routes } = offer(at, FEED, "0.4.0"), asked: string[] = [], server = createServer(answer(routes, asked)), port = await listen(server);
+test("only the exact addresses will do: another tag, folder, repository or host makes no draft", () => {
+  // Each of these would be served and installed if the server took its addresses from the answer it is testing.
+  for (const url of [URL_.replace("v0.5.0", "v0.4.0"), URL_.replace("/releases/download/", "/releases/downloads/"), URL_.replace("/o/r/", "/o/other/"), URL_.replace("github.test", "elsewhere.test"), URL_.replace("https", "http"), `${URL_}?x=1`])
+    assert.throws(() => offer(release("the new app", { url }), FEED, ASKED), /update\.json names .*, not https:\/\/github\.test\/o\/r\/releases\/download\/v0\.5\.0\/HangarDive\.zip/, url);
+  for (const feed of [FEED.replace("/latest/download/", "/latest/downloads/"), FEED.replace("/o/r/", "/o/other/")]) assert.throws(() => offer(release(), feed, ASKED), /looks for updates at .*, not at/, feed);
+});
+test("the server answers the app as GitHub does, at those addresses only, and the app takes the file from it", async () => {
+  const at = release(), { routes } = offer(at, FEED, ASKED), asked: string[] = [], server = createServer(answer(routes, asked)), port = await listen(server);
   const here = (url: string) => url.replace("https://github.test", `http://127.0.0.1:${port}`), updater = Object.assign(new EventEmitter(), { feed: "", setFeedURL(o: { url: string }) { this.feed = o.url; }, checkForUpdates() {}, quitAndInstall() {} });
   try {
     const u = new Updates({ version: "0.4.0", system: "15.2", feed: FEED, updater, dir: join(at, "update"), get: async (url) => (await fetch(here(url))).json(), load: (url, signal) => fetch(here(url), { signal }), wanted: () => true, tell: () => {}, far: () => {}, movable: () => false });
     await u.look(); assert.equal(u.state.phase, "found", u.state.text); await u.load("0.5.0"); assert.equal(u.state.phase, "checking", u.state.text);
     const own = JSON.parse(readFileSync(fileURLToPath(updater.feed), "utf8")); assert.equal(readFileSync(fileURLToPath(own.releases[0].updateTo.url), "utf8"), "the new app");
     assert.deepEqual(asked, ["/o/r/releases/latest/download/update.json", "/o/r/releases/download/v0.5.0/update.json", "/o/r/releases/download/v0.5.0/update.json", "/o/r/releases/download/v0.5.0/HangarDive.zip"]);
-    const first = await fetch(here(FEED), { redirect: "manual" }); assert.equal(first.status, 302); assert.equal((await fetch(here("https://github.test/o/r/releases"))).status, 404);
+    const first = await fetch(here(FEED), { redirect: "manual" }); assert.equal(first.status, 302);
+    for (const url of [`${BASE}/releases`, `${FEED}?x=1`, URL_.replace("v0.5.0", "v0.4.0"), URL_.replace("/o/r/", "/o/other/")]) assert.equal((await fetch(here(url), { redirect: "manual" })).status, 404, url);
+  } finally { server.closeAllConnections(); server.close(); }
+});
+test("it knows which process asked, so that only the new one counts", async () => {
+  const asked: (number | undefined)[] = [], server = createServer((q, r) => { asked.push(caller(q.socket.remotePort!)); r.end(); }), port = await listen(server);
+  try {
+    const c = spawn(process.execPath, ["-e", `fetch("http://127.0.0.1:${port}/").then((r) => r.text())`], { stdio: "inherit" }), pid = c.pid; await new Promise((r) => c.once("exit", r));
+    assert.deepEqual(asked, [pid]);
   } finally { server.closeAllConnections(); server.close(); }
 });
 test("its certificate is for this one name", async () => {
@@ -61,10 +86,32 @@ test("its certificate is for this one name", async () => {
 test("a log is printed without keys and without the home folder", () => {
   assert.equal(redact("k-123 at /Users/somebody/Library and authorization: Bearer abc.def", "k-123", "/Users/somebody"), "<key> at ~/Library and authorization: Bearer <key>");
 });
+const yml = readFileSync(".github/workflows/release.yml", "utf8"), job = (name: string) => new RegExp(`\\n  ${name}:\\n((?:    .*\\n|\\n)+)`).exec(yml)?.[1] ?? "";
 test("the release asks the update before there is a draft, and gives it no secret", () => {
-  const yml = readFileSync(".github/workflows/release.yml", "utf8"), job = (name: string) => new RegExp(`\\n  ${name}:\\n((?:    .*\\n|\\n)+)`).exec(yml)?.[1] ?? "";
   const update = job("update"); assert.match(update, /needs: sign\n/); assert.match(update, /node test\/release-update\.ts /);
   assert.doesNotMatch(update, /secrets\.|environment:|: write/); assert.match(update, /permissions:\n      contents: read\n/);
   assert.match(job("draft"), /needs: update\n/); for (const name of ["build", "draft"]) assert.match(job(name), /!inputs\.from && !inputs\.to/, name);      // only trying out
   for (const [, action] of yml.matchAll(/uses: (\S+)/g)) assert.match(action, /@[0-9a-f]{40}$/);
+});
+/** The step of the workflow that fetches the published versions, run with a `gh` that is not GitHub. */
+function published(env: Record<string, string>, version = "9.0.0") {
+  const script = /name: The published versions\n[\s\S]*? run: \|\n((?: {10}.*\n|\n)+)/.exec(job("update"))![1].replace(/^ {10}/gm, ""), at = mkdtempSync(join(dir, "gh-")), out = join(at, "out");
+  writeFileSync(join(at, "package.json"), JSON.stringify({ version })); writeFileSync(out, "");
+  writeFileSync(join(at, "gh"), `#!/bin/sh\necho "$@" >> calls\nif [ "$1" = api ]; then [ "$LATEST" ] && echo "$LATEST" && exit 0; echo '{"message":"Not Found"}'; exit 1; fi\n`); chmodSync(join(at, "gh"), 0o755);
+  const r = spawnSync("/bin/bash", ["-e", "-c", script], { cwd: at, env: { PATH: `${at}:/usr/bin:/bin`, GH_REPO: "o/r", GITHUB_OUTPUT: out, FROM: "", TO: "", DRAFT: "true", LATEST: "v0.6.0", ...env }, encoding: "utf8", timeout: 60000 });
+  const calls = existsSync(join(at, "calls")) ? readFileSync(join(at, "calls"), "utf8") : "";
+  return { status: r.status, said: r.stdout + r.stderr, out: readFileSync(out, "utf8"), calls, got: [...calls.matchAll(/^release download (\S+) --dir (\S+)/gm)].map((m) => `${m[2]} ${m[1]}`) };
+}
+test("the latest release is asked for directly, and without an update to try there is no draft", () => {
+  const usual = published({}); assert.equal(usual.status, 0, usual.said); assert.match(usual.calls, /^api repos\/o\/r\/releases\/latest /m); assert.doesNotMatch(usual.calls, /release list/);
+  assert.equal(usual.out, "from=0.6.0\nto=9.0.0\n"); assert.deepEqual(usual.got, ["old v0.6.0"]);
+  for (const [why, env, version] of [["nothing found", { LATEST: "" }], ["an odd tag", { LATEST: "nightly" }], ["two lines", { LATEST: "v0.6.0\nv0.5.0" }], ["published already", {}, "0.6.0"]] as [string, Record<string, string>, string?][]) {
+    const drafting = published(env, version); assert.equal(drafting.status, 1, why); assert.match(drafting.said, /::error::/, why);
+    const looking = published({ ...env, DRAFT: "false" }, version); assert.equal(looking.status, 0, why); assert.equal(looking.out, "", why); assert.deepEqual(looking.got, [], why);
+  }
+});
+test("two published versions can be tried, each given as a whole version, and one after 0.6.0 gets its data from 0.6.0", () => {
+  const two = published({ FROM: "0.4.0", TO: "0.5.0" }); assert.equal(two.status, 0, two.said); assert.equal(two.out, "from=0.4.0\nto=0.5.0\n"); assert.deepEqual(two.got, ["new v0.5.0", "old v0.4.0"]);
+  for (const env of [{ FROM: "0.4.0", TO: "" }, { FROM: "0.4.0\nx", TO: "0.5.0" }, { FROM: "0.4.0", TO: "v0.5.0" }]) { const r = published(env); assert.equal(r.status, 1, JSON.stringify(env)); assert.deepEqual(r.got, [], JSON.stringify(env)); }
+  assert.deepEqual(published({ LATEST: "v0.10.0" }).got, ["old v0.10.0", "seed v0.6.0"]);
 });

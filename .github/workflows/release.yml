@@ -129,24 +129,36 @@ jobs:
           GH_REPO: ${{ github.repository }}
           FROM: ${{ inputs.from }}
           TO: ${{ inputs.to }}
+          DRAFT: ${{ inputs.draft && !inputs.from && !inputs.to }}
         run: |
+          fail() { echo "::error::$1"; exit 1; }
+          get() { tag=$1 dir=$2; shift 2; gh release download "$tag" --dir "$dir" --pattern HangarDive.zip --pattern SHA256SUMS "$@"; }
+          number='^[0-9]+\.[0-9]+\.[0-9]+$'
           if [ -n "$FROM$TO" ]; then
-            for v in "$FROM" "$TO"; do printf '%s' "$v" | grep -qxE '[0-9]+\.[0-9]+\.[0-9]+' || { echo "::error::give both from and to, each like 1.2.3"; exit 1; }; done
-            gh release download "v$TO" --dir new --pattern HangarDive.zip --pattern update.json --pattern SHA256SUMS
-            TAG="v$FROM"
+            [[ $FROM =~ $number && $TO =~ $number ]] || fail "give both from and to, each like 1.2.3"
+            get "v$TO" new --pattern update.json
           else
-            TAG=$(gh release list --exclude-drafts --exclude-pre-releases --json tagName,isLatest --jq '.[] | select(.isLatest) | .tagName')
-            [ -n "$TAG" ] || { echo "::notice::Nothing is published yet, so there is nothing to update from."; exit 0; }
-            # Only a run to try the workflow out gets here: a draft of this version would be refused anyway.
-            [ "$TAG" != "v$(jq -r .version package.json)" ] || { echo "::notice::$TAG is published already, so there is nothing to update to."; exit 0; }
+            TO=$(jq -r .version package.json)
+            # The one that the address in the app leads to. Nothing found or an unclear answer makes no draft.
+            latest=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name) || latest=
+            FROM=${latest#v}
+            if [[ $latest != v* || ! $FROM =~ $number || $FROM = "$TO" ]]; then
+              [ "$DRAFT" != true ] || fail "no draft without a tried update: this is $TO, and the latest published release is '${latest//[^A-Za-z0-9.]/ }'"
+              echo "::notice::There is no published version to update from, or this one is it. Nothing was tried."; exit 0
+            fi
           fi
-          gh release download "$TAG" --dir old --pattern HangarDive.zip --pattern SHA256SUMS
-          echo "found=true" >> "$GITHUB_OUTPUT"
-      - if: steps.published.outputs.found
+          get "v$FROM" old
+          # Versions up to 0.6.0 can be told to save something. A later one gets what 0.6.0 saved, see test/release-update.ts
+          [ "$(printf '%s\n' 0.6.0 "$FROM" | sort -V | tail -n 1)" = 0.6.0 ] || get v0.6.0 seed
+          printf 'from=%s\nto=%s\n' "$FROM" "$TO" >> "$GITHUB_OUTPUT"
+      - if: steps.published.outputs.from
         run: npm ci --ignore-scripts
       - name: The old version updates itself
-        if: steps.published.outputs.found
-        run: node test/release-update.ts old new
+        if: steps.published.outputs.from
+        env:
+          FROM: ${{ steps.published.outputs.from }}
+          TO: ${{ steps.published.outputs.to }}
+        run: node test/release-update.ts old new "$FROM" "$TO" $([ ! -d seed ] || echo seed)
   draft:
     if: inputs.draft && !inputs.from && !inputs.to
     needs: update

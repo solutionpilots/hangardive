@@ -74,9 +74,13 @@ node test/update.mjs OLD/dist/test NEW/dist/test
 
 ## The update is tried before there is a draft
 
-After signing, the job `update` takes the newest published `HangarDive.zip`, checks it against its `SHA256SUMS`, installs it on a fresh Mac and lets it update itself to the version just signed: the app finds it and downloads it, **Restart Now** installs it, and the app opens again. The new version then has to name its version, pass `codesign` and `spctl`, look for updates at the same address, and use a provider key that the old one saved. If a step fails, the log names it and shows what the app and the installer said, and there is no draft.
+After signing, the job `update` takes the published release that the app’s update address leads to, checks its `HangarDive.zip` against its `SHA256SUMS`, installs it on a fresh Mac and lets it update itself to the version just signed: the app finds it, **Download & Install** loads it, **Restart Now** installs it, and the app opens again. The new version then has to be the one that was signed, pass `codesign` and `spctl`, look for updates at the same address, ask the old version’s provider for its models with the key that was saved, answer over MCP, and stay open. If a step fails, the log names it and shows what the app and the installer said, and there is no draft. There is also no draft if no published release is found.
 
-The app is not changed for this and has no switch for it. It looks for updates on github.com, as that address is built into it. On that runner, `/etc/hosts` leads github.com to a server of the test, with a certificate that only this runner trusts. The download, its checksum, the check of the signature and the installation are the app’s and macOS’s own. The test clicks the app’s buttons through Chromium’s debugging port. `test/release-update.ts` changes the system it runs on, so it refuses to run outside GitHub Actions. The job has no secrets.
+The app is not changed for this and has no switch for it. It looks for updates on github.com, as that address is built into it. On that runner, `/etc/hosts` leads github.com to a server of the test, with a certificate that only this runner trusts. The server answers only the exact addresses of this repository and version. The download, its checksum, the check of the signature and the installation are the app’s and macOS’s own. Up to 0.5.0 the updater of macOS loads the file, from 0.6.0 on the app does.
+
+The two buttons are pressed through macOS accessibility, as the published app takes no debugger. Before that, the key has to be saved once. That is done through Chromium’s debugging port, which versions up to 0.6.0 still open. For a newer old version, 0.6.0 saves the key and is then replaced by it.
+
+`test/release-update.ts` changes the system it runs on, so it refuses to run anywhere but in this job on a runner that GitHub hosts. The job has no secrets.
 
 To try two published versions without signing anything, start **Actions, Release, Run workflow** on any branch and fill in **from** and **to**, such as `0.4.0` and `0.5.0`. Only this job runs then.
 
