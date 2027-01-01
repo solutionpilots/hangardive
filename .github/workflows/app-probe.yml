@@ -1,6 +1,6 @@
 name: App probe
 # Temporary, while the app tests move to GitHub. Removed before the pull request.
-# One job to catch a test that fails now and then. It ends green whatever comes out: a red run sends a mail.
+# The two app jobs of test.yml, each repeated to find tests that fail now and then. They end green whatever comes out: a red run sends a mail.
 on:
   push:
     branches: [maximilianredt/app-tests-on-github]
@@ -11,9 +11,16 @@ concurrency:
   cancel-in-progress: true
 jobs:
   app:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: "1/2", times: "1 2 3" }
+          - { part: "2/2", times: "1 2 3 4 5 6" }
     runs-on: macos-26
     timeout-minutes: 30
     env:
+      PART: ${{ matrix.part }}
       HANGARDIVE_TEST_WINDOWS: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -27,9 +34,8 @@ jobs:
       - run: npx playwright-core install chromium
       - run: scripts/build.sh
       - run: |
-          # The window's job updates come late: once with the job field as the test before left it, once emptied.
-          for clear in "" 1; do
-            echo "=== emptied: ${clear:-no}"
-            PROBE_CLEAR=$clear perl -e 'alarm shift; exec @ARGV' 400 npm run test:app -- test/workspaces-app.test.ts > out.txt 2>&1 || echo "::warning::failed, emptied: ${clear:-no}"
-            grep -E '^# (pass|fail|duration_ms)|^ *not ok|WHY' out.txt | cut -c1-300
+          for i in ${{ matrix.times }}; do
+            echo "=== try $i"
+            if ! perl -e 'alarm shift; exec @ARGV' 600 npm run test:app > out.txt 2>&1; then echo "::warning::try $i failed"; cat out.txt; break; fi
+            grep -E '^# (tests|pass|fail|cancelled|duration_ms)' out.txt
           done
