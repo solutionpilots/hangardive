@@ -86,7 +86,7 @@ describe("Windows computers", { concurrency: 4, skip: elsewhere || noRust }, () 
       const what = kindOf(m); if (what === "data 40") busy = false; if (from === "client" && what === "data 35") { n++; if (busy) return null; }
       if (m[0] === 0 && from === "server" && n % 6 === 0 && n > done && n < 60) { done = n; busy = true; s.tell({ size: n % 12 ? [1024, 768] : [1280, 800] }); } return m;
     }); open.push(b.close);
-    const c = connect(b.port), looks = new Map<number, string>(), all: [number, string][] = []; await c.link.checked; 
+    const c = connect(b.port), looks = new Map<number, string>(), all: [number, string][] = []; await c.link.checked;
     // Meanwhile somebody else looks as well. No picture is older than the one before it.
     let last = 0, over = false; const keep = (p: Awaited<ReturnType<typeof c.frame>>) => { assert.ok(p.seq >= last, `${p.seq} after ${last}`); last = p.seq; all.push([p.width, p.jpeg.toString("latin1")]); }, others = Promise.all([0, 1, 2].map(async () => { while (!over) { keep(await c.frame()); await new Promise((r) => setImmediate(r)); } }));
     for (let i = 0; i < 12; i++) keep(await c.frame({ fresh: true } as object)); over = true; await others;

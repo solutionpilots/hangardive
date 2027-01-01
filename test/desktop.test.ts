@@ -1391,7 +1391,7 @@ test("only a person gives a program the rights of an administrator", onWindows((
 }));
 test("the Explorer of Windows: Delete takes a file, and replacing, emptying and restarting have their own words", onWindows(() => {
   const FOLDER: Words = { Documents: [200, 10], Name: [300, 120], "Date modified": [500, 120], Type: [650, 120], "report.docx": [320, 150] };
-  asks("press delete", /Deleting/, FOLDER, { typed: "rep" }, true); 
+  asks("press delete", /Deleting/, FOLDER, { typed: "rep" }, true);
   // Shown as pictures a folder has no columns, and its title may be nothing but its name. So only a field of a dialog counts as text.
   for (const w of [{ Pictures: [200, 10], "summer.jpg": [320, 150] }, EDITOR] as Words[]) { asks("press delete", /Deleting/, w, { typed: "sum" }, true); asks("press ctrl+d", /Deleting/, w, { typed: "sum" }, true); }
   asks("press ctrl+d", /Deleting/, { ...SHELL("PS C:\\>"), Pictures: [800, 10], "summer.jpg": [820, 150] }, { typed: "sum" }, true);      // a terminal somewhere else on the screen does not have the keyboard
