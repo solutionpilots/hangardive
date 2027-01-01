@@ -10,6 +10,10 @@ concurrency:
   cancel-in-progress: true
 jobs:
   app:
+    strategy:
+      fail-fast: false
+      matrix:
+        try: [1, 2]
     runs-on: macos-26
     timeout-minutes: 40
     steps:
@@ -25,7 +29,4 @@ jobs:
       # Ends green whatever comes out: a red run sends a mail.
       - run: |
           { time scripts/build.sh; } || echo "::warning::build failed"
-          for f in machines-app computers-app app workspaces-app; do
-            echo "=== $f"
-            { time HANGARDIVE_TEST_WINDOWS=1 perl -e 'alarm shift; exec @ARGV' 900 npm run test:app -- test/$f.test.ts; } || echo "::warning::$f failed"
-          done
+          { time HANGARDIVE_TEST_WINDOWS=1 perl -e 'alarm shift; exec @ARGV' 1200 npm run test:app; } || echo "::warning::app tests failed"
