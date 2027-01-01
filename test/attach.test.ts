@@ -127,9 +127,9 @@ test("a disk that does not answer holds up only its own field, and its file can 
   assert.equal(done, false, "one after the other within a field");
   store.remove(first.files[0]!.id);
   assert.deepEqual(await waits, {}); assert.equal((await behind).file?.name, "next.pdf");
-  const kept = readdirSync(data).length;
+  const there = () => readdirSync(data).sort().join(), kept = there(); assert.equal(kept.split(",").length, 2);
   answer(); await until(() => ended === 3);
-  assert.equal(readdirSync(data).length, kept, "what the disk gives late is not kept");
+  await until(() => there() === kept);      // what the disk gives late is not kept: the half copy goes right after its original is closed, and no other file
   assert.throws(() => store.take([first.files[0]!.id]), /no longer there/);
   // Taken out after the last part was read: the finished copy goes, too.
   const other = join(folder(), "attached"); let looks = 0, id = "";

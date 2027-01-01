@@ -27,6 +27,7 @@ export interface Machine {
   input(events: HostInput[], size?: ScreenSize): Promise<void>;
   release(): Promise<void>;
   show(on: boolean): Promise<void>;
+  controls?(ask: string, ms: number): Promise<string | null | undefined>;      // what the machine says about its controls, see core/controls.ts. Null: nobody there says anything, or not in time. Undefined: this machine is not asked
   shutdown(): Promise<void>;       // clean; needed for "keep" and "Set up"
   end(): void;                     // at once
   readonly gone: Promise<string>;  // why it ended
@@ -42,4 +43,4 @@ export interface Link {
 /** A folder of the Mac in the machine. `name`: of the folder it is in there, "" if it is the only one and so the shared one itself. */
 export type Mounted = { name: string; path: string; write: boolean };
 /** `net`: what it may reach, false for no network card at all. `seen` hears each target and whether it was allowed. */
-export type MachineOptions = { disk: string; cpus: number; memoryMb: number; width: number; height: number; net: Reach | false; folders: Mounted[]; title?: string; show?: boolean; cdrom?: string; interactive?: boolean; keep?: boolean; seen?: (what: string, allowed: boolean) => void };
+export type MachineOptions = { disk: string; cpus: number; memoryMb: number; width: number; height: number; net: Reach | false; folders: Mounted[]; title?: string; show?: boolean; cdrom?: string; interactive?: boolean; keep?: boolean; controls?: boolean; seen?: (what: string, allowed: boolean) => void };

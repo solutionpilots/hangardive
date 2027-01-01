@@ -50,6 +50,7 @@
     for (const k of ["memoryMb", "cpus"]) e(k).onchange = () => act("update", id, { [k]: Number(e(k).value) });
     e("others").onchange = () => act("update", id, { others: e("others").value === "yes" });
     e("mode").onchange = () => act("update", id, { mode: e("mode").value });
+    e("controls").onchange = () => act("update", id, { controls: e("controls").value === "yes" });
     e("screen").onchange = () => { const [width, height] = e("screen").value.split("x").map(Number); void act("update", id, { width, height }); };
     e("share").onclick = () => act("share", id);
     e("eject").onclick = () => act("eject", id);
@@ -70,6 +71,7 @@
     reach(c, m, e("during").value, (x) => act("update", m.id, x));
     e("others").value = m.others ? "yes" : "no";
     e("mode").value = m.mode; say("mode", ABOUT[m.mode]);
+    e("controls").value = m.controls ? "yes" : "no"; c.querySelector(".reads").hidden = !m.ready;
     const [low, high] = view.limits.memoryMb, [, most] = view.limits.cpus;
     choices(e("memoryMb"), GIGABYTES.map((g) => g * 1024).filter((v) => v >= low && v <= high), m.memoryMb, (v) => `${+(v / 1024).toFixed(1)} GB`);
     choices(e("cpus"), PROCESSORS.filter((v) => v <= most), m.cpus, String);

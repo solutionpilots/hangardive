@@ -1,6 +1,6 @@
 # Machines
 
-A machine is seen and controlled **from outside**: the picture comes out of the hypervisor, mouse and keyboard go in. Nothing of ours has to be installed in it.
+A machine is seen and controlled **from outside**: the picture comes out of the hypervisor, mouse and keyboard go in. Nothing of ours has to be installed in it. The ready desktop can also say which [controls](#controls) are on its screen.
 
 ## Words
 
@@ -24,6 +24,7 @@ type MachineSpec = {
   folders: { path: string; is: number; use: "write" | "read" | "both" }[];   // of the Mac, virtiofs tag "hangardive". `is`: its number on the disk
   others: boolean;                        // default false. Only the person switches it on: other programs may then hand over jobs for it
   mode: "ask" | "usual" | "all";          // how much its jobs ask. Missing means "usual", unreadable "ask"
+  controls: boolean;                      // its jobs also ask for the controls. On for a new ready desktop, otherwise off
 };
 ```
 
@@ -47,15 +48,30 @@ type MachineSpec = {
 
 **Left-overs.** Recovery deletes only what the app itself named as temporary: the lock of a process that is gone, `.new-state-…`, `.old-state-…` and `….part` in a machine's folder, `restore/.new-…` and `.old-…`, `.new-<id>` and `.jobs/<id>`, copies `vm/job-…` with a note of a process that is gone, helper folders `hangardive-vm-…` and build folders `vm/tmp-desktop.…` that nothing runs from. It touches a machine's folder only once the state that `machine.json` names and its `disk.raw` are seen to exist; a machine without them is listed as unreadable. It deletes no state folder and no restore point under any other name; those that are not in use are shown to the person. It looks again every 30 seconds while something is left, and tells the windows then.
 
-**The ready desktop** has a version of its own: `vm/desktop.version` is the sum of `scripts/make-desktop.sh`. With another version the desktop counts as old; it is built again for the next new machine, and machines made from it stay as they are. It starts from one fixed Debian image, named with its checksum in that script, and gets the newer packages while it is built. If that upgrade fails, so does the build.
+**The ready desktop** has a version of its own: `vm/desktop.version` is the sum of `scripts/make-desktop.sh` and `guest/controls.py`. With another version the desktop counts as old; it is built again for the next new machine, and machines made from it stay as they are. It starts from one fixed Debian image, named with its checksum in that script, and gets the newer packages while it is built. If that upgrade fails, so does the build.
 
 **Set up** needs a real window: the person's mouse, keyboard with their own layout, resizing, full screen, and network while it is open, chosen for that time only. Before each "Set up" and before the first `keep` job the original is saved as a restore point (`cp -c`, the last three are kept, with date). A point stays only if the machine really ran, and the newest one from a cleanly shut down state is never pushed out. "Go back" puts one in place again, after saying what has happened since and would be lost. It first saves how the machine is now as a point, so that going back can be undone; that newest point is never the one pushed out. A call off (Quit) counts until the very switch. If the guest was not shut down cleanly, the app says so and offers the restore point.
 
 Importing copies (`cp -c`) and never changes the file the person chose. Today: raw ARM64 disks with UEFI, and qcow2 if `qemu-img` is installed. A clone gets a copy of the `.efi` file. An original in use by "Set up" or by a `keep` job is locked.
 
+## Controls
+
+A program on Linux can say which buttons and fields it shows, over the accessibility interface AT-SPI. In the ready desktop `guest/controls.py` asks for that: kind, name, place and state of what shows in the window with the keyboard, and which control has the keyboard. It never asks for the text in a field, and not for the name of a field for a password or of a paragraph, where a program could put that text. It begins with the desktop, needs nothing but Python, and ends if the machine has no virtio socket.
+
+The socket is only there if `controls` is on for the machine (`--controls`). Without it the programs in the machine are not asked to keep this information either. The reader connects to port 5003 of the host, and the first one to connect counts. A question is a line, `7 look` or `7 keyboard 320 200`, and so is the answer, `7 {"focus":…}`.
+
+- **look**: everything, for the acting model. At most 1,500 controls and 0.4 seconds. What has more than 400 children, such as a sheet or a very long page, is left out.
+- **keyboard**: the control with the keyboard, and the field at the place of the agent's last click. At most 0.25 seconds. Mostly the keyboard is where it was, and then only that one control is looked at.
+
+LibreOffice says places about 25 pixels too high after its window opened or changed its size. The reader corrects that from the place of the window and the place inside it.
+
+**The answer is not believed.** Any program in the machine can connect or lie. The helper passes on only a line with the number of an open question, and closes the connection after a line of more than 256 KB or 100 lines that nobody asked for. `src/core/controls.ts` reads the rest strictly, and what it says can add a question but never take one away. See [Architecture](architecture.md#jobs-on-a-machine).
+
+A machine without the reader, or one that answers too late, works as before: the app goes on without an answer, at most 100 ms after the picture is read, notes that once in Activity, and after three late answers in a row asks no more in this job. `test/test_controls.py` tests the reader with a made-up bus.
+
 ## The helper
 
-`hangardive-vm --machine --disk F --cpus N --memory-mb N --width W --height H [--net] [--folders JSON] [--title=T] [--show] [--cdrom ISO] [--interactive] [--keep]`
+`hangardive-vm --machine --disk F --cpus N --memory-mb N --width W --height H [--net] [--folders JSON] [--title=T] [--show] [--cdrom ISO] [--interactive] [--keep] [--controls]`
 
 `--folders` takes a list of `{"path", "name", "write"}`. One folder is the shared one itself, several are folders in it under their names.
 
@@ -63,9 +79,11 @@ Importing copies (`cp -c`) and never changes the file the person chose. Today: r
 
 `--keep` is for a job on a machine that keeps its changes. Such a machine is shut down the same way, bounded by 20 seconds, when macOS logs out or the app disappears.
 
+`--controls` gives the machine a virtio socket for the reader of its [controls](#controls).
+
 With `--net` the helper needs file descriptor 4, see [Network](network.md).
 
-One virtual machine, one process. It talks over file descriptor 3, in both directions: 4 bytes length (big endian, without these 4), 1 byte kind, content. Kind `J` is JSON, kind `P` is a picture: 4 bytes id, 4 bytes sequence number, then a JPEG. If the descriptor closes, the machine ends. Without `--show` no window is ever visible and the Mac's focus never changes.
+One virtual machine, one process. It talks over file descriptor 3, in both directions: 4 bytes length (big endian, without these 4), 1 byte kind, content. Kind `J` is JSON, kind `P` is a picture: 4 bytes id, 4 bytes sequence number, then a JPEG. Kind `C` is a line from the reader of the controls, unread. If the descriptor closes, the machine ends. Without `--show` no window is ever visible and the Mac's focus never changes.
 
 | To the helper | Answer |
 |---|---|
@@ -73,6 +91,7 @@ One virtual machine, one process. It talks over file descriptor 3, in both direc
 | `{id, do:"input", events:[…], width?, height?}` | `{id, ok}` once all events have been handed over |
 | `{id, do:"release"}` | `{id, ok}`: no key and no button stays down |
 | `{id, do:"show", on}` | `{id, ok}`: shows or hides the window |
+| `{id, do:"controls", ask}` | `C`, if the reader answers, or an error if none is there. It waits for nothing, and input and pictures do not wait for it |
 | `{id, do:"shutdown"}` | `{id, ok}`, then `{event:"ended"}` once the guest has shut down cleanly |
 
 The helper sends `{event:"started"}`, `{event:"ended", why}` and `{event:"size", width, height}` by itself. An error is `{id, ok:false, why}`.

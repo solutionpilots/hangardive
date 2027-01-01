@@ -14,7 +14,8 @@ private struct Request: Decodable {
     var waitMs: Int?
     var quality: Double?
     var width, height: Int?
-    enum CodingKeys: String, CodingKey { case id, command = "do", events, on, after, waitMs, quality, width, height }
+    var ask: String?
+    enum CodingKeys: String, CodingKey { case id, command = "do", events, on, after, waitMs, quality, width, height, ask }
 }
 
 // Descriptor 3 is the only connection. Never hold up AppKit on a read.
@@ -41,6 +42,8 @@ private enum Wire {
     static func json(_ object: [String: Any]) {
         write(74, try! JSONSerialization.data(withJSONObject: object))
     }
+
+    static func controls(_ line: Data) { write(67, line) }
 
     static func picture(_ id: UInt32, _ seq: UInt32, _ jpeg: Data) {
         var data = Data()
@@ -74,6 +77,8 @@ final class Desktop: NSObject, NSWindowDelegate, @preconcurrency VZGraphicsDispl
     private var pixels: Data?
     private var jpeg = Data()
     private var quality = 0.9
+    private let controls = Controls { Wire.controls($0) }
+    private let listener = VZVirtioSocketListener()
 
     init(_ vm: VZVirtualMachine) {
         self.vm = vm
@@ -89,6 +94,8 @@ final class Desktop: NSObject, NSWindowDelegate, @preconcurrency VZGraphicsDispl
         super.init()
         window.isReleasedWhenClosed = false
         window.delegate = self
+        listener.delegate = controls
+        (vm.socketDevices.first as? VZVirtioSocketDevice)?.setSocketListener(listener, forPort: Controls.port)
         window.title = option("title") ?? "HangarDive"
         window.contentView = view
         window.collectionBehavior.insert(interactive ? .fullScreenPrimary : .fullScreenNone)
@@ -297,6 +304,11 @@ final class Desktop: NSObject, NSWindowDelegate, @preconcurrency VZGraphicsDispl
                 capturing = true
                 Task { await capture() }
             }
+            return
+        }
+        // Not behind the input: it only asks, and the answer comes by itself.
+        if request.command == "controls" {
+            guard let ask = request.ask, controls.ask(request.id, ask) else { reject(request, Fail(description: "Nobody in the machine says anything about its controls.")); return }
             return
         }
         if request.command == "release" || request.command == "shutdown" {

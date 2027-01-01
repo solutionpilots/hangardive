@@ -10,6 +10,8 @@ The **Browser** is built in and enough for websites. A machine is a whole comput
 
 The agent sees only the screen of a machine. What it knows about a button or a field is read from the picture and can be wrong, so look at the picture before you approve. The place a question is about is marked in it.
 
+The **Linux desktop** can also say which buttons and fields its programs show, and where the keyboard goes. The agent gets that beside the picture, which helps with signs without words. If the agent is about to type and the keyboard seems to be somewhere else, you are asked. What the machine says can be wrong, so it never saves you a question. You can switch this off under **Names of buttons and fields**. A Linux desktop made with an earlier version cannot do it; a new one can.
+
 The agent cannot sign in on a machine. A saved login belongs to a website, and a picture cannot prove which one it shows. When a password is needed, the agent says so: press **Take Over**, sign in, and give back.
 
 The keyboard of a machine has the US layout. Letters it does not have, such as ä, ß and é, and signs such as € also work on the ready desktop, for you when you take over and for the agent: in the text editor (Mousepad), LibreOffice and Firefox. The app has to be sure where they go, so it types them only while no other program is open, no terminal, and no field for a password that it recognises is on the screen: by an English or German name, or by the dots in it. An empty one with another name, or with none, looks like any other field. If you have typed into a field for a password in Firefox, these letters are refused as long as the address of the page stays the same, or until you give back and take over again. The app also has to see that the program takes each letter, which needs a screen that stands still. Otherwise it says why and leaves them out, with all that you typed after them. Other alphabets and emoji cannot be typed.
@@ -43,6 +45,7 @@ You find your machines in **Settings, Machines**. Every option is saved at once:
 | Shared folders | none (safe). Up to 20 folders of your Mac, each with what the machine may do there, see [below](#shared-folders) |
 | Other programs | **Not this machine** (safe). **May use it**: a program you allowed may hand over jobs for it |
 | Questions | how much its jobs ask, see [How much a job asks](approvals.md#how-much-a-job-asks) |
+| Names of buttons and fields | only for the Linux desktop: whether its programs also say what is on the screen |
 
 ### Shared folders
 
