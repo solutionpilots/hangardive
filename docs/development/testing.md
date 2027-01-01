@@ -15,7 +15,7 @@ npm run test:app             # the whole app with the real VM, and the pages for
 TEST_BUILD=1 scripts/make-app.sh /tmp/hd && node test/packed.mjs /tmp/hd/HangarDive.app   # the built app from an empty start
 ```
 
-A **test build** can be driven from outside with `--inspect`, which the tests need. The app for other people cannot, see [Release](releasing.md). A test build has a bundle ID of its own, so it is not taken for HangarDive, and `make-dmg.sh` refuses to pack one.
+A **test build** can be driven from outside with `--inspect` and Chromium’s debugging port and pipe, which the tests need. The app for other people takes none of these, see [Release](releasing.md). A test build has a bundle ID of its own, so it is not taken for HangarDive, and `make-dmg.sh` refuses to pack one.
 
 `npm test` also runs on GitHub for every pull request, see `.github/workflows/test.yml`. There the slow tests are split among four computers, with `PART=1/4` to `PART=4/4` (`test/part.ts`). The tests with a virtual machine do not.
 
