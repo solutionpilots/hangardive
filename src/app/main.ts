@@ -65,13 +65,13 @@ let win: BrowserWindow | null = null, tray: Tray, job: Work | null = null, past:
 let desk: MachineDesk, computers: ComputerDesk, updates: Updates;
 /** Which saved machine a job runs on, for the window. Jobs in the browser have none. */
 const on = new WeakMap<Work, { spec: Lease["spec"]; name: string; keep: boolean; trouble: Lease["trouble"] }>();
-/** Which connected computer a job controls. `local`: its address is on this Mac, so perhaps a tunnel. */
-const linked = new WeakMap<Work, { id: string; name: string; local: boolean }>();
+/** Which connected computer a job controls. `local`: its address is on this Mac, so perhaps a tunnel. RDP is encrypted in any case. */
+const linked = new WeakMap<Work, { id: string; name: string; kind: "vnc" | "rdp"; local: boolean }>();
 /** The workspace of a job in the browser, as it was when the job started. */
 const within = new WeakMap<Work, Workspace>();
 /** The two models of a job, as they are chosen right now. */
 const chose = new WeakMap<Work, { roles: Roles }>();
-const where = (j: Work) => { const m = on.get(j), c = linked.get(j); return c ? { name: c.name, keep: true, trouble: "" as const, real: c.local ? "local" as const : "open" as const } : m && { name: m.name, keep: m.keep, trouble: m.trouble(), adds: addsTo(m.spec.folders) }; };
+const where = (j: Work) => { const m = on.get(j), c = linked.get(j); return c ? { name: c.name, keep: true, trouble: "" as const, real: c.kind === "rdp" ? "safe" as const : c.local ? "local" as const : "open" as const } : m && { name: m.name, keep: m.keep, trouble: m.trouble(), adds: addsTo(m.spec.folders) }; };
 /** Unclear jobs the person has looked at since the app started. */
 const seen = new Set<string>();
 const shown = () => (job ? { ...job.state, ...(seen.has(job.state.id) ? { checked: true } : {}), machine: where(job), space: spaceName(job), queued: fromQueue.has(job), offers: offered(job), missing: missingIn(job.state) } : null);
@@ -742,7 +742,7 @@ let current: { job: Work; using: { roles: Roles } } | null = null;
 const active = () => (current && current.job === job && busy() ? current.using.roles : null);
 const modelsOf = (r: Roles) => { const named = (m: Roles["acts"]) => `${m.provider.name}: ${m.model}`; return `${named(r.acts)} acts, ${named(r.checks)} checks`; };
 /** For the agent, with the job on a connected computer. */
-const ON_REAL = "This is a real computer that belongs to the person, not a machine that can be reset. The person confirms each of your steps one by one, also moving the pointer and scrolling. So take the shortest way and no step that is not needed. Each Enter and each Tab in a text is asked about on its own. Press one key at a time, with ctrl, alt, shift or super where needed. Only the characters of a US keyboard can be typed.";
+const ON_REAL = "This is a real computer that belongs to the person, not a machine that can be reset. The person confirms each of your steps one by one, also moving the pointer and scrolling. So take the shortest way and no step that is not needed. Each Enter and each Tab in a text is asked about on its own. Press one key at a time, with ctrl, alt, shift or super where needed.", ON_KIND = { vnc: "Only the characters of a US keyboard can be typed.", rdp: "It runs Windows, and super is the Windows key." };
 /** A job in words for these two models. What the person or the program adds later belongs to the job from then on. */
 function startWords(what: string, roles: Roles, by: Caller | null, at_: Workspace, desktop?: Desktop, far?: Far, tpl?: From, held?: Attached[]): Work {
   const space = tpl && !desktop ? { ...at_, ...stricter(tpl.asks, { mode: at_.mode, newSites: at_.newSites }) } : at_;
@@ -756,7 +756,7 @@ function startWords(what: string, roles: Roles, by: Caller | null, at_: Workspac
   const plan = planWith(() => counts("acts"), words, log, undefined, hide), second: Judge = (f, signal, act) => judgeWith(counts("checks"), words, machine ? () => now?.state.steps.filter((s) => s.kind !== "answer").map((s) => s.text) ?? [] : log, undefined, hide)(f, signal, act);
   if (far) {
     const { parts, computer } = far;
-    now = begin(() => { const made: DesktopJob = new parts.DesktopJob(what, () => computers.open(computer), parts.loopWith(() => counts("acts"), () => ON_REAL), undefined, undefined, second, () => parts.startReader(place), { words: extra().words, calls: extra().calls, money: extra().money, client, mode: "ask", linger: linger(), keepStep: () => keepRunning(made) }); linked.set(made, { id: computer.id, name: computer.name, local: isHere(computer.host) }); return made; });
+    now = begin(() => { const made: DesktopJob = new parts.DesktopJob(what, () => computers.open(computer), parts.loopWith(() => counts("acts"), () => `${ON_REAL} ${ON_KIND[computer.kind]}`), undefined, undefined, second, () => parts.startReader(place), { words: extra().words, calls: extra().calls, money: extra().money, client, mode: "ask", linger: linger(), keepStep: () => keepRunning(made) }); linked.set(made, { id: computer.id, name: computer.name, kind: computer.kind, local: isHere(computer.host) }); return made; });
     dropped = now.finished.then(() => {}, () => {}).then(() => { send("machines", null); tellSettings("machines"); }); send("machines", null); tellSettings("machines");
   } else if (desktop) {
     const { lease, parts, spec, stop } = desktop;

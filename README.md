@@ -81,9 +81,9 @@ Every other program that speaks MCP over stdio starts this command:
 
 ## What to expect
 
-You can also connect a [computer that exists already](docs/guide/computers.md) over VNC. It is not isolated and cannot be reset, so every step there asks you.
+You can also connect a [computer that exists already](docs/guide/computers.md) over VNC, or a Windows computer over Remote Desktop. It is not isolated and cannot be reset, so every step there asks you.
 
-The desktop is young. Small jobs in a text editor go well, long ones in a spreadsheet can still go wrong, so look at the result. Machines run Linux for ARM. Windows is planned and does not work yet.
+The desktop is young. Small jobs in a text editor go well, long ones in a spreadsheet can still go wrong, so look at the result. Machines run Linux for ARM. Windows in a machine is planned and does not work yet.
 
 ## Questions
 
@@ -99,7 +99,7 @@ The desktop is young. Small jobs in a text editor go well, long ones in a spread
 
 ## Build it yourself
 
-With [Node.js](https://nodejs.org) 22.18 or later and Xcode or its command line tools:
+With [Node.js](https://nodejs.org) 22.18 or later, [Rust](https://rustup.rs) and Xcode or its command line tools:
 
 ```sh
 git clone https://github.com/solutionpilots/hangardive && cd hangardive

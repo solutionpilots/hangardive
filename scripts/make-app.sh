@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds HangarDive.app with everything in it: code, guest files, the two macOS programs. The VM image is made on the first start.
+# Builds HangarDive.app with everything in it: code, guest files, the programs beside it. Needs Swift and Rust. The VM image is made on the first start.
 # Usage: scripts/make-app.sh [FOLDER]      default: /Applications
 # FEED: the address where the app looks for new versions. Without it the app does not update itself. See make-release.sh.
 # SIGN: a signing identity for other Macs, such as "Developer ID Application: …". Without it the app is signed for this Mac only.
@@ -11,6 +11,7 @@ V=$(/usr/bin/plutil -extract version raw -o - package.json); OWN=com.solutionpil
 [ -z "$TEST_BUILD" ] || [ "$ID" != $OWN ] || { echo "a test build needs another BUNDLE_ID" >&2; exit 1; }
 scripts/build.sh >/dev/null
 scripts/build-parakeet.sh >/dev/null
+scripts/build-rdp.sh >/dev/null
 # npm install does not bring Electron itself, it comes with its first use.
 [ -d node_modules/electron/dist/Electron.app ] || node node_modules/electron/install.js
 cp -Rc node_modules/electron/dist/Electron.app "$T/HangarDive.app"; C="$T/HangarDive.app/Contents"; A="$C/Resources/app"
@@ -37,9 +38,9 @@ mkdir -p "$A/bin" "$A/scripts"
 [ -z "$FEED" ] || printf '%s\n' "$FEED" > "$A/update-feed"
 cp -R src guest assets package.json package-lock.json "$A/"; cp scripts/make-image.sh scripts/provision.sh scripts/swap-image.sh scripts/run-vm.sh scripts/hangardive-mcp "$A/scripts/"
 [ ! -f scripts/make-desktop.sh ] || cp scripts/make-desktop.sh "$A/scripts/"
-for b in hangardive-vm hangardive-read hangardive-remote hangardive-voice hangardive-parakeet hangardive-panel.node HangarDive; do cp ".build/release/$b" "$A/bin/"; done
+for b in hangardive-vm hangardive-read hangardive-remote hangardive-rdp hangardive-voice hangardive-parakeet hangardive-panel.node HangarDive; do cp ".build/release/$b" "$A/bin/"; done
 # Debug symbols name the folder it was built in.
-strip -S "$A"/bin/hangardive-vm "$A"/bin/hangardive-read "$A"/bin/hangardive-remote "$A"/bin/hangardive-voice "$A"/bin/hangardive-parakeet "$A"/bin/hangardive-panel.node "$A"/bin/HangarDive
+strip -S "$A"/bin/hangardive-vm "$A"/bin/hangardive-read "$A"/bin/hangardive-remote "$A"/bin/hangardive-rdp "$A"/bin/hangardive-voice "$A"/bin/hangardive-parakeet "$A"/bin/hangardive-panel.node "$A"/bin/HangarDive
 # A program that the code starts but the package lacks would show only in the middle of a job.
 for b in $(grep -rhoE 'bin, "[A-Za-z.-]+"' src | cut -d'"' -f2 | sort -u); do [ -x "$A/bin/$b" ] || { echo "missing in the package: $b" >&2; exit 1; }; done
 find "$A" -name __pycache__ -prune -exec rm -rf {} +
@@ -47,6 +48,8 @@ find "$A" -name __pycache__ -prune -exec rm -rf {} +
 cp node_modules/electron/dist/LICENSE "$C/Resources/LICENSE.electron.txt"; cp node_modules/electron/dist/LICENSES.chromium.html THIRD-PARTY.md "$C/Resources/"
 # What is built into hangardive-parakeet.
 mkdir "$C/Resources/FluidAudio"; cp -R .build/fluidaudio/FluidAudio/LICENSE .build/fluidaudio/FluidAudio/ThirdPartyLicenses "$C/Resources/FluidAudio/"
+# The same for hangardive-rdp.
+cp -R .build/rdp/licences "$C/Resources/IronRDP"
 cp LICENSE "$C/Resources/LICENSE.txt"; cp NOTICE "$C/Resources/NOTICE.txt"
 scripts/sign-app.sh "$T/HangarDive.app"
 # Only a HangarDive is replaced, and the old one goes to the Trash.

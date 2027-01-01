@@ -3,11 +3,12 @@
 ```sh
 npm install
 scripts/build.sh             # the Swift programs
+scripts/build-rdp.sh         # the helper for Windows computers, only if you need it (needs Rust)
 scripts/make-image.sh        # the VM image, in .work; again after each change in guest/
 npm start
 
 export CHROMIUM=/path/to/Chromium   # a Chromium or Chrome for Testing, for npm test
-npm test                     # rules, jobs, the fixed jobs, models, logins, network (needs swiftc), real browser without VM
+npm test                     # rules, jobs, the fixed jobs, models, logins, network (needs swiftc), RDP (needs Rust, otherwise left out), real browser without VM
 npm run test:vm              # the real VM and its network
 HD_DESKTOP=IMAGE node --test test/machine-net.test.ts   # root in a real machine tries to get past its network, see network.md
 npm run test:app             # the whole app with the real VM, and the pages for machines with stand-ins
@@ -18,7 +19,7 @@ A **test build** can be driven from outside with `--inspect`, which the tests ne
 
 `npm test` also runs on GitHub for every pull request, see `.github/workflows/test.yml`. There the slow tests are split among four computers, with `PART=1/4` to `PART=4/4` (`test/part.ts`). The tests with a virtual machine do not.
 
-The tests for connected computers use a small VNC server of their own (`test/fake-vnc.ts`). For a try with a real one, take a virtual machine, never the screen sharing of the Mac you work on.
+The tests for connected computers use a small VNC server of their own (`test/fake-vnc.ts`) and an RDP server built on IronRDP (`test/rdp-server`, started by `test/fake-rdp.ts`). Neither replaces a try with a real Windows. For a try with a real one, take a virtual machine, never the screen sharing of the Mac you work on.
 
 Tests never use the microphone. With `HANGARDIVE_VOICE_FILE` set to a sound file, the app hears that file instead, and `say` can make one. `HANGARDIVE_RECOGNIZER` and `HANGARDIVE_SPEECH_MODEL` put a stand-in in the place of the speech recogniser and of the list of model files. For the real one, run `scripts/build-parakeet.sh` once.
 

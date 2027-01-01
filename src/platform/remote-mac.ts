@@ -1,4 +1,4 @@
-// A connected computer: its screen, mouse and keyboard over VNC. The protocol runs in a helper program, one process for each connection. See docs/development/machines.md.
+// A connected computer: its screen, mouse and keyboard over VNC or RDP. Each protocol has its own helper program, one process for each connection, and both speak the same way to the app. See docs/development/machines.md.
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 import type { Duplex } from "node:stream";
@@ -6,9 +6,10 @@ import { ANSWER, answered, Silent, type HostInput, type Link, type Machine, type
 import type { Place } from "./place.ts";
 
 /** `local`: the person was told that this address is on this Mac, as with a tunnel. The helper refuses it if it leads somewhere else. */
-export type Address = { host: string; port: number; password: string; local?: boolean };
-/** `code`: what went wrong, for the settings: "unreachable", "refused", "password", "security", "server", "this-mac", "lost". */
-export class NotConnected extends Error { code: string; constructor(why: string, code = "") { super(why); this.code = code; } }
+/** `user` and `fingerprint` are for RDP. Without the fingerprint of its certificate, or with another one, nothing is sent to the computer, and the error carries the one it showed. */
+export type Address = { kind?: "vnc" | "rdp"; host: string; port: number; password: string; local?: boolean; user?: string; fingerprint?: string };
+/** `code`: what went wrong, for the settings: "unreachable", "refused", "password", "security", "server", "this-mac", "lost", "certificate", "denied", "taken". */
+export class NotConnected extends Error { code: string; fingerprint: string; constructor(why: string, code = "", fingerprint = "") { super(why); this.code = code; this.fingerprint = fingerprint; } }
 /** Begins with every connection. `check` looks for the code this Mac shows in a new picture, and says why this must not go on, or "". */
 export type Guard = { check: (frame: () => Promise<Picture>) => Promise<string>; end: () => void };
 type Held = { keys: unknown[]; buttons: unknown[]; wheel: boolean; x: number; y: number };
@@ -19,10 +20,10 @@ const SLOW = 30000;
 type Sent = Picture & { old: number };
 
 /** One connection. `lost`: it was there and is gone. Never called after `end`, and not when it never came about: then `ready` fails. */
-function connection(place: Place, to: Address, lost: (why: string) => void, limit: number) {
-  const child = spawn(join(place.bin, "hangardive-remote"), [], { stdio: ["ignore", "ignore", "ignore", "pipe"] });
+function connection(place: Place, { kind, ...to }: Address, lost: (why: string) => void, limit: number) {
+  const child = spawn(kind === "rdp" ? join(place.bin, "hangardive-rdp") : join(place.bin, "hangardive-remote"), [], { stdio: ["ignore", "ignore", "ignore", "pipe"] });
   const line = child.stdio[3] as Duplex, pending = new Map<number, PromiseWithResolvers<Sent | undefined>>(), gone = Promise.withResolvers<void>();
-  let id = 0, width = 0, height = 0, why = "", up = false, ended = false, bytes: Buffer = Buffer.alloc(0), left: Held | null = null;
+  let id = 0, width = 0, height = 0, writes = false, why = "", up = false, ended = false, bytes: Buffer = Buffer.alloc(0), left: Held | null = null;
   const drop = (text: string) => { if (why || ended) return; why = text; if (up) lost(text); };
   const end = () => { ended = true; if (!line.destroyed) line.destroy(); const t = setTimeout(() => child.kill("SIGKILL"), 8500); void gone.promise.then(() => clearTimeout(t)); };
   const fail = (text: string) => { drop(text); for (const p of pending.values()) p.reject(new NotConnected(why || text, "lost")); pending.clear(); };
@@ -33,13 +34,13 @@ function connection(place: Place, to: Address, lost: (why: string) => void, limi
     if (packet[0] === 80) { const n = packet.readUInt32BE(1); pending.get(n)?.resolve({ seq: packet.readUInt32BE(5), old: packet.readUInt32BE(9), jpeg: packet.subarray(13), width, height }); pending.delete(n); return; }
     if (packet[0] !== 74) throw new Error("Unknown message from the helper.");
     const msg = JSON.parse(packet.toString("utf8", 1));
-    if (msg.event === "size") { width = msg.width; height = msg.height; }
+    if (msg.event === "size") { width = msg.width; height = msg.height; writes = msg.text === true; }
     if (msg.event === "dropped") { left = msg.held?.keys && msg.held.buttons ? msg.held : null; drop(msg.why); }
     if (msg.id === undefined) return;
     const p = pending.get(msg.id); pending.delete(msg.id);
     if (msg.ok) return p?.resolve(undefined);
     if (msg.code === "lost") drop(msg.why);
-    p?.reject(msg.partial === true ? Object.assign(new Error(msg.why), { partial: true }) : new NotConnected(msg.why, msg.code));
+    p?.reject(msg.partial === true ? Object.assign(new Error(msg.why), { partial: true }) : new NotConnected(msg.why, msg.code, msg.fingerprint));
   }
   line.on("data", (chunk: Buffer) => {
     try {
@@ -80,7 +81,7 @@ function connection(place: Place, to: Address, lost: (why: string) => void, limi
   const soon = <T>(answer: Promise<T>, ms = 0) => answered(answer, SILENT, limit + ms).catch((e) => { if (e instanceof Silent) quit(SILENT); throw e; });
   const frame = (data: { waitMs?: number }) => soon(ask("frame", data), data.waitMs);
   const release = async (data?: object) => { const before = [...pressed]; await soon(ask("release", data)); for (const [k, e] of before) if (pressed.get(k) === e) pressed.delete(k); };
-  return { input, release, unsure: () => unsure, frame, end, fail, ready, gone: gone.promise, held: () => left, size: () => ({ width, height }) };
+  return { input, release, unsure: () => unsure, frame, end, fail, ready, gone: gone.promise, held: () => left, size: () => ({ width, height }), writes: () => writes };
 }
 
 /** `to` is asked anew for every connection, so the password is nowhere in between. */
@@ -113,7 +114,7 @@ export function connectTo(place: Place, to: () => Promise<Address>, guard: () =>
     release: async () => { await (await live()).release(); },
     show: async () => {}, shutdown: async () => { end(); await gone.promise; }, end: () => end(), gone: gone.promise,
     link: {
-      dropped: (f) => { heard.push(f); }, checked,
+      dropped: (f) => { heard.push(f); }, checked, writes: () => !!line?.writes(),
       again: () => trying ??= (async () => {
         if (over || !cut) return;
         const was = line!, why = cut; await Promise.race([was.gone, new Promise((r) => setTimeout(r, 1000))]); was.end(); left = both(left, was.held()); if (was.unsure().length) maybe = { events: [...maybe?.events ?? [], ...was.unsure()], ...was.size() }; was.fail(why);      // nothing that still waits for the old one may act on the new one
