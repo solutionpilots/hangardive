@@ -32,7 +32,10 @@ const PIECES: usize = 12 * 1024 * 1024;
 const PATIENCE: Duration = Duration::from_secs(if cfg!(debug_assertions) { 3 } else { 30 }); // the tests use a debug build
 
 struct State {
+    /// The last picture of a whole screen. It stays while the screen is set up anew.
     shown: Canvas,
+    /// The size of the screen for the input. It is that of `shown`, or already the next one.
+    size: (usize, usize),
     seq: u32,
     stop: u32,
     ending: bool,
@@ -46,7 +49,7 @@ struct State {
     /// How often the whole screen was asked for, and how often all of it has come since.
     asked: u32,
     got: u32,
-    /// What the computer can do. It may be another answer each time it sets the screen up anew.
+    /// What the computer can do, with the screen as in `shown`. It may be another answer each time it sets the screen up anew.
     able: Able,
 }
 #[derive(Clone)]
@@ -121,6 +124,8 @@ pub struct Reader {
     open: Option<(Instant, usize)>,
     /// Until then the first picture of the screen has to be there, as it is laid out now.
     due: Option<Instant>,
+    /// What the computer can do with the new screen, until its first picture is there.
+    next: Option<Able>,
     last: Instant,
     why: Option<Fail>,
 }
@@ -142,7 +147,7 @@ impl Remote {
         }.build();
         let able = Able::new(&stage, c.desktop_size, c.input_flags, c.refresh_rect_support, c.suppress_output_support)?;
         let now = Instant::now();
-        let reader = Reader { stage, image: picture(c.desktop_size), come, again: c.activation_factory, dirty: vec![], cover: Some((Cover::new(w, h), 0, None)), total: 0, mark: None, part: None, open: None, due: Some(now + Duration::from_secs(10)), last: now, why: None };
+        let reader = Reader { stage, image: picture(c.desktop_size), come, again: c.activation_factory, dirty: vec![], cover: Some((Cover::new(w, h), 0, None)), total: 0, mark: None, part: None, open: None, due: Some(now + Duration::from_secs(10)), next: None, last: now, why: None };
         let (jobs, todo) = channel::<Job>();
         let remote = Arc::new_cyclic(|me: &Weak<Remote>| {
             let (me, other) = (me.clone(), me.clone());
@@ -153,7 +158,7 @@ impl Remote {
             });
             Remote {
                 out: Out { line, order: Mutex::new(()), tls: Mutex::new(tls) },
-                state: Mutex::new(State { shown: Canvas::new(w, h), seq: 0, stop: 0, ending: false, lost: false, layout: None, receiving: true, known: now, asked: 0, got: 0, able }),
+                state: Mutex::new(State { shown: Canvas::new(w, h), size: (w, h), seq: 0, stop: 0, ending: false, lost: false, layout: None, receiving: true, known: now, asked: 0, got: 0, able }),
                 news: Condvar::new(), gate: Mutex::new(None), sent: AtomicBool::new(false), jobs, drawing: Mutex::new((None, (0, 0, false))), asking: Mutex::new(()),
             }
         });
@@ -194,7 +199,7 @@ impl Remote {
                 let mut s = self.state();
                 s.receiving = true;
                 // Somebody has asked for the whole screen: from here on it is counted what comes of it.
-                if r.cover.as_ref().is_none_or(|(_, n, _)| *n <= s.got) && s.asked != s.got { r.cover = Some((Cover::new(s.shown.width, s.shown.height), s.asked, None)); }
+                if s.layout.is_some() && s.asked != s.got && r.cover.as_ref().is_none_or(|(_, n, _)| *n <= s.got) { r.cover = Some((Cover::new(s.shown.width, s.shown.height), s.asked, None)); }
             }
             let now = Instant::now();
             if let Some(n) = self.out.line.take(&mut part).map_err(|f| r.why.take().unwrap_or(f))? {
@@ -291,8 +296,8 @@ impl Remote {
                 r.dirty.clear();
                 let mut s = self.state();
                 r.cover = Some((Cover::new(w, h), s.asked, None));
-                s.shown = Canvas::new(w, h);
-                s.able = able;
+                s.size = (w, h);
+                r.next = Some(able);
                 return Ok(());
             }
             out.clear();
@@ -320,6 +325,10 @@ impl Remote {
     fn show(&self, r: &mut Reader, full: Option<u32>) {
         let mut s = self.state();
         let mut new = false;
+        if s.layout.is_none() {
+            s.shown = Canvas::new(s.size.0, s.size.1);
+            if let Some(able) = r.next.take() { s.able = able; }
+        }
         for d in r.dirty.drain(..) { new |= s.shown.take(r.image.data(), &d); }
         if let Some(n) = full { s.got = s.got.max(n); }
         if s.layout.is_none() { s.layout = Some(s.seq.wrapping_add(1)); new = true; r.due = None; }
@@ -340,7 +349,7 @@ impl Remote {
     /// Sends input, unless the screen it was meant for is no longer there.
     fn put(&self, make: &mut dyn FnMut(i64, i64) -> Vec<Event>) -> Result<(), Stop> {
         let aim = lock(&self.gate);
-        let (now, w, h) = { let s = self.state(); (s.layout, s.shown.width as i64, s.shown.height as i64) };
+        let (now, w, h) = { let s = self.state(); (s.layout, s.size.0 as i64, s.size.1 as i64) };
         if aim.is_some() && *aim != now { return Err(Stop::Resized); }
         self.sent.store(true, Ordering::Relaxed);
         for m in encode_fastpath_input(&make(w, h)).map_err(|_| lost())? { self.out.write(&m)?; }
@@ -396,18 +405,25 @@ impl Remote {
         Err(if s.ending { Stop::Cancelled } else { lost().into() })
     }
 
-    /// Asks for the whole screen as it is now. Twice, as the first answer may have been on its way already. false: not all of it has come.
-    fn renew(&self) -> bool {
+    /// Asks for the whole screen as it is now, and gives that picture. Twice, as the first answer may have been on its way already, and both for the same layout: if the screen is set up anew meanwhile, it begins again. None: not all of it has come.
+    fn renew(&self) -> Option<(Canvas, u32, bool)> {
         let _one = lock(&self.asking);
         let end = Instant::now() + Duration::from_secs(10);
-        for _ in 0..2 {
-            let (need, redraw) = { let mut s = self.state(); s.asked += 1; (s.asked, s.able.redraw.clone()) };
-            let sent = !redraw.is_empty() && redraw.iter().all(|m| self.out.write(m).is_ok());
+        let (mut times, mut on) = (0, None);
+        loop {
             let mut s = self.state();
-            while sent && !s.lost && !s.ending && (s.got < need || s.layout.is_none()) && Instant::now() < end { s = self.wait(s, end); }
-            if s.got < need || s.layout.is_none() { s.got = s.asked; return false; } // nobody waits for it any more
+            while !s.lost && !s.ending && s.layout.is_none() && Instant::now() < end { s = self.wait(s, end); }
+            if s.layout != on { (times, on) = (0, s.layout); }
+            if times == 2 { return Some((s.shown.clone(), s.seq, s.able.unicode)); }
+            s.asked += 1;
+            let (need, redraw) = (s.asked, s.able.redraw.clone());
+            drop(s);
+            let sent = on.is_some() && !redraw.is_empty() && redraw.iter().all(|m| self.out.write(m).is_ok());
+            s = self.state();
+            while sent && !s.lost && !s.ending && s.layout == on && s.got < need && Instant::now() < end { s = self.wait(s, end); }
+            if !sent || s.lost || s.ending || Instant::now() >= end { s.got = s.asked; return None; } // nobody waits for it any more
+            times += 1;
         }
-        true
     }
 
     /// With nothing on its way, the picture is true up to now. The time first: something may come while it looks.
@@ -418,8 +434,9 @@ impl Remote {
 
     fn frame(&self, r: &Request) {
         let came = Instant::now();
+        let fresh = if r.fresh == Some(true) { self.renew() } else { None };
         // An older picture would prove nothing, so there is none at all.
-        if r.fresh == Some(true) && !self.renew() {
+        if r.fresh == Some(true) && fresh.is_none() {
             return no(r.id, &if self.state().lost { lost() } else { fail("server", "The computer does not send a new picture, so HangarDive cannot check that it is not this Mac.") }, false);
         }
         let end = Instant::now() + Duration::from_millis(r.wait_ms.unwrap_or(0).clamp(0, 60_000) as u64);
@@ -432,9 +449,9 @@ impl Remote {
         let seq = s.seq;
         drop(s);
         let mut d = lock(&self.drawing);
-        // Several may wait for the same picture. An older one is not drawn again after a newer one.
-        if d.0.as_ref().is_none_or(|j| seq.wrapping_sub(j.seq) as i32 > 0) {
-            let (shown, seq, text) = { let s = self.state(); (s.shown.clone(), s.seq, s.able.unicode) };
+        // Several may wait for the same picture. An older one is not drawn again after a newer one. Who needs a new one gets exactly that.
+        if fresh.is_some() || d.0.as_ref().is_none_or(|j| seq.wrapping_sub(j.seq) as i32 > 0) {
+            let (shown, seq, text) = fresh.unwrap_or_else(|| { let s = self.state(); (s.shown.clone(), s.seq, s.able.unicode) });
             let Some(data) = jpeg(&shown) else { return no(r.id, &fail("server", "The picture of the computer cannot be shown."), false) };
             d.0 = Some(Drawn { seq, data, look: (shown.width, shown.height, text) });
         }

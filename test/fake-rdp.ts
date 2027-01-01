@@ -41,12 +41,12 @@ export function other(m: Buffer, id: number, text: boolean) {
   for (let at = o + 14 + m.readUInt16LE(o + 10) + 4, n = m.readUInt16LE(at - 4); n-- > 0; at += m.readUInt16LE(at + 2)) if (m.readUInt16LE(at) === 13 && !text) out.writeUInt16LE(m.readUInt16LE(at + 4) & ~0x10, at + 4);
   return out;
 }
-/** Somebody in between with the same certificate, so that a test can send what the server never would. `pass` sees every message of the session and may change it or keep it back. */
-export async function between(bin: string, port: number, pass: (m: Buffer, from: "server" | "client") => Buffer | null = (m) => m) {
+/** Somebody in between with the same certificate, so that a test can send what the server never would. `pass` sees every message of the session and may change it or keep it back. `flood` takes the place of what the server answers to the sign-in. */
+export async function between(bin: string, port: number, pass: (m: Buffer, from: "server" | "client") => Buffer | null = (m) => m, flood?: Buffer) {
   const key = readFileSync(join(bin, "first.key")), cert = readFileSync(join(bin, "first.pem")), ends: (() => void)[] = []; let client: TLSSocket | undefined;
   /** Whole messages, once the sign-in is over. */
   const messages = (from: "server" | "client", to: Duplex) => { let all: Buffer = Buffer.alloc(0), on = false; return (d: Buffer) => {
-    on ||= d[0] === 3; if (!on) return void to.write(d);
+    on ||= d[0] === 3; if (!on) return void to.write(from === "server" && flood || d);
     for (all = Buffer.concat([all, d]); all.length > 3;) { const n = all[0] === 3 ? all.readUInt16BE(2) : all[1] & 0x80 ? all.readUInt16BE(1) & 0x7fff : all[1]; if (all.length < n) return; const m = pass(all.subarray(0, n), from); if (m) to.write(m); all = all.subarray(n); }
   }; };
   const gate = createServer((c) => {

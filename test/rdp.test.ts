@@ -77,6 +77,24 @@ describe("Windows computers", { concurrency: 4, skip: elsewhere || noRust }, () 
       const lost = new Promise<string>((r) => c.link.dropped(r)); cut(b, s); assert.match(await lost, says); await assert.rejects(c.frame());
     }));
   });
+  test("an answer to the sign-in that never ends is given up at once", async () => {
+    const s = await server(), b = await between(bin, s.port, undefined, Buffer.concat([Buffer.from([0x30, 0x84, 0x3f, 0xff, 0xff, 0xff]), Buffer.alloc(1 << 20)])), t = performance.now(); open.push(b.close); assert.match((await refused(connect(b.port))).message, /no Remote Desktop/); assert.ok(performance.now() - t < 5000);
+  });
+  test("a new picture is whole and of one screen, also when the size changes while it is asked for", async () => {
+    // Two messages ask for one picture. One that comes while the server sets its screen up is lost, as the server of the test cannot take it then.
+    const s = await server(); let n = 0, done = 0, busy = false; const b = await between(bin, s.port, (m, from) => {
+      const what = kindOf(m); if (what === "data 40") busy = false; if (from === "client" && what === "data 35") { n++; if (busy) return null; }
+      if (m[0] === 0 && from === "server" && n % 6 === 0 && n > done && n < 60) { done = n; busy = true; s.tell({ size: n % 12 ? [1024, 768] : [1280, 800] }); } return m;
+    }); open.push(b.close);
+    const c = connect(b.port), looks = new Map<number, string>(), all: [number, string][] = []; await c.link.checked; for (let i = 0; i < 12; i++) { const p = await c.frame({ fresh: true } as object); all.push([p.width, p.jpeg.toString("latin1")]); }
+    assert.ok(n >= 48); assert.equal(new Set(all.map(([w]) => w)).size, 2); n = 60; for (const size of [[1280, 800], [1024, 768]]) { s.tell({ size }); let p = await c.frame(); while (p.width !== size[0]) p = await c.frame({ after: p.seq, waitMs: 500 }); looks.set(p.width, p.jpeg.toString("latin1")); }
+    for (const [w, jpeg] of all) assert.ok(jpeg === looks.get(w), `a picture of ${w} is not what the screen shows`);
+  });
+  test("until the first picture of a new size is there, the last one counts, not an empty one", async () => {
+    const s = await server(), plain = connect(s.port), { jpeg } = await plain.frame(); plain.end(); await plain.gone; let blind = false, ready = false;
+    const b = await between(bin, s.port, (m, from) => { if (blind && kindOf(m) === "data 40") ready = true; return blind && from === "server" && m[0] === 0 ? null : m; }), c = connect(b.port); open.push(b.close); await c.link.checked;
+    blind = true; s.tell({ size: [1024, 768] }); await until(() => ready); await new Promise((r) => setTimeout(r, 100)); const p = await c.frame(); assert.deepEqual([p.width, p.height], [1280, 800]); assert.ok(p.jpeg.equals(jpeg));
+  });
   test("what the computer says about itself with a new size counts from then on", async () => {
     let anew = false; const asked: number[] = [], s = await server(), b = await between(bin, s.port, (m, from) => { if (from === "client" && kindOf(m) === "data 35") asked.push(shareId(m)); return anew && from === "server" && kindOf(m) === "demand" ? other(m, 0x5a5b5c5d, false) : m; });
     const c = connect(b.port, { look: async (frame) => { await frame(); return ""; } }); open.push(b.close); await c.link.checked; let p = await c.frame(); assert.equal(c.link.writes!(), true); const before = asked.length; assert.ok(before > 0);

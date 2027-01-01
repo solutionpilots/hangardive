@@ -22,6 +22,9 @@ use std::time::{Duration, Instant};
 /// The size of HangarDive's own machines. Windows makes the session as large as it is asked to.
 pub const SIZE: (u16, u16) = (1280, 800);
 
+/// So much of one message is kept before the session stands.
+const MOST: usize = 256 * 1024;
+
 pub struct To {
     pub user: String,
     pub password: String,
@@ -118,6 +121,8 @@ impl Talk<'_> {
         loop {
             if let Some((_, n)) = hint.find_size(&self.come.plain).map_err(|_| odd())? && n <= self.come.plain.len() { return Ok(self.come.plain.drain(..n).collect()); }
             if self.come.closed { return Err(closed()); }
+            // No message before the session is nearly as long as this.
+            if self.come.plain.len() > MOST { return Err(odd()); }
             self.more()?;
             if let Some(tls) = &mut self.tls { self.come.open(tls)?; self.flush()?; }
         }

@@ -1394,12 +1394,15 @@ test("the Explorer of Windows: Delete takes a file, and replacing, emptying and 
   asks("press delete", /Deleting/, FOLDER, { typed: "rep" }, true); 
   // Shown as pictures a folder has no columns, and its title may be nothing but its name. So only a field of a dialog counts as text.
   for (const w of [{ Pictures: [200, 10], "summer.jpg": [320, 150] }, EDITOR] as Words[]) { asks("press delete", /Deleting/, w, { typed: "sum" }, true); asks("press ctrl+d", /Deleting/, w, { typed: "sum" }, true); }
+  asks("press ctrl+d", /Deleting/, { ...SHELL("PS C:\\>"), Pictures: [800, 10], "summer.jpg": [820, 150] }, { typed: "sum" }, true);      // a terminal somewhere else on the screen does not have the keyboard
   asks("press delete", null, { Open: [60, 560], "File name:": [60, 650], Open2: [200, 700], Cancel: [300, 700] }, { typed: "rep", field: "x" });
   asks("click 400 300", /Overwriting/, { "Replace the file in the destination": [400, 300], "Skip this file": [400, 340] }); asks("click 400 300", /Deleting/, { "Empty Recycle Bin": [400, 300] }, {}, true);
   asks("click 400 300", /Ending the session/, { "Update and restart": [400, 300] }); asks("drag 320 150 60 60", /Deleting/, { ...FOLDER, "Recycle Bin": [60, 60] }, {}, true);
 }));
 
 test("the rules for Windows count nowhere else", () => {
+  const ANYWAY: Words = { "This program was not checked": [560, 300], "Run anyway": [520, 480], Cancel: [700, 480] }; assert.doesNotMatch(check("click 520 480", ANYWAY).v.reasons.join(), /Windows/); assert.equal(check("click 520 480", ANYWAY).v.heavy, false);
+  assert.ok(!check("press enter", { "Type the name of a program, folder, document": [300, 600], OK: [200, 700], Cancel: [300, 700] }).l.runs);
   asks("press enter", /^Running a command$/, TERM("del a.txt")); assert.doesNotMatch(check("right 300 70", TERM("ls")).v.reasons.join(), /Pasting/);
   for (const w of [{ "Command Prompt": [200, 10] }, { "Windows PowerShell": [200, 10], "Password:": [200, 90] }, { "C:\\Users\\anna>": [200, 90] }] as Words[]) assert.equal(terminal(seen(w)), null);
   asks("press delete", null, { ...EDITOR, "Date modified": [500, 120] }, { typed: "rep" }); asks("press ctrl+d", null, EDITOR); assert.doesNotMatch(check("press enter", { ...EDITOR, "Command Prompt": [200, 80] }, { typed: "hello" }).v.reasons.join(), /command/);

@@ -137,7 +137,7 @@ export function find(s: Seen, text: string, near?: [number, number]): [number, n
       if (got === want) { const box = { x, y: Math.min(y, b), w: a + w - x, h }; if (!hits.some((q) => q.x + q.w === box.x + box.w && q.y === box.y)) hits.push({ ...box, whole: all.some((p) => plain(p.text) === want && inside(p, middle(box))) }); }
     }
   });
-  const dialog = dialogOf(all), best = [hits.filter((q) => q.whole && dialog && inside(dialog.box, middle(q))), hits.filter((q) => q.whole), hits].find((q) => q.length) ?? [], at = (q: Box) => middle(q).map(Math.round) as [number, number];
+  const dialog = dialogOf(all, s.windows), best = [hits.filter((q) => q.whole && dialog && inside(dialog.box, middle(q))), hits.filter((q) => q.whole), hits].find((q) => q.length) ?? [], at = (q: Box) => middle(q).map(Math.round) as [number, number];
   const close = near && hits.filter((q) => inside(q, near, 25)); if (close?.length === 1) return at(close[0]);
   // Text recognition misses a single digit now and then. Then the one it did read is another one.
   if (near && want.length < 3) return `“${text}” is too short to be sure`;
@@ -155,7 +155,7 @@ const LOST = /(be|are|get) (permanently )?(lost|deleted|erased|removed|overwritt
 /** An open dialog: a row of short buttons of which one leaves it. `files`: the one for opening and saving, which every program has. `runs`: the one that starts a program by its name. Both switch rules off, so they count only for a row that has their buttons, and never for one that asks something. */
 export type Dialog = { text: string; buttons: string; box: Box; files: boolean; runs: boolean };
 /** All that are open, first those that ask something. */
-export function dialogsOf(all: Phrase[]): Dialog[] {
+export function dialogsOf(all: Phrase[], windows = false): Dialog[] {
   const out: Dialog[] = [];
   for (const p of all) {
     const alone = /^(ok|okay)$/i.test(bare(p.text)), [, y] = middle(p); if (!alone && !LEAVES.test(bare(p.text)) || out.some((d) => inside(d.box, middle(p)))) continue;
@@ -168,14 +168,16 @@ export function dialogsOf(all: Phrase[]): Dialog[] {
       const name = all.find((q) => /^(name|file name|dateiname):?$/i.test(bare(q.text))), value = name && all.filter((q) => q !== name && q.x > name.x && Math.abs(middle(q)[1] - middle(name)[1]) < 9).map((q) => q.text).join(" "), x = Math.min(...line.map((q) => q.x)), all2 = wide.join(", ");
       out.push({ text: `Dialog for files. ${value ? `Name: ${value}. ` : ""}Buttons: ${all2}`, buttons: all2, box: { x: x - 30, y: y - 25, w: Math.max(...line.map((q) => q.x + q.w)) - x + 60, h: 50 }, files: true, runs: false }); continue;
     }
-    const runs = !asks && (names.some((n) => /^(launch|run|execute|ausführen)$/i.test(n)) || names.includes("OK") && /(type the name of a program, folder|geben sie den namen eines programms)/i.test(text));
+    const runs = !asks && (names.some((n) => /^(launch|run|execute|ausführen)$/i.test(n)) || windows && names.includes("OK") && STARTS.test(text));
     // A window with settings has a Close as well. It asks nothing, and none of its buttons does anything a rule knows.
     if (!asks && !runs && !alone && names.every((n) => !LEAVES.test(n) || /^(close|schließen)$/i.test(n)) && !names.some((n) => EXTRA.some(([, , words]) => words.test(n)) || judge(facts(n)).reasons.some((r) => !/^A button/.test(r)))) continue;
     out.push({ text, buttons, box, files: false, runs });
   }
   return out.sort((a, b) => Number(a.files || a.runs) - Number(b.files || b.runs));
 }
-export const dialogOf = (all: Phrase[]): Dialog | null => dialogsOf(all)[0] ?? null;
+export const dialogOf = (all: Phrase[], windows = false): Dialog | null => dialogsOf(all, windows)[0] ?? null;
+/** What the window of Windows says that starts programs. */
+const STARTS = /(type the name of a program, folder|geben sie den namen eines programms)/i;
 const facts = (label: string): Facts => ({ label, role: "", type: "", secret: false, disabled: false, page: "the machine", query: "", href: "", submits_to: "", form: [], dialog: "", near: "", same: "", choice: "" });
 
 /** A terminal on the screen. `line`: what stands behind the last prompt, and below it; null if no prompt can be read. `secret`: a program asks for a password there. `who`: the account and the computer of the prompt. `windows`: PowerShell or the Command Prompt, which do not say whose they are. */
@@ -193,7 +195,7 @@ export function terminal(seen: Seen): Terminal | null {
   return { line: [found.said, ...below.map((r) => r.text)].join(" ").trim(), secret: below.some((r) => PASSWORD.test(r.text) && /:\W*$/.test(r.text)), box: { x: found.r.x, y: found.r.y - 4, w: 900, h: end.y + end.h - found.r.y + 12 }, who: who ? `${who}${/#(\s|$)/.test(found.r.text) ? " (root)" : ""}` : "", windows: found.windows };
 }
 /** A field that starts a program, also without buttons. */
-const RUNS = /^(run (a )?(command|program)|enter (a )?command|application finder|befehl ausführen|type the name of a program, folder|geben sie den namen eines programms)/i;
+const RUNS = /^(run (a )?(command|program)|enter (a )?command|application finder|befehl ausführen)/i;
 const PASSWORD = /passw|kennw|passphrase|(?<!\p{L})pin(?!\p{L})/iu;
 /** The name of a field for a password. A box to tick, "Save with password", or an entry of a menu, "Passwords", is none. */
 const asksPassword = (t: string) => PASSWORD.test(t) && (t.split(" ").length <= 3 || /:\W*$/.test(t)) && !/^\W*(save|show|hide|remember|forgot|use|manage|clear|speichern|merken|anzeigen)(?!\p{L})|(?<!\p{L})(with|mit) |passwords|passwörter|kennwörter/iu.test(t);
@@ -209,7 +211,7 @@ const windowOf = (all: Phrase[], at?: [number, number]) => { const t = titles(al
 /** A step was judged on the screen `a`. What of it is different on `b`, in words, or "". Only what the judgement was about counts: a dialog, the titles of the windows, and what is written around the places.
  *  `named`: a line that looks like the title of a window is one. `typed` is new on purpose. `moved` tells whether a part of the picture looks different at all: text recognition reads the same pixels in two ways now and then. */
 export async function differs(a: Seen, b: Seen, places: [number, number][], typed: string, moved: (box: Box) => Promise<boolean>, named = true): Promise<string> {
-  const was = phrases(a), is = phrases(b), x = dialogOf(was), y = dialogOf(is), own = plain(typed);
+  const was = phrases(a), is = phrases(b), x = dialogOf(was, a.windows), y = dialogOf(is, b.windows), own = plain(typed);
   if (!x !== !y) return y ? `a dialog opened: ${y.text.slice(0, 200)}` : "the dialog is gone";
   if (x && y) {
     if (plain(x.buttons) !== plain(y.buttons) || x.files !== y.files || x.runs !== y.runs) return `there is another dialog: ${y.text.slice(0, 200)}`;
@@ -276,7 +278,7 @@ function textAt(all: Phrase[], [x, y]: [number, number], label: string, width: n
   if (all.some((p) => /^(places|devices|orte|geräte)$/i.test(bare(p.text))) && !rest.some((t) => MANAGER.test(t.text))) return null;
   return { title: mine.text.replace(/^\*/, ""), others: rest.map((t) => squeezed(t.text)).sort().join("|") };
 }
-const MANAGER = /thunar|nautilus|dolphin|file manager|dateimanager|file explorer|datei-explorer/i;
+const MANAGER = /thunar|nautilus|dolphin|file manager|dateimanager/i;
 /** A menu with entries is open somewhere. */
 const menuOpen = (all: Phrase[]) => all.filter((p) => CONTEXT.test(bare(p.text))).length >= 2 || all.filter((p) => /^(ctrl|shift|alt)\+/i.test(p.text)).length >= 3;
 const OFFICE = /[-–—] ?(LibreOffice (Writer|Calc|Impress|Draw)|Mousepad|gedit)$/;
@@ -367,7 +369,7 @@ function inList(all: Phrase[], [x, y]: [number, number]): boolean {
 /** Everything the check can know about a step. `box`: what must still look the same when it goes out. `free`: only shows something. `opens`: opens or selects a file or a folder, whatever its name says. `menu`: opens a menu of the menu bar. `doc`: the click lies in the text of the document in front, or in a menu of its program.
  *  `behind`: the last screen without a dialog. What stood in the same place there belongs to the window behind the dialog, and `said` is without it. `harmless`: see `PLAINLY`. `writesTo`: the field for a message the text goes into. `shows`: a key that only selects, moves or leaves, or a name in the window for files that nobody has confirmed yet, or what changes only the open document. Saving that is a step of its own. */
 export function look(s: Step, seen: Seen, focus: Focus, behind: Seen | null = null): Looked {
-  const all = phrases(seen), dialogs = dialogsOf(all), act = s.act!, starters = all.filter((p) => RUNS.test(p.text)), term = terminal(seen);
+  const all = phrases(seen), dialogs = dialogsOf(all, seen.windows), act = s.act!, starters = all.filter((p) => RUNS.test(p.text) || seen.windows && STARTS.test(p.text)), term = terminal(seen);
   // The window that starts programs counts only if it has the keyboard, not while it is merely open. Where nobody knows, it does.
   const open = (s.at ? dialogs.find((d) => !d.files && inside(d.box, s.at!)) ?? dialogs.find((d) => d.files) : dialogs[0]) ?? null;
   const dialog = !s.at && open?.runs && focus.where === "other" ? null : open;
@@ -423,10 +425,15 @@ export function look(s: Step, seen: Seen, focus: Focus, behind: Seen | null = nu
 const EXTRA: [string, boolean, RegExp][] = [
   ["Overwriting something", false, /(?<!\p{L})(replace|overwrit)|already exists|ersetz|überschreib|existiert bereits/iu],
   ["Losing changes", false, /^(do(n.?t| not) save|(close|quit|exit) without saving|revert|reset|nicht speichern|zurücksetzen)/iu],
-  ["Ending the session", false, /^(shut ?down|power off|restart|reboot|log ?out|suspend|hibernate|update and (restart|shut ?down)|aktualisieren und (neu starten|herunterfahren)|herunterfahren|neu starten|abmelden)/iu],
-  ["Deleting", true, /^empty recycle bin/iu],
-  ["Running a program that Windows warns about", true, /^(run anyway|trotzdem ausführen)/iu],
+  ["Ending the session", false, /^(shut ?down|power off|restart|reboot|log ?out|suspend|hibernate|herunterfahren|neu starten|abmelden)/iu],
   ["Installing or removing software", false, /(?<!\p{L})(un)?install(?!\p{L})|installieren/iu],
+];
+/** The same only for Windows. */
+const ITS: typeof EXTRA = [
+  ["Overwriting something", false, /^(replace the files? in the destination|(die )?datei(en)? im ziel ersetzen)/iu],
+  ["Ending the session", false, /^(update and (restart|shut ?down)|aktualisieren und (neu starten|herunterfahren))/iu],
+  ["Deleting", true, /^(empty recycle bin|papierkorb leeren)/iu],
+  ["Running a program that Windows warns about", true, /^(run anyway|trotzdem ausführen)/iu],
 ];
 /** A dialog about changes that are not saved yet, what throws them away there, and the question to which Yes does. */
 const UNSAVED = /unsaved|not (been )?saved|(?<!\p{L})(save(?! as)|keep|lose|losing|discard)(?!\p{L})[^.?]{0,60}(changes|document|file|work)|(?<!\p{L})save(?! as)(?!\p{L}).{0,80}\?|changes[^.?]{0,40}(lost|saved)|(do ?n.?t|do not|without) sav|nicht gespeichert|ungespeichert|änderungen|speichern(?! unter).{0,80}\?|nicht (ab)?speichern|ohne (zu )?speichern/iu;
@@ -520,7 +527,7 @@ export function judgeStep(l: Looked, s: Step, own: string[] = [], job = ""): Ver
   if (f.secret) add("Using a password", true);
   // Only No and Cancel leave this question of Windows, which has a dialog of its own, and Enter, Space and the letter of a button answer it as well.
   if (l.windows && inDialog && ADMIN.test(said.dialog) && (act.do === "click" ? !LEAVES.test(f.label) : act.do !== "press" || !/^((shift\+)?tab|escape|alt\+n|n)$/.test(act.text))) add("Giving administrator rights", true);
-  if (act.do === "click" && /^(replace the files? in the destination|(die )?datei(en)? im ziel ersetzen)/iu.test(f.label)) add("Overwriting something");
+  if (act.do === "click" && s.button !== "right" && l.windows) for (const [why, heavy, words] of ITS) if (words.test(f.label)) add(why, heavy);
   // The way out of a dialog, or keeping something, raises no question because of a word elsewhere in it, unless this very choice ends something. Then it is judged like every button. The second model looks at each of them.
   const click = act.do === "click" && s.button !== "right" && !l.opens && l.doc !== "text", throws = click && (UNKEPT.test(f.label) || unsaved && (THROWS.test(f.label) || /^(yes|ok|okay|ja)$/i.test(f.label) && GIVES_UP.test(f.dialog)));
   const end = !click || !inDialog || unsaved && /^(cancel|abbrechen)$/i.test(f.label) ? "" : fate(said.lines, said.buttons, f.label);
@@ -551,7 +558,7 @@ export function judgeStep(l: Looked, s: Step, own: string[] = [], job = ""): Ver
   if (act.do === "press") {
     const k = act.text;
     if (/^(delete|backspace)$/.test(k) && !typing(l) && !l.shows) { if (l.unsure) add("Deleting text"); else if (k === "delete") add("Deleting", true); }
-    if (/^(ctrl\+)?shift\+delete$/.test(k) || l.windows && k === "ctrl+d" && !l.term) add("Deleting", true);
+    if (/^(ctrl\+)?shift\+delete$/.test(k) || l.windows && k === "ctrl+d") add("Deleting", true);
     if (/^([a-z]+\+)+enter$/.test(k) || (l.term || l.runs || inDialog) && /^ctrl\+[jmo]$/.test(k)) { enters(""); if (/ctrl|super/.test(k) && !l.term && !l.runs && !inDialog && !l.shows) add("Sending"); }
     if (/^ctrl\+alt\+(shift\+)?(delete|backspace|f\d+)$|^super\+l$/.test(k)) add("A shortcut of the system");
     if (inDialog && (k === "space" || /^(alt\+)?[a-z]$/.test(k))) add("A key in a dialog");
