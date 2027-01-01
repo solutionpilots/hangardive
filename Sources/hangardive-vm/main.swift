@@ -12,7 +12,7 @@ struct Folder: Decodable {
 
 // A value can itself look like a switch. Read it once and never scan it again.
 private let options: [String: String] = {
-    let switches = ["machine", "net", "show", "interactive", "keep", "provision", "channel", "window"]
+    let switches = ["machine", "net", "show", "interactive", "keep", "controls", "provision", "channel", "window"]
     let values = ["disk", "cpus", "memory-mb", "width", "height", "folders", "title", "cdrom", "work", "seed", "seconds", "relay"]
     var args = CommandLine.arguments.dropFirst()
     var out: [String: String] = [:]
@@ -36,7 +36,7 @@ private let options: [String: String] = {
     }
     if let seconds = out["seconds"], Double(seconds).map({ $0.isFinite && $0 > 0 }) != true { fail("Invalid --seconds.") }
     let other = out["machine"] != nil ? ["provision", "channel", "window", "work", "seed", "seconds", "relay"]
-                                     : ["net", "show", "interactive", "keep", "folders", "title", "cdrom"]
+                                     : ["net", "show", "interactive", "keep", "controls", "folders", "title", "cdrom"]
     for name in other where out[name] != nil { fail("Option --\(name) is unavailable in this mode.") }
     return out
 }()
@@ -280,6 +280,8 @@ final class Runner: NSObject, NSApplicationDelegate, VZVirtualMachineDelegate {
                 console.ports[0] = port
                 c.consoleDevices = [console]
             }
+            // Only for this question. Without it the machine has no such device, and the reader in the ready desktop does nothing.
+            if flag("controls") { c.socketDevices = [VZVirtioSocketDeviceConfiguration()] }
             try c.validate()
             return c
         }

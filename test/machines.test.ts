@@ -9,7 +9,8 @@ import { basename, dirname, join, resolve } from "node:path";
 import { after } from "node:test";
 import { buildDesktop, buildImage, desktopLog, desktopState, finishImage, imageBuilt, imageDue, imageState, installed, left, loaded, renewImage, setupLog, sweepBuilds, type Progress } from "../src/platform/image-mac.ts";
 import { startMachine as startReal, sweepHelpers } from "../src/platform/machine-mac.ts";
-import { Machines } from "../src/platform/machines.ts";
+import type { Machine } from "../src/core/machine.ts";
+import { later, Machines } from "../src/platform/machines.ts";
 import { alive, inUse } from "../src/platform/owner.ts";
 import { startVm } from "../src/platform/vm-mac.ts";
 import { machines, startMachine, type Fake } from "./fake-machine.ts";
@@ -539,6 +540,18 @@ test("how much a machine asks: as usual by default, about everything if that can
   store.update(m.id, { mode: "all" }); await setUp(store, m.id, "x"); store.update(m.id, { mode: "usual" }); assert.equal((await store.restore(m.id, store.get(m.id).points[0])).mode, "usual");
 });
 
+test("whether a machine says which controls it shows: on for a new ready desktop, off for every other one and for those of earlier versions", async () => {
+  const { folder, image, store } = setup(), own = await store.create("Own", { image }), m = await store.create("Linux desktop", { ready: image }), file = join(folder, m.id, "machine.json");
+  assert.deepEqual([own.controls, m.controls], [false, true]);
+  let got: any; const asked = async (id: string) => { const x = (await store.lease(id)).start((o) => { got = o; return Object.assign(start(o), o.controls ? { controls: async (what: string) => `said ${what}` } : {}); }); const r = x.controls ? await x.controls("look", 5) : "not asked"; x.end(); await x.gone; return [got.controls, r]; };
+  assert.deepEqual(await asked(m.id), [true, "said look"]); assert.deepEqual(await asked(own.id), [undefined, "not asked"]);
+  const made = Promise.withResolvers<Machine>(), early = later(made.promise, () => {}); made.resolve({ ...start(got), controls: async (what: string) => `said ${what}` }); assert.equal(await early.controls!("look", 5), "said look");
+  // While the person sets it up, nothing is asked of it.
+  const set = await store.setUp(m.id, false, (o) => { got = o; return start(o); }); assert.equal(got.controls, undefined); last().finish("shutdown"); await set.done;
+  assert.equal(store.update(m.id, { controls: false }).controls, false); assert.equal(store.update(m.id, { name: "Other" }).controls, false); assert.equal(store.update(m.id, { controls: "yes" as any }).controls, false);
+  const { controls: _, ...old } = JSON.parse(readFileSync(file, "utf8")); writeFileSync(file, JSON.stringify(old)); assert.equal(store.get(m.id).controls, false);
+});
+
 test("the browser's machine can be set up while a desktop is being built", async () => {
   const root = temp("r-"), place = { root, bin: root, work: join(root, "work") };
   mkdirSync(join(root, "scripts")); for (const s of ["make-image.sh", "make-desktop.sh"]) writeFileSync(join(root, "scripts", s), "sleep 0.3\n");
@@ -914,6 +927,9 @@ test("the ready desktop has a version of its own, and an older one is seen", asy
   assert.equal(await done, 0);
   assert.equal(desktopState(place), "ready");
   assert.deepEqual(readdirSync(place.work).sort(), ["desktop.raw", "desktop.raw.efi", "desktop.version"]);
+  // The reader for its controls is part of it: with another one the desktop is old, too.
+  const other = temp("r-"); mkdirSync(join(other, "scripts")); mkdirSync(join(other, "guest")); writeFileSync(join(other, "scripts/make-desktop.sh"), readFileSync("scripts/make-desktop.sh")); writeFileSync(join(other, "guest/controls.py"), readFileSync("guest/controls.py"));
+  assert.equal(desktopState({ ...place, root: other }), "ready"); writeFileSync(join(other, "guest/controls.py"), "another"); assert.equal(desktopState({ ...place, root: other }), "old");
   writeFileSync(join(place.work, "desktop.version"), "of an earlier script");
   assert.equal(desktopState(place), "old");
   rmSync(join(place.work, "desktop.version"));

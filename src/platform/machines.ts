@@ -36,6 +36,7 @@ export type MachineSpec = {
   folders: Folder[];                      // of the Mac, which it can use
   others: boolean;                        // other programs may hand over jobs for it
   mode: Mode;                             // how much its jobs ask
+  controls: boolean;                      // its jobs also ask the machine for the controls on its screen. Only a ready desktop can say that, and one from an earlier version cannot
 };
 /** `ready`: made from the ready desktop. `state`: the folder with the current state. */
 type Stored = MachineSpec & { ready: boolean; state: string };
@@ -67,7 +68,7 @@ const WAITS = { still: 15000, all: 600000, quitStill: 3000, quitAll: 20000 };
 export type Lease = { spec: MachineSpec; start: (s: Start, out?: Emptied) => Machine; drop: () => void; trouble: () => "" | "unclean" | "leftover" };
 
 const GB = 1e9, ROOM = 2 * GB, INSTALL = 10 * GB, DISK = 64 * GB, KEPT = 3;
-export const DEFAULTS = { kind: "own", os: "linux", after: "reset", network: "off", targets: [] as Target[], cpus: Math.min(2, cpus().length), memoryMb: 4096, width: 1280, height: 800, folders: [] as Folder[], others: false, mode: "usual" } as const;
+export const DEFAULTS = { kind: "own", os: "linux", after: "reset", network: "off", targets: [] as Target[], cpus: Math.min(2, cpus().length), memoryMb: 4096, width: 1280, height: 800, folders: [] as Folder[], others: false, mode: "usual", controls: false } as const;
 export const LIMITS = { cpus: [1, cpus().length], memoryMb: [1024, Math.max(4096, Math.floor(totalmem() / 2 ** 20 * 0.75))], width: [800, 3840], height: [600, 2160] } as const;
 const MODES: Net[] = ["off", "only", "internet", "all"];
 const QEMU = ["/opt/homebrew/bin/qemu-img", "/usr/local/bin/qemu-img"];
@@ -89,7 +90,7 @@ function sane(x: any, id: string): Stored {
   const number = (k: keyof typeof LIMITS) => (Number.isInteger(x[k]) ? (x[k] as number) : DEFAULTS[k]);
   return {
     id, name: String(x.name ?? ""), kind: "own", os: ["macos", "windows"].includes(x.os) ? x.os : "linux", after: x.after === "keep" ? "keep" : "reset", network: MODES.includes(x.network) ? x.network : x.network === "web" ? "all" : "off", targets: readTargets(x.targets),
-    cpus: number("cpus"), memoryMb: number("memoryMb"), width: number("width"), height: number("height"), others: x.others === true, mode: readMode(x.mode),
+    cpus: number("cpus"), memoryMb: number("memoryMb"), width: number("width"), height: number("height"), others: x.others === true, mode: readMode(x.mode), controls: x.controls === true,
     folders: x.folders === undefined ? before(x) : readFolders(x.folders, () => {}).map(({ downloads: _, ...f }) => f), ready: x.ready === true, state: x.state,
   };
 }
@@ -296,7 +297,7 @@ export class Machines {
   /** A new machine. The file the person chose is only read. */
   create(name: string, source: Source): Promise<Listed> {
     return this.track(async (signal) => {
-      const m: Stored = { ...DEFAULTS, id: randomUUID(), name: this.name(name), ready: "ready" in source, state: `state-${randomUUID()}` };
+      const m: Stored = { ...DEFAULTS, id: randomUUID(), name: this.name(name), ready: "ready" in source, controls: "ready" in source, state: `state-${randomUUID()}` };
       const dir = join(this.folder, `.new-${m.id}`), disk = join(dir, m.state, "disk.raw"), owner = join(dir, "owner"), doing = `create “${m.name}”`;
       const file = "iso" in source ? source.iso : "image" in source ? source.image : source.ready;
       if (!isAbsolute(file) || !existsSync(file) || !statSync(file).isFile()) throw new Error("This file is not there.");
@@ -357,6 +358,7 @@ export class Machines {
     }
     if (x.others !== undefined) next.others = x.others === true;
     if (x.mode !== undefined) next.mode = readMode(x.mode);
+    if (x.controls !== undefined) next.controls = x.controls === true;
     next.folders = this.folders(id, x);
     this.write(next);
     return this.get(id);
@@ -654,7 +656,7 @@ export class Machines {
         if (used) throw new Error("This copy was used already.");
         used = true;
         let machine: Machine, box: Boxed | null = null;
-        try { box = this.box(m); begin(); machine = start({ ...this.options(m, disk, box), ...(m.after === "keep" ? { keep: true } : {}) }); } catch (e) { release(null); if (box) void this.empty(box, null); throw e; }
+        try { box = this.box(m); begin(); machine = start({ ...this.options(m, disk, box), ...(m.after === "keep" ? { keep: true } : {}), ...(m.controls ? { controls: true } : {}) }); } catch (e) { release(null); if (box) void this.empty(box, null); throw e; }
         return held(machine, m.after === "keep", release, this.patience, () => (box ? this.empty(box, out ?? null) : null));
       },
     };
@@ -664,7 +666,7 @@ export class Machines {
 /** A machine whose disk is still being copied. It can be ended before that is done: `stop` ends the copying, and nothing of it stays. */
 export function later(made: Promise<Machine>, stop: () => void): Machine {
   return {
-    frame: async (o) => (await made).frame(o), input: async (e, size) => (await made).input(e, size), release: async () => (await made).release(), show: async (on) => (await made).show(on), shutdown: async () => (await made).shutdown(),
+    frame: async (o) => (await made).frame(o), input: async (e, size) => (await made).input(e, size), release: async () => (await made).release(), show: async (on) => (await made).show(on), shutdown: async () => (await made).shutdown(), controls: async (what, ms) => await (await made).controls?.(what, ms) ?? null,
     end: () => { stop(); void made.then((m) => m.end(), () => {}); },
     gone: made.then((m) => m.gone, (e) => String(e.message)),
   };
@@ -681,7 +683,7 @@ function held(machine: Machine, keep: boolean, release: (why: string) => void, p
   let asked: Promise<void> | null = null, ending = false;
   const shutdown = () => (asked ??= machine.shutdown());
   return {
-    frame: (o) => machine.frame(o), input: (e, size) => machine.input(e, size), release: () => machine.release(), show: (on) => machine.show(on), shutdown,
+    frame: (o) => machine.frame(o), input: (e, size) => machine.input(e, size), release: () => machine.release(), show: (on) => machine.show(on), shutdown, ...(machine.controls ? { controls: machine.controls } : {}),
     end: () => {
       if (!keep) return machine.end();
       if (ending) return; ending = true;
