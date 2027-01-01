@@ -10,7 +10,7 @@ export CHROMIUM=/path/to/Chromium   # a Chromium or Chrome for Testing, for npm 
 npm test                     # rules, jobs, the fixed jobs, models, logins, network (needs swiftc), real browser without VM
 npm run test:vm              # the real VM and its network, without a window
 HD_DESKTOP=IMAGE node --test test/machine-net.test.ts   # root in a real machine tries to get past its network, see network.md
-npm run test:app             # the app in its windows: it refuses on a Mac somebody works at, see below
+npm run test:app             # the app in its windows: only with HANGARDIVE_TEST_WINDOWS=1, see below
 TEST_BUILD=1 scripts/make-app.sh /tmp/hd && node test/packed.mjs /tmp/hd/HangarDive.app   # the built app from an empty start
 ```
 
@@ -18,15 +18,24 @@ A **test build** can be driven from outside with `--inspect` and Chromium’s de
 
 `npm test` also runs on GitHub for every pull request, see `.github/workflows/test.yml`. There the slow tests are split among three computers, with `PART=1/3` to `PART=3/3` (`test/part.ts`), and the app tests run on two more, with `PART=1/2` and `PART=2/2` (`scripts/test-app.sh`). For now only `PART=2/2` counts: `PART=1/2` does not pass every time there yet, so its failures are only a warning in the run. The tests with a virtual machine do not run there, as those computers cannot start one.
 
-The **app tests** (`test:app`) open windows and start programs by the hundreds, for many minutes. That does not belong on a Mac somebody works at, so they run on GitHub for every pull request, and `npm run test:app` refuses to start anywhere else. On a Mac nobody works at, run `scripts/build.sh` first and then `HANGARDIVE_TEST_WINDOWS=1 npm run test:app`, with the files you want after `--` if not all of them. Screenshots go to the folder in `PICTURES`.
+The **app tests** (`test:app`) open windows and start programs by the hundreds, for many minutes. That does not belong on a Mac somebody works at, so they run on GitHub for every pull request. `npm run test:app` starts only with `HANGARDIVE_TEST_WINDOWS=1`, on whichever computer. Set it only on a Mac nobody works at: run `scripts/build.sh` first and then `HANGARDIVE_TEST_WINDOWS=1 npm run test:app`, with the files you want after `--` if not all of them. Screenshots go to the folder in `PICTURES`.
 
-Their jobs in the browser need no virtual machine: `test/bin/run-vm` stands where `scripts/run-vm.sh` does and runs the real `guest/executor.py` in a Chromium without a window and without a network (`CHROMIUM`, or the one of `npx playwright-core install chromium`). Pages, clicks and answers are real. What needs a virtual machine, that is its isolation, network, disks and image, is tested by `test:vm`. The app reads `HANGARDIVE_TEST_VM` only for tests, and the released app removes it.
+Their jobs in the browser need no virtual machine: `test/bin/run-vm` stands where `scripts/run-vm.sh` does and runs the real `guest/executor.py` in a Chromium without a window (`CHROMIUM`, or the one of `npx playwright-core install chromium`). Pages, clicks and answers are real. That Chromium runs on the computer itself. Its proxy is set to a closed port, so that websites are not reached, but that does not cut it off from the network. The app reads `HANGARDIVE_TEST_VM` only for tests, and the released app removes it.
+
+Only a real virtual machine shows the following. GitHub cannot start one, so run `npm run test:vm` on a Mac after a change to one of these:
+
+- The image boots, and the guest in it starts with the Chromium of the image. The app tests have an empty image.
+- The machine has no network card, and reaches the network only through the relay.
+- Files, input and downloads go over the channel into and out of the machine.
+- The machine ends when its channel closes, and its copy of the disk is gone. In the app tests that copy is a profile of the browser.
+
+That the app starts jobs through `scripts/run-vm.sh`, and that Stop, the end of a job and quitting close the channel, is part of `npm test`, with a played `hangardive-vm` (`test/vm-hand-over.test.ts`).
 
 The tests for connected computers use a small VNC server of their own (`test/fake-vnc.ts`). For a try with a real one, take a virtual machine, never the screen sharing of the Mac you work on.
 
 Tests never use the microphone. With `HANGARDIVE_VOICE_FILE` set to a sound file, the app hears that file instead, and `say` can make one. `HANGARDIVE_RECOGNIZER` and `HANGARDIVE_SPEECH_MODEL` put a stand-in in the place of the speech recogniser and of the list of model files. For the real one, run `scripts/build-parakeet.sh` once.
 
-Tests never use your settings, keys or 1Password. `test:app` briefly stores one made-up login in the Keychain of the computer it runs on and removes it.
+Tests never use your settings, keys or 1Password. `test:app` stores two made-up logins in the Keychain of the computer it runs on, and removes them also when their test fails.
 
 To compare checking models: `KEY=… node test/judge/bench.ts ADDRESS MODEL [decides]`. This costs money with a paid provider.
 

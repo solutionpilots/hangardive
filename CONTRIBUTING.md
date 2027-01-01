@@ -9,7 +9,7 @@ Use the form for bugs. Say what you asked the agent to do, what happened, and th
 ## Change something
 
 1. Read [Architecture](docs/development/architecture.md).
-2. Set up and run the tests as in [Run and test](docs/development/testing.md). `npm test` needs no virtual machine. The tests that open windows run on GitHub for every pull request, not on your Mac.
+2. Set up and run the tests as in [Run and test](docs/development/testing.md). `npm test` needs no virtual machine. The tests that open windows run on GitHub for every pull request, not on your Mac: `npm run test:app` starts only with `HANGARDIVE_TEST_WINDOWS=1`.
 3. A change to what asks the person, to logins or to the network needs a test that fails without it.
 4. Update the page in `docs` that describes what you changed, and add a line to [CHANGELOG.md](CHANGELOG.md).
 

@@ -11,7 +11,7 @@ concurrency:
 jobs:
   probe:
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 55
     env:
       HANGARDIVE_TEST_WINDOWS: 1
     steps:
@@ -26,7 +26,19 @@ jobs:
       - run: npx playwright-core install chromium
       - run: scripts/build.sh
       - run: |
-          for m in interrupt turn person; do
+          for m in person interrupt; do
             echo "=== $m"
             perl -e 'alarm shift; exec @ARGV' 600 sh scripts/test.sh "node test/probe.ts $m" || echo "::warning::$m did not finish"
+          done
+      - run: |
+          echo "=== the template test with the app's code of main: it has to fail"
+          git fetch -q --depth=1 origin main && git show FETCH_HEAD:src/app/templates.js > src/app/templates.js
+          perl -e 'alarm shift; exec @ARGV' 600 npm run test:app -- test/workspaces-app.test.ts > out.txt 2>&1 || true
+          grep -E '^not ok|^ok .*template|^# (pass|fail)' out.txt | cut -c1-300
+          git checkout -q src/app/templates.js
+      - run: |
+          for i in 1 2; do
+            echo "=== all app tests, try $i"
+            if ! perl -e 'alarm shift; exec @ARGV' 1200 npm run test:app > out.txt 2>&1; then echo "::warning::try $i failed"; grep -A14 '^not ok' out.txt | cut -c1-400 | head -80; fi
+            grep -E 'not checked here|^# (tests|pass|fail|cancelled|duration_ms)' out.txt
           done
