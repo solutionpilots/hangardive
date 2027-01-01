@@ -6,8 +6,9 @@ import { join } from "node:path";
 import { dayOf, due, LATE, MOST_SCHEDULES, nextRun, readSchedule, textOf, type How, type Schedule } from "../core/schedule.ts";
 import { CUT, missing, sameResult } from "../core/templates.ts";
 import type { Crypt } from "./history.ts";
+import { tr } from "../text/index.ts";
 
-const CUT_OFF = "A scheduled job needs a check", DID_NOT = "A scheduled job did not finish";
+const CUT_OFF = tr("schedule.needsCheck"), DID_NOT = tr("schedule.didNotFinish");
 /** What the app does for a schedule. `lineUp` puts a run among the waiting jobs and throws why it cannot; `check` says the same without doing it. `notNow`: why nothing starts at this moment. `alert`: the person should look. */
 export type Doors = { lineUp: (s: Schedule, day: number) => Promise<void>; check: (s: Schedule) => Promise<string>; unqueue: (id: string) => void; notNow: () => string; alert: (title: string) => void; changed: () => void };
 /** What a new or changed schedule is made of. */
@@ -15,7 +16,7 @@ export type Entered = Pick<Schedule, "template" | "title" | "values" | "day" | "
 /** What the list of jobs knows of a run that has ended. */
 export type Ended = { id: string; title: string; status: string; why: string; answer: string; unclear?: string };
 
-const GONE = "HangarDive was closed or the Mac was asleep at that time.", SLEPT = "The Mac fell asleep before it could start.", TOO_LATE = "It could not start in time.", NO_KEY = "The Keychain was not available.";
+const GONE = tr("schedule.closed"), SLEPT = tr("schedule.fellAsleep"), TOO_LATE = tr("schedule.tooLate"), NO_KEY = tr("schedule.noKeychain");
 
 export function scheduler(dir: string, crypt: Crypt, doors: Doors, now: () => number = () => Date.now()) {
   const file = join(dir, "schedules");
@@ -41,13 +42,13 @@ export function scheduler(dir: string, crypt: Crypt, doors: Doors, now: () => nu
   /** A run is over, however it went. A planned time that fell into it is shown as skipped: no run follows right on its heels. */
   function over(s: Schedule, more: Partial<Schedule> = {}): Schedule {
     const d = s.run && due(s, now(), watching), fell = !!d && d.at >= s.run!.at;
-    return { ...s, run: undefined, ...(fell ? { done: d.date, skipped: { at: d.at, why: "The run before was still waiting or running." } } : {}), ...more };
+    return { ...s, run: undefined, ...(fell ? { done: d.date, skipped: { at: d.at, why: tr("schedule.stillRunning") } } : {}), ...more };
   }
   /** The run `at` of this schedule ends before it became a job. */
   const skipped = (id: string, at: number, why: string) => put(id, (s) => (s.run?.at === at ? over(s, { skipped: { at, why } }) : s));
 
   async function write(next: Schedule[], other: unknown[]) {
-    if (!(await crypt.ready())) throw new Error("The Keychain is not available, so nothing was saved.");
+    if (!(await crypt.ready())) throw new Error(tr("schedule.notSaved"));
     writeFileSync(`${file}.new`, await crypt.seal(JSON.stringify([...next, ...other])), { mode: 0o600 });
     renameSync(`${file}.new`, file);
   }
@@ -61,13 +62,13 @@ export function scheduler(dir: string, crypt: Crypt, doors: Doors, now: () => nu
       // What was waiting or running when the app ended is not started again. Of a run that had begun the person has to look, unless the list of jobs knows better.
       for (const s of good) {
         const run = s.run; if (!run) continue; delete s.run;
-        if (run.state === "waiting") s.skipped = { at: run.at, why: "HangarDive was closed before it could start." };
+        if (run.state === "waiting") s.skipped = { at: run.at, why: tr("schedule.closedBefore") };
         else s.hold = { job: run.job ?? "", why: "closed", step: "" };
       }
       known = { good, other };
       await write(good, other).catch(() => {});
       return known;
-    } catch { throw new Error("The schedules cannot be read right now. Their file stays as it is, and nothing starts by itself."); }
+    } catch { throw new Error(tr("schedule.unreadable")); }
   }
   /** Changes one and writes all. `must`: it counts only once it is on disk, as for a run that is about to line up. Else what is here is right at once, and written with the next change that can be. */
   async function put(id: string, make: (s: Schedule) => Schedule | null, must = false): Promise<Schedule | null> {
@@ -86,7 +87,7 @@ export function scheduler(dir: string, crypt: Crypt, doors: Doors, now: () => nu
     if (queued(s)) doors.unqueue(id);
     const first = s.stopped !== why;
     await put(id, (s) => ({ ...(queued(s) ? over(s) : s), stopped: why }));
-    if (first) doors.alert("A schedule stopped");
+    if (first) doors.alert(tr("schedule.stopped"));
   }
   /** Written down, then in line. `day`: the date and time it is for. */
   async function start(s: Schedule, at: number, day: string, done: string) {
@@ -105,8 +106,8 @@ export function scheduler(dir: string, crypt: Crypt, doors: Doors, now: () => nu
     /** A new one or a changed one, confirmed just now: `agreed` is what the person saw. It counts from now on, and a run that waits leaves the line. A date that was dealt with stays so. */
     save: (x: Entered, agreed: string) => change(x.id ?? "", async () => {
       const { good, other } = await read(), was = good.find((s) => s.id === x.id);
-      if (x.id && !was) throw new Error("This schedule was deleted.");
-      if (!was && good.length >= MOST_SCHEDULES) throw new Error(`There are ${MOST_SCHEDULES} schedules already.`);
+      if (x.id && !was) throw new Error(tr("schedule.deleted"));
+      if (!was && good.length >= MOST_SCHEDULES) throw new Error(tr("schedule.tooMany", { n: MOST_SCHEDULES }));
       const { template, title, values, day, time } = x, same = was?.template === template;
       const s = readSchedule({ ...(was ?? { paused: false, ok: "", done: "" }), id: was?.id ?? randomUUID(), template, title, values, day, time, agreed, since: now(), ok: same ? was!.ok : "", stopped: undefined, run: queued(was) ? undefined : was?.run });
       const next = was ? good.map((o) => (o === was ? s : o)) : [...good, s];
@@ -125,14 +126,14 @@ export function scheduler(dir: string, crypt: Crypt, doors: Doors, now: () => nu
     }),
     /** The person asks for one now. */
     runNow: (id: string) => inLine(async () => {
-      const s = (await read()).good.find((s) => s.id === id); if (!s) throw new Error("This schedule was deleted.");
-      if (s.hold) throw new Error("Check the last run first, then press Checked.");
+      const s = (await read()).good.find((s) => s.id === id); if (!s) throw new Error(tr("schedule.deleted"));
+      if (s.hold) throw new Error(tr("schedule.checkFirst"));
       if (s.stopped) throw new Error(s.stopped);
-      if (s.paused) throw new Error("This schedule is paused. Resume it first.");
-      if (s.run) throw new Error("The run before is still waiting or running.");
+      if (s.paused) throw new Error(tr("schedule.paused"));
+      if (s.run) throw new Error(tr("schedule.busy"));
       const no = doors.notNow(); if (no) throw new Error(no);
       const t = now();
-      if (!(await start(s, t, textOf(t), s.done))) throw new Error("The Keychain is not available, so nothing was started.");
+      if (!(await start(s, t, textOf(t), s.done))) throw new Error(tr("schedule.notStarted"));
     }),
     /** The person has looked. By the schedule or by the job. */
     checked: (ref: string) => inLine(async () => { for (const s of (await read()).good) if (s.hold && (s.id === ref || s.hold.job === ref)) await put(s.id, (s) => ({ ...s, hold: undefined })); }),
@@ -146,9 +147,9 @@ export function scheduler(dir: string, crypt: Crypt, doors: Doors, now: () => nu
         const d = due(s, now(), watching); if (!d) continue;                   // the time of this moment: writing for the one before may have taken long
         const skip = (why: string) => put(s.id, (s) => ({ ...s, done: d.date, skipped: { at: d.at, why } }));
         if (d.late) await skip(blocked.get(s.id) ?? GONE);
-        else if (s.stopped) await skip("The schedule is stopped.");
-        else if (s.hold) await skip("The run before has to be checked first.");
-        else if (s.run) await skip("The run before was still waiting or running.");
+        else if (s.stopped) await skip(tr("schedule.isStopped"));
+        else if (s.hold) await skip(tr("schedule.unchecked"));
+        else if (s.run) await skip(tr("schedule.stillRunning"));
         else {
           const no = doors.notNow(); if (no) { blocked.set(s.id, no); continue; }   // tried again while it is not too late
           if (!(await start(s, d.at, `${d.date} ${s.time}`, d.date))) { blocked.set(s.id, NO_KEY); continue; }
@@ -191,14 +192,14 @@ export function scheduler(dir: string, crypt: Crypt, doors: Doors, now: () => nu
     /** It could not start. */
     failed: (id: string, why: string) => inLine(async () => { await put(id, (s) => over(s)); await halt(id, why); }),
     /** The person took it off the list of waiting jobs. */
-    dropped: (id: string) => inLine(async () => { await put(id, (s) => (s.run ? over(s, { skipped: { at: s.run.at, why: "You took it off the list." } }) : s)); }),
+    dropped: (id: string) => inLine(async () => { await put(id, (s) => (s.run ? over(s, { skipped: { at: s.run.at, why: tr("schedule.tookOff") } }) : s)); }),
     /** The job of a run is over. `find`: an earlier job by its id. `closing`: the app ended it. */
     ended: (job: Ended, find: (id: string) => { answer: string } | undefined, closing = false) => inLine(async () => {
       const s = (await read()).good.find((s) => s.run?.job === job.id); if (!s) return;
       const whole = job.status === "done" && !!job.answer && !job.answer.endsWith(CUT) && !missing(job.title, job.answer), before = whole && s.ok ? find(s.ok) : undefined;
       const how: How = job.status === "unclear" ? "unclear" : closing && job.status === "stopped" ? "interrupted" : before && sameResult(job.title, before.answer, job.answer) ? "same" : job.status === "done" ? "done" : job.status === "failed" ? "failed" : "stopped";
       await put(s.id, (s) => over(s, { ok: whole ? job.id : s.ok, last: { at: s.run!.at, how, job: job.id, why: job.why }, ...(how === "unclear" ? { hold: { job: job.id, why: "unclear" as const, step: job.unclear ?? "" } } : {}) }));
-      if (how !== "same" && how !== "interrupted") doors.alert(how === "unclear" ? CUT_OFF : how === "done" ? "A scheduled job has an answer" : DID_NOT);
+      if (how !== "same" && how !== "interrupted") doors.alert(how === "unclear" ? CUT_OFF : how === "done" ? tr("schedule.hasAnswer") : DID_NOT);
     }),
     /** After a start of the app, once the list of jobs is read: how the runs ended that were cut off. `cut`: the list has only what was written while the job ran. */
     settle: (find: (id: string) => { status: string; unclear?: string; cut?: string; checked?: boolean } | undefined) => inLine(async () => {

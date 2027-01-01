@@ -3,6 +3,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DAMAGED, MOST, readTemplate, type Template } from "../core/templates.ts";
 import type { Crypt } from "./history.ts";
+import { tr } from "../text/index.ts";
 
 export function templateList(dir: string, crypt: Crypt) {
   const file = join(dir, "templates");
@@ -21,14 +22,14 @@ export function templateList(dir: string, crypt: Crypt) {
       const good: Template[] = [], other: unknown[] = [];
       list.forEach((x) => { try { const t = readTemplate(x); if (t.place === DAMAGED) asWas.set(t, x); good.push(t); } catch { other.push(x); } });
       return (known = { good, other });
-    } catch { throw new Error("The templates cannot be read right now. Their file stays as it is."); }
+    } catch { throw new Error(tr("template.unreadable")); }
   }
   /** One change after the other. It counts only once it is on disk. */
   function change(make: (now: Template[]) => Template[]): Promise<void> {
     return inLine(async () => {
       const { good, other } = await read(), next = make(good);
-      if (next.length > MOST) throw new Error(`There are ${MOST} templates already.`);
-      if (!(await crypt.ready())) throw new Error("The Keychain is not available, so nothing was saved.");
+      if (next.length > MOST) throw new Error(tr("template.tooMany", { n: MOST }));
+      if (!(await crypt.ready())) throw new Error(tr("template.notSaved"));
       writeFileSync(`${file}.new`, await crypt.seal(JSON.stringify([...next.map((t) => asWas.get(t) ?? t), ...other])), { mode: 0o600 });
       renameSync(`${file}.new`, file);
       known = { good: next, other };

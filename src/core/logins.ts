@@ -5,29 +5,30 @@ import { createHmac } from "node:crypto";
 import { isLocal } from "./models.ts";
 import type { Facts } from "./guest.ts";
 import { visible } from "./rules.ts";
+import { part, tr } from "../text/index.ts";
 
 /** `sites`: exact origins such as https://example.com. `ref`: where the store finds it. `has`: which parts are filled in there, as far as known. Never holds a secret. */
 export type Login = { id: string; name: string; sites: string[]; source: "1password" | "keychain"; ref: string; vault?: string; has?: Part[] };
 export type Part = "user" | "password" | "code";
 export const PARTS: Part[] = ["user", "password", "code"];
-export const PART_NAMES: Record<Part, string> = { user: "user name", password: "password", code: "one-time code" };
+export const PART_NAMES: Record<Part, string> = { user: tr("login.partUser"), password: "password", code: tr("login.partCode") };
 /** Reads one part of one login. */
 export type ReadPart = (l: Login, part: Part, signal: AbortSignal) => Promise<string>;
 
 export function readSite(text: unknown): string {
   let u: URL;
-  try { const t = String(text).trim(); u = new URL(/^[a-z]+:\/\//i.test(t) ? t : `https://${t}`); } catch { throw new Error("The website is not a valid address."); }
-  if (u.username || u.password) throw new Error("The website must not contain a password.");
-  if (u.protocol !== "https:" && !(u.protocol === "http:" && isLocal(u.href))) throw new Error("A saved login works on https:// websites only.");
+  try { const t = String(text).trim(); u = new URL(/^[a-z]+:\/\//i.test(t) ? t : `https://${t}`); } catch { throw new Error(tr("login.notAddress")); }
+  if (u.username || u.password) throw new Error(tr("login.noPassword"));
+  if (u.protocol !== "https:" && !(u.protocol === "http:" && isLocal(u.href))) throw new Error(tr("login.httpsOnly"));
   return u.origin;
 }
 export function readLogin(x: any): Login {
-  const text = (v: unknown, what: string, most: number) => { const t = typeof v === "string" ? v.normalize("NFKC").trim() : ""; if (!t || t.length > most || /[\p{Cc}\p{Cf}]/u.test(t)) throw new Error(`${what} is missing or not valid.`); return t; };
-  if (x?.source !== "1password" && x?.source !== "keychain") throw new Error("Unknown password store.");
-  if (!Array.isArray(x.sites) || !x.sites.length || x.sites.length > 20) throw new Error("Enter at least one website.");
+  const text = (v: unknown, what: string, most: number) => { const t = typeof v === "string" ? v.normalize("NFKC").trim() : ""; if (!t || t.length > most || /[\p{Cc}\p{Cf}]/u.test(t)) throw new Error(tr("login.missing", { what })); return t; };
+  if (x?.source !== "1password" && x?.source !== "keychain") throw new Error(tr("login.unknownStore"));
+  if (!Array.isArray(x.sites) || !x.sites.length || x.sites.length > 20) throw new Error(tr("login.oneSite"));
   // These go to a program as arguments. A leading dash would be read as an option.
-  const ref = (v: unknown, what: string) => { const t = text(v, what, 200); if (t.startsWith("-")) throw new Error(`${what} is not valid.`); return t; };
-  return { id: text(x.id, "The id", 60), name: text(x.name, "The name", 80), sites: [...new Set<string>(x.sites.map(readSite))], source: x.source, ref: ref(x.ref, "The entry"), ...(x.vault ? { vault: ref(x.vault, "The vault") } : {}), ...(Array.isArray(x.has) ? { has: PARTS.filter((p) => x.has.includes(p)) } : {}) };
+  const ref = (v: unknown, what: string) => { const t = text(v, what, 200); if (t.startsWith("-")) throw new Error(tr("login.notValid", { what })); return t; };
+  return { id: text(x.id, tr("login.theId"), 60), name: text(x.name, tr("login.theName"), 80), sites: [...new Set<string>(x.sites.map(readSite))], source: x.source, ref: ref(x.ref, tr("login.theEntry")), ...(x.vault ? { vault: ref(x.vault, tr("login.theVault")) } : {}), ...(Array.isArray(x.has) ? { has: PARTS.filter((p) => x.has.includes(p)) } : {}) };
 }
 export const siteOf = (address: string) => { try { return new URL(address).origin; } catch { return ""; } };
 /** The logins that belong to this page, with the names of their parts and never the values. The models learn of no others. */
@@ -35,16 +36,16 @@ export const loginsAt = (all: Login[], page: string) => all.filter((l) => l.site
 /** The login for a field, or why it must not go there. */
 export function matchLogin(all: Login[], name: string, f: Facts): Login | string {
   const l = all.find((x) => x.name === name && x.sites.includes(siteOf(f.page)));
-  if (!l) return "there is no saved login with this name for this website";
-  if (f.submits_to && !l.sites.includes(siteOf(f.submits_to))) return `the form sends to ${siteOf(f.submits_to) || "an unknown address"}, which does not belong to this login`;
-  if (!PARTS.includes(f.choice as Part)) return "it is not clear which part of the login belongs here";
+  if (!l) return tr("login.noSaved");
+  if (f.submits_to && !l.sites.includes(siteOf(f.submits_to))) return tr("login.sendsTo", { to: siteOf(f.submits_to) || part(tr("login.unknownAddress")) });
+  if (!PARTS.includes(f.choice as Part)) return tr("login.unclearPart");
   return l;
 }
 
 /** A Keychain login after the person changed it. What they left empty stays as it was. */
 export function edited(old: Record<Part, string>, typed: Record<Part, string>, dropCode: boolean): Record<Part, string> {
   const next = { user: typed.user || old.user || "", password: typed.password || old.password || "", code: typed.code || (dropCode ? "" : old.code || "") };
-  if (!next.user && !next.password) throw new Error("Enter a user name or a password.");
+  if (!next.user && !next.password) throw new Error(tr("login.enterOne"));
   return next;
 }
 /** The six digits of an authenticator app, from its setup key or otpauth:// address. */
@@ -52,7 +53,7 @@ export function oneTimeCode(setup: string, now = Date.now()): string {
   let key = setup, digits = 6, period = 30, hash = "sha1";
   if (/^otpauth:/i.test(setup)) { const q = new URL(setup).searchParams; key = q.get("secret") ?? ""; digits = Number(q.get("digits") ?? 6); period = Number(q.get("period") ?? 30); hash = (q.get("algorithm") ?? "sha1").toLowerCase(); }
   key = key.toUpperCase().replace(/[\s=-]/g, "");
-  if (!/^[A-Z2-7]{8,}$/.test(key) || ![6, 7, 8].includes(digits) || !(period >= 10 && period <= 120) || !["sha1", "sha256", "sha512"].includes(hash)) throw new Error("The setup key for one-time codes is not valid.");
+  if (!/^[A-Z2-7]{8,}$/.test(key) || ![6, 7, 8].includes(digits) || !(period >= 10 && period <= 120) || !["sha1", "sha256", "sha512"].includes(hash)) throw new Error(tr("login.badSetupKey"));
   const bits = [...key].map((c) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c).toString(2).padStart(5, "0")).join("");
   const counter = Buffer.alloc(8); counter.writeBigUInt64BE(BigInt(Math.floor(now / 1000 / period)));
   const mac = createHmac(hash, Buffer.from(bits.match(/.{8}/g)!.map((b) => parseInt(b, 2)))).update(counter).digest(), at = mac.at(-1)! & 15;

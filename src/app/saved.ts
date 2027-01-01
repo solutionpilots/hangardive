@@ -7,6 +7,7 @@ import { readMode, type Mode } from "../core/rules.ts";
 import { CALLS } from "../core/work.ts";
 import { fitModels, FOLDERS, readInstructions, readNewSites, readWorkspace, type Workspace } from "../core/workspaces.ts";
 import { NO_VOICE, readVoice, type VoiceChoice } from "../core/voice.ts";
+import { tr } from "../text/index.ts";
 
 export type Stored = { url: string; data: string };     // a key belongs to one server and is not sent to another
 /** Everything besides models. `token`: a service account of 1Password, encrypted, if the person uses one. `clients`: programs that may hand over jobs, each with the models, the reach of the browser and the folders the person agreed to; `all`: also where everything is allowed.
@@ -52,39 +53,39 @@ export function readSaved(text: string): { settings: Settings; keys: Record<stri
   /** Files from before 0.3 have none of these, later ones have all. */
   const newer = [m.base, m.spaces, m.links, m.opened].some((v) => v !== undefined);
   const later = <T>(list: unknown, what: string, read: (e: any) => T) => (list === undefined ? [] : each(list, what, read));
-  const base = (b: any): Base => { let instructions = ""; try { instructions = readInstructions(b?.instructions); } catch { lost.add("the instructions for every job"); } if (newer && typeof b?.stay !== "boolean") lost.add("whether sign-ins are kept"); return { instructions, stay: b?.stay === true, remember: b?.remember === true, hide: b?.hide !== false, ...readNewSites(b, (what) => lost.add(what)), folders: readFolders(b?.folders, () => lost.add(FOLDERS)) }; };
+  const base = (b: any): Base => { let instructions = ""; try { instructions = readInstructions(b?.instructions); } catch { lost.add(tr("saved.instructions")); } if (newer && typeof b?.stay !== "boolean") lost.add(tr("saved.signIns")); return { instructions, stay: b?.stay === true, remember: b?.remember === true, hide: b?.hide !== false, ...readNewSites(b, (what) => lost.add(what)), folders: readFolders(b?.folders, () => lost.add(FOLDERS)) }; };
   const text1 = (...v: unknown[]) => { if (!v.every((t) => typeof t === "string")) throw new Error("not valid"); };
   let settings = DEFAULTS; try { settings = readSettings(x?.settings); } catch {
-    lost.add("the providers and the chosen models"); const seen = new Set<string>();
+    lost.add(tr("saved.providers")); const seen = new Set<string>();
     // One bad provider takes neither the others with it nor what was chosen from them.
     const good = (Array.isArray(x?.settings?.providers) ? x.settings.providers : []).flatMap((p: unknown) => { try { const r = readProvider(p); return seen.has(r.id) || seen.size > 29 ? [] : (seen.add(r.id), [r]); } catch { return []; } });
     if (good.length) settings = readSettings({ ...x.settings, providers: good });
   }
-  const keys = Object.fromEntries(each(x?.keys === undefined ? undefined : Object.entries(x.keys ?? {}), "saved API keys", ([id, k]) => { text1(k?.url, k?.data); return [id, k as Stored]; }));
+  const keys = Object.fromEntries(each(x?.keys === undefined ? undefined : Object.entries(x.keys ?? {}), tr("saved.apiKeys"), ([id, k]) => { text1(k?.url, k?.data); return [id, k as Stored]; }));
   const more: More = {
     // Unreadable is narrow. Every version has saved this choice, so a missing one is damage, too.
     browser: readReach(m.browser),
-    logins: each(m.logins, "saved logins", readLogin), words: readWords(each(m.words, "your own words that always ask", (w) => { text1(w); return w; })),
-    clients: each(m.clients, "programs that may hand over jobs", (c) => { text1(c?.name, c?.agreed); return c; }), token: typeof m.token === "string" ? m.token : "", mode: readMode(m.mode),
-    released: each(m.released, "which logins are released", (r) => { text1(r?.id, r?.data); return r; }),
-    base: base(m.base), spaces: later(m.spaces, "workspaces", (w) => fitModels(readWorkspace(w, (what) => lost.add(what)), settings.providers)).filter((w, i, all) => { const first = all.findIndex((o) => o.id === w.id || o.name.toLowerCase() === w.name.toLowerCase()) === i; if (!first) lost.add("workspaces"); return first; }),
-    links: later(m.links, "connected programs", (l) => { text1(l?.id, l?.program, l?.hash); return { id: l.id, program: l.program, hash: l.hash }; }),
-    opened: later(m.opened, "which logins are released", (r) => { text1(r?.id, r?.data); return { id: r.id, data: r.data }; }),
+    logins: each(m.logins, tr("saved.logins"), readLogin), words: readWords(each(m.words, tr("saved.words"), (w) => { text1(w); return w; })),
+    clients: each(m.clients, tr("saved.programs"), (c) => { text1(c?.name, c?.agreed); return c; }), token: typeof m.token === "string" ? m.token : "", mode: readMode(m.mode),
+    released: each(m.released, tr("saved.released"), (r) => { text1(r?.id, r?.data); return r; }),
+    base: base(m.base), spaces: later(m.spaces, tr("saved.spaces"), (w) => fitModels(readWorkspace(w, (what) => lost.add(what)), settings.providers)).filter((w, i, all) => { const first = all.findIndex((o) => o.id === w.id || o.name.toLowerCase() === w.name.toLowerCase()) === i; if (!first) lost.add(tr("saved.spaces")); return first; }),
+    links: later(m.links, tr("saved.connected"), (l) => { text1(l?.id, l?.program, l?.hash); return { id: l.id, program: l.program, hash: l.hash }; }),
+    opened: later(m.opened, tr("saved.released"), (r) => { text1(r?.id, r?.data); return { id: r.id, data: r.data }; }),
     calls: readCalls(m.calls) ?? CALLS, money: readMoney(m.money),
-    prices: Object.fromEntries(each(m.prices === undefined ? undefined : Array.isArray(m.prices) ? null : Object.entries(m.prices ?? {}), "the prices you entered", ([k, v]) => { const at = readPrice(v); if (!at) throw new Error("not a price"); return [k as string, at] as const; })),
+    prices: Object.fromEntries(each(m.prices === undefined ? undefined : Array.isArray(m.prices) ? null : Object.entries(m.prices ?? {}), tr("saved.prices"), ([k, v]) => { const at = readPrice(v); if (!at) throw new Error("not a price"); return [k as string, at] as const; })),
     updates: m.updates !== false, offer: m.offer !== false, panel: m.panel !== false, keep: m.keep === true, voice: readVoice(m.voice),
   };
-  if (newer && m.spaces === undefined) lost.add("workspaces");
-  if (m.calls !== undefined && readCalls(m.calls) === null) lost.add("the limit of model calls");
-  if (m.money !== undefined && m.money !== null && readMoney(m.money) === null) lost.add("the limit in money");
-  if (m.token === undefined ? cut : typeof m.token !== "string") lost.add("the access to 1Password");
-  if (!forBrowser(m.browser?.mode)) lost.add("what the browser reaches");
-  if (m.mode === undefined ? cut : m.mode !== more.mode) lost.add("how much jobs ask");
-  if (newer && m.mode === undefined) lost.add("how much jobs ask");
-  if (newer && m.words === undefined) lost.add("your own words that always ask");
-  if (cut) lost.add("whatever stood at the end of the file");
-  if (m.updates !== undefined && typeof m.updates !== "boolean") lost.add("whether the app updates itself");
-  if (m.keep !== undefined && typeof m.keep !== "boolean") lost.add("whether the page of an answer stays open");
+  if (newer && m.spaces === undefined) lost.add(tr("saved.spaces"));
+  if (m.calls !== undefined && readCalls(m.calls) === null) lost.add(tr("saved.calls"));
+  if (m.money !== undefined && m.money !== null && readMoney(m.money) === null) lost.add(tr("saved.money"));
+  if (m.token === undefined ? cut : typeof m.token !== "string") lost.add(tr("saved.access"));
+  if (!forBrowser(m.browser?.mode)) lost.add(tr("saved.reaches"));
+  if (m.mode === undefined ? cut : m.mode !== more.mode) lost.add(tr("saved.mode"));
+  if (newer && m.mode === undefined) lost.add(tr("saved.mode"));
+  if (newer && m.words === undefined) lost.add(tr("saved.words"));
+  if (cut) lost.add(tr("saved.tail"));
+  if (m.updates !== undefined && typeof m.updates !== "boolean") lost.add(tr("saved.updates"));
+  if (m.keep !== undefined && typeof m.keep !== "boolean") lost.add(tr("saved.keep"));
   if (lost.size) { more.mode = "ask"; for (const w of more.spaces) w.mode = "ask"; }
   return { settings, keys, more, lost: [...lost] };
 }

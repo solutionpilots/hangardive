@@ -8,37 +8,38 @@ import { cell, COMPOSED, composes, differs, find, hasPassword, judgeStep, keepsP
 import { elsewhere, GRACE, keyed, KEYS, LOOKS, readControls, readKeyboard, tellControls, tooLate } from "./controls.ts";
 import { RULE, typable, Work } from "./work.ts";
 import { CONTINUE } from "./models.ts";
+import { joined, part as along, tr } from "../text/index.ts";
 
 const MISSES = 5;                                          // steps in a row that could not happen. After that the person is asked for help
-const PARTLY = "The screen size changed in the middle of it. Look in the picture what it did, and do only what is missing.";
+const PARTLY = tr("desktop.partly");
 /** Logins belong to websites, and nothing on a picture proves which one it shows. So the agent never gets one here. */
-export const SIGN_IN = "The agent cannot sign in on a machine, so please take over and do that yourself.";
-const RESIZED = "The screen size changed.";      // also the words of the helper program
-const OUTSIDE = "The agent's step is outside the screen.";
+export const SIGN_IN = tr("desktop.signIn");
+const RESIZED = tr("desktop.resized");      // also the words of the helper program
+const OUTSIDE = tr("desktop.outside");
 /** Why every step on a connected computer is asked about, in the words of the question. */
-export const REAL = "This is a real computer, and nothing here can be undone by HangarDive";
+export const REAL = tr("desktop.real");
 const US = /^[ -~\n\t]*$/;                                // what a US keyboard has
-const ONLY_US = "a connected computer takes only the characters of a US keyboard";
+const ONLY_US = tr("desktop.onlyUs");
 /** A turn of the wheel in words. */
-const turned = (dx: number, dy: number) => [dy && `${dy > 0 ? "down" : "up"} ${Math.abs(dy)}`, dx && `${dx > 0 ? "right" : "left"} ${Math.abs(dx)}`].filter(Boolean).join(", ") || "nowhere";
-const LOOK = "The connection is back. This is how the screen looks now. Check it, then continue.";
+const turned = (dx: number, dy: number) => joined([dy ? tr(dy > 0 ? "desktop.down" : "desktop.up", { n: Math.abs(dy) }) : "", dx ? tr(dx > 0 ? "desktop.right" : "desktop.left", { n: Math.abs(dx) }) : ""].filter(Boolean), ", ") || tr("desktop.nowhere");
+const LOOK = tr("desktop.look");
 const wait = (ms: number, signal?: AbortSignal) => new Promise<void>((r) => { const done = () => { clearTimeout(t); signal?.removeEventListener("abort", done); r(); }, t = setTimeout(done, ms); signal?.addEventListener("abort", done); });
-const nobodyKnows = (did: string) => `Nobody knows whether this step arrived: ${did}. Please take over, check what it did, and give back.`;
-const retry = (e: Error) => `${e.message} Continue tries again.`;
+const nobodyKnows = (did: string) => tr("desktop.nobodyKnows", { step: along(did) });
+const retry = (e: Error) => tr("desktop.retry", { why: along(e.message) });
 const short = (t: string, n = 80) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
 /** How long each part of a step took, for whoever measures it: event "time". */
 export type Times = { step: string; read: number; check: number; again: number; input: number };
 
 function told(s: Step, l: Looked): string {
-  const act = s.act!, name = l.facts.label ? `“${short(l.facts.label)}”` : s.at ? `the place ${s.at.join(", ")}` : "";
+  const act = s.act!, name = l.facts.label ? tr("text.quoted", { t: short(l.facts.label) }) : s.at ? tr("screen.place", { at: s.at.join(", ") }) : "";
   switch (act.do) {
-    case "type": return `Typed “${short(l.facts.secret ? "•••" : act.text, 60)}”${name ? ` into ${name}` : ""}`;
-    case "enter": return "Pressed Enter";
-    case "press": return `Pressed ${act.text}${name ? ` (${short(l.facts.label.split(";")[0].toLowerCase())})` : ""}`;
-    case "scroll": return `Scrolled ${act.text}${name ? ` at ${name}` : ""}`;
-    case "move": return `Moved the pointer to ${name}`;
-    case "drag": return act.text ? `Dragged ${name} to “${short(act.text)}”` : `Held the mouse button on ${name}`;
-    default: return `${s.button === "right" ? "Right-clicked" : ["", "Clicked", "Double-clicked", "Triple-clicked"][s.count ?? 1]} ${name}`;
+    case "type": return tr(name ? "desktop.typedInto" : "desktop.typed", { text: short(l.facts.secret ? "•••" : act.text, 60), name: along(name) });
+    case "enter": return tr("desktop.pressedEnter");
+    case "press": return tr(name ? "desktop.pressedAt" : "desktop.pressed", { keys: act.text, label: along(short(l.facts.label.split(";")[0].toLowerCase())) });
+    case "scroll": return tr(name ? "desktop.scrolledAt" : "desktop.scrolled", { how: along(act.text), name: along(name) });
+    case "move": return tr("desktop.movedTo", { name: along(name) });
+    case "drag": return act.text ? tr("desktop.dragged", { name: along(name), to: along(short(act.text)) }) : tr("desktop.held", { name: along(name) });
+    default: return tr(s.button === "right" ? "desktop.rightClicked" : ["", "desktop.clicked", "desktop.doubleClicked", "desktop.tripleClicked"][s.count ?? 1]!, { name: along(name) });
   }
 }
 
@@ -94,7 +95,7 @@ export class DesktopJob extends Work {
       this.state.real = true; this.state.mode = "ask"; this.machine.link.dropped((why) => this.dropped(why));
       const { frame } = this.machine; this.machine = { ...this.machine, frame: async (o) => { const p = await frame(o); this.newest = Math.max(this.newest, p.seq); return p; } };
     }
-    this.lost = this.gone.then((why) => new Error(why === "shutdown" ? "The machine was shut down." : why || "The machine ended."));
+    this.lost = this.gone.then((why) => new Error(why === "shutdown" ? tr("desktop.shutDown") : why || tr("desktop.ended")));
     void this.lost.then(() => this.ended.abort());
     this.finished = this.main();
   }
@@ -102,7 +103,7 @@ export class DesktopJob extends Work {
   private unanswered(e: Error, takes: number): string {
     if (!(e instanceof Silent) || this.offline || this.over) throw e;
     if (this.leaving && this.going && !this.half) {
-      this.half = nobodyKnows(this.going); this.jot("step", `Nobody knows whether all of this happened: ${this.going}`, this.by);
+      this.half = nobodyKnows(this.going); this.jot("step", tr("desktop.unknownAll", { steps: along(this.going) }), this.by);
       this.settle(this.forPerson(this.going)); void this.keepStep("");      // written down, too: the app may end before the person has looked
     }
     if (takes === this.takes) this.pause(retry(e)); return "stopped";
@@ -123,16 +124,17 @@ export class DesktopJob extends Work {
   private dropped(why: string) {
     if (this.over) return; this.cuts++;
     if (this.offline) { this.offline = why; return; }      // while it was coming back
-    this.offline = why; this.round++; if (this.state.status === "open") return this.stop("", "HangarDive, because the connection was lost");
+    this.offline = why; this.round++; if (this.state.status === "open") return this.stop("", tr("desktop.connectionLost"));
     if (this.state.status === "starting") return;          // the next picture fails, and the job with it
     const { flying } = this, open = [...this.open().filter((u) => !flying || u.step !== this.nth).map((u) => u.did), ...(flying ? [flying] : [])], more = open.length - 5;
     if (open.length && !this.half) {
-      this.half = nobodyKnows(this.going = `${more > 0 ? `${more} step${more > 1 ? "s" : ""} before, then: ` : ""}${open.slice(-5).join(", then: ")}`);
+      const last = { join: open.slice(-5).map(along), by: along(tr("desktop.then")) };
+      this.half = nobodyKnows(this.going = more > 0 ? tr("desktop.stepsBefore", { n: more, steps: last }) : open.length > 1 ? tr("text.join", { all: last }) : open.join(""));
       this.settle(this.forPerson(this.going)); void this.keepStep("");      // written down, too: the app may end before the person has looked
     }
-    const notice = `${why} The computer keeps running. Continue connects again.`;
+    const notice = tr("desktop.keepsRunning", { why: along(why) });
     if (this.back) {
-      if (this.waits) this.newTurn("the job was paused");    // a step that waits at a limit was planned for the screen of before
+      if (this.waits) this.newTurn(tr("work.paused"));    // a step that waits at a limit was planned for the screen of before
       this.typed = []; this.held = null; this.letGo(); this.jot("control", `Paused: ${notice}`); return this.set({ status: "paused", ask: null, help: "", notice, pause: ++this.pauses });
     }
     if (this.wanted === "takeover") this.wanted = null;    // there is nothing to take over any more
@@ -143,12 +145,12 @@ export class DesktopJob extends Work {
   /** Connects again and shows the screen. The job stays paused: the person looks first. */
   private async reconnect(): Promise<boolean> {
     if (this.linking) return false;
-    this.linking = true; this.set({ notice: "Connecting again…" });
+    this.linking = true; this.set({ notice: tr("desktop.connecting") });
     try {
       await this.machine.link!.again(); const { cuts } = this, p = await this.machine.frame(); if (this.over) return false;
       if (cuts !== this.cuts) throw new Error(this.offline);
-      this.offline = ""; this.unseen = []; this.backAt = performance.now(); this.size = p; this.show(p, null); this.jot("control", "Connected again"); this.set({ notice: LOOK, pause: ++this.pauses }); return true;
-    } catch (e) { this.offline = (e as Error).message; if (!this.over) this.set({ notice: `${this.offline} Continue tries again.` }); return false; }
+      this.offline = ""; this.unseen = []; this.backAt = performance.now(); this.size = p; this.show(p, null); this.jot("control", tr("desktop.connected")); this.set({ notice: LOOK, pause: ++this.pauses }); return true;
+    } catch (e) { this.offline = (e as Error).message; if (!this.over) this.set({ notice: tr("desktop.retry", { why: along(this.offline) }) }); return false; }
     finally { this.linking = false; }
   }
   /** Until the screen is back, Continue only connects. A second click right after the first one is not meant for what is seen by then. */
@@ -206,7 +208,7 @@ export class DesktopJob extends Work {
       const again = known !== this.takes; known = this.takes; this.misses = 0; this.stuck = "";
       const p: Picture = await this.orLost(this.machine.frame()); this.size = p; this.brain.look(p);
       if (this.over) break; if (known !== this.takes) continue;
-      const end = await this.orLost(this.brain.run([this.state.title, ...this.state.added.map((t) => `Added later: ${t}`)].join("\n"), again ? this.done() : []));
+      const end = await this.orLost(this.brain.run([this.state.title, ...this.state.added.map((t) => tr("desktop.addedLater", { text: t }))].join("\n"), again ? this.done() : []));
       await this.orLost(this.doing);                       // a click that has left is waited for
       if (this.over) break;
       if (this.refused) return { result: "refused" };
@@ -216,8 +218,8 @@ export class DesktopJob extends Work {
       if (end.how === "halted") { known = -1; continue; }  // paused and gone on again while a step was on its way
       // The model could not be asked. The machine stays: the person goes on later, perhaps with another model.
       if (end.how === "unanswered") { this.pause(`${end.text} ${CONTINUE}`); known = -1; continue; }
-      if (end.how === "done") { this.set({ answer: end.text.trim().slice(0, 4000) || "The agent says it is finished, but gave no answer." }); if (await this.stay()) continue; return { result: "done" }; }
-      await this.askForHelp(end.how === "asked" ? /^\W*sign[ -]?in\W*$/i.test(end.text) ? SIGN_IN : end.text.slice(0, 300) || "The agent needs you." : short(`The agent stopped: ${end.text || "it does not know how to go on"}`, 300)); known = -1;
+      if (end.how === "done") { this.set({ answer: end.text.trim().slice(0, 4000) || tr("engine.noAnswerGiven") }); if (await this.stay()) continue; return { result: "done" }; }
+      await this.askForHelp(end.how === "asked" ? /^\W*sign[ -]?in\W*$/i.test(end.text) ? SIGN_IN : end.text.slice(0, 300) || tr("desktop.needsYou") : end.text ? short(tr("desktop.agentStopped", { why: end.text }), 300) : tr("desktop.agentStoppedUnknown")); known = -1;
      } catch (e) {                                         // only the connection is gone, or an answer: paused. An answer that was missing before the person did something is no reason any more
       const silent = e instanceof Silent; if (!this.offline && !silent || this.over) throw e; await this.orLost(this.doing);
       if (!this.back && !this.wanted && (this.offline || known === this.takes)) this.pause(this.offline || retry(e as Error)); known = -1;
@@ -237,7 +239,7 @@ export class DesktopJob extends Work {
     const t = performance.now(), over = beside.then(() => wait(GRACE), () => {}).then(() => "late" as const), said = await Promise.race([this.machine.controls(what, ms).catch(() => null), over]);
     if (said === undefined) { this.late = Infinity; return null; }      // not a machine that could say it
     const late = said === "late" || said === null && performance.now() - t >= ms - 20 || !!said && tooLate(said);
-    if ((late || said === null) && !this.mute) { this.mute = true; this.jot("control", "The machine did not say which controls are on its screen. Then only the picture counts"); }
+    if ((late || said === null) && !this.mute) { this.mute = true; this.jot("control", tr("desktop.noControls")); }
     this.late = late ? this.late + 1 : 0; return late ? null : said;
   }
   private late = 0; private mute = false;
@@ -267,7 +269,7 @@ export class DesktopJob extends Work {
     if (typeof s === "string") return this.miss(s);
     if (this.real && s.events.filter((e) => e.t === "key" && e.down && !MODIFIERS.includes(e.key)).length > 1) return this.miss("Only one key at a time can be pressed here, with ctrl, alt, shift or super.");
     // On a real computer each Enter and each Tab is a step of its own: it can send something, or lead to another field.
-    if (this.real && s.act?.do === "type" && /[\n\t]/.test(s.act.text)) { const c = COMPOSED.exec(s.act.text); return c ? this.miss(`“${c[0]}” cannot be typed here: ${ONLY_US}.`) : this.each(s.act.text.split(/([\n\t])/).filter(Boolean).map((t) => (t === "\n" ? "press enter" : t === "\t" ? "press tab" : `type "${t.replace(/["\\]/g, "\\$&")}"`)), gone); }
+    if (this.real && s.act?.do === "type" && /[\n\t]/.test(s.act.text)) { const c = COMPOSED.exec(s.act.text); return c ? this.miss(tr("desktop.cannotType", { text: c[0], why: along(ONLY_US) })) : this.each(s.act.text.split(/([\n\t])/).filter(Boolean).map((t) => (t === "\n" ? "press enter" : t === "\t" ? "press tab" : `type "${t.replace(/["\\]/g, "\\$&")}"`)), gone); }
     if (s.ms) await this.rest(s.ms, gone);
     if (s.look) { this.old = null; const p = await this.rest(800, gone, 250), read = this.text(p), [words, said] = await Promise.all([read, this.says("look", LOOKS, read)]); this.brain.look(p, words, tellControls(readControls(said), words)); }
     if (s.expect) {
@@ -281,7 +283,7 @@ export class DesktopJob extends Work {
     }
     // On a real computer also what only moves the pointer or the view is a step of its own that asks.
     if (this.real && !s.act && s.events[0] && "x" in s.events[0]) { const e = s.events[0]; s = { ...s, act: e.t === "wheel" ? { do: "scroll", text: turned(e.dx, e.dy) } : { do: "move", text: "" }, at: [e.x, e.y], button: "left", count: 1 }; }
-    if (!s.act) { const e = s.events[0]; if (gone()) return "stopped"; if (e && "x" in e && !this.inside([e.x, e.y])) return this.miss(OUTSIDE); if (e && !await this.out(s.events, this.size)) { this.size = await this.machine.frame(); return this.unsent("Moved the pointer or the wheel", false); } if (gone()) this.letLoose(); return ""; }
+    if (!s.act) { const e = s.events[0]; if (gone()) return "stopped"; if (e && "x" in e && !this.inside([e.x, e.y])) return this.miss(OUTSIDE); if (e && !await this.out(s.events, this.size)) { this.size = await this.machine.frame(); return this.unsent(tr("desktop.pointer"), false); } if (gone()) this.letLoose(); return ""; }
 
     const t0 = performance.now(), writing = s.act.do === "type", idle = async (p: Picture) => { const t = terminal(await this.text(p)); return !t?.line || t.secret; };
     // Right after a key the picture may still show how it was before: a check needs to see where the text goes.
@@ -289,12 +291,12 @@ export class DesktopJob extends Work {
     const before = this.ran && writing ? await this.rest(1500, gone, 60, idle) : performance.now() - this.tapped < 250 && !SHOWS.test(s.keys ?? "") ? await this.rest(250, gone, 60) : await this.machine.frame(), text = keyed(s), read = this.text(before), keys = text === null ? null : this.keyboard(this.focus.clicked, read), seen = await read; let byPlace = !!s.at; this.size = before;
     const way = s.name && s.count === 1 && s.button === "left" ? cell(seen, s.name) : null; if (way) return this.each(way, gone);
     if (s.name) { const at = find(seen, s.name, s.at), place = typeof at === "string" ? s.at : at; if (!place) return this.stale(String(at)); byPlace = typeof at === "string"; s = placed(s, place); }      // with both, the words come first and the place helps out
-    if (on && byPlace && s.at && on.seq !== before.seq && (await this.reader.changed(on.jpeg, before.jpeg, { x: s.at[0] - 60, y: s.at[1] - 18, w: 120, h: 36 })).columns > 4) return this.stale("this place looks different by now");
+    if (on && byPlace && s.at && on.seq !== before.seq && (await this.reader.changed(on.jpeg, before.jpeg, { x: s.at[0] - 60, y: s.at[1] - 18, w: 120, h: 36 })).columns > 4) return this.stale(tr("desktop.looksDifferent"));
     const l = look(s, seen, this.focus, this.behind); if (!l.facts.dialog) this.behind = seen; l.busy = this.ran && writing && !await idle(before); const at = keys && await this.keyboardFor(text!, this.focus, keys), fills = l.writes || text !== null && s.act!.do !== "enter" && !/^((ctrl|shift|alt)\+)*enter$/.test(s.keys ?? ""), t1 = performance.now();
     if (gone()) return "stopped";
     if (![s.at, s.to].every((p) => !p || this.inside(p))) return this.miss(OUTSIDE);
     if (l.writes && l.facts.secret || fills && at?.secret) { this.stuck = SIGN_IN; this.brain.halt(); return "stopped"; }
-    const missing = s.act?.do === "type" ? COMPOSED.exec(s.act.text) : null, refuses = missing && (this.real ? ONLY_US : composes(seen)); if (refuses) return this.miss(`“${missing[0]}” cannot be typed here: ${refuses}.`);
+    const missing = s.act?.do === "type" ? COMPOSED.exec(s.act.text) : null, refuses = missing && (this.real ? ONLY_US : composes(seen)); if (refuses) return this.miss(tr("desktop.cannotType", { text: missing[0], why: along(refuses) }));
     const free = l.free && !this.real && (this.state.mode !== "ask" || /^page(up|down)$/.test(s.keys!));
     this.by = free ? RULE : ""; let onDisk = false;          // the step is written down as on its way
     try {
@@ -316,14 +318,14 @@ export class DesktopJob extends Work {
         // The check can take long, and the person longer.
         const then = at && await this.keyboardFor(text!);
         if (fills && then?.secret && !gone()) { this.stuck = SIGN_IN; this.brain.halt(); return "stopped"; }
-        if (then?.why && !(at?.why && then.at === at.at)) return this.miss(`The screen changed after the check. ${then.why}.`);
+        if (then?.why && !(at?.why && then.at === at.at)) return this.miss(tr("desktop.changedAfter", { why: along(then.why) }));
         const now = await this.machine.frame();
         if (now.width !== before.width || now.height !== before.height) return this.miss(RESIZED);
-        const other = await this.other(before, seen, now, s); if (other) return this.miss(`The screen changed after the check: ${other}.`);
-        if (now.seq !== before.seq && await this.changed(before, now, s, l.box)) return this.miss("The screen keeps changing while the agent works.");
+        const other = await this.other(before, seen, now, s); if (other) return this.miss(tr("desktop.changedAfterAs", { why: along(other) }));
+        if (now.seq !== before.seq && await this.changed(before, now, s, l.box)) return this.miss(tr("desktop.keepsChanging"));
       }
       if (this.over || takes !== this.takes || this.wanted) return "stopped";
-      if (this.recalled) return this.miss("The approvals keep changing.");      // one was taken back: it is asked for again
+      if (this.recalled) return this.miss(tr("desktop.approvalsChanging"));      // one was taken back: it is asked for again
       const t3 = performance.now(); this.sent = before.seq; this.old = seen;
       if (s.act!.do === "type") { this.going = told(s, l); const why = await this.write(s.act!.text, before, seen, s, gone, !!l.term, unsent, risky); if (why) return why; }
       else {
@@ -332,8 +334,8 @@ export class DesktopJob extends Work {
           if (this.real) this.going = `Began: ${told(s, l)}`;
           if (!await this.out([events[0]], before)) return unsent(); events = events.slice(1);
           const other = await this.other(before, seen, await this.machine.frame(), s);
-          if (gone()) return "stopped"; if (other) return this.miss(`The screen changed before the click: ${other}.`);
-          if (this.recalled) return this.miss("The approvals keep changing.");
+          if (gone()) return "stopped"; if (other) return this.miss(tr("desktop.changedBefore", { why: along(other) }));
+          if (this.recalled) return this.miss(tr("desktop.approvalsChanging"));
         }
         this.going = told(s, l); if (!await this.out(events, before)) return unsent();
         this.echo = s.act!.do === "enter" && this.focus.typed ? written(seen, this.focus.typed) : [];
@@ -351,18 +353,18 @@ export class DesktopJob extends Work {
   /** A line end is the Enter key, and a program can answer it, or the text before it, with a window. So the screen is looked at again before every Enter, and before the text after it. */
   private async write(text: string, before: Picture, seen: Seen, s: Step, gone: () => boolean, term: boolean, unsent: () => string, risky: boolean): Promise<string> {
     let sent = "", last = before, i = 0;
-    const stop = (why: string) => { if (!this.over) this.leaving = false; if (sent) { const n = sent.split("\n").length - 1; this.note(`Typed “${short(sent, 60)}”${n ? `, with Enter${n > 1 ? ` ${n} times` : ""}` : ""}, and not the rest`, { by: this.by }); this.focus = { ...this.focus, typed: sent.slice(sent.lastIndexOf("\n") + 1) }; } return why; };
-    const cut = (why: string) => stop(this.miss(`“${short(sent, 60)}” was typed, and not the rest. ${why}`, CUT));
+    const stop = (why: string) => { if (!this.over) this.leaving = false; if (sent) { const n = sent.split("\n").length - 1; this.note(tr(n ? "desktop.typedRestEnter" : "desktop.typedRest", { n, text: short(sent, 60) }), { by: this.by }); this.focus = { ...this.focus, typed: sent.slice(sent.lastIndexOf("\n") + 1) }; } return why; };
+    const cut = (why: string) => stop(this.miss(tr("desktop.wasTyped", { text: short(sent, 60), why: along(why) }), CUT));
     const parts = text.split(/(\n)/).filter(Boolean);
     for (const part of parts) {
       if (i) {                                             // a field that completes words also swallows an Enter that comes too fast
         await wait(i === parts.length - 1 ? 150 : 60);
         const fresh = async (p: Picture) => { const t = terminal(await this.text(p)); return !!t && (t.secret || t.line === ""); }, now = term && part !== "\n" ? await this.rest(1500, gone, 60, fresh) : await this.machine.frame(), much = now.seq !== last.seq && (await this.reader.changed(last.jpeg, now.jpeg, { x: 0, y: 0, w: 1, h: 1 })).all > 0.002;       // less than any window
-        const other = term && part !== "\n" ? await fresh(now) ? "" : "the command is still running" : much || term || i === parts.length - 1 ? await this.other(before, seen, now, { ...s, at: undefined, to: undefined }, sent) : ""; last = now;
+        const other = term && part !== "\n" ? await fresh(now) ? "" : tr("desktop.running") : much || term || i === parts.length - 1 ? await this.other(before, seen, now, { ...s, at: undefined, to: undefined }, sent) : ""; last = now;
         const enter = part === "\n" && i === parts.length - 1, words = term || enter ? await this.text(now) : null;
         if (gone()) return stop("stopped"); if (term && words && terminal(words)?.secret) { this.stuck = SIGN_IN; this.brain.halt(); return stop("stopped"); }
-        if (this.recalled) return cut("The approvals keep changing.");
-        if (other) return cut(`The screen changed: ${other}.`);
+        if (this.recalled) return cut(tr("desktop.approvalsChanging"));
+        if (other) return cut(tr("desktop.changed", { why: along(other) }));
         if (enter && words) this.echo = written(words, parts[i - 1].trim());
       }
       for (const [n, run] of runs(part).flatMap((r) => (this.machine.controls && this.late < 3 ? r.split(/(?<=\t)/) : [r])).entries()) {
@@ -373,14 +375,14 @@ export class DesktopJob extends Work {
           if (gone()) return stop("stopped"); if (run !== "\n" && secret) { this.stuck = SIGN_IN; this.brain.halt(); return stop("stopped"); }
           if (why) return cut(`${why}.`);
         }
-        if (n && gone()) return stop("stopped"); if (n && this.recalled) return cut("The approvals keep changing.");
+        if (n && gone()) return stop("stopped"); if (n && this.recalled) return cut(tr("desktop.approvalsChanging"));
         if (COMPOSED.test(run)) {
-          const { why, sent: some } = await this.compose(run, async (e) => { const ok = await this.out(e, before); if (ok) this.leaving = true; return ok; }, () => gone() || this.recalled, gone, before), says = `“${run}” cannot be typed here: ${why}.`; if (!this.over) this.leaving = false;
+          const { why, sent: some } = await this.compose(run, async (e) => { const ok = await this.out(e, before); if (ok) this.leaving = true; return ok; }, () => gone() || this.recalled, gone, before), says = tr("desktop.cannotType", { text: run, why: along(why) }); if (!this.over) this.leaving = false;
           if (why && some && !this.over) {                 // the letter is known to be out only in part
-            this.note(`Began to type “${run}”, and did not finish it`, { by: this.by });
-            if (risky) { this.half = `Only a part of a step went out: ${this.going}. It stopped in the middle of “${run}”, and a marked u or its number may stand there: Escape removes it. Please take over, check what the step did, and give back.`; this.brain.halt(); return stop("stopped"); }
+            this.note(tr("desktop.began", { text: run }), { by: this.by });
+            if (risky) { this.half = tr("desktop.onlyPart", { steps: along(this.going), text: run }); this.brain.halt(); return stop("stopped"); }
           }
-          if (why && (gone() || this.over)) return stop("stopped"); if (why === "stopped") return sent ? cut("The approvals keep changing.") : this.miss("The approvals keep changing.");
+          if (why && (gone() || this.over)) return stop("stopped"); if (why === "stopped") return sent ? cut(tr("desktop.approvalsChanging")) : this.miss(tr("desktop.approvalsChanging"));
           if (why) return sent ? cut(says) : this.miss(says, some ? CUT : STALE);
         }
         else if (!await this.out(run === "\n" ? tap("enter") : [{ t: "text", text: run }], before)) return sent && !this.partly ? cut(RESIZED) : unsent();
@@ -415,28 +417,28 @@ export class DesktopJob extends Work {
   /** Types one character that a US keyboard lacks: Ctrl+Shift+U, its number and Space. A program that does not know these keys would take the number for text or shortcuts, and Space for a click. So the number goes out only once the u is on the screen, and Space once the number is there behind it, and neither after another window has opened.
    *  Says why not, or "". `sent`: some of the keys went out. `off`: it is no longer wanted. `left`: also not the rest of it, once the first keys are out. `size`: of the screen the text is meant for. The helper program only looks at it for the pointer. */
   private async compose(c: string, put: (events: HostInput[]) => Promise<boolean>, off: () => boolean, left = off, size?: ScreenSize): Promise<{ why: string; sent: boolean }> {
-    const no = (why: string, sent = false) => ({ why, sent }), p = await this.still(); if (!p) return no("the screen does not stand still, so nobody can see whether it arrives");
+    const no = (why: string, sent = false) => ({ why, sent }), p = await this.still(); if (!p) return no(tr("desktop.notStill"));
     const { width, height } = size ?? p, same = async () => { const now = await this.machine.frame(); return now.width === width && now.height === height; }; if (!await same() || p.width !== width || p.height !== height) return no(RESIZED);
     const seen = await this.text(p), why = composes(seen); if (why) return no(why);
     if (off()) return no("stopped");
     if (!await put(["ctrl", "shift"].reduceRight((inner, key) => [{ t: "key", down: true, key }, ...inner, { t: "key", down: false, key }], tap("u")))) return no(RESIZED);
-    const number = c.codePointAt(0)!.toString(16), after = ". If a marked u is there or comes up later, Escape removes it"; let last = p, marked = p, first: Seen | null = null, near = false;
+    const number = c.codePointAt(0)!.toString(16), after = tr("desktop.markedU"); let last = p, marked = p, first: Seen | null = null, near = false;
     for (let until = performance.now() + 2500; ;) {
       const now = await this.differing(last, Math.min(until - performance.now(), first && !near ? 300 : Infinity), left); if (left()) return no("stopped", true);
       if (!now && first && !near && performance.now() < until) { near = true; if (await this.closer(marked, last, number) && !await this.moved(last, await this.machine.frame())) break; continue; }      // a window may have opened meanwhile
-      if (!now) return no(`the program does not show that it takes it${first ? `, and “${number}” may stand somewhere else now` : ""}${after}`, true);
+      if (!now) return no(tr(first ? "desktop.notTakenMaybe" : "desktop.notTaken", { number, after: along(after) }), true);
       // It may be something else that is new: a window that has just opened would get what follows.
       const read = await this.text(now), moved = async (box: Box) => (await this.reader.changed(p.jpeg, now.jpeg, box)).columns > 4;
-      const other = await this.other(p, seen, now, { events: [] }, "u", false) || (await switched(seen, read, moved) ? "another window is there" : "") || composes(read); if (other) return no(other + after, true);
+      const other = await this.other(p, seen, now, { events: [] }, "u", false) || (await switched(seen, read, moved) ? tr("desktop.anotherWindow") : "") || composes(read); if (other) return no(joined([other, after], ""), true);
       if (left()) return no("stopped", true);
       last = now; near = false;
       if (first) { const u = marked; if (await numbered(read, number, [seen, first], async (box) => (await this.reader.changed(u.jpeg, now.jpeg, box)).columns > 1)) break; continue; }      // the digits come up one by one
       const fits = await same(); if (left()) return no("stopped", true);
-      if (!fits || !await put([{ t: "text", text: number }])) return no(`the screen size changed${after}`, true);
+      if (!fits || !await put([{ t: "text", text: number }])) return no(tr("desktop.sizeChanged", { after: along(after) }), true);
       first = read; marked = now; until = performance.now() + 2500;
     }
     const fits = await same(); if (left()) return no("stopped", true);
-    return fits && await put(tap("space")) ? no("", true) : no(`the screen size changed${after}`, true);
+    return fits && await put(tap("space")) ? no("", true) : no(tr("desktop.sizeChanged", { after: along(after) }), true);
   }
   /** Looks for the number once more, only at the places that have changed since the u: on the whole picture the text recognition leaves out a word now and then. */
   private async closer(u: Picture, d: Picture, number: string): Promise<boolean> {
@@ -453,7 +455,7 @@ export class DesktopJob extends Work {
   /** What is different by now of the screen a step was judged on, or "". A caret costs nothing: the new picture is read only if more than that has moved. */
   private async other(a: Picture, seen: Seen, b: Picture, s: Step, typed = "", named = true): Promise<string> {
     const moved = async (box: Box) => (await this.reader.changed(a.jpeg, b.jpeg, box)).columns > 4;
-    if (a.width !== b.width || a.height !== b.height) return "it has another size";
+    if (a.width !== b.width || a.height !== b.height) return tr("desktop.otherSize");
     if (a.seq === b.seq || !await moved({ x: 0, y: 0, w: a.width, h: a.height })) return "";
     return differs(seen, await this.text(b), [s.at, s.to].filter((p) => !!p), typed, moved, named);
   }
@@ -481,7 +483,7 @@ export class DesktopJob extends Work {
       asked = performance.now();
       const waitMs = Math.max(0, Math.ceil(Math.min(100, left, asked < until ? until - asked : pending ? 100 : 0))); const p = await this.machine.frame({ after: last.seq, waitMs });
       if (p.seq !== last.seq && (await this.reader.changed(last.jpeg, p.jpeg, { x: 0, y: 0, w: 1, h: 1 })).all > 0.003) { still = performance.now(); moved = true; need = 0; }
-      last = p; known = p.at ?? asked; if (asked - known > ANSWER) throw new Silent("The new screen of this computer did not arrive within half a minute.");
+      last = p; known = p.at ?? asked; if (asked - known > ANSWER) throw new Silent(tr("desktop.noNewScreen"));
       await wait(10);
     }
     return last;
@@ -495,16 +497,16 @@ export class DesktopJob extends Work {
   /** After `out` said no. A part that went out may have sent, bought or deleted something, so with a `risky` step the person looks first. */
   private unsent(did: string, risky: boolean) {
     if (!this.partly) return this.miss(RESIZED);
-    this.partly = false; this.note(`Only partly: ${did}. The screen size changed in the middle of it`, { by: this.by });
+    this.partly = false; this.note(tr("desktop.onlyPartly", { step: along(did) }), { by: this.by });
     if (!risky) return this.miss(PARTLY, CUT);
-    this.half = `The screen size changed in the middle of a step, and only a part of it went out: ${did}. Please take over, check what it did, and give back.`;
+    this.half = tr("desktop.partSent", { step: along(did) });
     this.brain.halt(); return "stopped";
   }
   /** The same as `miss`, but the engine may go on without it, so it does not count. */
-  private stale(why: string) { this.jot("step", `A step was not carried out: ${why}`); return `${STALE}: ${why}`; }
+  private stale(why: string) { this.jot("step", tr("desktop.notCarried", { why: along(why) })); return `${STALE}: ${why}`; }
   /** It did not happen, or with `CUT` only partly, and the engine should look again. The reason follows after a colon, for an engine that can use it. */
   private miss(why: string, word = STALE) {
-    if (word !== CUT) this.jot("step", `A step was not carried out: ${why}`);
+    if (word !== CUT) this.jot("step", tr("desktop.notCarried", { why: along(why) }));
     // Its answer goes out first: the engine only counts a picture that is newer.
     if (++this.misses < MISSES) { setTimeout(() => void this.machine.frame().then((p) => this.brain.look(p)).catch(() => {}), 30); return `${word}: ${why}`; }
     this.stuck = why; this.brain.halt(); return "stopped";
@@ -526,7 +528,7 @@ export class DesktopJob extends Work {
     }
   }
 
-  protected unpastable(text: string) { if (this.real) return US.test(text) ? "" : `Nothing was pasted: ${ONLY_US}.`; return TYPES.test(text) ? "" : "This text has characters that cannot be typed on a machine, so nothing was pasted."; }
+  protected unpastable(text: string) { if (this.real) return US.test(text) ? "" : tr("desktop.pasteNone", { why: along(ONLY_US) }); return TYPES.test(text) ? "" : tr("desktop.pasteImpossible"); }
   /** The Finder writes “ü” as two characters. */
   async paste(clipboard: string, lines: () => Promise<"keep" | "join" | null>) { const text = clipboard.normalize("NFC"); if (this.unpasted) { this.unpasted = false; this.missed = 0; } return super.paste(text, lines); }
   private unpasted = false;                                // the notice is only about a text that did not go out at all: the next Paste answers it
@@ -536,8 +538,8 @@ export class DesktopJob extends Work {
   private began: { picture: Picture; seen?: Promise<Seen> } | null = null;      // the screen before the person began to type into this field: its name may stand in the field itself, and be gone after the first letter
   private fields: NonNullable<DesktopJob["began"]>[] = [];      // the last of these, as a click or Tab may lead back into a field
   private async secret(now: Seen) {
-    if (this.began && hasPassword(await this.fieldBefore(this.began))) return "there is a password field on the screen";
-    for (const f of this.fields) if (keepsPassword(await this.fieldBefore(f), now)) return "there is a password field on this page";
+    if (this.began && hasPassword(await this.fieldBefore(this.began))) return tr("screen.passwordField");
+    for (const f of this.fields) if (keepsPassword(await this.fieldBefore(f), now)) return tr("desktop.passwordOnPage");
     return "";
   }
   private fieldBefore(b: NonNullable<DesktopJob["began"]>) { return (b.seen ??= this.reader.words(b.picture.jpeg)); }
@@ -552,14 +554,14 @@ export class DesktopJob extends Work {
     try {
       if (from >= 0) {
         const why = await this.secret(await this.text(picture)) || composes(await this.text(picture));
-        if (why) { this.unpasted = !this.missed; this.held = null; this.letLoose(); return this.inputLost(`Nothing was pasted. The text has a character a US keyboard does not have: ${why}.`); }
+        if (why) { this.unpasted = !this.missed; this.held = null; this.letLoose(); return this.inputLost(tr("desktop.pasteNotUs", { why: along(why) })); }
       }
       for (const [i, e] of events.entries()) {
         const held = [[2, "ctrl"], [1, "alt"], [8, "shift"]].filter(([bit]) => e.mods & (bit as number)).map(([, k]) => k as string), hold = (down: boolean) => held.forEach((key) => out.push({ t: "key", down, key }));
         if (e.t === "key") {
           if (!e.down) continue;
           if ([...e.text].length === 1 && e.text >= " " && !held.some((k) => k !== "shift")) {
-            if (this.real && !US.test(e.text)) { await put(out.splice(0)); this.held = null; this.letLoose(); return this.inputLost(`This character was not typed, and nothing after it: ${ONLY_US}. Please check what arrived before you give back.`); }
+            if (this.real && !US.test(e.text)) { await put(out.splice(0)); this.held = null; this.letLoose(); return this.inputLost(tr("desktop.notTypedUs", { why: along(ONLY_US) })); }
             // An Enter or a click just before may have opened the field.
             if (!this.began && !this.real) {
               const rest = [...events.slice(i), ...this.typed], matters = rest.some(special) || !rest.some(leaves);      // in a long text only where a character without a key can follow
@@ -570,7 +572,7 @@ export class DesktopJob extends Work {
             const why = await this.secret(await this.fieldBefore(this.began!)) || (await this.compose(e.text, put, () => this.over)).why;
             if (!why) continue;
             this.held = null; this.unpasted = false; this.letLoose();
-            return this.inputLost(`A character a US keyboard does not have was not typed, and nothing after it: ${why}. Please check what arrived before you give back.`);
+            return this.inputLost(tr("desktop.notTyped", { why: along(why) }));
           }
           const key = PERSON[e.key] ?? (/^F\d+$/.test(e.key) || e.key.length === 1 ? e.key.toLowerCase() : ""); if (!key) continue;
           if (leaves(e)) this.began = null;
@@ -592,8 +594,8 @@ export class DesktopJob extends Work {
     } catch (e) {
       this.held = null;
       this.letLoose();                                    // a rejected batch may include the mouse up
-      if (!(e instanceof Error) || e.message !== "Text needs a US keyboard character.") throw e;
-      this.inputLost("This character cannot be typed on a machine. Please check what arrived before you give back.");
+      if (!(e instanceof Error) || e.message !== tr("desktop.needsUs")) throw e;
+      this.inputLost(tr("desktop.cannotOnMachine"));
     }
   }
 }

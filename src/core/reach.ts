@@ -5,6 +5,7 @@ import { BlockList, isIP, isIPv4, isIPv6 } from "node:net";
 import { networkInterfaces } from "node:os";
 import type { Duplex } from "node:stream";
 import { domainToASCII } from "node:url";
+import { tr } from "../text/index.ts";
 
 /** `internet`: public addresses. `all`: also the networks this Mac is in. `only`: the targets and nothing else. The Mac itself is in none of them, unless a target names its very address. */
 export type Mode = "off" | "only" | "internet" | "all";
@@ -63,29 +64,29 @@ function readPorts(text: string): string {
   if (!text.trim()) return "";
   return text.split(",").map((part) => {
     const [, a, b] = /^\s*(\d{1,5})(?:\s*-\s*(\d{1,5}))?\s*$/.exec(part) ?? [], from = +a, to = +(b ?? a);
-    if (!(from >= 1 && to <= 65535 && from <= to)) throw new Error("Ports are numbers from 1 to 65535, such as 443 or 8000-8100.");
+    if (!(from >= 1 && to <= 65535 && from <= to)) throw new Error(tr("reach.ports"));
     return from === to ? `${from}` : `${from}-${to}`;
   }).join(",");
 }
 /** As the person typed it, "db.example.com:1433", or as it was saved. Throws a sentence for the person. What cannot be read is refused as a whole: a target never gets wider than it was written. */
 export function readTarget(x: unknown): Target {
   const typed = typeof x === "string", y = x as Partial<Target> | null, text = String((typed ? x : y?.to) ?? "").trim();
-  if (!typed && (typeof y?.to !== "string" || typeof y.ports !== "string")) throw new Error("This target cannot be read.");
+  if (!typed && (typeof y?.to !== "string" || typeof y.ports !== "string")) throw new Error(tr("reach.unreadable"));
   const [, host = "", behind = ""] = typed ? /^([^:]*)(?::(.*))?$/s.exec(text) ?? [] : [, text, y!.ports];
-  if (typed && text.includes("://")) throw new Error("Enter only the name, without https:// in front.");
-  if (typed && /:\s*$/.test(text)) throw new Error("After the colon goes a port, such as 443.");
-  if (typed && text.split(":").length > 2) throw new Error("Only IPv4 addresses can be entered so far.");
+  if (typed && text.includes("://")) throw new Error(tr("reach.onlyName"));
+  if (typed && /:\s*$/.test(text)) throw new Error(tr("reach.port"));
+  if (typed && text.split(":").length > 2) throw new Error(tr("reach.ipv4"));
   const ports = readPorts(behind), [ip, bits, more] = host.trim().split("/");
   if (/^[\d.]+$/.test(ip)) {
-    if (!isIPv4(ip)) throw new Error("An address has four numbers, such as 10.1.2.3.");
+    if (!isIPv4(ip)) throw new Error(tr("reach.fourNumbers"));
     if (bits === undefined) return { to: ip, ports, inside: false };
-    if (more !== undefined || !/^\d{1,2}$/.test(bits) || +bits > 32) throw new Error("A range looks like 10.1.0.0/16.");
-    if (+bits < 8) throw new Error("This range is too wide. Choose Internet instead.");
+    if (more !== undefined || !/^\d{1,2}$/.test(bits) || +bits > 32) throw new Error(tr("reach.range"));
+    if (+bits < 8) throw new Error(tr("reach.tooWide"));
     const n = ip.split(".").reduce((sum, part) => sum * 256 + +part, 0), start = Math.floor(n / 2 ** (32 - +bits)) * 2 ** (32 - +bits);
     return { to: +bits === 32 ? ip : `${[24, 16, 8, 0].map((s) => Math.floor(start / 2 ** s) % 256).join(".")}/${+bits}`, ports, inside: false };
   }
   const wide = host.trim().startsWith("*."), name = domainToASCII(host.trim().slice(wide ? 2 : 0)).replace(/\.$/, "").toLowerCase();
-  if (/[\s/\\?#@%]/.test(host.trim()) || !NAME.test(name) || /^[\d.]+$/.test(name)) throw new Error("Enter a name such as shop.example.com or *.example.com, an address, or a range such as 10.1.0.0/16.");
+  if (/[\s/\\?#@%]/.test(host.trim()) || !NAME.test(name) || /^[\d.]+$/.test(name)) throw new Error(tr("reach.enterName"));
   return { to: `${wide ? "*." : ""}${name}`, ports, inside: !typed && y!.inside === true };
 }
 export const isName = (t: Target) => !/^[\d./]+$/.test(t.to);
@@ -254,7 +255,7 @@ export function changedList(now: Target[], seen: unknown, next: Target[]): Targe
   const key = (t: Target) => `${t.to}:${t.ports}`, rows = (l: Target[]) => new Map(l.map((t) => [key(t), t])), was = rows(readTargets(seen)), is = rows(now), all = rows(now.filter((t) => !was.has(key(t))));
   const mine = next.flatMap((t) => { const k = key(t), old = was.get(k), at = is.get(k); return !old ? [t] : !at ? [] : [t.inside === old.inside ? at : t]; });
   for (const t of mine) all.delete(key(t));
-  const both = [...mine, ...all.values()]; if (both.length > MOST) throw new Error(`There can be at most ${MOST} targets.`);
+  const both = [...mine, ...all.values()]; if (both.length > MOST) throw new Error(tr("reach.tooMany", { n: MOST }));
   return both;
 }
 /** Names that by their form belong to an internal network. All others are looked up once the person wants to add them. */
@@ -271,8 +272,8 @@ export function ruleFor(what: string, start: Reach): Target | null {
 /** Throws a sentence for the person if this name does not lead to public addresses, and only there. */
 export async function mustBePublic(t: Target, find: Find = (h) => lookup(h, { all: true }), nets: Nets = networkInterfaces): Promise<void> {
   const all = await Promise.race([find(t.to).catch(() => []), new Promise<Found[]>((r) => setTimeout(r, 4000, []).unref())]);
-  if (!all.length) throw new Error(`${t.to} could not be found just now. Nothing was added.`);
-  if (!all.every((a) => isPublic(a.address, nets))) throw new Error(`${t.to} does not lead only to public addresses. Nothing was added. If you need something in your internal network, enter it in the settings.`);
+  if (!all.length) throw new Error(tr("reach.notFound", { to: t.to }));
+  if (!all.every((a) => isPublic(a.address, nets))) throw new Error(tr("reach.notPublic", { to: t.to }));
 }
 
 const BROWSER: Mode[] = ["internet", "only", "all"], PUBLIC: Reach = { mode: "internet", only: [] };

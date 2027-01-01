@@ -4,12 +4,13 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { MINUTES, RATE, type Apple, type Recording } from "../core/voice.ts";
 import type { Place } from "./place.ts";
+import { tr } from "../text/index.ts";
 
 const SAID: Record<string, string> = {
-  denied: "HangarDive may not use the microphone. Allow it in System Settings, Privacy & Security, Microphone.",
-  nomic: "This Mac has no microphone that HangarDive can use. Connect one and try again.",
+  denied: tr("mic.denied"),
+  nomic: tr("mic.none"),
 };
-const GONE = "The recording failed. If macOS has blocked the microphone, allow HangarDive in System Settings, Privacy & Security, Microphone.";
+const GONE = tr("mic.failed");
 
 /** `from`: a sound file instead of the microphone, for tests. */
 export function macVoice(place: Pick<Place, "bin">, from?: string) {
@@ -42,7 +43,7 @@ const ask = (program: string, args: string[], env: NodeJS.ProcessEnv, signal?: A
   const p = spawn(program, args, { stdio: ["pipe", "pipe", "ignore"], env, signal }); let out = "";
   p.on("error", reject); p.stdin.on("error", () => {});
   p.stdout.setEncoding("utf8").on("data", (d) => { out += d; });
-  p.on("close", (code) => { let v: any; try { v = JSON.parse(out); } catch { v = null; } if (code === 0 && v) resolve(v); else reject(new Error(`Speech recognition on this Mac failed${v?.error ? `: ${v.error}` : "."}`)); });
+  p.on("close", (code) => { let v: any; try { v = JSON.parse(out); } catch { v = null; } if (code === 0 && v) resolve(v); else reject(new Error(v?.error ? tr("mic.speechFailedWhy", { why: v.error }) : tr("mic.speechFailed"))); });
   p.stdin.end(input);
 });
 /** Only what a program needs to run, and what is meant for it. A library in there may write what it hears into a log if a variable asks for that. */

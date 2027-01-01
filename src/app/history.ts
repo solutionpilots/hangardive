@@ -9,6 +9,7 @@ import { readLog, type Logged } from "../core/log.ts";
 import { readProof } from "../core/proof.ts";
 import type { Role } from "../core/models.ts";
 import { ENDED } from "../core/work.ts";
+import { part, tr } from "../text/index.ts";
 
 /** Where a job of the person ran, by id, and with which models. `templated`: its words end with what a template added. */
 export type Origin = { place: string; acts: NonNullable<Role>; checks: NonNullable<Role>; templated: boolean };
@@ -21,9 +22,9 @@ export const newest = <T extends { archived?: boolean }>(all: T[], taken = 0, wa
 const hide = (_: string, v: unknown) => (typeof v === "string" ? v.replace(KEYS, "<key>") : v);
 /** The same, with keys and tokens replaced: for what is written to disk or given to another program. */
 export const masked = <T>(x: T): T => JSON.parse(JSON.stringify(x, hide));
-const CUT = "HangarDive was closed before it could keep the end of this job.";
+const CUT = tr("history.cut");
 /** The running job as it is to be read if the app ends now. `step`: one with an effect that is on its way. */
-const cut = (j: Listed, step: string): Listed => ({ ...j, ask: null, help: "", notice: "", login: undefined, allowed: [], status: step ? "unclear" : "failed", why: `${CUT} Check what it did before you start it again`, unclear: step || undefined, steps: [...j.steps, { text: CUT, kind: "step" }], ...(j.log ? { log: [...j.log, ...(step ? [{ at: Date.now(), what: "step" as const, text: `On its way, and nobody knows whether it happened: ${step}` }] : []), { at: Date.now(), what: "control" as const, text: CUT }] } : {}) });
+const cut = (j: Listed, step: string): Listed => ({ ...j, ask: null, help: "", notice: "", login: undefined, allowed: [], status: step ? "unclear" : "failed", why: tr("history.onItsWay", { cut: part(CUT) }), unclear: step || undefined, steps: [...j.steps, { text: CUT, kind: "step" }], ...(j.log ? { log: [...j.log, ...(step ? [{ at: Date.now(), what: "step" as const, text: tr("history.lastStep", { step: part(step) }) }] : []), { at: Date.now(), what: "control" as const, text: CUT }] } : {}) });
 /** The files of a job. Only an id as the app makes them becomes a part of a file name. */
 function files(x: unknown) {
   const all = (Array.isArray(x) ? x : []).filter((f: any) => typeof f?.id === "string" && /^[\w-]+$/.test(f.id) && typeof f.name === "string" && Number.isSafeInteger(f.size) && f.size >= 0).slice(0, 300).map((f: any) => ({ id: f.id, name: f.name, size: f.size, site: typeof f.site === "string" ? f.site : "", ...(Number.isFinite(f.until) ? { until: f.until } : {}), ...(typeof f.why === "string" ? { why: f.why } : {}), ...(f.saved === true ? { saved: true } : {}), ...Object.fromEntries((["folder", "as", "stays"] as const).flatMap((k) => (typeof f[k] === "string" ? [[k, f[k].slice(0, 300)]] : []))), ...(risky(safeName(f.name)) ? { risky: true } : {}) }));
@@ -84,7 +85,7 @@ export function jobList(dir: string, crypt: Crypt, pause = 2000) {
   /** Before the job does anything, after each step, and before a step with an effect. */
   async function running(job: Listed, step = "") {
     const path = entry(job.id); if (!path) return;
-    if (!(await crypt.ready())) throw new Error("the Keychain is not available.");
+    if (!(await crypt.ready())) throw new Error(tr("history.noKeychain"));
     const nr = randomUUID(); await write(path, { jobs: [{ ...cut(job, step), cut: nr }], nr }); wrote.set(job.id, nr);
   }
   /** `deleted`: a job was taken out, so nothing half written with it may stay either. Its id, if that is known. */
@@ -107,7 +108,7 @@ export function jobList(dir: string, crypt: Crypt, pause = 2000) {
         for (const nr of settled) named.add(nr);             // only now: a list that was not written has settled nothing
         for (const j of all) if (!unread.has(entry(j.id))) try { drop(j.id); } catch { /* the list names it, so it does not count */ }
       }
-      else if (!deleted || existsSync(file) || back.length) throw new Error("the Keychain is not available.");
+      else if (!deleted || existsSync(file) || back.length) throw new Error(tr("history.noKeychain"));
     } catch (e) { if (made) rmSync(path, { force: true }); throw e; }
     // Only now: if the list cannot be written, the entry may be all there is of the job. If it cannot be removed, the mark keeps the job away.
     if (typeof deleted === "string") try { drop(deleted); } catch { /* at a later start */ }

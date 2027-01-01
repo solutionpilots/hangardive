@@ -9,6 +9,7 @@ import { risky, safeName, type JobFile, type Keep } from "../core/files.ts";
 import { readWhole } from "../platform/folders.ts";
 import type { Box, Going, Place } from "../platform/machines.ts";
 import type { fileStore } from "./files.ts";
+import { part, tr } from "../text/index.ts";
 
 /** What desktops and programs of Linux leave behind by themselves, and nobody saved: folders with what was deleted, and small notes and locks. Only if it is of the kind they make. */
 const BINS = /^(\.Trash(-\d+)?|lost\+found)$/, LOCKS = /^(\.~lock\..*#|\.fuse_hidden\w+|\.DS_Store|\.directory)$/, SMALL = 16384;
@@ -25,16 +26,16 @@ export const delivery = (store: Pick<ReturnType<typeof fileStore>, "add">, mark:
   /** Once nobody waits any more, nothing goes on, also what hung in between. */
   const go = () => { signal.throwIfAborted(); moved(); };
   /** The folder may be on a disk in the network that does not answer, so nothing here stands still for it. */
-  const spare = async (folder: string, size: number) => { const s = await statfs(folder), need = (await stat(folder)).dev === (await stat(data)).dev ? HOME : ROOM; if (s.bavail * s.bsize - coming - size < need) throw new Error("There is not enough space on the disk."); };
-  const odd = (why: string) => new Error(`It ${why.replace(/ (Choose the file it points to|Attach it again)\.$/, "")}`);
-  const said = (e: unknown) => ((e as NodeJS.ErrnoException).syscall ? "What the machine left cannot be read." : (e as Error).message);
+  const spare = async (folder: string, size: number) => { const s = await statfs(folder), need = (await stat(folder)).dev === (await stat(data)).dev ? HOME : ROOM; if (s.bavail * s.bsize - coming - size < need) throw new Error(tr("outbox.noSpace")); };
+  const odd = (why: string) => new Error(tr("outbox.it", { why: part(why) }));
+  const said = (e: unknown) => ((e as NodeJS.ErrnoException).syscall ? tr("outbox.leftUnreadable") : (e as Error).message);
   for (const p of box.places) {
     let sent = 0, links = 0, theirs = 0, missed = 0, first = "", why = ""; const kept: string[] = [], stuck: string[] = [];
     /** One that cannot go into the folder: with the answer of the job, else it stays in the box, marked, as the person may open it there. */
     const stays = async (at: string, name: string, e: unknown) => {
-      why ||= (e as NodeJS.ErrnoException).syscall ? "It cannot be written to." : (e as Error).message;
+      why ||= (e as NodeJS.ErrnoException).syscall ? tr("outbox.notWritable") : (e as Error).message;
       try {
-        go(); const s = await lstat(at), size = s.size, no = hold ? await hold.room(size) : "no job"; if (no || held >= HELD) throw new Error(no); held++;
+        go(); const s = await lstat(at), size = s.size, no = hold ? await hold.room(size) : tr("outbox.noJob"); if (no || held >= HELD) throw new Error(no); held++;
         const id = randomUUID(), out = await hold!.open(id); let until: number;
         try { await readWhole(at, odd, () => async (part) => { go(); if (part.length) await out.write(part); }, s); go(); until = await out.close(); } catch (e) { await out.drop(); throw e; }
         got.files.push({ id, name, size, site: "", until, stays: why, ...(risky(safeName(name)) ? { risky: true } : {}) }); got.kept.push(at); kept.push(name);
@@ -50,7 +51,7 @@ export const delivery = (store: Pick<ReturnType<typeof fileStore>, "add">, mark:
     };
     /** `to` null: there is no folder to go to, so its files are kept one by one. */
     const all = async (from: string, to: string | null, guard: () => Promise<void>, no?: unknown, deep = 0): Promise<void> => {
-      go(); if (deep > DEEP) throw new Error(`There are more than ${DEEP} folders in each other.`);
+      go(); if (deep > DEEP) throw new Error(tr("outbox.tooDeep", { n: DEEP }));
       await chmod(from, 0o700); const todo: (() => Promise<void>)[] = [], inside: string[] = [];
       const names: string[] = []; let more = false; for await (const e of await opendir(from)) { if (++seen > MOST) { more = true; break; } names.push(e.name); }
       for (const raw of names.sort()) {
@@ -65,11 +66,11 @@ export const delivery = (store: Pick<ReturnType<typeof fileStore>, "add">, mark:
       for (const raw of inside) {
         let made: string | null = null, ino = 0, failed: unknown;
         if (to !== null) try { ({ made, ino } = await folder(to, safeName(raw), guard)); } catch (e) { failed = e; }
-        try { await all(join(from, raw), made, async () => { await guard(); const s = await lstat(made!).catch(() => null); if (!s?.isDirectory() || s.ino !== ino) throw new Error("A new folder in it was moved meanwhile."); go(); }, failed ?? no, deep + 1); } catch (e) { missed++; why ||= said(e); }
+        try { await all(join(from, raw), made, async () => { await guard(); const s = await lstat(made!).catch(() => null); if (!s?.isDirectory() || s.ino !== ino) throw new Error(tr("outbox.moved")); go(); }, failed ?? no, deep + 1); } catch (e) { missed++; why ||= said(e); }
         if (made) try { await chmod(made, 0o755); } catch { /* it stays private */ }
       }
       await rmdir(from).catch(() => { /* something is left in it */ });
-      if (more) throw new Error(`There are more than ${MOST} things in it.`);
+      if (more) throw new Error(tr("outbox.tooMany", { n: MOST }));
     };
     /** A new folder under a name that nothing has. Marked like a file: some kinds of folders are programs. */
     const folder = async (to: string, name: string, guard: () => Promise<void>) => {
@@ -77,18 +78,18 @@ export const delivery = (store: Pick<ReturnType<typeof fileStore>, "add">, mark:
       for (let n = 0; n < 1000; n++) {
         const as = apart(name, taken), made = join(to, as); await guard(); go();
         try { await mkdir(made, { mode: 0o700 }); } catch (e) { if ((e as NodeJS.ErrnoException).code === "EEXIST") { taken.push(as); continue; } throw e; }
-        try { await mark(made); signal.throwIfAborted(); } catch { await rmdir(made); throw new Error("A new folder in it could not be marked as downloaded."); }
+        try { await mark(made); signal.throwIfAborted(); } catch { await rmdir(made); throw new Error(tr("outbox.unmarked")); }
         return { made, ino: (await lstat(made)).ino };
       }
-      throw new Error("There are too many folders of this name in it.");
+      throw new Error(tr("outbox.tooManyNamed"));
     };
     try { await all(p.at, p.path, () => may(p)); } catch (e) { missed++; why ||= said(e); }
     got.left += missed;
-    const some = (n: number, what = "file") => `${n} ${what}${n === 1 ? "" : "s"}`, named = (names: string[]) => (names.length === 1 ? `“${names[0]}”` : some(names.length));
-    if (sent) got.notes.push(`Saved ${sent === 1 ? `“${first}”` : some(sent)} to your folder “${p.name}”`);
-    if (kept.length) got.notes.push(`${named(kept)} ${kept.length === 1 ? "was" : "were"} not saved to your folder “${p.name}”: ${why} Kept with the answer`);
-    if (missed) got.notes.push(`${stuck.length ? named(stuck) : "Something"} did not get to your folder “${p.name}”: ${why || "The copy of the app could not be removed."} See Settings, Machines`);
-    if (links) got.notes.push(`${some(links, "link")} left out for your folder “${p.name}”: they only lead somewhere on the machine`);
-    if (theirs) got.notes.push(`${some(theirs, "note")} that the system of the machine makes for itself left out for your folder “${p.name}”`);
+    const files = (n: number) => tr("outbox.files", { n }), named = (names: string[]) => (names.length === 1 ? tr("outbox.quoted", { name: names[0] }) : files(names.length));
+    if (sent) got.notes.push(tr("outbox.savedOne", { what: part(sent === 1 ? tr("outbox.quoted", { name: first }) : files(sent)), folder: p.name }));
+    if (kept.length) got.notes.push(tr(kept.length === 1 ? "outbox.wasNot" : "outbox.wereNot", { what: part(named(kept)), folder: p.name, why: part(why) }));
+    if (missed) got.notes.push(tr("outbox.didNotGet", { what: part(stuck.length ? named(stuck) : tr("outbox.something")), folder: p.name, why: part(why || tr("outbox.notRemoved")) }));
+    if (links) got.notes.push(tr("outbox.links", { n: links, folder: p.name }));
+    if (theirs) got.notes.push(tr("outbox.notes", { n: theirs, folder: p.name }));
   }
 };

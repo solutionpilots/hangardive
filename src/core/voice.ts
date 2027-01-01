@@ -2,6 +2,7 @@
 import OpenAI, { toFile } from "openai";
 import { explain, type Provider } from "./models.ts";
 import type { SpeechModel } from "./speech-model.ts";
+import { tr } from "../text/index.ts";
 
 export const MINUTES = 5, RATE = 16000;          // the recording: 16 kHz, one channel, 16 bits
 /** `kind`: "" off, "apple" Apple's recognition on this Mac, "model" a model on this Mac (`local`), "provider" (`to`, with its `model`). `lang`: for Apple, "" as macOS is set.
@@ -23,9 +24,9 @@ const isRouter = (p: Provider) => p.style === "chat" && /openrouter/i.test(p.url
 const takesWords = (p: Provider, model: string) => !isRouter(p) || /^openai\//.test(model);
 /** What the settings say under the list if the choice cannot use it, else "". */
 export function wordsNote(c: VoiceChoice, p?: Provider, m?: SpeechModel): string {
-  if (c.kind === "apple") return "Apple's recognition cannot use this list.";
-  if (c.kind === "model" && m && !m.words) return `${m.name} cannot use this list.`;
-  if (c.kind === "provider" && p && c.model && !takesWords(p, c.model)) return "This model cannot use your list.";
+  if (c.kind === "apple") return tr("voice.appleList");
+  if (c.kind === "model" && m && !m.words) return tr("voice.modelList", { name: m.name });
+  if (c.kind === "provider" && p && c.model && !takesWords(p, c.model)) return tr("voice.thisList");
   return "";
 }
 /** The models of a provider that turn a finished recording into text. OpenRouter says which these are, from others they are known by their names. */
@@ -34,7 +35,7 @@ export async function speechModels(p: Provider, key: string): Promise<string[]> 
   const r = await fetch(`${p.url}/models${router ? "?output_modalities=transcription" : ""}`, { headers: key ? { authorization: `Bearer ${key}` } : {}, redirect: "error", signal: AbortSignal.timeout(10000) });
   if (!r.ok) throw Object.assign(new Error(r.statusText), { status: r.status });
   const data = (await r.json() as any)?.data;
-  if (!Array.isArray(data)) throw new Error("The provider sent no list of models.");
+  if (!Array.isArray(data)) throw new Error(tr("voice.noModels"));
   const speech = (m: string) => (router ? !/:batch$/.test(m) : /whisper|transcri/i.test(m) && !/realtime|diariz/i.test(m));
   return data.map((m: any) => m?.id).filter((m: unknown): m is string => typeof m === "string" && m.length <= 200 && speech(m)).sort().slice(0, 100);
 }
@@ -50,7 +51,7 @@ export async function transcribe(p: Provider, key: string, model: string, pcm: B
   // The newest ones of OpenAI have a field for single words, the others the usual one for context.
   const list = !words.length || !takesWords(p, model) ? {} : !isRouter(p) && /^gpt-transcribe/.test(model) ? { keywords: words } : { prompt: words.join(", ") };
   const r = await client.audio.transcriptions.create({ file: await toFile(wav(pcm), "speech.wav", { type: "audio/wav" }), model, ...list }, { signal });
-  if (typeof r?.text !== "string") throw new Error("The provider sent no text.");
+  if (typeof r?.text !== "string") throw new Error(tr("voice.noText"));
   return r.text.trim();
 }
 
@@ -91,7 +92,7 @@ export class Voice {
   check() { if (this.now && this.stamp() !== this.now.stamp) this.cancel(); }
   /** The text, or "" if the person cancelled or said no. */
   async listen(tell: (s: Stage) => void): Promise<string> {
-    if (this.now) throw new Error("A recording is running already.");
+    if (this.now) throw new Error(tr("voice.running"));
     const me: NonNullable<Voice["now"]> = { end: new AbortController(), stamp: this.stamp() }, signal = me.end.signal; this.now = me;
     let limit: NodeJS.Timeout | undefined;
     try {
@@ -102,12 +103,12 @@ export class Voice {
       tell({ stage: "recording", to: to.name });
       limit = setTimeout(() => rec.stop(), MINUTES * 60000);
       const pcm = await rec.audio; if (signal.aborted) return "";
-      if (pcm.length < RATE / 2) throw new Error("The recording was too short.");
+      if (pcm.length < RATE / 2) throw new Error(tr("voice.tooShort"));
       tell({ stage: "working", to: to.name });
       if (this.stamp() !== me.stamp) return "";      // what counts now is compared right before the recording leaves this class
       const text = (await to.text(pcm, signal)).trim();
       if (signal.aborted) return "";
-      if (!text) throw new Error("No words were heard.");
+      if (!text) throw new Error(tr("voice.noWords"));
       return text;
     } catch (e) { if (signal.aborted) return ""; throw e; }
     finally { clearTimeout(limit); me.rec?.kill(); if (this.now === me) this.now = null; }
@@ -115,33 +116,33 @@ export class Voice {
   /** Everything that has to be settled before the microphone opens. Null: the person said no. */
   private async ready(tell: (s: Stage) => void, signal: AbortSignal): Promise<{ name: string; text: (pcm: Buffer, signal: AbortSignal) => Promise<string> } | null> {
     const c = this.deps.choice(), { apple, local } = this.deps;
-    if (!c.kind) throw new Error("Choose how speech becomes text under Settings, Voice.");
+    if (!c.kind) throw new Error(tr("voice.chooseHow"));
     if (c.kind === "provider") {
       tell({ stage: "preparing", to: "" });
       const { provider: p, key } = await this.deps.provider(c.to), address = addressOf(p);
-      if (!c.model) throw new Error("Choose a model for voice under Settings, Voice.");
+      if (!c.model) throw new Error(tr("voice.chooseModel"));
       if (c.agreed !== address) {
-        if (signal.aborted || !(await this.question(`Send your recordings to ${p.name}?`, `What you say is sent to ${address} and becomes text there with ${c.model}. Your list of words for voice goes with it, if you keep one. HangarDive keeps no copy of the sound.`, "Send Recordings"))) return null;
+        if (signal.aborted || !(await this.question(tr("voice.sendAsk", { name: p.name }), tr("voice.sendMore", { address, model: c.model }), tr("voice.send")))) return null;
         if (signal.aborted) return null;
         await this.deps.agree(address);
       }
       return { name: p.name, text: (pcm, s) => transcribe(p, key, c.model, pcm, c.words, s).catch((e) => { throw new Error(`${p.name}: ${explain(e, key)}`); }) };
     }
-    tell({ stage: "preparing", to: "This Mac" });
+    tell({ stage: "preparing", to: tr("voice.thisMac") });
     if (c.kind === "model") {
       const missing = await local.missing(c.local); if (missing) throw new Error(missing);
-      return { name: "This Mac", text: (pcm, s) => local.transcribe(c.local, pcm, c.words, s) };
+      return { name: tr("voice.thisMac"), text: (pcm, s) => local.transcribe(c.local, pcm, c.words, s) };
     }
     const s = await apple.status(c.lang);
-    if (!s.os) throw new Error("Apple's recognition needs macOS 26. Choose another way under Settings, Voice.");
-    if (!s.language) throw new Error("Apple's recognition does not know this language. Choose another one under Settings, Voice.");
+    if (!s.os) throw new Error(tr("voice.needsMac"));
+    if (!s.language) throw new Error(tr("voice.language"));
     const lang = s.language;
     if (!s.installed) {
-      if (signal.aborted || !(await this.question(`Load ${langName(lang)} for speech recognition?`, "macOS loads the language from Apple once. Your recordings then stay on this Mac.", "Load"))) return null;
+      if (signal.aborted || !(await this.question(tr("voice.loadAsk", { language: langName(lang) }), tr("voice.loadMore"), tr("voice.load")))) return null;
       if (signal.aborted) return null;
       await apple.load(lang, signal);
     }
-    return { name: "This Mac", text: (pcm, s) => apple.transcribe(lang, pcm, s) };
+    return { name: tr("voice.thisMac"), text: (pcm, s) => apple.transcribe(lang, pcm, s) };
   }
   /** Ends the recording, what was said so far becomes text. Before the microphone is open this cancels. */
   stop() { if (this.now?.rec) this.now.rec.stop(); else this.cancel(); }

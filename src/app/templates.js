@@ -4,23 +4,26 @@
 const dialog = $("templates"), PAGES = ["t-list", "t-edit", "t-use"];
 let held = { list: [], places: [], providers: [], chosen: {} }, editing = "", using = null, replaces = null, shownAs = "", looks = 0, saving = false;
 const plain = (x) => x.message.replace(/^.*?Error: /, "");
-const problem = (x) => { $("t-problem").textContent = x ? plain(x) : ""; };
-function page(id, title) { for (const p of PAGES) $(p).hidden = p !== id; $("t-title").textContent = title; problem(); }
+const problem = (x) => { $("t-problem").textContent = x ? txShow(plain(x)) : ""; };
+/** `title`: the key of the heading, or the name of a template. */
+function page(id, title, name) { for (const p of PAGES) $(p).hidden = p !== id; if (title) txSet($("t-title"), title); else { delete $("t-title").dataset.t; $("t-title").textContent = name; } problem(); }
 const button = (words, click) => { const b = document.createElement("button"); b.type = "button"; b.textContent = words; b.onclick = click; return b; };
 
+/** An example is a text of the app, what the person wrote is not. */
+const shownName = (t) => (t.example ? txShow(t.name) : t.name);
 function entry(t) {
   const li = document.createElement("li"), name = document.createElement("span"), why = document.createElement("small");
-  name.textContent = t.name; why.textContent = t.why; name.append(why);
-  const use = button("Use", () => fillIn(t)); use.className = "go"; use.disabled = !!t.why;
+  name.textContent = shownName(t); why.textContent = txShow(t.why); name.append(why);
+  const use = button(tx("tpl.use"), () => fillIn(t)); use.className = "go"; use.disabled = !!t.why;
   li.append(name, use);
-  if (!t.example) li.append(button("Change", () => edit(t)));
-  li.append(button("Duplicate", () => edit({ ...t, id: "", name: `${t.name} (copy)`.slice(0, 60) })));
+  if (!t.example) li.append(button(tx("tpl.change"), () => edit(t)));
+  li.append(button(tx("tpl.duplicate"), () => { const c = t.example ? { ...t, text: txShow(t.text), want: txShow(t.want), columns: t.columns.map(txShow) } : t; edit({ ...c, id: "", name: tx("tpl.copyName", { name: shownName(t) }).slice(0, 60) }); }));
   // A second press deletes: nothing is lost by one click.
-  if (!t.example) li.append(button("Delete", async (e) => { if (e.target.textContent === "Delete") return void (e.target.textContent = "Really Delete?"); try { await window.hangardive.templateRemove(t.id); await list(); } catch (x) { problem(x); } }));
+  if (!t.example) li.append(button(tx("tpl.delete"), async (e) => { if (!e.target.dataset.sure) { e.target.dataset.sure = "yes"; return void (e.target.textContent = tx("tpl.reallyDelete")); } try { await window.hangardive.templateRemove(t.id); await list(); } catch (x) { problem(x); } }));
   return li;
 }
 async function list() {
-  page("t-list", "Templates");
+  page("t-list", "tpl.templates");
   try { held = await window.hangardive.templates(); } catch (x) { $("t-own").replaceChildren(); $("t-examples").replaceChildren(); return problem(x); }
   $("t-own").replaceChildren(...held.list.filter((t) => !t.example).map(entry));
   $("t-examples").replaceChildren(...held.list.filter((t) => t.example).map(entry));
@@ -28,7 +31,7 @@ async function list() {
 
 /** A list of choices. What is not there any more is not replaced: the person has to choose. */
 function choose(select, options, value) {
-  const none = new Option("Choose", ""); none.disabled = true;
+  const none = txSet(new Option("", ""), "tpl.choose"); none.disabled = true;
   select.replaceChildren(none, ...options); select.value = value; if (select.selectedIndex < 0) select.value = "";
 }
 function models(select, role, deciding) {
@@ -36,7 +39,7 @@ function models(select, role, deciding) {
   choose(select, groups.filter((g) => g.children.length), role ? JSON.stringify([role.provider, role.model]) : "");
 }
 function edit(t) {
-  page("t-edit", t.id ? "Change Template" : "New Template"); editing = t.id;
+  page("t-edit", t.id ? "tpl.changeTitle" : "tpl.newTitle"); editing = t.id;
   $("t-name").value = t.name; $("t-text").value = t.text; $("t-want").value = t.want; $("t-columns").value = t.columns.join(", ");
   choose($("t-place"), held.places.map((p) => new Option(p.name, p.id || "browser")), t.place === null ? "" : t.place || "browser");
   models($("t-acts"), t.acts, false); models($("t-checks"), t.checks, true);
@@ -55,13 +58,13 @@ const values = () => Object.fromEntries([...$("t-fields").querySelectorAll("inpu
 async function preview() {
   const turn = ++looks; shownAs = ""; $("t-start").disabled = true;
   if ([...$("t-fields").querySelectorAll("input")].some((i) => !i.value.trim())) { $("t-finished").textContent = $("t-sees").textContent = ""; return problem(); }
-  try { const p = await window.hangardive.templatePreview(using, values()); if (turn !== looks) return; $("t-finished").textContent = p.text; $("t-sees").textContent = p.sees; shownAs = p.shown; $("t-start").disabled = false; problem(); }
+  try { const p = await window.hangardive.templatePreview(using, values()); if (turn !== looks) return; $("t-finished").textContent = p.text; $("t-sees").textContent = txShow(p.sees); shownAs = p.shown; $("t-start").disabled = false; problem(); }
   catch (x) { if (turn !== looks) return; $("t-finished").textContent = $("t-sees").textContent = ""; problem(x); }
 }
 /** `held`: what a waiting job was filled in with. */
 function fillIn(t, held = {}, waiting = null) {
-  page("t-use", t.name); using = t.id; replaces = waiting;
-  $("t-fields").replaceChildren(...t.fields.map((f) => { const l = document.createElement("label"), i = document.createElement("input"); i.name = f; i.maxLength = 4000; i.required = true; i.value = held[f] ?? ""; i.oninput = preview; l.append(f, i); return l; }));
+  page("t-use", "", shownName(t)); using = t.id; replaces = waiting;
+  $("t-fields").replaceChildren(...t.fields.map((f) => { const l = document.createElement("label"), i = document.createElement("input"); i.name = f; i.maxLength = 4000; i.required = true; i.value = held[f] ?? ""; i.oninput = preview; l.append(t.example ? txShow(f) : f, i); return l; }));
   void preview(); $("t-fields").querySelector("input")?.focus();
 }
 $("t-use").onsubmit = async (e) => {
@@ -76,6 +79,7 @@ $("t-use").onsubmit = async (e) => {
 // Like any dialog: opening it, starting from it and closing it end a recording. Its words were meant for the field behind.
 const open = () => { hush(); dialog.showModal(); };
 dialog.addEventListener("close", () => hush());
+txChanged(() => { problem(); if (!dialog.open) return; if (!$("t-list").hidden) void list(); else if (!$("t-use").hidden) void preview(); });
 for (const b of dialog.querySelectorAll(".back")) b.onclick = () => void list();
 $("t-new").onclick = () => edit({ id: "", name: "", text: "", want: "", columns: [], place: chosenMachine, ...held.chosen });
 window.templateAgain = (q) => { open(); fillIn({ id: q.id, ...q.template }, q.template.values, q.id); };

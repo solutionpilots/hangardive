@@ -8,7 +8,7 @@ import { after, before, test } from "node:test";
 import { createContext, runInContext } from "node:vm";
 import { chromium, type Browser, type Page } from "playwright-core";
 
-const words = createContext({ URL }); runInContext(readFileSync("src/app/words.js", "utf8"), words);
+const words = createContext({ URL }); for (const f of ["src/text/en.js", "src/text/text.js", "src/app/words.js"]) runInContext(readFileSync(f, "utf8"), words);
 const say = (code: string, a: object) => { words.a = a; return JSON.parse(runInContext(`JSON.stringify(${code})`, words)); };
 const headline = (a: object): string => say("headline(a)", a), glance = (a: object): [string, string][] => say("glance(a.facts, a.act, a.reasons, a.has)", a), rows = (a: object): [string, string][] => say("rows(a.facts, a.act, a.has)", a);
 const ask = (facts: object, act: object = { do: "click" }) => ({ id: "1", second: "", heavy: false, reasons: [], act, facts: { label: "Save", role: "button", type: "submit", secret: false, disabled: false, page: "https://shop.example/orders", query: "", href: "", submits_to: "", form: [], dialog: "", near: "", same: "", choice: "", ...facts } });

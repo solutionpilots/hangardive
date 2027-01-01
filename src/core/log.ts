@@ -1,6 +1,8 @@
 // The log of one job: what happened, when, and who decided it. It is kept with the job and goes with it.
 // Nothing in here knows Electron or the operating system.
 
+import { tr } from "../text/index.ts";
+
 /** What a line is about. The window filters by these. */
 export const KINDS = ["instruction", "step", "approval", "login", "site", "model", "control", "answer"] as const;
 export type Kind = (typeof KINDS)[number];
@@ -13,7 +15,7 @@ export type Logged = { log?: Entry[]; lost?: number };
 export const LINES = 2000;
 
 /** The person has saved a file of the job, perhaps long after its end. Where to is not said. `to`: the app did it, into a folder they had set up. */
-export const savedLine = (name = "", to?: Placed): Entry & { what: "control" } => ({ at: Date.now(), what: "control", text: to ? `Saved “${name}” to your folder “${to.folder}”${to.as ? ` as “${to.as}”` : ""}` : `You saved “${name}”` });
+export const savedLine = (name = "", to?: Placed): Entry & { what: "control" } => ({ at: Date.now(), what: "control", text: to ? tr(to.as ? "log.savedAs" : "log.saved", { name, folder: to.folder, as: to.as }) : tr("log.youSaved", { name }) });
 /** Where the app put a file. `as`: its name there, if it is another one. */
 export type Placed = { folder: string; as?: string };
 

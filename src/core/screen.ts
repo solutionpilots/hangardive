@@ -2,6 +2,7 @@
 import type { Action, Facts } from "./guest.ts";
 import type { HostInput } from "./machine.ts";
 import { HEAVY, judge, latin, promises, visible, type Verdict } from "./rules.ts";
+import { part, tr } from "../text/index.ts";
 export { latin };
 
 /** What the text recognition found: [text, line, x, y, width, height], in pixels. */
@@ -205,23 +206,23 @@ const windowOf = (all: Phrase[], at?: [number, number]) => { const t = titles(al
  *  `named`: a line that looks like the title of a window is one. `typed` is new on purpose. `moved` tells whether a part of the picture looks different at all: text recognition reads the same pixels in two ways now and then. */
 export async function differs(a: Seen, b: Seen, places: [number, number][], typed: string, moved: (box: Box) => Promise<boolean>, named = true): Promise<string> {
   const was = phrases(a), is = phrases(b), x = dialogOf(was), y = dialogOf(is), own = plain(typed);
-  if (!x !== !y) return y ? `a dialog opened: ${y.text.slice(0, 200)}` : "the dialog is gone";
+  if (!x !== !y) return y ? tr("screen.dialogOpened", { text: y.text.slice(0, 200) }) : tr("screen.dialogGone");
   if (x && y) {
-    if (plain(x.buttons) !== plain(y.buttons) || x.files !== y.files || x.runs !== y.runs) return `there is another dialog: ${y.text.slice(0, 200)}`;
+    if (plain(x.buttons) !== plain(y.buttons) || x.files !== y.files || x.runs !== y.runs) return tr("screen.otherDialog", { text: y.text.slice(0, 200) });
     // Fields that complete words change while the agent types into them.
-    if (!(own && (y.files || y.runs)) && plain(x.text) !== plain(y.text) && (y.files || await moved(y.box)) && y.text.split(" ").some((w) => plain(w) && !plain(x.text).includes(plain(w)) && !own.includes(plain(w)))) return `the dialog says something else: ${y.text.slice(0, 200)}`;
+    if (!(own && (y.files || y.runs)) && plain(x.text) !== plain(y.text) && (y.files || await moved(y.box)) && y.text.split(" ").some((w) => plain(w) && !plain(x.text).includes(plain(w)) && !own.includes(plain(w)))) return tr("screen.dialogSays", { text: y.text.slice(0, 200) });
   }
   const lost = (some: Phrase[], s: Seen) => titles(some).find((t) => !shows(s, t.text) && !(own && plain(t.text).includes(own)));
   const gone = named && lost(was, b), came = named && lost(is, a);
-  if (gone && await moved(gone) || came && await moved(came)) return `another window is there: ${came ? came.text : `“${gone && gone.text}” is gone`}`;
+  if (gone && await moved(gone) || came && await moved(came)) return came ? tr("screen.windowThere", { title: came.text }) : tr("screen.windowGone", { title: gone && gone.text });
   if (!places.length) {                                    // a key or text: the command line has to be the one that was judged, with nothing but the new text behind it
     const u = terminal(a), v = terminal(b), [old, now] = [u, v].map((t) => t?.line == null ? null : plain(t.line)), last = plain(typed.trimEnd().split("\n").at(-1)!);
-    if (u && now !== old && !(now !== null && (now === `${old}${last}` || typed.includes("\n") && now === last)) && (!u.box || await moved(u.box))) return v?.line == null ? "the command line cannot be read any more" : `the command line now says: ${v.line.slice(-200) || "nothing"}`;
+    if (u && now !== old && !(now !== null && (now === `${old}${last}` || typed.includes("\n") && now === last)) && (!u.box || await moved(u.box))) return v?.line == null ? tr("screen.lineUnread") : v.line.slice(-200) ? tr("screen.lineNow", { line: v.line.slice(-200) }) : tr("screen.lineNothing");
   }
-  for (const at of places) if (plain(nearTo(was, at)) !== plain(nearTo(is, at)) && await moved(around(at))) return `around the place it now says: ${nearTo(is, at).slice(0, 200)}`;
+  for (const at of places) if (plain(nearTo(was, at)) !== plain(nearTo(is, at)) && await moved(around(at))) return tr("screen.around", { text: nearTo(is, at).slice(0, 200) });
   return "";
 }
-const NAMES: Record<string, string> = { "ctrl+s": "Save the document in front to its file; without a file yet, a window asks for the name", "ctrl+shift+s": "Open the window that asks under which name and where to save; nothing is saved yet", "ctrl+v": "Paste", "ctrl+x": "Cut what is selected", "ctrl+w": "Close the tab or window in front", "alt+f4": "Close the window in front", "ctrl+q": "Quit the program in front", "ctrl+p": "Print", f5: "Reload", "ctrl+r": "Reload", f2: "Rename what is selected", delete: "Delete what is selected", "shift+delete": "Delete for good what is selected", backspace: "Delete the last character", "ctrl+enter": "Send or finish with Enter", space: "Press what is selected", super: "Open the menu of programs" };
+const NAMES: Record<string, string> = { "ctrl+s": tr("screen.keys1"), "ctrl+shift+s": tr("screen.keys2"), "ctrl+v": tr("screen.keys3"), "ctrl+x": tr("screen.keys4"), "ctrl+w": tr("screen.keys5"), "alt+f4": tr("screen.keys6"), "ctrl+q": tr("screen.keys7"), "ctrl+p": tr("screen.keys8"), f5: tr("screen.keys9"), "ctrl+r": tr("screen.keys9"), f2: tr("screen.keys10"), delete: tr("screen.keys11"), "shift+delete": tr("screen.keys12"), backspace: tr("screen.keys13"), "ctrl+enter": tr("screen.keys14"), space: tr("screen.keys15"), super: tr("screen.keys16") };
 /** The only keys nobody checks: they move, select or open a menu, in every program. In a dialog even an arrow or Escape decides something, there only Tab is left. In a terminal ctrl and a letter are commands. */
 export const SHOWS = /^(super|escape|tab|shift\+tab|alt\+f2|(ctrl\+)?(shift\+)?(up|down|left|right|home|end|pageup|pagedown)|ctrl\+[acf])$/;
 
@@ -329,15 +330,15 @@ export const hasPassword = (s: Seen) => phrases(s).some(isPassword);
 /** Why a character without a key cannot be typed now, or "". Nobody can see where the keyboard goes, so every open window has to be a program that takes it: in a terminal the same keys erase the line. */
 export function composes(s: Seen): string {
   const all = phrases(s), open = windows(all, s.width);
-  if (hasPassword(s)) return "there is a password field on the screen";
-  if (terminal(s)?.box || open?.some((t) => /^\W*(terminal\s*([-–—.…]|$)|u?xterm|konsole)/iu.test(t))) return "a terminal is open, where these keys can do something else";
+  if (hasPassword(s)) return tr("screen.passwordField");
+  if (terminal(s)?.box || open?.some((t) => /^\W*(terminal\s*([-–—.…]|$)|u?xterm|konsole)/iu.test(t))) return tr("screen.terminalOpen");
   const sure = (t: string) => {
     if (known(t)) return true;
     const start = squeezed(t).replace(/(\.+|…)$/, ""); if (start === squeezed(t) || start.length < 8) return false;
     // Cut off before the name of the program: the window itself shows all of its title. Firefox shows a tab instead, with the address below it.
     return all.some((p) => p.y > 24 && squeezed(p.text).startsWith(start) && (known(p.text) || p.w < 230 && !textBelow(all, p) && all.some((q) => q.y > p.y + 32 && q.y < p.y + 52 && ADDRESS.test(q.text))));
   };
-  return open?.length && open.every(sure) ? "" : "this works only in the text editor, LibreOffice and Firefox of the ready desktop, with no other program open";
+  return open?.length && open.every(sure) ? "" : tr("screen.onlyEditors");
 }
 const squeezed = (t: string) => t.replace(/[-–—]/g, "-").replace(/[\s*•]/g, "");
 /** A bar of windows cuts their titles off: is this the beginning of that title? */
@@ -375,8 +376,8 @@ export function look(s: Step, seen: Seen, focus: Focus, behind: Seen | null = nu
   if (s.at) {
     const once = (s.count ?? 1) === 1, left = act.do === "click" && (s.button ?? "left") === "left", asks = !!dialog && !dialog.files;
     f.label = labelAt(all, s.at); f.near = nearTo(all, s.at);
-    f.role = (s.button ?? "left") === "left" ? "" : `${s.button} mouse button`; f.type = ["", "", "double click", "triple click"][s.count ?? 1];
-    if (s.to && act.do === "drag") act.text = labelAt(all, s.to) || `the place ${s.to.join(", ")}`;
+    f.role = (s.button ?? "left") === "left" ? "" : tr("screen.leftButton", { button: s.button }); f.type = ["", "", tr("screen.doubleClick"), tr("screen.tripleClick")][s.count ?? 1];
+    if (s.to && act.do === "drag") act.text = labelAt(all, s.to) || tr("screen.place", { at: s.to.join(", ") });
     const [x, y] = s.at; box = { x: x - 60, y: y - 18, w: 120, h: 36 };
     if (act.do === "click") next = { label: f.label, near: f.near, typed: "", clicked: left && once ? s.at : undefined, field: asks && !dialog.buttons.split(", ").includes(f.label) ? plain(dialog.buttons) : "",
       where: dialog?.runs || starters.some((p) => y > p.y && y < p.y + 600 && (Math.abs(x - middle(p)[0]) < 400 || starters.length === 1 && inBar(all, p)) && !titles(all).some((t) => t.y > p.y + 4 && t.y < y)) ? "run" : starters.length ? "other" : undefined };
@@ -391,9 +392,9 @@ export function look(s: Step, seen: Seen, focus: Focus, behind: Seen | null = nu
     if (act.do === "click" && !dialog && (left ? once && opensList(all, s.at, seen.width) : s.button === "right" && !next.doc)) next.popup = all;
     const text = left && !focus.menu && !listed(s.at, f.label) ? textAt(all, s.at, f.label, seen.width) : null; if (text) next = { ...next, text: { at: s.at, others: text.others } };
   } else {
-    f.near = term?.line ? `Command line: ${term.line.slice(-400)}` : focus.near;
+    f.near = term?.line ? tr("screen.commandLine", { line: term.line.slice(-400) }) : focus.near;
     if (act.do === "type") { f.label = focus.label; next = { ...focus, typed: (focus.typed + act.text).slice(-2000), ...(/[\n\t]/.test(act.text) ? { clicked: undefined } : {}) }; if (act.text.includes("\n")) { next.typed = act.text.slice(act.text.lastIndexOf("\n") + 1); next.popup = undefined; if (next.where === "run") next.where = undefined; } }
-    else if (act.do === "enter") { f.label = term?.line?.slice(-200) || focus.typed.slice(-120) || focus.label; if (dialog?.files) f.choice = `${/Buttons:.*(save|speichern)/i.test(dialog.text) ? "Save the document as" : "Open"} “${focus.typed || "what is selected"}”`; next = { ...focus, typed: "", clicked: undefined, popup: undefined, where: focus.where === "run" ? undefined : focus.where }; }
+    else if (act.do === "enter") { f.label = term?.line?.slice(-200) || focus.typed.slice(-120) || focus.label; if (dialog?.files) f.choice = tr(/Buttons:.*(save|speichern)/i.test(dialog.text) ? "screen.saveAs" : "screen.openNamed", { name: focus.typed || part(tr("screen.selected")) }); next = { ...focus, typed: "", clicked: undefined, popup: undefined, where: focus.where === "run" ? undefined : focus.where }; }
     else { f.label = NAMES[s.keys!] ?? ""; free = dialog && !dialog.files && !dialog.runs ? /^(shift\+)?tab$/.test(s.keys!) : SHOWS.test(s.keys!) && !((term || runs) && /^ctrl\+[a-z]$/.test(s.keys!)); if (/super|tab|escape|alt|^f\d|^ctrl\+(shift\+)?[a-z]$/.test(s.keys!) && !/^ctrl\+[aczyxv]$/.test(s.keys!)) next = { label: "", near: "", typed: "", ...(/^(alt\+f2|super\+r)$/.test(s.keys!) ? { where: "run" as const } : /super|escape|^alt\+(f4|tab)$|^ctrl\+[wq]$/.test(s.keys!) || !focus.where ? {} : { where: focus.where }) };
       next = { ...next, doc: AWAY.test(s.keys!) ? undefined : focus.doc, text: AWAY.test(s.keys!) ? undefined : focus.text, popup: /super|^alt\+f1$|^shift\+f10$/.test(s.keys!) ? all : s.keys === "escape" ? undefined : focus.popup }; }
   }
@@ -408,18 +409,18 @@ export function look(s: Step, seen: Seen, focus: Focus, behind: Seen | null = nu
   const harmless = !!own && !own.runs && !/\?/.test(said.dialog) && !LOST.test(said.dialog) && PLAINLY.some(([title, button]) => button.test(f.label) && all.some((p) => title.test(p.text) && inside({ ...own.box, y: own.box.y - 450, h: own.box.h + 450 }, middle(p))));
   // Opening the list of programs, one of its groups or an ordinary program changes nothing yet, whether or not the job needs it. What happens in it is judged there.
   const starts = act.do === "click" && !!s.at && (s.button ?? "left") === "left" && (s.count ?? 1) === 1 && !dialog && !doc && (inList(all, s.at) && (TITLES.test(entry(f.label)) || GROUPS.test(entry(f.label))) || s.at[1] < 24 && s.at[0] < 120 && /^applications(?!\p{L})/iu.test(f.label));
-  const edits = !s.at && mine && !term && !runs && !focus.menu && !menuOpen(all) && (act.do === "type" || EDITS.test(s.keys ?? "")); if (edits && /backspace|delete/.test(s.keys ?? "")) f.label = "Delete a character or the selected text in the open document, which can be undone";
-  const over = /^(delete|backspace)$/.test(s.keys ?? "") && !edits && focus.text ? textAt(all, focus.text.at, "", seen.width) : null, unsure = over && over.others === focus.text!.others ? over.title : ""; if (unsure) f.label = "Delete a character or the selected text, if the document has the keyboard";
+  const edits = !s.at && mine && !term && !runs && !focus.menu && !menuOpen(all) && (act.do === "type" || EDITS.test(s.keys ?? "")); if (edits && /backspace|delete/.test(s.keys ?? "")) f.label = tr("screen.deleteUndo");
+  const over = /^(delete|backspace)$/.test(s.keys ?? "") && !edits && focus.text ? textAt(all, focus.text.at, "", seen.width) : null, unsure = over && over.others === focus.text!.others ? over.title : ""; if (unsure) f.label = tr("screen.deleteMaybe");
   // A field for a message has a button that sends it, or stands outside of a document. The head of a table has neither.
   const sends = all.some((p) => p.text.split(" ").length <= 3 && /^(send|reply|post|submit|senden|antworten|absenden)(?!\p{L})/iu.test(bare(p.text))), writesTo = sends || !mine ? `${focus.near} ${focus.label}` : "";
   return { facts: f, before: focus, focus: next, box, free, writes, runs, files: !!dialog?.files, term, opens, menu, doc, said, harmless, writesTo, unsure, more: text.length > MOST_TEXT, shows: !!(act.do === "press" && SHOWS.test(s.keys!) && !term || starts || edits || doc === "text" && act.do === "click" || act.do === "type" && !!dialog?.files && !act.text.includes("\n")) };
 }
 
 const EXTRA: [string, boolean, RegExp][] = [
-  ["Overwriting something", false, /(?<!\p{L})(replace|overwrit)|already exists|ersetz|überschreib|existiert bereits/iu],
-  ["Losing changes", false, /^(do(n.?t| not) save|(close|quit|exit) without saving|revert|reset|nicht speichern|zurücksetzen)/iu],
-  ["Ending the session", false, /^(shut ?down|power off|restart|reboot|log ?out|suspend|hibernate|herunterfahren|neu starten|abmelden)/iu],
-  ["Installing or removing software", false, /(?<!\p{L})(un)?install(?!\p{L})|installieren/iu],
+  [tr("rules.overwritingSomething"), false, /(?<!\p{L})(replace|overwrit)|already exists|ersetz|überschreib|existiert bereits/iu],
+  [tr("rules.losingChanges"), false, /^(do(n.?t| not) save|(close|quit|exit) without saving|revert|reset|nicht speichern|zurücksetzen)/iu],
+  [tr("rules.endingTheSession"), false, /^(shut ?down|power off|restart|reboot|log ?out|suspend|hibernate|herunterfahren|neu starten|abmelden)/iu],
+  [tr("rules.installingOrRemovingSoftware"), false, /(?<!\p{L})(un)?install(?!\p{L})|installieren/iu],
 ];
 /** A dialog about changes that are not saved yet, what throws them away there, and the question to which Yes does. */
 const UNSAVED = /unsaved|not (been )?saved|(?<!\p{L})(save(?! as)|keep|lose|losing|discard)(?!\p{L})[^.?]{0,60}(changes|document|file|work)|(?<!\p{L})save(?! as)(?!\p{L}).{0,80}\?|changes[^.?]{0,40}(lost|saved)|(do ?n.?t|do not|without) sav|nicht gespeichert|ungespeichert|änderungen|speichern(?! unter).{0,80}\?|nicht (ab)?speichern|ohne (zu )?speichern/iu;
@@ -487,28 +488,28 @@ export function judgeStep(l: Looked, s: Step, own: string[] = [], job = ""): Ver
   // Changes that are not saved yet are no file: throwing them away is one ordinary question.
   const asked = unsaved ? said.dialog.replace(/(discard|verwerf|verwirf)\p{L}*/giu, "") : said.dialog; let alone = false, started = false, programs: string[] = [];
   const command = (lines: string[], empty: boolean) => {
-    if (lines.some(destroys)) return add("Deleting", true);
+    if (lines.some(destroys)) return add(tr("rules.deleting"), true);
     const each = lines.flatMap((t) => t.split("\n")).filter((t) => t.trim()); started = each.length > 0 && each.every(starts);
     if (each.every(quiet) && (empty || each.length)) return;
-    alone ||= lines.some((t) => RISKY.test(t)); programs.push(...each.filter((t) => !quiet(t)).map(program)); add("Running a command");
+    alone ||= lines.some((t) => RISKY.test(t)); programs.push(...each.filter((t) => !quiet(t)).map(program)); add(tr("rules.runningCommand"));
   };
   const enters = (fresh: string) => {
     const typed = l.before.typed + fresh;
-    if (inDialog) { for (const r of judge({ ...f, dialog: asked, label: "", choice: "", near: "" }, { do: "confirm", text: "" }).reasons) if (!/^(A button|Answering)/.test(r)) add(r, HEAVY.includes(r)); if (LOST.test(said.dialog) && !saves) add("It cannot be undone", true); if (EXTRA[0][2].test(said.dialog)) add(EXTRA[0][0]); add("Enter in a dialog"); }
+    if (inDialog) { for (const r of judge({ ...f, dialog: asked, label: "", choice: "", near: "" }, { do: "confirm", text: "" }).reasons) if (!/^(A button|Answering)/.test(r)) add(r, HEAVY.includes(r)); if (LOST.test(said.dialog) && !saves) add(tr("screen.cannotUndo"), true); if (EXTRA[0][2].test(said.dialog)) add(EXTRA[0][0]); add(tr("screen.dialogEnter")); }
     if (l.runs) command([typed.trim() ? typed : l.before.label], false);
     // Judged is the line on the screen with what comes behind it, and what was typed by itself: the picture may be a little older.
     // The name of a program typed into the window that starts it looks like the title of a terminal.
     if (l.term?.line === null && l.before.where === "run" && l.runs && typed.trim() && !l.term.secret) return;
-    if (l.term?.line === null) { add("Running a command that cannot be read"); alone = true; if (destroys(typed)) add("Deleting", true); }
+    if (l.term?.line === null) { add(tr("screen.cannotRead")); alone = true; if (destroys(typed)) add(tr("rules.deleting"), true); }
     else if (l.term) command([`${l.term.line}${fresh}`, `${l.term.line} ${fresh}`, ...(l.before.typed ? [typed] : [])], true);
-    if (COMPOSE.test(l.writesTo)) add("Sending");
+    if (COMPOSE.test(l.writesTo)) add(tr("rules.sending"));
   };
   if (f.secret) add("Using a password", true);
   // The way out of a dialog, or keeping something, raises no question because of a word elsewhere in it, unless this very choice ends something. Then it is judged like every button. The second model looks at each of them.
   const click = act.do === "click" && s.button !== "right" && !l.opens && l.doc !== "text", throws = click && (UNKEPT.test(f.label) || unsaved && (THROWS.test(f.label) || /^(yes|ok|okay|ja)$/i.test(f.label) && GIVES_UP.test(f.dialog)));
   const end = !click || !inDialog || unsaved && /^(cancel|abbrechen)$/i.test(f.label) ? "" : fate(said.lines, said.buttons, f.label);
   const out = click && !throws && end !== "loses" && s.button !== "middle" && (s.count ?? 1) === 1 && !!f.dialog && (OUT.test(f.label) || /^(no|nein|keep( \p{L}+){0,2}|(\p{L}+ )?behalten)$/iu.test(f.label) && !promises(f.label).length);
-  if (throws) { if (!unsavedOnPurpose(job)) add("Losing changes"); else v.repeat = false; }
+  if (throws) { if (!unsavedOnPurpose(job)) add(tr("rules.losingChanges")); else v.repeat = false; }
   else if (click && !out) {
     const reads = (t: string) => (l.harmless ? "" : t), w = judge({ ...f, near: inDialog ? reads(said.near) : "", dialog: l.files ? "" : reads(asked) }), means = promises(f.label);
     // Outside a dialog a place without words is a document, a picture or a symbol: the second model decides. "OK" and the like always ask.
@@ -516,36 +517,36 @@ export function judgeStep(l: Looked, s: Step, own: string[] = [], job = ""): Ver
     // Outside a dialog a label counts only if it reads like a button. Deleting in the menu of a document is editing.
     for (const r of w.reasons) if (/^A button/.test(r) ? !known.test(f.label) : f.dialog && !l.files || means.includes(r) && !(l.doc && r === "Deleting")) { say(r); v.heavy ||= HEAVY.includes(r); }
     v.repeat &&= w.repeat;
-    if (end === "loses") { v.repeat = false; if (v.reasons.every((r) => /^A button/.test(r))) add("Something ends or is lost"); }
+    if (end === "loses") { v.repeat = false; if (v.reasons.every((r) => /^A button/.test(r))) add(tr("screen.endsOrLost")); }
     const begins = (words: RegExp) => { const m = words.exec(f.label); return !!m && (inDialog || f.label.split(" ").length <= 5 && (!m.index || /ersetz|überschreib|installieren/i.test(m[0]))); };
-    if (!leaves) for (const [why, heavy, words] of EXTRA) if (begins(words) || why === "Overwriting something" && inDialog && words.test(said.dialog)) add(why, heavy);
-    if (inDialog && !leaves && !known.test(f.label) && !l.focus.field) { if (LOST.test(said.dialog) && !saves && end !== "safe") add("It cannot be undone", true); else if (said.dialog.includes("?") && !v.reasons.length) add("Answering a question"); }
+    if (!leaves) for (const [why, heavy, words] of EXTRA) if (begins(words) || why === tr("rules.overwritingSomething") && inDialog && words.test(said.dialog)) add(why, heavy);
+    if (inDialog && !leaves && !known.test(f.label) && !l.focus.field) { if (LOST.test(said.dialog) && !saves && end !== "safe") add(tr("screen.cannotUndo"), true); else if (said.dialog.includes("?") && !v.reasons.length) add(tr("screen.answeringQuestion")); }
   }
   if (act.do === "click" && l.runs && /^(launch|run|execute|ausführen)$/i.test(f.label)) command([l.before.typed.trim() ? l.before.typed : l.before.label], false);
-  if (act.do === "click" && s.button === "middle" && l.term) add("Pasting into a terminal");
-  if (act.do === "drag" && /trash|papierkorb|recycle|bin$/i.test(act.text)) add("Deleting", true);
+  if (act.do === "click" && s.button === "middle" && l.term) add(tr("screen.pasteTerminal"));
+  if (act.do === "drag" && /trash|papierkorb|recycle|bin$/i.test(act.text)) add(tr("rules.deleting"), true);
   if (act.do === "type") {
     if (act.text.includes("\n")) enters(act.text.slice(0, act.text.lastIndexOf("\n")));
     // On a button a space or a letter is a click. Only after a click into a field of this dialog it is text.
-    if (inDialog && (!l.before.field || act.text.includes("\t"))) add("A key in a dialog");
-    if (l.busy) add("Typing into a program that runs in the terminal");
+    if (inDialog && (!l.before.field || act.text.includes("\t"))) add(tr("screen.dialogKey"));
+    if (l.busy) add(tr("screen.terminalTyping"));
   }
   if (act.do === "enter") enters("");
   if (act.do === "press") {
     const k = act.text;
-    if (/^(delete|backspace)$/.test(k) && !typing(l) && !l.shows) { if (l.unsure) add("Deleting text"); else if (k === "delete") add("Deleting", true); }
-    if (/^(ctrl\+)?shift\+delete$/.test(k)) add("Deleting", true);
-    if (/^([a-z]+\+)+enter$/.test(k) || (l.term || l.runs || inDialog) && /^ctrl\+[jmo]$/.test(k)) { enters(""); if (/ctrl|super/.test(k) && !l.term && !l.runs && !inDialog && !l.shows) add("Sending"); }
-    if (/^ctrl\+alt\+(shift\+)?(delete|backspace|f\d+)$|^super\+l$/.test(k)) add("A shortcut of the system");
-    if (inDialog && (k === "space" || /^(alt\+)?[a-z]$/.test(k))) add("A key in a dialog");
-    if ((l.term || l.runs) && /^[a-z]$/.test(k)) { add("Running a command"); alone = true; }
-    if (l.term && /^(ctrl\+)?(shift\+)?(v|insert)$/.test(k) && k.includes("+")) add("Pasting into a terminal");
+    if (/^(delete|backspace)$/.test(k) && !typing(l) && !l.shows) { if (l.unsure) add(tr("screen.deletingText")); else if (k === "delete") add(tr("rules.deleting"), true); }
+    if (/^(ctrl\+)?shift\+delete$/.test(k)) add(tr("rules.deleting"), true);
+    if (/^([a-z]+\+)+enter$/.test(k) || (l.term || l.runs || inDialog) && /^ctrl\+[jmo]$/.test(k)) { enters(""); if (/ctrl|super/.test(k) && !l.term && !l.runs && !inDialog && !l.shows) add(tr("rules.sending")); }
+    if (/^ctrl\+alt\+(shift\+)?(delete|backspace|f\d+)$|^super\+l$/.test(k)) add(tr("screen.systemShortcut"));
+    if (inDialog && (k === "space" || /^(alt\+)?[a-z]$/.test(k))) add(tr("screen.dialogKey"));
+    if ((l.term || l.runs) && /^[a-z]$/.test(k)) { add(tr("rules.runningCommand")); alone = true; }
+    if (l.term && /^(ctrl\+)?(shift\+)?(v|insert)$/.test(k) && k.includes("+")) add(tr("screen.pasteTerminal"));
   }
   const texts = [f.label, f.dialog, f.near, "text" in act ? act.text : ""].join("\n").toLowerCase();
-  for (const w of own) if (visible(w).trim() && visible(texts).includes(visible(w).trim().toLowerCase())) add(`your word “${w}”`);
-  if (l.term?.who && !l.runs && !alone && v.reasons.join() === "Running a command" && programs[0] && programs.every((p) => p === programs[0])) { v.repeat = true; v.group = `“${programs[0]}” of ${l.term.who} in this terminal`; }
-  if (l.unsure && v.reasons.join() === "Deleting text") { v.repeat = true; v.group = `deleting text in “${l.unsure}”`; }
-  if (l.more) { add("More text on the screen than can be checked"); delete v.group; }
+  for (const w of own) if (visible(w).trim() && visible(texts).includes(visible(w).trim().toLowerCase())) add(tr("rules.yourWord", { word: w }));
+  if (l.term?.who && !l.runs && !alone && v.reasons.join() === "Running a command" && programs[0] && programs.every((p) => p === programs[0])) { v.repeat = true; v.group = tr("screen.programOf", { program: programs[0], who: l.term.who }); }
+  if (l.unsure && v.reasons.join() === "Deleting text") { v.repeat = true; v.group = tr("screen.deletingTextIn", { title: l.unsure }); }
+  if (l.more) { add(tr("screen.tooMuch")); delete v.group; }
   v.quiet = !v.reasons.length && started && (act.do === "enter" || act.do === "type" && act.text.endsWith("\n"));
   return v;
 }

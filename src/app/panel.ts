@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import type { Screen } from "../core/guest.ts";
 import type { Ask } from "../core/job.ts";
 import type { Request } from "./attention.ts";
+import { tx } from "../text/index.ts";
 
 export type Shown = Request & { title?: string; text?: string; ask?: Ask; job?: string; client?: string; machine?: string; real?: true; space?: string; picture?: Screen | null };
 export type Click = "yes" | "no" | "open" | "close";
@@ -48,7 +49,7 @@ export class Panel {
   private make() {
     this.loaded = false;
     const w = this.win = new BrowserWindow({
-      width: WIDTH, height: this.height, show: false, frame: false, resizable: false, minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, focusable: false, acceptFirstMouse: true, title: "HangarDive needs you",
+      width: WIDTH, height: this.height, show: false, frame: false, resizable: false, minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, focusable: false, acceptFirstMouse: true, title: tx("panel.needsYou"),
       ...(process.platform === "darwin" ? { type: "panel", vibrancy: "popover", visualEffectState: "active" } as const : {}),
       webPreferences: { preload: join(import.meta.dirname, "panel-preload.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
     });

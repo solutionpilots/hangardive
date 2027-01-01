@@ -4,6 +4,7 @@ import { StringDecoder } from "node:string_decoder";
 import type { Readable, Writable } from "node:stream";
 import { PART, readDownloads, type Download } from "./files.ts";
 import type { Listing } from "./folders.ts";
+import { tr } from "../text/index.ts";
 
 export type Facts = {
   label: string; role: string; type: string; secret: boolean; disabled: boolean; page: string; query: string;
@@ -56,16 +57,16 @@ function readFacts(f: any): Facts | null {
 const COOKIES = 900_000;
 export function readCookies(text: string): string {
   const all = JSON.parse(text);
-  if (!Array.isArray(all) || !all.every((c) => c && typeof c === "object" && ["name", "value", "domain", "path"].every((k) => typeof c[k] === "string"))) throw new Error("the kept sign-ins cannot be read");
-  if (Buffer.byteLength(JSON.stringify(text)) > COOKIES) throw new Error("the websites keep too much for this");
+  if (!Array.isArray(all) || !all.every((c) => c && typeof c === "object" && ["name", "value", "domain", "path"].every((k) => typeof c[k] === "string"))) throw new Error(tr("guest.badSignIns"));
+  if (Buffer.byteLength(JSON.stringify(text)) > COOKIES) throw new Error(tr("guest.tooMuchKept"));
   return text;
 }
 
 /** What the guest found different after a file went into a field. */
-const MOVED: Record<string, string> = { gone: "the website replaced or removed the field", files: "the field does not hold exactly the files that were put in", form: "the field’s form now sends elsewhere or in another way", address: "the page has another address" };
+const MOVED: Record<string, string> = { gone: tr("guest.gone"), files: tr("guest.files"), form: tr("guest.form"), address: tr("guest.address") };
 
 /** A line from the VM is never longer. A picture, or what a website keeps in cookies, is a few megabytes at most. */
-const LINE = 16 * 1024 * 1024, TOO_MUCH = "the VM sent more than it may";
+const LINE = 16 * 1024 * 1024, TOO_MUCH = tr("guest.tooMuch");
 
 export class Guest {
   private key = randomBytes(32);
@@ -86,9 +87,9 @@ export class Guest {
   constructor(input: Readable, out: Writable, timeoutMs = 5000, blank = false) {
     this.out = out;
     this.timeoutMs = timeoutMs;
-    out.on("error", () => this.close("the VM is not reachable"));
-    for (const end of [input, out]) end.on("close", () => this.close("the VM is not reachable"));
-    input.on("error", () => this.close("the VM is not reachable"));
+    out.on("error", () => this.close(tr("guest.unreachable")));
+    for (const end of [input, out]) end.on("close", () => this.close(tr("guest.unreachable")));
+    input.on("error", () => this.close(tr("guest.unreachable")));
     this.lines(input);
     out.write(JSON.stringify({ key: this.key.toString("hex"), run: this.run, blank }) + "\n");
   }
@@ -123,15 +124,15 @@ export class Guest {
       const body = JSON.parse(m.body);
       this.waiting?.resolve(body);
       this.waiting = null;
-    } catch { this.close("the VM sent something that is not signed or not in order"); }
+    } catch { this.close(tr("guest.unsigned")); }
   }
   /** One request at a time. `still` is asked at the moment of sending, however long the request had to wait. After a timeout the channel stays closed: a late answer must not be taken for another. */
   private ask(body: object, still = () => true): Promise<any> {
     const next = this.queue.then(() => new Promise<any>((resolve, reject) => {
       if (this.closed) return reject(this.closed);
-      if (!still()) return resolve({ ok: false, why: "it was called back before it was sent" });
+      if (!still()) return resolve({ ok: false, why: tr("guest.calledBack") });
       const text = JSON.stringify(body), seq = ++this.seq;
-      const t = setTimeout(() => this.close("the VM did not answer"), this.timeoutMs);
+      const t = setTimeout(() => this.close(tr("guest.noAnswer")), this.timeoutMs);
       this.waiting = { resolve: (v) => { clearTimeout(t); resolve(v); }, reject: (e) => { clearTimeout(t); reject(e); } };
       this.out.write(JSON.stringify({ run: this.run, seq, body: text, mac: this.mac("host", seq, text).toString("hex") }) + "\n");
     }));
@@ -156,7 +157,7 @@ export class Guest {
   /** `more`: how many there are beyond the list. */
   private read(downloads: unknown, more: unknown): { downloads: Download[]; more: number } {
     try {
-      if (!Number.isSafeInteger(more) || (more as number) < 0) throw new Error("the VM sent what cannot be read");
+      if (!Number.isSafeInteger(more) || (more as number) < 0) throw new Error(tr("guest.unreadable"));
       return { downloads: readDownloads(downloads), more: more as number };
     } catch (e) { this.close((e as Error).message); throw this.closed!; }
   }
@@ -176,13 +177,13 @@ export class Guest {
   /** A part of an attached file on its way into the VM, only after the person's yes. `token`: "" for the first part, which names the file. Returns what stands for this upload. */
   async give(token: string, name: string, at: number, data: Buffer): Promise<string> {
     const r = await this.ask({ do: "give", ...(token ? { token } : { name }), at, data: data.toString("base64") });
-    if (!r.ok || typeof r.token !== "string" || !/^[\w-]{1,64}$/.test(r.token)) throw new Error(`the file did not reach the VM: ${String(r.why ?? "no answer").slice(0, 200)}`);
+    if (!r.ok || typeof r.token !== "string" || !/^[\w-]{1,64}$/.test(r.token)) throw new Error(tr("guest.noFile", { why: String(r.why ?? tr("guest.noAnswerGiven")).slice(0, 200) }));
     return r.token;
   }
 
   async screen(target: { doc: string; id: number } | null = null): Promise<Screen> {
     const s = await this.ask({ do: "screen", ...target });
-    if (!s.ok || typeof s.jpeg !== "string" || !/^[A-Za-z0-9+/=]*$/.test(s.jpeg)) throw new Error(s.why ?? "no picture");
+    if (!s.ok || typeof s.jpeg !== "string" || !/^[A-Za-z0-9+/=]*$/.test(s.jpeg)) throw new Error(s.why ?? tr("guest.noPicture"));
     const p = s.point, good = Array.isArray(p) && p.length === 2 && p.every((x: unknown) => typeof x === "number" && x >= 0 && x <= 1);
     return { jpeg: s.jpeg, point: good ? [p[0], p[1]] : null };
   }
@@ -191,7 +192,7 @@ export class Guest {
   async cookies(): Promise<string> {
     const r = await this.ask({ do: "cookies" });
     if (!r.ok) throw new Error(r.why);
-    if (!Array.isArray(r.cookies)) throw new Error("the browser gave no list of its cookies");
+    if (!Array.isArray(r.cookies)) throw new Error(tr("guest.noCookies"));
     return r.cookies.length ? readCookies(JSON.stringify(r.cookies)) : "";
   }
   /** How many there were, and how many of them the browser refused. */
@@ -210,7 +211,7 @@ export class Guest {
   /** Moves the view and nothing else, so nobody is asked. `id`: an element in the part to move, else the middle of the window counts. */
   async scroll(doc: string, down: boolean, still = () => true, id = 0): Promise<Outcome> {
     const r = await this.ask({ do: "scroll", doc, down, ...(id ? { id } : {}) }, still);
-    return r.ok ? { result: "done" } : r.unsure ? { result: "changed", why: "the view may have moved", unsure: true } : { result: "changed", why: r.why };
+    return r.ok ? { result: "done" } : r.unsure ? { result: "changed", why: tr("guest.viewMoved"), unsure: true } : { result: "changed", why: r.why };
   }
 
   click(doc: string, id: number, decide: Decide, still?: () => boolean) { return this.act(doc, id, { do: "click" }, decide, still); }
@@ -219,26 +220,26 @@ export class Guest {
    *  `still` is asked right before the step leaves: false if the approval was called back meanwhile. */
   async act(doc: string, id: number, act: Action, decide: Decide, still = () => true, fill?: (f: Facts) => Promise<string>, left?: () => number): Promise<Outcome> {
     act = Object.freeze("text" in act ? { do: act.do, text: act.text } : { do: act.do });      // what is approved is what is sent
-    if ("text" in act && (typeof act.text !== "string" || act.text.length > 5000 || /[^\P{Cc}\n\t]|[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/u.test(act.text))) return { result: "changed", why: "the text is too long or has characters nobody can see" };
+    if ("text" in act && (typeof act.text !== "string" || act.text.length > 5000 || /[^\P{Cc}\n\t]|[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/u.test(act.text))) return { result: "changed", why: tr("guest.badText") };
     if (act.do === "open") return this.open(doc, act.text, decide, still);
     const sent = act.do === "login" ? { do: "login" } : this.sites ? { ...act, sites: true } : act;             // the VM need not know which login
     const first = await this.ask({ do: "prepare", doc, id, act: sent });
     if (!first.ok) return { result: "changed", why: first.why };
-    const read = readFacts(first.facts); if (!read) return { result: "changed", why: "the element could not be read" };
-    if ((act.do === "type" || act.do === "choose") && read.secret) return { result: "changed", why: "the agent does not fill in passwords, codes or cards" };
+    const read = readFacts(first.facts); if (!read) return { result: "changed", why: tr("guest.noElement") };
+    if ((act.do === "type" || act.do === "choose") && read.secret) return { result: "changed", why: tr("guest.noSecrets") };
     // Behind `same` are raw values of hidden fields. Nobody but the comparison below needs them.
     const facts: Facts = { ...read, ticks: ticks(read.same), same: createHash("sha256").update(read.same).digest("hex") }, yes = await decide(facts);
     if (typeof yes === "string") return { result: "changed", why: yes };
     if (yes !== true) return { result: "refused" };
     let text: string | undefined;
     if (act.do === "login" || act.do === "attach") {
-      if (!fill) return { result: "changed", why: act.do === "login" ? "there are no saved logins" : "no files are attached" };
+      if (!fill) return { result: "changed", why: act.do === "login" ? tr("guest.noLogins") : tr("guest.noFiles") };
       try { text = await fill(facts); } catch (e) { return { result: "changed", why: (e as Error).message }; }
     }
     const now = await this.ask({ do: "prepare", doc, id, act: sent });
     if (!now.ok) return { result: "changed", why: now.why };
-    if (JSON.stringify(now.facts) !== JSON.stringify(first.facts)) return { result: "changed", why: "the page changed" };
-    if (!still()) return { result: "changed", why: "the approval was taken back before the step" };
+    if (JSON.stringify(now.facts) !== JSON.stringify(first.facts)) return { result: "changed", why: tr("guest.pageChanged") };
+    if (!still()) return { result: "changed", why: tr("guest.takenBack") };
     const r = await this.once({ do: "commit", nonce: now.nonce, action: randomUUID(), ...(text === undefined ? {} : { text }), ...(left ? { within: Math.max(0, left()) } : {}) }, still);
     const moved = r.ok && typeof r.moved === "string" ? MOVED[r.moved] ?? MOVED.files : "";
     if (moved) return { result: "done", why: moved, moved };
@@ -248,17 +249,17 @@ export class Guest {
 
   private async open(doc: string, text: string, decide: Decide, still: () => boolean): Promise<Outcome> {
     let u: URL;
-    try { u = new URL(text); } catch { return { result: "changed", why: "this is not a complete address" }; }
+    try { u = new URL(text); } catch { return { result: "changed", why: tr("guest.badUrl") }; }
     // Any port: what the browser may reach is decided by the relay.
-    if (!/^https?:$/.test(u.protocol) || u.username || u.password) return { result: "changed", why: "only plain web addresses can be opened" };
+    if (!/^https?:$/.test(u.protocol) || u.username || u.password) return { result: "changed", why: tr("guest.plainOnly") };
     const from = this.at;
-    if (from.doc !== doc) return { result: "changed", why: "another page is open" };
+    if (from.doc !== doc) return { result: "changed", why: tr("guest.otherPage") };
     const facts: Facts = { label: u.host, role: "address", type: "", secret: false, disabled: false, page: from.page, query: from.query, href: u.href, submits_to: "", form: [], dialog: "", near: "", same: "", choice: "" };
     const yes = await decide(facts);
     if (typeof yes === "string") return { result: "changed", why: yes };
     if (yes !== true) return { result: "refused" };
     const r = await this.once({ do: "open", doc, url: u.href, from: [from.page, from.query] }, still);      // opening an address can do something on a website, too
-    return r.ok ? { result: "done" } : r.unsure ? { result: "unknown", why: "the page may still open" }
+    return r.ok ? { result: "done" } : r.unsure ? { result: "unknown", why: tr("guest.mayOpen") }
       // The website may have got the request all the same, as with a download or an empty answer. Too common to end the job, but the agent must not take it for nothing.
       : { result: "changed", why: r.why, ...(/^the page did not open/.test(String(r.why)) ? { unsure: true } : {}) };
   }

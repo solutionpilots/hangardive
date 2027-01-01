@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { closeSync, createReadStream, lstatSync, mkdirSync, openSync, renameSync, rmdirSync, rmSync, unlinkSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Local } from "./voice.ts";
+import { tr } from "../text/index.ts";
 
 export type Part = { path: string; size: number; sha256: string };
 /** One local model the app knows. `program`: the recogniser that can run it. `words`: whether it takes the person's list. `about`: where it comes from. */
@@ -38,7 +39,7 @@ export const LOCAL_MODELS = [PARAKEET];
 export const sizeOf = (m: SpeechModel) => m.files.reduce((n, f) => n + f.size, 0);
 
 const kind = (path: string) => { try { return lstatSync(path); } catch { return null; } };
-const DAMAGED = "The speech model is damaged. Download it again under Settings, Voice.";
+const DAMAGED = tr("speech.damaged");
 
 export type Get = (url: string, signal: AbortSignal) => Promise<Response>;
 /** The model in `dir`. It is loaded into a folder beside its own and moved there when every finished file has been checked on the disk. What a load that was cut short has finished is kept for the next one.
@@ -64,7 +65,7 @@ export class SpeechStore {
     }
     return join(at, file);
   }
-  private mustPlace(top: string, path: string) { const at = this.place(top, path, true); if (!at) throw new Error("a link is in the way in the folder of the model. Remove it and try again."); return at; }
+  private mustPlace(top: string, path: string) { const at = this.place(top, path, true); if (!at) throw new Error(tr("speech.linkInWay")); return at; }
   private sized(top: string, f: Part) { const at = this.place(top, f.path), s = at ? kind(at) : null; return !!s?.isFile() && s.size === f.size; }
   private async whole(top: string, f: Part) {
     if (!this.sized(top, f)) return false;
@@ -97,13 +98,13 @@ export class SpeechStore {
         }
         this.done = before + f.size; tell(this.done);
       }
-      for (const f of this.model.files) if (!await this.whole(this.part, f)) { this.drop(this.part, f.path); throw new Error("the download does not match the version HangarDive knows. Nothing was installed."); }
+      for (const f of this.model.files) if (!await this.whole(this.part, f)) { this.drop(this.part, f.path); throw new Error(tr("speech.wrongDownload")); }
       end.signal.throwIfAborted();
       for (const f of this.model.files) { const to = this.mustPlace(this.model.folder, f.path); rmSync(to, { force: true }); renameSync(this.place(this.part, f.path)!, to); }
       this.prune(this.part); this.damaged = false; this.checked = Promise.resolve(true);
     } catch (e) {
       if (end.signal.aborted && end.signal.reason !== "stalled") return;
-      this.problem = end.signal.reason === "stalled" ? "The download stopped. Try again." : `The model could not be loaded: ${(e as Error).message}`;
+      this.problem = end.signal.reason === "stalled" ? tr("speech.stopped") : tr("speech.notLoaded", { why: (e as Error).message });
       throw new Error(this.problem);
     } finally { this.now = null; }
   }
@@ -112,14 +113,14 @@ export class SpeechStore {
     const idle = setTimeout(() => end.abort("stalled"), 60000), before = this.done; let out: number | undefined, got = 0;
     try {
       const r = await this.get(this.model.from + f.path, end.signal);
-      if (!r.ok || !r.body) throw new Error(`the server answered ${r.status}`);
+      if (!r.ok || !r.body) throw new Error(tr("main.serverAnswered", { status: r.status }));
       rmSync(to, { force: true }); out = openSync(to, "wx");      // a new file: nothing that was there before is written into
       for await (const d of r.body as any as AsyncIterable<Uint8Array>) {
         idle.refresh(); end.signal.throwIfAborted(); got += d.length; if (got > f.size) break;
         for (let at = 0; at < d.length;) at += writeSync(out, d, at);
         this.done = before + got; tell();
       }
-      if (got !== f.size) throw new Error("the download does not match the version HangarDive knows. Nothing was installed.");
+      if (got !== f.size) throw new Error(tr("speech.wrongDownload"));
     } catch (e) { rmSync(to, { force: true }); throw e; }
     finally { clearTimeout(idle); if (out !== undefined) closeSync(out); }
   }
@@ -143,10 +144,10 @@ export function localModels(stores: SpeechStore[], runs: (s: SpeechStore) => boo
   return {
     async missing(id) {
       const s = of(id);
-      if (!s) return "Choose the model again under Settings, Voice.";
-      if (!runs(s)) return `This version cannot run ${s.model.name} yet. Choose another way under Settings, Voice.`;
+      if (!s) return tr("speech.chooseAgain");
+      if (!runs(s)) return tr("speech.cannotRun", { name: s.model.name });
       if (s.damaged) return DAMAGED;
-      if (!s.installed) return "Download the speech model under Settings, Voice first.";
+      if (!s.installed) return tr("speech.download");
       return (await s.verify()) ? "" : DAMAGED;
     },
     async transcribe(id, pcm, words, signal) {

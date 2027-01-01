@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { oneTimeCode, type Login, type Part } from "../core/logins.ts";
 import type { Place } from "./place.ts";
 import { prompting } from "./prompts.ts";
+import { part, tr } from "../text/index.ts";
 
 const MOST = 20_000_000;
 function run(file: string, args: string[], env: Record<string, string>, input: string | null, signal: AbortSignal): Promise<{ code: number | null; out: string; err: string }> {
@@ -21,17 +22,17 @@ const base = () => ({ PATH: "/usr/bin:/bin", HOME: process.env.HOME ?? "", USER:
 /** Fixed places only: a program that merely calls itself `op` somewhere in PATH is not asked for passwords. */
 export const OP = () => (process.env.HANGARDIVE_TEST_PAGE && process.env.HANGARDIVE_OP ? [process.env.HANGARDIVE_OP] : ["/opt/homebrew/bin/op", "/usr/local/bin/op"]).find(existsSync);
 async function op(args: string[], token: string, signal: AbortSignal): Promise<string> {
-  const file = OP(); if (!file) throw new Error("The 1Password command line tool is not installed. Settings, Logins shows how.");
+  const file = OP(); if (!file) throw new Error(tr("mac.noTool"));
   prompting();      // 1Password may ask for Touch ID
   const r = await run(file, args, { ...base(), OP_CACHE: "false", OP_BIOMETRIC_UNLOCK_ENABLED: "true", ...(token ? { OP_SERVICE_ACCOUNT_TOKEN: token } : {}) }, null, signal);
-  if (r.code !== 0) throw new Error(`1Password: ${r.err.replace(/^\[ERROR\] [\d/: ]*/, "").trim().split("\n")[0].slice(0, 200) || "no answer"}`);
+  if (r.code !== 0) throw new Error(tr("mac.onePassword", { why: r.err.replace(/^\[ERROR\] [\d/: ]*/, "").trim().split("\n")[0].slice(0, 200) || part(tr("mac.noAnswer")) }));
   return r.out;
 }
 export type Entry = { ref: string; vault: string; vaultName: string; name: string; user: string; sites: string[] };
 /** The logins 1Password shows us, without any password. */
 export async function listOnePassword(token: string, signal: AbortSignal): Promise<Entry[]> {
   const all = JSON.parse(await op(["item", "list", "--categories", "Login", "--format", "json"], token, signal));
-  if (!Array.isArray(all)) throw new Error("1Password sent no list.");
+  if (!Array.isArray(all)) throw new Error(tr("mac.noList"));
   return all.filter((x) => typeof x?.id === "string" && typeof x?.vault?.id === "string").map((x) => ({ ref: x.id, vault: x.vault.id, vaultName: String(x.vault.name ?? ""), name: String(x.title ?? ""), user: String(x.additional_information ?? ""), sites: (Array.isArray(x.urls) ? x.urls : []).map((u: any) => String(u?.href ?? "")).filter(Boolean) }));
 }
 /** Reads one part of one login. Called only after the person confirmed. */
@@ -53,7 +54,7 @@ export async function openOnePassword(l: Login, token: string, signal: AbortSign
 }
 
 export type Secret = { user: string; password: string; code: string };            // code: the setup key, not the six digits
-const problem = (r: { code: number | null; err: string }) => (r.code === 3 ? "The Keychain has no such login any more." : r.code === 2 ? "This Mac cannot ask for Touch ID or a password right now." : `The Keychain refused: ${r.err.slice(0, 200) || "no reason given"}`);
+const problem = (r: { code: number | null; err: string }) => (r.code === 3 ? tr("mac.keychainGone") : r.code === 2 ? tr("mac.noTouch") : tr("mac.keychainRefused", { why: r.err.slice(0, 200) || part(tr("mac.noReason")) }));
 async function keychain(p: Place, what: "save" | "delete", id: string, input: string | null) {
   prompting();      // macOS may ask to unlock the keychain
   const r = await run(join(p.bin, "HangarDive"), ["--keychain", what, id], base(), input, AbortSignal.timeout(90000));

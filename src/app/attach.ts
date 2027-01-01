@@ -8,9 +8,10 @@ import { apart } from "../core/folders.ts";
 import { DISK, readWhole } from "../platform/folders.ts";
 import { fileStore } from "./files.ts";
 import type { Crypt } from "./history.ts";
+import { joined, part, tr } from "../text/index.ts";
 
-const TOO_MANY = `At most ${MOST_ATTACHED} files can be attached to a job.`, TOO_BIG = `The files of a job can have ${ATTACHED_BYTES / 1e6} MB together.`;
-const GONE = "An attached file is no longer there. Attach it again.";
+const TOO_MANY = tr("file.tooMany", { n: MOST_ATTACHED }), TOO_BIG = tr("file.tooMuch", { n: ATTACHED_BYTES / 1e6 });
+const GONE = tr("file.gone");
 
 /** How a copy ended: with the file, with why there is none, or with neither if it was taken out. */
 export type Copied = { file?: Attached; no?: string };
@@ -28,15 +29,15 @@ export function attachments(dir: string, crypt: Crypt, free?: () => number, disk
 
   /** `held`: the files that its field has by now. */
   async function copy(path: string, id: string, name: string, held: Attached[]): Promise<Attached> {
-    const no = (why: string) => new Error(`“${name}” ${why}`), left = ATTACHED_BYTES - held.reduce((n, f) => n + f.size, 0);
+    const no = (why: string, how?: string) => new Error(tr("file.named", { name, why: part(how ? joined([why, how]) : why) })), left = ATTACHED_BYTES - held.reduce((n, f) => n + f.size, 0);
     let into: Awaited<ReturnType<typeof store.open>> | undefined;
     try {
       const size = await readWhole(path, no, async (was) => {
-        if (was.size > left) throw no(`is too big. ${TOO_BIG}`);
-        const room = await store.room(was.size); if (room) throw no(`was not attached: ${room}.`);
+        if (was.size > left) throw no(tr("file.tooBig", { why: part(TOO_BIG) }));
+        const room = await store.room(was.size); if (room) throw no(tr("file.notAttached", { why: part(room) }));
         into = await store.open(id);
         return async (part) => {
-          if (!coming.has(id)) throw no("was taken out.");                  // nobody waits for it any more
+          if (!coming.has(id)) throw no(tr("file.takenOut"));                  // nobody waits for it any more
           if (part.length) await into!.write(part);
         };
       }, undefined, disk);
@@ -86,7 +87,7 @@ export function attachments(dir: string, crypt: Crypt, free?: () => number, disk
     /** What a job holds of them. */
     of: (list: Attached[]): Attachments => ({ list,
       // What the system says about a file names its place on this Mac, and these words go into the job, its log and to a model.
-      read: async (id, each) => { try { return await store.read(id, each); } catch (e) { throw (e as NodeJS.ErrnoException).syscall ? new Error("the kept copy of the file cannot be read") : e; } },
+      read: async (id, each) => { try { return await store.read(id, each); } catch (e) { throw (e as NodeJS.ErrnoException).syscall ? new Error(tr("file.copyUnreadable")) : e; } },
       drop: () => drop(list.map((f) => f.id)) }),
     drop,
     /** Taken out of the field by the person, also while it is still being copied. What a job holds by now stays with it. */

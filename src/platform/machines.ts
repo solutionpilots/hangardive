@@ -25,6 +25,7 @@ import { MOST, readTarget, readTargets, type Mode as Net, type Target } from "..
 import { checkIso, diskKind } from "./disk-image.ts";
 import { chosen, pick, still } from "./folders.ts";
 import { alive, inUse, me } from "./owner.ts";
+import { part, tr } from "../text/index.ts";
 
 export type MachineSpec = {
   id: string; name: string; kind: "browser" | "own";
@@ -86,7 +87,7 @@ const before = ({ share, shareIs }: any): Folder[] => (typeof share?.path === "s
 /** machine.json is read like any input: what does not fit falls back to the safe default, and `state` can only name a folder of this machine.
  *  "web" is from an earlier version: the internet and the internal network, as the person was told then. Now without the Mac itself. */
 function sane(x: any, id: string): Stored {
-  if (!/^state-[\w-]+$/.test(x?.state)) throw new Error("This machine's file is damaged.");
+  if (!/^state-[\w-]+$/.test(x?.state)) throw new Error(tr("machines.damaged"));
   const number = (k: keyof typeof LIMITS) => (Number.isInteger(x[k]) ? (x[k] as number) : DEFAULTS[k]);
   return {
     id, name: String(x.name ?? ""), kind: "own", os: ["macos", "windows"].includes(x.os) ? x.os : "linux", after: x.after === "keep" ? "keep" : "reset", network: MODES.includes(x.network) ? x.network : x.network === "web" ? "all" : "off", targets: readTargets(x.targets),
@@ -131,7 +132,7 @@ function holder(file: string, dir: string): string | null {
   return mine.has(file) || (note.owner !== me() && alive(note.owner)) || inUse(dir) ? note.what : null;
 }
 
-const SETUP = "This machine is being set up. Shut it down in its window first.", JOB = "A job is using this machine.";
+const SETUP = tr("machines.beingSetUp"), JOB = tr("machines.used");
 export class Machines {
   readonly folder: string;
   private free: () => number;
@@ -200,7 +201,7 @@ export class Machines {
 
   /** Everything that takes a while runs through here. `signal` ends it, and so does `cancel`. */
   track<T>(f: (signal: AbortSignal) => Promise<T>, signal?: AbortSignal): Promise<T> {
-    if (this.closed) return Promise.reject(new Error("HangarDive is quitting."));
+    if (this.closed) return Promise.reject(new Error(tr("machines.quitting")));
     const stop = new AbortController(), done = f(signal ? AbortSignal.any([signal, stop.signal]) : stop.signal);
     this.running.set(done, stop);
     return done.finally(() => this.running.delete(done));
@@ -215,10 +216,10 @@ export class Machines {
 
   private ids() { return readdirSync(this.folder).filter((f) => !f.startsWith(".") && existsSync(join(this.folder, f, "machine.json"))); }
   private read(id: string): Stored {
-    if (!this.ids().includes(id)) throw new Error("There is no such machine.");
+    if (!this.ids().includes(id)) throw new Error(tr("machines.noMachine"));
     const m = sane(JSON.parse(readFileSync(join(this.folder, id, "machine.json"), "utf8")), id);
     // Nothing is done with a machine before the state it names and that state's disk are seen.
-    if (!hasDisk(join(this.folder, id, m.state))) throw new Error("This machine's disk is not there.");
+    if (!hasDisk(join(this.folder, id, m.state))) throw new Error(tr("machines.noDisk"));
     return m;
   }
   private write(m: Stored, dir = join(this.folder, m.id)) {
@@ -270,16 +271,16 @@ export class Machines {
 
   private name(x: unknown, own = ""): string {
     const name = String(x ?? "").replace(/[\p{Cc}\p{Cf}]/gu, "").trim();
-    if (!name || name.length > 60) throw new Error("Give the machine a name of at most 60 characters.");
-    if (name.toLowerCase() === "browser" || this.list().some((m) => m.id !== own && m.name.toLowerCase() === name.toLowerCase())) throw new Error("There is already a machine with this name.");
+    if (!name || name.length > 60) throw new Error(tr("machines.name"));
+    if (name.toLowerCase() === "browser" || this.list().some((m) => m.id !== own && m.name.toLowerCase() === name.toLowerCase())) throw new Error(tr("machines.taken"));
     return name;
   }
   /** The first of "name", "name 2", "name 3" that is not taken. */
   freeName(name: string) { let n = 1, out = name; while (this.named(out)) out = `${name} ${++n}`; return out; }
 
   private need(bytes: number, doing: string) {
-    const have = this.free(), say = (b: number) => `${(b / GB).toFixed(1)} GB`;
-    if (have < bytes) throw new Error(`Not enough free space to ${doing}: ${say(bytes)} are needed, ${say(have)} are free. Free some space, or delete a machine you no longer use.`);
+    const have = this.free(), say = (b: number) => ({ gb: b / GB });
+    if (have < bytes) throw new Error(tr("machines.notEnough", { doing: part(doing), needed: say(bytes), free: say(have) }));
   }
   /** On the same volume a copy shares its blocks with the original and takes no space until one of them changes. */
   private async copy(from: string, to: string, doing: string, signal?: AbortSignal) {
@@ -300,7 +301,7 @@ export class Machines {
       const m: Stored = { ...DEFAULTS, id: randomUUID(), name: this.name(name), ready: "ready" in source, controls: "ready" in source, state: `state-${randomUUID()}` };
       const dir = join(this.folder, `.new-${m.id}`), disk = join(dir, m.state, "disk.raw"), owner = join(dir, "owner"), doing = `create “${m.name}”`;
       const file = "iso" in source ? source.iso : "image" in source ? source.image : source.ready;
-      if (!isAbsolute(file) || !existsSync(file) || !statSync(file).isFile()) throw new Error("This file is not there.");
+      if (!isAbsolute(file) || !existsSync(file) || !statSync(file).isFile()) throw new Error(tr("machines.noFile"));
       try {
         mkdirSync(join(dir, m.state), { recursive: true, mode: 0o700 });
         claim(owner, "new");
@@ -312,7 +313,7 @@ export class Machines {
           writeFileSync(disk, ""); truncateSync(disk, DISK);             // empty, and takes no space until the system is installed
           writeFileSync(join(dir, m.state, "installing"), "");
         } else if (diskKind(file) === "qcow2") {
-          if (!this.qemu) throw new Error("This is a qcow2 image. HangarDive needs qemu-img to read it: install it with “brew install qemu”, or convert the image to a raw one yourself.");
+          if (!this.qemu) throw new Error(tr("machines.qcow"));
           this.need(statSync(file).size * 3 + ROOM, doing);
           await run(this.qemu, ["convert", "-f", "qcow2", "-O", "raw", file, disk], signal);
           diskKind(disk);
@@ -342,18 +343,18 @@ export class Machines {
   /** Changes what the person can change, and nothing else. */
   update(id: string, x: Change): Listed {
     const m = this.read(id), next = { ...m };
-    if (this.used(id)) throw new Error("This machine is in use. Change it when it is free.");
+    if (this.used(id)) throw new Error(tr("machines.inUse"));
     if (x.name !== undefined) next.name = this.name(x.name, id);
-    if (x.after !== undefined) { if (x.after !== "reset" && x.after !== "keep") throw new Error("After a job a machine is reset or kept."); next.after = x.after; }
-    if (x.network !== undefined) { if (!MODES.includes(x.network)) throw new Error("There is no such choice for the network."); next.network = x.network; }
+    if (x.after !== undefined) { if (x.after !== "reset" && x.after !== "keep") throw new Error(tr("machines.resetOrKept")); next.after = x.after; }
+    if (x.network !== undefined) { if (!MODES.includes(x.network)) throw new Error(tr("machines.noNetwork")); next.network = x.network; }
     if (x.targets !== undefined) {
-      if (!Array.isArray(x.targets) || x.targets.length > MOST) throw new Error(`A machine can have at most ${MOST} targets.`);
+      if (!Array.isArray(x.targets) || x.targets.length > MOST) throw new Error(tr("machines.targets", { n: MOST }));
       next.targets = readTargets(x.targets.map(readTarget));
     }
     for (const k of ["cpus", "memoryMb", "width", "height"] as const) {
       if (x[k] === undefined) continue;
       const [low, high] = LIMITS[k], v = x[k];
-      if (!Number.isInteger(v) || v < low || v > high) throw new Error(`${({ cpus: "Processors", memoryMb: "Memory in MB", width: "Screen width", height: "Screen height" })[k]}: a whole number from ${low} to ${high}.`);
+      if (!Number.isInteger(v) || v < low || v > high) throw new Error(tr("machines.range", { what: part(tr({ cpus: "machines.cpus", memoryMb: "machines.memory", width: "machines.width", height: "machines.height" }[k])), low: String(low), high: String(high) }));
       next[k] = v;
     }
     if (x.others !== undefined) next.others = x.others === true;
@@ -365,7 +366,7 @@ export class Machines {
   }
   private lock(id: string, what: "setup" | "job") {
     if (this.used(id) === "setup") throw new Error(SETUP);
-    if (this.copying.get(id)) throw new Error("A job is just starting on this machine. Try again in a moment.");
+    if (this.copying.get(id)) throw new Error(tr("machines.starting"));
     try { claim(join(this.folder, id, "lock"), what); }
     catch (e) { throw (e as NodeJS.ErrnoException).code === "EEXIST" ? new Error(JOB) : e; }
     this.changed();
@@ -379,7 +380,7 @@ export class Machines {
   private async save(id: string, signal?: AbortSignal): Promise<number> {
     const at = Math.max(Date.now(), (this.points(id).find((p) => TIME.test(String(p))) ?? 0) + 1), to = join(this.folder, id, "restore"), part = join(to, `.new-${at}`);
     mkdirSync(to, { recursive: true });
-    try { await this.copyState(this.state(id), part, CARRIED, "save a restore point", signal); signal?.throwIfAborted(); renameSync(part, this.point(id, at)); }
+    try { await this.copyState(this.state(id), part, CARRIED, tr("machines.savePoint"), signal); signal?.throwIfAborted(); renameSync(part, this.point(id, at)); }
     finally { attempt(() => remove(part)); }
     return at;
   }
@@ -435,7 +436,7 @@ export class Machines {
 
   /** What has happened on the machine since this restore point, and would be gone after going back. */
   lost(id: string, point: number): Lost {
-    if (!this.points(id).includes(point)) throw new Error("There is no such restore point.");
+    if (!this.points(id).includes(point)) throw new Error(tr("machines.noPoint"));
     const then = logOf(this.point(id, point)), now = logOf(this.state(id)), since = without(now ?? [], then ?? []);
     // Unsure also if each side knows something the other does not: the point is from another line of work.
     const unsure = !then || !now || since.some((e) => e.what === "unknown") || (since.length > 0 && without(then, now).length > 0);
@@ -446,13 +447,13 @@ export class Machines {
   restore(id: string, point: number): Promise<Listed> {
     return this.track(async (signal) => {
       this.read(id);
-      if (!this.points(id).includes(point)) throw new Error("There is no such restore point.");
-      if (!hasDisk(this.point(id, point))) throw new Error("This restore point has no disk, so it cannot be used.");
+      if (!this.points(id).includes(point)) throw new Error(tr("machines.noPoint"));
+      if (!hasDisk(this.point(id, point))) throw new Error(tr("machines.noPointDisk"));
       this.lock(id, "setup");
       const dir = join(this.folder, id), old = this.read(id).state, next = `state-${randomUUID()}`, part = join(dir, `.new-${next}`);
       let kept: number | null = null;
       try {
-        await this.copyState(this.point(id, point), part, CARRIED, "go back", signal);
+        await this.copyState(this.point(id, point), part, CARRIED, tr("machines.goBack"), signal);
         kept = await this.save(id, signal);
         signal.throwIfAborted();                              // the last moment to call it off
         renameSync(part, join(dir, next));
@@ -477,7 +478,7 @@ export class Machines {
   remove(id: string): Promise<void> {
     return this.track(async () => {
       const m = this.read(id);
-      if (this.used(id)) throw new Error("This machine is in use. Delete it when it is free.");
+      if (this.used(id)) throw new Error(tr("machines.deleteUsed"));
       await this.trash(join(this.folder, m.id));
       this.changed();
     });
@@ -486,14 +487,14 @@ export class Machines {
   /** Takes the installation disk out: the person says the system is installed. */
   eject(id: string) {
     const state = this.state(id);
-    if (this.used(id) || this.copying.get(id)) throw new Error("Shut the machine down first.");
+    if (this.used(id) || this.copying.get(id)) throw new Error(tr("machines.shutFirst"));
     rmSync(join(state, "installing"), { force: true }); rmSync(join(this.folder, id, "install.iso"), { force: true }); this.changed();
   }
   /** Puts an installation disk in again, for a machine whose system is not installed yet. */
   attach(id: string, file: string): Promise<Listed> {
     return this.track(async (signal) => {
-      const m = this.read(id), dir = join(this.folder, id), part = join(dir, "install.iso.part"), doing = `attach the installation disk to “${m.name}”`;
-      if (!isAbsolute(file) || !existsSync(file) || !statSync(file).isFile()) throw new Error("This file is not there.");
+      const m = this.read(id), dir = join(this.folder, id), part = join(dir, "install.iso.part"), doing = tr("machines.attachDisk", { name: m.name });
+      if (!isAbsolute(file) || !existsSync(file) || !statSync(file).isFile()) throw new Error(tr("machines.noFile"));
       this.lock(id, "setup");
       try {
         await checkIso(file);
@@ -515,7 +516,7 @@ export class Machines {
   /** The empty folders for one start of a machine, null if it needs none. What they are for is written down with them, so that a later start of the app still knows. */
   private box(m: Stored): Boxed | null {
     const names = labels(m.folders), to = m.folders.flatMap((f, i) => (f.use === "write" ? [{ path: f.path, is: f.is, name: names[i]! }] : [])); if (!to.length) return null;
-    if (!this.deliver) throw new Error("This machine has a folder for new files, and nothing here can bring them there.");
+    if (!this.deliver) throw new Error(tr("machines.noWay"));
     const dir = join(this.folder, ".out", randomUUID()), places = to.map((f, i) => ({ ...f, at: join(dir, String(i)) }));
     try {
       mkdirSync(dir, { recursive: true, mode: 0o700 }); claim(join(dir, "owner"), "out");
@@ -537,7 +538,7 @@ export class Machines {
   private async empty(box: Boxed, out: Emptied | null, signal?: AbortSignal): Promise<void> {
     const stop = new AbortController(), began = Date.now(), owner = join(box.dir, "owner"), got: Going["got"] = { files: [], notes: [], left: 0, kept: [] }; let last = began;
     const over = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal, w = this.waits, tick = Math.min(500, w.quitStill), late = (since: number) => Date.now() - since > (this.closed || signal?.aborted ? w.quitStill : w.still);
-    const watch = setInterval(() => { if (late(last) || Date.now() - began > (this.closed ? w.quitAll : w.all)) stop.abort(new Error("The disk took too long.")); }, tick);
+    const watch = setInterval(() => { if (late(last) || Date.now() - began > (this.closed ? w.quitAll : w.all)) stop.abort(new Error(tr("machines.diskSlow"))); }, tick);
     // Something that hangs in a disk cannot be called back. It ends by itself some time: until then the box is not touched by anybody else.
     const under = new Set<Promise<unknown>>(), begun = <T>(p: Promise<T>) => { under.add(p); void p.catch(() => {}).then(() => under.delete(p)); return p; };
     /** For everything but the delivery itself: `or` if it takes too long, also when the app begins to quit meanwhile. */
@@ -547,20 +548,20 @@ export class Machines {
     try {
       const may = async (p: Place) => {
         // Only as long as the machine still has it, for new files.
-        const has = () => { let all: Folder[]; try { all = this.read(box.id).folders; } catch { throw new Error("The machine is not there any more."); } if (!all.some((f) => f.path === p.path && f.is === p.is && f.use === "write")) throw new Error("The machine does not have this folder for new files any more."); };
+        const has = () => { let all: Folder[]; try { all = this.read(box.id).folders; } catch { throw new Error(tr("machines.gone")); } if (!all.some((f) => f.path === p.path && f.is === p.is && f.use === "write")) throw new Error(tr("machines.noFolderNew")); };
         has(); await still(p, this.own); has();
       };
       if (!await within(holds(at), true)) { await away(); return; }
       out?.begins?.(); last = Date.now();
       const work = begun(this.deliver!(box, may, out?.hold ?? null, { signal: over, moved: () => { last = Date.now(); }, got }));
       try { await Promise.race([work, new Promise<never>((_, no) => { const end = () => no(over.reason); if (over.aborted) end(); else over.addEventListener("abort", end, { once: true }); })]); }
-      catch (e) { got.left++; got.notes.push(over.aborted ? `Not everything “${box.machine}” saved is in your folders yet: ${stop.signal.aborted ? "a disk took too long." : "HangarDive was quit."} HangarDive tries the rest again when it starts. See Settings, Machines` : `What “${box.machine}” saved could not be looked at: ${(e as Error).message} See Settings, Machines`); }
+      catch (e) { got.left++; got.notes.push(over.aborted ? tr(stop.signal.aborted ? "machines.slowDisk" : "machines.wasQuit", { name: box.machine }) : tr("machines.notLooked", { name: box.machine, why: part((e as Error).message) })); }
       const told = { files: [...got.files], notes: [...got.notes], left: got.left }, kept = [...got.kept];
       // Writing down can take long, too. Without a word that it is done, the files stay here. It touches nothing in the box, so it does not hold it either.
       const noted = out ? await within(Promise.resolve(out.done(told)).catch(() => false), false, false) : true;
       if (noted !== false) await within(Promise.all(kept.map((f) => rm(f, { force: true }).catch(() => {}))), null);
       if (!told.left && !under.size && !await within(holds(at, true), true)) await away();
-    } catch (e) { attempt(() => out?.done({ files: [], notes: [`What “${box.machine}” saved could not be looked at: ${(e as Error).message} See Settings, Machines`], left: 1 })); }
+    } catch (e) { attempt(() => out?.done({ files: [], notes: [tr("machines.notLooked", { name: box.machine, why: part((e as Error).message) })], left: 1 })); }
     finally { clearInterval(watch); if (under.size) { this.stuck.add(box.dir); this.changed(); const wait = setInterval(() => { if (!under.size) { clearInterval(wait); free(); } }, 1000); wait.unref(); } else free(); }
   }
   /** One that is left from a start before. False: its machine still runs. */
@@ -581,9 +582,9 @@ export class Machines {
     return this.track((signal) => this.opening(id, net, start, signal));
   }
   private async opening(id: string, net: Net | false, start: Start, signal: AbortSignal): Promise<{ machine: Machine; done: Promise<{ clean: boolean; why: string; point: number | null; told: string[] }> }> {
-    if (net && !MODES.includes(net)) throw new Error("There is no such choice for the network.");
+    if (net && !MODES.includes(net)) throw new Error(tr("machines.noNetwork"));
     const m = this.read(id), iso = join(this.folder, id, "install.iso");
-    if (!existsSync(iso) && blank(this.state(id))) throw new Error(`No system is installed on “${m.name}” yet. Attach an installation disk first.`);
+    if (!existsSync(iso) && blank(this.state(id))) throw new Error(tr("machines.noSystemAttach", { name: m.name }));
     this.lock(id, "setup");
     let machine: Machine, session: Awaited<ReturnType<Machines["session"]>> | null = null, box: Boxed | null = null;
     try {
@@ -616,9 +617,9 @@ export class Machines {
   /** Throws a sentence if no job can start on a machine like this. */
   private fit(m: Stored) {
     const { id } = m;
-    if (m.os !== "linux") throw new Error("Only Linux machines start so far.");
-    if (existsSync(join(this.folder, id, "install.iso"))) throw new Error(`“${m.name}” still has its installation disk in. Install the system with “Set Up”, then take the disk out.`);
-    if (blank(this.state(id))) throw new Error(`No system is installed on “${m.name}” yet. Attach an installation disk and install it with “Set Up”.`);
+    if (m.os !== "linux") throw new Error(tr("machines.linuxOnly"));
+    if (existsSync(join(this.folder, id, "install.iso"))) throw new Error(tr("machines.diskIn", { name: m.name }));
+    if (blank(this.state(id))) throw new Error(tr("machines.noSystemSetUp", { name: m.name }));
     this.options(m, "", null);                              // fails here, not in the middle of the job
   }
   private async prepare(id: string, signal: AbortSignal): Promise<Lease> {
@@ -641,7 +642,7 @@ export class Machines {
         count(this.jobs, -1); this.changed();
       };
       count(this.jobs, 1); count(this.copying, 1);
-      try { mkdirSync(clone, { recursive: true }); claim(owner, "job"); await this.copyState(this.state(id), clone, [], `make a copy of “${m.name}” for this job`, signal); signal.throwIfAborted(); }
+      try { mkdirSync(clone, { recursive: true }); claim(owner, "job"); await this.copyState(this.state(id), clone, [], tr("machines.copyFor", { name: m.name }), signal); signal.throwIfAborted(); }
       catch (e) { release(null); throw e; }
       finally { count(this.copying, -1); }
       disk = join(clone, "disk.raw");
@@ -653,7 +654,7 @@ export class Machines {
       trouble: () => trouble,
       drop: () => { if (!used) { used = true; release(null); } },
       start: (start, out) => {
-        if (used) throw new Error("This copy was used already.");
+        if (used) throw new Error(tr("machines.copyUsed"));
         used = true;
         let machine: Machine, box: Boxed | null = null;
         try { box = this.box(m); begin(); machine = start({ ...this.options(m, disk, box), ...(m.after === "keep" ? { keep: true } : {}), ...(m.controls ? { controls: true } : {}) }); } catch (e) { release(null); if (box) void this.empty(box, null); throw e; }

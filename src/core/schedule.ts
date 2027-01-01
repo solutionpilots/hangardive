@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import type { Template } from "./templates.ts";
 import type { Mode } from "./rules.ts";
 import type { Workspace } from "./workspaces.ts";
+import { joined, part, tr } from "../text/index.ts";
 
 /** `day`: 0 is Sunday. `time`: "09:00", by the clock of the Mac. */
 export type When = { day: number; time: string };
@@ -21,9 +22,9 @@ export type Schedule = When & {
 export const LATE = 5 * 60000;
 /** So long a run waits for the person. */
 export const ANSWER = 24 * 3600000;
-export const NO_ANSWER = "No answer for 24 hours. Earlier steps may have run.";
+export const NO_ANSWER = tr("due.unanswered");
 /** Why a job is paused while the Mac sleeps. Nobody is asked anything then. */
-export const ASLEEP = "The Mac is asleep.";
+export const ASLEEP = tr("due.asleep");
 export const MOST_SCHEDULES = 30;
 
 const two = (n: number) => String(n).padStart(2, "0");
@@ -74,16 +75,17 @@ export const atMost = (mode: Mode): Mode => (mode === "all" ? "usual" : mode);
 export function costSaid(models: { name: string; sends: boolean; price: () => unknown }[], calls: number, money: string | undefined): string {
   const of = (sends: boolean) => [...new Set(models.filter((m) => m.sends === sends && !m.price()).map((m) => m.name))];
   const unknown = of(false), later = of(true);
-  const price = [unknown.length ? `No price is known for ${unknown.join(" and ")}, so what it costs cannot be counted here.` : "",
-    later.length ? `What ${later.join(" and ")} costs is only known after each request, as the provider reports it.` : ""].filter(Boolean).join(" ") || "The price of both models is known. Amounts are estimates.";
-  const limit = money === undefined ? `Each run pauses after ${calls} model calls, and there is no limit in money.` : `Each run pauses after ${calls} model calls or at about ${money}${unknown.length ? ", and without a price it pauses before the first call and waits for you" : ""}.`;
-  return `${price} ${limit} A cap that surely holds is one you set at your provider.`;
+  const named = (names: string[]) => ({ join: names, by: part(tr("text.and")) });
+  const price = joined([unknown.length ? tr("schedule.noPrice", { names: named(unknown) }) : "",
+    later.length ? tr("schedule.costLater", { n: later.length, names: named(later) }) : ""].filter(Boolean)) || tr("schedule.bothKnown");
+  const limit = money === undefined ? tr("schedule.noLimit", { calls }) : tr(unknown.length ? "schedule.limitUnpriced" : "schedule.limit", { calls, money: part(money) });
+  return tr("schedule.cost", { price: part(price), limit: part(limit) });
 }
 /** Why nothing starts by itself at this moment, or "". */
 export const notNow = (s: { closing: boolean; updating: boolean; building: boolean; unclear: number; waiting: number; unread?: boolean; lost?: boolean }): string =>
-  s.updating ? "HangarDive was being updated." : s.closing ? "HangarDive was closing." : s.building ? "The VM was being set up." : s.unread ? "The earlier jobs were not read yet."
-    : s.lost ? "Some earlier jobs could not be read, and one of them may be unclear. Open Schedules and press I Have Looked."
-    : s.unclear ? "The outcome of a job was unclear and not checked yet. Open that job and press Checked, Continue." : s.waiting >= 30 ? "Too many jobs were waiting." : "";
+  s.updating ? tr("due.updating") : s.closing ? tr("due.closing") : s.building ? tr("due.building") : s.unread ? tr("due.notRead")
+    : s.lost ? tr("due.unreadUnclear")
+    : s.unclear ? tr("due.unclearOpen") : s.waiting >= 30 ? tr("due.tooMany") : "";
 
 /** Everything a run does, and what it may do without asking. The person confirms exactly this when they save: any change needs their yes again.
  *  `models`: both, with their addresses. `logins`: those set to sign in without asking, `version` stands for what is in them. `words`: the ones that always ask. */
@@ -99,7 +101,7 @@ export function mayDo(t: Template, values: Record<string, unknown>, models: stri
 const HOWS: How[] = ["done", "same", "stopped", "failed", "unclear", "interrupted"];
 /** One saved schedule. One that cannot be read starts nothing. */
 export function readSchedule(x: any): Schedule {
-  const is = (ok: boolean) => { if (!ok) throw new Error("This schedule is not valid."); }, text = (v: unknown) => typeof v === "string", time = (v: unknown) => Number.isFinite(v);
+  const is = (ok: boolean) => { if (!ok) throw new Error(tr("due.notValid")); }, text = (v: unknown) => typeof v === "string", time = (v: unknown) => Number.isFinite(v);
   is(text(x?.id) && /^[\w-]{1,60}$/.test(x.id) && text(x.template) && /^[\w-]{1,60}$/.test(x.template) && text(x.title) && text(x.agreed) && text(x.done) && text(x.ok));
   is(Number.isInteger(x.day) && x.day >= 0 && x.day <= 6 && text(x.time) && /^([01]\d|2[0-3]):[0-5]\d$/.test(x.time) && time(x.since) && typeof x.paused === "boolean");
   is(!!x.values && typeof x.values === "object" && !Array.isArray(x.values) && Object.entries(x.values).length <= 40 && Object.values(x.values).every((v) => typeof v === "string" && v.length <= 4000));

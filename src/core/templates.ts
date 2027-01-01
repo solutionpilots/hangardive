@@ -2,6 +2,7 @@
 // Nothing about approvals, passwords or limits is ever part of one. Nothing in here knows Electron or the operating system.
 import type { Role } from "./models.ts";
 import type { Mode } from "./rules.ts";
+import { joined, part, tr } from "../text/index.ts";
 
 /** `place`: "" the browser with "Default", "space:…" another workspace, else a saved machine; `placeName` for when it is gone. `columns`: of the table the result should be, else none. */
 export type Template = { id: string; name: string; text: string; place: string; placeName: string; acts: Role; checks: Role; want: string; columns: string[] };
@@ -12,9 +13,9 @@ export type From = { t: Template; values: Record<string, unknown>; asks: Asks; a
 export const MOST = 100, LONGEST_JOB = 4000;
 /** A place that cannot be read. It never counts as the browser. */
 export const DAMAGED = "?";
-export const damaged = (t: Template) => (t.place === DAMAGED ? "This template is damaged: parts of it cannot be read. Change the template and choose where it runs." : "");
+export const damaged = (t: Template) => (t.place === DAMAGED ? tr("template.damaged") : "");
 /** The last line of an answer that was too long. */
-export const CUT = "[The answer was cut off here, as it is longer than 12,000 characters.]";
+export const CUT = tr("template.cutHere");
 
 const clean = (x: unknown) => (typeof x === "string" ? x : "").replace(/[^\P{Cc}\n\t]|\p{Cf}/gu, "").trim();
 const line = (x: unknown) => clean(x).replace(/\s+/g, " ");
@@ -22,12 +23,12 @@ const role = (r: any): Role => (typeof r?.provider === "string" && typeof r.mode
 /** Only these parts: whatever else comes in, such as a mode or a limit, is left out. */
 export function readTemplate(x: any): Template {
   const name = line(x?.name), text = clean(x?.text), want = line(x?.want), columns = (Array.isArray(x?.columns) ? x.columns : []).map(line).filter(Boolean);
-  if (!/^[\w-]{1,60}$/.test(typeof x?.id === "string" ? x.id : "")) throw new Error("This template is not valid.");
-  if (!name || name.length > 60) throw new Error("Enter a name with at most 60 characters.");
-  if (!text || text.length > LONGEST_JOB) throw new Error("Describe the job, with at most 4,000 characters.");
-  if (want.length > 500) throw new Error("What the result should be can have at most 500 characters.");
-  if (columns.length > 12 || columns.some((c: string) => c.length > 40 || c.includes("|"))) throw new Error("A table can have at most 12 columns, each with at most 40 characters and without “|”.");
-  if (new Set(columns.map((c: string) => c.toLowerCase())).size !== columns.length) throw new Error("Each column needs a name of its own.");
+  if (!/^[\w-]{1,60}$/.test(typeof x?.id === "string" ? x.id : "")) throw new Error(tr("template.notValid"));
+  if (!name || name.length > 60) throw new Error(tr("template.name"));
+  if (!text || text.length > LONGEST_JOB) throw new Error(tr("template.job"));
+  if (want.length > 500) throw new Error(tr("template.result"));
+  if (columns.length > 12 || columns.some((c: string) => c.length > 40 || c.includes("|"))) throw new Error(tr("template.table"));
+  if (new Set(columns.map((c: string) => c.toLowerCase())).size !== columns.length) throw new Error(tr("template.columnName"));
   return { id: x.id, name, text, place: typeof x.place === "string" && (x.columns === undefined || Array.isArray(x.columns) && x.columns.every((c: unknown) => typeof c === "string")) ? x.place : DAMAGED, placeName: line(x.placeName), acts: role(x.acts), checks: role(x.checks), want, columns };
 }
 
@@ -41,7 +42,7 @@ export function fill(text: string, values: Record<string, unknown>): string {
     if (all === "}}") return "}";
     const key = name!.trim(); if (!key) return all;
     const value = Object.hasOwn(values, key) ? line(values[key]) : "";
-    if (!value) throw new Error(`Fill in “${key}”.`);
+    if (!value) throw new Error(tr("template.fillIn", { key }));
     return value;
   });
 }
@@ -55,7 +56,7 @@ export function jobFor(t: Pick<Template, "text" | "want" | "columns">, values: R
     ...(t.want ? [`${WANT}${t.want}`] : []),
     ...(t.columns.length ? [`${TABLE}${t.columns.join(" | ")}${EMPTY}`] : []),
   ].join("\n");
-  if (text.length > LONGEST_JOB) throw new Error(`The job would be ${text.length.toLocaleString("en")} characters long. At most 4,000 are possible. Shorten what you entered.`);
+  if (text.length > LONGEST_JOB) throw new Error(tr("template.tooLong", { n: { count: text.length } }));
   return text;
 }
 const columnsIn = (job: string) => { const l = job.split("\n").find((l) => l.startsWith(TABLE) && l.endsWith(EMPTY)); return l ? l.slice(TABLE.length, -EMPTY.length).split(" | ") : []; };
@@ -90,14 +91,14 @@ function tables(answer: string): { head: string[]; rows: string[][]; broken: boo
 /** What is missing in an answer to a job that asked for a table, in a sentence, or "". It looks at the form only, not at whether the values are right. */
 export function missing(job: string, answer: string): string {
   const want = columnsIn(job); if (!want.length || !answer) return "";
-  const cut = answer.trimEnd().endsWith(CUT) ? "The answer was cut off." : "";
+  const cut = answer.trimEnd().endsWith(CUT) ? tr("template.cut") : "";
   const at = (head: string[], c: string) => head.findIndex((h) => h.toLowerCase() === c.toLowerCase());
   const found = tables(answer).map((t) => ({ t, has: want.filter((c) => at(t.head, c) >= 0).length })).sort((a, b) => b.has - a.has)[0];
-  if (!found) return [cut, `Missing: the table with ${want.join(", ")}.`].filter(Boolean).join(" ");
+  if (!found) return joined([cut, tr("template.missingTable", { columns: want.join(", ") })].filter(Boolean));
   const { head, rows } = found.t, gone = want.filter((c) => at(head, c) < 0);
-  const empty = want.map((c) => { const i = at(head, c), n = i < 0 ? 0 : rows.filter((r) => /^[-–—]*$/.test(r[i] ?? "")).length; return n ? `${n} in ${c}` : ""; }).filter(Boolean);
+  const empty = want.map((c) => { const i = at(head, c), n = i < 0 ? 0 : rows.filter((r) => /^[-–—]*$/.test(r[i] ?? "")).length; return n ? tr("template.emptyIn", { n, column: c }) : ""; }).filter(Boolean);
   const long = rows.filter((r) => r.length > head.length).length;
-  return [cut || (found.t.broken ? "The answer was cut off: the last row of the table is not complete." : ""), long ? `Rows with more cells than columns: ${long}.` : "", gone.length ? `Missing ${gone.length === 1 ? "column" : "columns"}: ${gone.join(", ")}.` : "", empty.length ? `Empty cells: ${empty.join(", ")}.` : "", rows.length ? "" : "The table has no rows."].filter(Boolean).join(" ");
+  return joined([cut || (found.t.broken ? tr("template.lastRow") : ""), long ? tr("template.longRows", { long }) : "", gone.length ? tr("template.missingColumns", { n: gone.length, columns: gone.join(", ") }) : "", empty.length ? tr("template.emptyCells", { empty: { join: empty.map(part), by: ", " } }) : "", rows.length ? "" : tr("template.noRows")].filter(Boolean));
 }
 
 /** Whether two answers to a job say the same. A table counts row by row, in any order; anything else only word for word. */
@@ -115,7 +116,7 @@ export const missingIn = (job: { title: string; answer: string; steps: { text: s
 
 /** Ready to use, with the models that are chosen at the time. They are not stored and cannot be changed, only duplicated. */
 export const EXAMPLES: Pick<Template, "id" | "name" | "text" | "want" | "columns">[] = [
-  { id: "example-look", name: "Look something up on a website", text: "Go to {website} and find out: {question}. Only read, do not sign up or send anything.", want: "A short answer, with the address of the page it comes from.", columns: [] },
-  { id: "example-price", name: "Compare a price on several websites", text: "Look up the price of {product} on these websites: {websites}. Do not order or sign up.", want: "One row for each website.", columns: ["Website", "Price", "Delivery", "Address"] },
-  { id: "example-invoices", name: "List the open invoices of a provider", text: "Go to the website of {provider}, sign in, and list the invoices that are still open. Do not pay anything.", want: "One row for each open invoice.", columns: ["Date", "Amount", "Source"] },
+  { id: "example-look", name: tr("template.lookName"), text: tr("template.lookText", { website: part(tr("template.varWebsite")), question: part(tr("template.varQuestion")) }), want: tr("template.lookWant"), columns: [] },
+  { id: "example-price", name: tr("template.priceName"), text: tr("template.priceText", { product: part(tr("template.varProduct")), websites: part(tr("template.varWebsites")) }), want: tr("template.priceWant"), columns: [tr("template.columnWebsite"), tr("template.columnPrice"), tr("template.columnDelivery"), tr("template.columnAddress")] },
+  { id: "example-invoices", name: tr("template.invoicesName"), text: tr("template.invoicesText", { provider: part(tr("template.varProvider")) }), want: tr("template.invoicesWant"), columns: [tr("template.columnDate"), tr("template.columnAmount"), tr("template.columnSource")] },
 ];

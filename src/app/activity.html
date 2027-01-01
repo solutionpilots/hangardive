@@ -3,21 +3,25 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'">
-<title>Activity</title>
+<title data-t="act.activity"></title>
 <link rel="stylesheet" href="activity.css">
 </head>
 <body>
 <header>
-  <select id="job" aria-label="Which jobs"><option value="">Everything</option></select>
-  <select id="what" aria-label="What to show">
-    <option value="">All kinds</option><option value="instruction">Instructions</option><option value="step">Steps</option><option value="approval">Approvals</option><option value="login">Saved logins</option><option value="site">Contacted sites</option><option value="model">Models</option><option value="control">Start, stop, take over</option><option value="answer">Answers</option><option value="program">Other programs</option><option value="gone">Deleted jobs</option><option value="gap">Gaps</option>
+  <select id="job" data-t-aria-label="act.whichJobs"><option value="" data-t="act.everything"></option></select>
+  <select id="what" data-t-aria-label="act.whatToShow">
+    <option value="" data-t="act.allKinds"></option><option value="instruction" data-t="act.instructions"></option><option value="step" data-t="act.steps"></option><option value="approval" data-t="act.approvals"></option><option value="login" data-t="act.savedLogins"></option><option value="site" data-t="act.contactedSites"></option><option value="model" data-t="act.models"></option><option value="control" data-t="act.startStopTakeOver"></option><option value="answer" data-t="act.answers"></option><option value="program" data-t="act.otherPrograms"></option><option value="gone" data-t="act.deletedJobs"></option><option value="gap" data-t="act.gaps"></option>
   </select>
-  <input id="find" type="search" placeholder="Search" aria-label="Search the activity" spellcheck="false">
-  <button id="save" hidden>Save as Text…</button>
+  <input id="find" type="search" data-t-placeholder="act.search" data-t-aria-label="act.searchTheActivity" spellcheck="false">
+  <button id="save" hidden data-t="act.saveAsText"></button>
 </header>
 <p id="result" role="status"></p>
-<main><ol id="rows" aria-label="Activity, the newest first"></ol><p id="none" hidden>Nothing here.</p><button id="more" hidden></button></main>
-<p id="hint">This shows the jobs that are kept, the newest first. The log of a job goes with the job. What you type while you are in control is not recorded, but the agent can repeat what a page shows. Saved logins and common forms of keys are replaced, but not every secret can be found.</p>
+<main><ol id="rows" data-t-aria-label="act.activityTheNewestFirst"></ol><p id="none" hidden data-t="act.nothingHere"></p><button id="more" hidden></button></main>
+<p id="hint" data-t="act.thisShowsTheJobsThat"></p>
+<script src="../text/en.js"></script>
+<script src="../text/de.js"></script>
+<script src="../text/text.js"></script>
+<script src="../text/page.js"></script>
 <script src="activity.js"></script>
 </body>
 </html>

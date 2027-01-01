@@ -7,169 +7,173 @@
 <link rel="stylesheet" href="window.css"><link rel="stylesheet" href="picker.css">
 </head>
 <body class="idle">
-<nav aria-label="Jobs">
-  <button id="fresh" class="item"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>New job</button>
-  <button id="open-templates" class="item"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 2.5h9v11h-9zM6 5.5h4M6 8h4M6 10.5h2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>Templates</button>
-  <button id="open-schedules" class="item"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11zM8 5v3l2 1.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>Schedules</button>
-  <div id="next-head" hidden><h2 id="next-title">Next</h2><button id="pause" title="The running job goes on, but no other one starts by itself">Pause</button></div>
+<nav data-t-aria-label="win.jobs">
+  <button id="fresh" class="item"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span data-t="win.newJob"></span></button>
+  <button id="open-templates" class="item"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 2.5h9v11h-9zM6 5.5h4M6 8h4M6 10.5h2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg><span data-t="win.templates"></span></button>
+  <button id="open-schedules" class="item"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11zM8 5v3l2 1.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-t="win.schedules"></span></button>
+  <div id="next-head" hidden><h2 id="next-title" data-t="win.next"></h2><button id="pause" data-t-title="win.theRunningJobGoesOn" data-t="win.pause"></button></div>
   <div id="checks-first" role="status"></div>
   <div id="next" role="list" aria-labelledby="next-title"></div>
-  <label id="keep" hidden>After an answer<select id="keep-page"><option value="">Start the next job right away</option><option value="keep">Keep the page open</option></select></label>
-  <h2 id="jobs-title" hidden>Jobs</h2>
+  <label id="keep" hidden><span data-t="win.afterAnAnswer"></span><select id="keep-page"><option value="" data-t="win.startTheNextJobRight"></option><option value="keep" data-t="win.keepThePageOpen"></option></select></label>
+  <h2 id="jobs-title" hidden data-t="win.jobs"></h2>
   <div id="jobs"></div>
-  <details id="archive-box" hidden><summary></summary><input id="find" type="search" placeholder="Search the archive" aria-label="Search the archive" spellcheck="false"><div id="archived"></div></details>
+  <details id="archive-box" hidden><summary></summary><input id="find" type="search" data-t-placeholder="win.searchTheArchive" data-t-aria-label="win.searchTheArchive" spellcheck="false"><div id="archived"></div></details>
   <p id="kept" role="status" hidden></p>
-  <div id="update" hidden><p role="status"></p><progress aria-label="Progress of this step" hidden></progress><small hidden></small><div><button id="update-skip" hidden>Skip</button><button id="update-go" class="go">Restart</button></div></div>
-  <button id="open-activity" class="item"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 4.5V8l2.5 1.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="8" cy="8" r="5.7" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>Activity</button>
-  <button id="open-settings" class="item"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 5h6M12 5h2M2 11h2M8 11h6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="10" cy="5" r="1.9" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="6" cy="11" r="1.9" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>Settings</button>
+  <div id="update" hidden><p role="status"></p><progress data-t-aria-label="win.progressOfThisStep" hidden></progress><small hidden></small><div><button id="update-skip" hidden data-t="win.skip"></button><button id="update-go" class="go" data-t="win.restart"></button></div></div>
+  <button id="open-activity" class="item"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 4.5V8l2.5 1.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="8" cy="8" r="5.7" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span data-t="win.activity"></span></button>
+  <button id="open-settings" class="item"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 5h6M12 5h2M2 11h2M8 11h6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="10" cy="5" r="1.9" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="6" cy="11" r="1.9" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span data-t="win.settings"></span></button>
 </nav>
 <div id="content">
   <header>
-    <h1 id="title">HangarDive</h1><p id="status" role="status">No job yet</p><span id="from"></span><button id="job-activity" title="What happened in this job, with times" hidden>Activity</button><select id="mode" aria-label="Questions in this job" hidden><option value="ask">Asks about everything</option><option value="usual">Auto</option><option value="all">Everything allowed</option></select>
+    <h1 id="title">HangarDive</h1><p id="status" role="status" data-t="win.noJobYet"></p><span id="from"></span><button id="job-activity" data-t-title="win.whatHappenedInThisJob" hidden data-t="win.activity"></button><select id="mode" data-t-aria-label="win.questionsInThisJob" hidden><option value="ask" data-t="win.asksAboutEverything"></option><option value="usual" data-t="win.auto"></option><option value="all" data-t="win.everythingAllowed"></option></select>
   </header>
   <main>
-    <section id="chat" aria-label="Job">
+    <section id="chat" data-t-aria-label="win.job">
       <div id="thread">
-        <div id="hello"><img src="../../assets/icon.png" alt="" width="72" height="72"><h2><label for="what">What should the agent do?</label></h2></div>
+        <div id="hello"><img src="../../assets/icon.png" alt="" width="72" height="72"><h2><label for="what" data-t="win.whatShouldTheAgentDo"></label></h2></div>
         <div id="column">
           <div id="earlier"></div>
           <p id="attached"></p>
           <p id="asked"></p>
-          <details id="trail" open><summary></summary><ol id="steps" aria-label="Steps"></ol></details>
+          <details id="trail" open><summary></summary><ol id="steps" data-t-aria-label="win.steps"></ol></details>
           <p id="busy" hidden><span></span><b id="busy-text"></b></p>
-          <div id="result" role="region" aria-label="Answer"></div>
+          <div id="result" role="region" data-t-aria-label="win.answer"></div>
           <p id="missing" role="status"></p>
-          <div id="proof" class="proof" role="region" aria-label="Where the answer comes from"></div>
-          <section id="files" aria-label="Files" hidden><header><h3>Files</h3><button id="save-all">Save All…</button></header><ul></ul><p id="files-unsure" role="status" hidden>The browser could not say what was downloaded: files may be missing.</p><p id="files-said" role="status"></p></section>
+          <div id="proof" class="proof" role="region" data-t-aria-label="win.whereTheAnswerComesFrom"></div>
+          <section id="files" data-t-aria-label="win.files" hidden><header><h3 data-t="win.files"></h3><button id="save-all" data-t="win.saveAll"></button></header><ul></ul><p id="files-unsure" role="status" hidden data-t="win.theBrowserCouldNotSay"></p><p id="files-said" role="status"></p></section>
           <p id="used"></p>
-          <div id="after"><p id="ended"></p><button id="back" hidden>Review Restore Points</button><button id="copy" hidden>Copy</button><button id="to-template" hidden>Save as Template</button><button id="put-away" hidden>Archive</button></div>
-          <section class="card" id="unclear" aria-label="Check the last step" hidden>
-            <h2>Check whether this happened</h2>
+          <div id="after"><p id="ended"></p><button id="back" hidden data-t="win.reviewRestorePoints"></button><button id="copy" hidden data-t="win.copy"></button><button id="to-template" hidden data-t="win.saveAsTemplate"></button><button id="put-away" hidden data-t="win.archive"></button></div>
+          <section class="card" id="unclear" data-t-aria-label="win.checkTheLastStep" hidden>
+            <h2 data-t="win.checkWhetherThisHappened"></h2>
             <p id="unclear-step"></p>
-            <p>HangarDive does not know whether the last step went through. Before you start the job again, look where it would show, such as your orders, your sent messages or your account.</p>
-            <div class="end" id="unclear-end"><p>Until you have checked it, no other job starts by itself.</p><button id="checked" class="go">Checked, Continue</button></div>
+            <p data-t="win.hangardiveDoesNotKnowWhether"></p>
+            <div class="end" id="unclear-end"><p data-t="win.untilYouHaveCheckedIt"></p><button id="checked" class="go" data-t="win.checkedContinue"></button></div>
           </section>
-          <section class="card" id="ask" aria-label="Approval" hidden>
+          <section class="card" id="ask" data-t-aria-label="win.approval" hidden>
             <h2 id="question"></h2>
             <p id="reasons"></p>
             <p id="second"></p>
             <dl id="facts"></dl>
-            <details id="rest"><summary>Details</summary><dl id="all"></dl></details>
-            <label id="repeat"><input id="for-job" type="checkbox"> Allow this for the rest of the job</label>
-            <div class="end"><p id="counts"></p><button id="no">Refuse</button><button id="yes" class="go"></button></div>
+            <details id="rest"><summary data-t="win.details"></summary><dl id="all"></dl></details>
+            <label id="repeat"><input id="for-job" type="checkbox"> <span data-t="win.allowThisForTheRest"></span></label>
+            <div class="end"><p id="counts"></p><button id="no" data-t="win.refuse"></button><button id="yes" class="go"></button></div>
           </section>
-          <section class="card" id="help" aria-label="The agent needs you" hidden>
-            <h2>The agent needs you</h2>
+          <section class="card" id="help" data-t-aria-label="win.theAgentNeedsYou" hidden>
+            <h2 data-t="win.theAgentNeedsYou"></h2>
             <p id="help-text"></p>
             <form id="login" autocomplete="off" hidden>
-              <p>Or save a login for <b id="login-site"></b>. It goes into your Keychain and is used right away, only on this website. HangarDive does not give it to the models.</p>
-              <label>User name<input id="login-user" autocomplete="off" spellcheck="false" maxlength="2000"></label>
-              <label>Password<input id="login-password" type="password" autocomplete="off" maxlength="2000"></label>
-              <details><summary>One-time codes</summary><label>Setup key<input id="login-code" type="password" autocomplete="off" maxlength="2000"></label></details>
+              <p><span data-t="win.orSaveALoginFor"></span> <b id="login-site"></b><span data-t="win.itGoesIntoYourKeychain"></span></p>
+              <label><span data-t="win.userName"></span><input id="login-user" autocomplete="off" spellcheck="false" maxlength="2000"></label>
+              <label><span data-t="win.password"></span><input id="login-password" type="password" autocomplete="off" maxlength="2000"></label>
+              <details><summary data-t="win.oneTimeCodes"></summary><label><span data-t="win.setupKey"></span><input id="login-code" type="password" autocomplete="off" maxlength="2000"></label></details>
               <p id="login-problem" role="alert"></p>
-              <div class="end"><p></p><button id="login-save">Save and Sign In</button></div>
+              <div class="end"><p></p><button id="login-save" data-t="win.saveAndSignIn"></button></div>
             </form>
-            <div class="end"><p>Take over, do this step in the live view, then give back.</p><button id="help-take" class="go">Take Over</button></div>
+            <div class="end"><p data-t="win.takeOverDoThisStep"></p><button id="help-take" class="go" data-t="win.takeOver"></button></div>
           </section>
-          <section class="card" id="paused" aria-label="Paused" hidden>
-            <h2>Paused</h2>
+          <section class="card" id="paused" data-t-aria-label="win.paused" hidden>
+            <h2 data-t="win.paused"></h2>
             <p id="paused-why"></p>
-            <div class="end"><p>The agent then looks at the page again.</p><button id="resume" class="go">Continue</button></div>
+            <div class="end"><p data-t="win.theAgentThenLooksAt"></p><button id="resume" class="go" data-t="win.continue"></button></div>
           </section>
-          <section class="card" id="mine" aria-label="You are in control" hidden>
-            <h2>You are in control</h2>
-            <p id="goes">Mouse and keyboard go to the browser while you are in the live view. The agent waits.</p>
+          <section class="card" id="mine" data-t-aria-label="win.youAreInControl" hidden>
+            <h2 data-t="win.youAreInControl"></h2>
+            <p id="goes" data-t="win.mouseAndKeyboardGoTo"></p>
             <p id="notice" role="alert"></p>
           </section>
         </div>
       </div>
       <div id="foot">
-        <div id="setup" hidden><p id="setup-text" role="status"></p><progress id="setup-busy" aria-label="Progress of this step" hidden></progress><p id="setup-far" hidden></p><div id="setup-do"><button id="build" class="go">Set Up</button><button id="setup-log" hidden>Show Log</button><button id="report" hidden>Report…</button></div></div>
-        <div id="calls" role="status" hidden><p></p><button class="go">Show</button></div>
+        <div id="setup" hidden><p id="setup-text" role="status"></p><progress id="setup-busy" data-t-aria-label="win.progressOfThisStep" hidden></progress><p id="setup-far" hidden></p><div id="setup-do"><button id="build" class="go" data-t="win.setUp"></button><button id="setup-log" hidden data-t="win.showLog"></button><button id="report" hidden data-t="win.report"></button></div></div>
+        <div id="calls" role="status" hidden><p></p><button class="go" data-t="win.show"></button></div>
         <form id="new">
-          <ul id="held" aria-label="Attached files" hidden></ul>
+          <ul id="held" data-t-aria-label="win.attachedFiles" hidden></ul>
           <p id="held-note" role="status" hidden></p>
-          <textarea id="what" rows="1" maxlength="4000" placeholder="Describe a job for the browser" required autofocus></textarea>
+          <textarea id="what" rows="1" maxlength="4000" data-t-placeholder="win.describeAJobForThe" required autofocus></textarea>
           <div>
-            <button type="button" class="pick" id="machine" aria-haspopup="menu"><span>On</span> <b>Browser</b></button>
-            <button type="button" class="pick" id="acts"><span>Agent</span> <b></b></button>
-            <button type="button" class="pick" id="checks"><span>Checked by</span> <b></b></button>
-            <button type="button" id="finish" class="end-job" hidden>Finish</button>
-            <button type="button" id="stop" class="end-job" title="Stop the job" hidden><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect x="1" y="1" width="10" height="10" rx="2" fill="currentColor"/></svg>Stop</button>
-            <button type="button" class="pick" id="attach" title="Attach files" aria-label="Attach files"><svg width="13" height="13" viewBox="0 0 13 13" aria-hidden="true"><path d="M6.5 1v11M1 6.5h11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
-            <button type="button" class="pick" id="mic-cancel" title="Throw the recording away (Escape)" aria-label="Cancel the recording" hidden>×</button>
-            <button type="button" class="pick" id="mic" title="Speak" hidden><svg width="13" height="15" viewBox="0 0 13 15" aria-hidden="true"><path d="M6.5 1.2a2.2 2.2 0 0 1 2.2 2.2v3.4a2.2 2.2 0 0 1-4.4 0V3.4a2.2 2.2 0 0 1 2.2-2.2zM2 7a4.5 4.5 0 0 0 9 0M6.5 11.5v2.3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg> <b id="mic-to"></b></button>
-            <button class="go round" id="go" aria-label="Start" title="Start"><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 13V1.5M2 6.5l5-5 5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+            <button type="button" class="pick" id="machine" aria-haspopup="menu"><span data-t="win.on"></span> <b data-t="win.browser">Browser</b></button>
+            <button type="button" class="pick" id="acts"><span data-t="win.agent" data-t-data-short="win.shortAgent"></span> <b></b></button>
+            <button type="button" class="pick" id="checks"><span data-t="win.checkedBy" data-t-data-short="win.shortCheck"></span> <b></b></button>
+            <button type="button" id="finish" class="end-job" hidden data-t="win.finish"></button>
+            <button type="button" id="stop" class="end-job" data-t-title="win.stopTheJob" hidden><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect x="1" y="1" width="10" height="10" rx="2" fill="currentColor"/></svg><span data-t="win.stop"></span></button>
+            <button type="button" class="pick" id="attach" data-t-title="win.attachFiles" data-t-aria-label="win.attachFiles"><svg width="13" height="13" viewBox="0 0 13 13" aria-hidden="true"><path d="M6.5 1v11M1 6.5h11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+            <button type="button" class="pick" id="mic-cancel" data-t-title="win.throwTheRecordingAwayEscape" data-t-aria-label="win.cancelTheRecording" hidden>×</button>
+            <button type="button" class="pick" id="mic" data-t-title="win.speak" hidden><svg width="13" height="15" viewBox="0 0 13 15" aria-hidden="true"><path d="M6.5 1.2a2.2 2.2 0 0 1 2.2 2.2v3.4a2.2 2.2 0 0 1-4.4 0V3.4a2.2 2.2 0 0 1 2.2-2.2zM2 7a4.5 4.5 0 0 0 9 0M6.5 11.5v2.3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg> <b id="mic-to"></b></button>
+            <button class="go round" id="go" data-t-aria-label="win.start" data-t-title="win.start"><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 13V1.5M2 6.5l5-5 5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
           </div>
         </form>
         <p id="models" role="status"></p>
-        <div id="offer" role="status" hidden><p></p><button id="offer-no">Not Now</button><button id="offer-yes" class="go">Connect</button></div>
+        <div id="offer" role="status" hidden><p></p><button id="offer-no" data-t="win.notNow"></button><button id="offer-yes" class="go" data-t="win.connect"></button></div>
       </div>
     </section>
-    <section id="live" aria-label="Live view" hidden>
-      <div id="bar"><p id="page"></p><button id="take" hidden>Take Over</button><button id="paste" hidden title="Types the text from the clipboard of your Mac">Paste</button><button id="give" class="go" hidden title="Command-Escape">Give Back</button></div>
+    <section id="live" data-t-aria-label="win.liveView" hidden>
+      <div id="bar"><p id="page"></p><button id="take" hidden data-t="win.takeOver"></button><button id="paste" hidden data-t-title="win.typesTheTextFromThe" data-t="win.paste"></button><button id="give" class="go" hidden data-t-title="win.commandEscape" data-t="win.giveBack"></button></div>
       <p id="real" hidden></p>
       <div id="stage" tabindex="-1">
-        <img id="screen" alt="Browser in the VM" hidden>
+        <img id="screen" data-t-alt="win.browserInTheVm" hidden>
         <svg id="pointer" width="22" height="28" viewBox="0 0 22 28" aria-hidden="true" hidden><path d="M2 2v20l5-5 4 9 4-2-4-8h7z"/></svg>
-        <p id="starting">The virtual machine is starting.</p>
+        <p id="starting" data-t="win.theVirtualMachineIsStarting"></p>
       </div>
       <div id="under">
         <details id="sites" hidden><summary></summary><ul></ul></details>
-        <div id="allowed" hidden><h2>Allowed for this job</h2><ul></ul><button id="forget">Ask Again</button></div>
+        <div id="allowed" hidden><h2 data-t="win.allowedForThisJob"></h2><ul></ul><button id="forget" data-t="win.askAgain"></button></div>
       </div>
     </section>
   </main>
 </div>
 <dialog id="templates" aria-labelledby="t-title">
-  <div class="head"><h2 id="t-title">Templates</h2><button type="button" id="t-close">Close</button></div>
+  <div class="head"><h2 id="t-title" data-t="win.templates"></h2><button type="button" id="t-close" data-t="win.close"></button></div>
   <p id="t-problem" role="alert"></p>
   <div id="t-list">
-    <button type="button" id="t-new">New Template</button>
+    <button type="button" id="t-new" data-t="win.newTemplate"></button>
     <ul id="t-own"></ul>
-    <h3>Examples</h3>
+    <h3 data-t="win.examples"></h3>
     <ul id="t-examples"></ul>
   </div>
   <form id="t-edit" autocomplete="off" hidden>
-    <label>Name<input id="t-name" maxlength="60" required></label>
-    <label>Job<textarea id="t-text" rows="4" maxlength="4000" required placeholder="Get the invoice from {provider} for {month}."></textarea></label>
-    <p>A word in braces, such as {month}, becomes a field to fill in. Passwords belong in the saved logins, not in a template.</p>
-    <label>Where it runs<select id="t-place" required></select></label>
-    <label>Model that acts<select id="t-acts" required></select></label>
-    <label>Model that checks<select id="t-checks" required></select></label>
-    <label>What the result should be (optional)<input id="t-want" maxlength="500"></label>
-    <label>Table with these columns (optional, separated by commas)<input id="t-columns" placeholder="Date, Amount, Source"></label>
-    <div class="end"><p></p><button type="button" class="back">Back</button><button class="go">Save</button></div>
+    <label><span data-t="win.name"></span><input id="t-name" maxlength="60" required></label>
+    <label><span data-t="win.job"></span><textarea id="t-text" rows="4" maxlength="4000" required data-t-placeholder="win.getTheInvoiceFromProvider"></textarea></label>
+    <p data-t="win.aWordInBracesSuch"></p>
+    <label><span data-t="win.whereItRuns"></span><select id="t-place" required></select></label>
+    <label><span data-t="win.modelThatActs"></span><select id="t-acts" required></select></label>
+    <label><span data-t="win.modelThatChecks"></span><select id="t-checks" required></select></label>
+    <label><span data-t="win.whatTheResultShouldBe"></span><input id="t-want" maxlength="500"></label>
+    <label><span data-t="win.tableWithTheseColumnsOptional"></span><input id="t-columns" data-t-placeholder="win.dateAmountSource"></label>
+    <div class="end"><p></p><button type="button" class="back" data-t="win.back"></button><button class="go" data-t="win.save"></button></div>
   </form>
   <form id="t-use" autocomplete="off" hidden>
     <div id="t-fields"></div>
-    <p>Passwords belong in the saved logins, not in these fields.</p>
+    <p data-t="win.passwordsBelongInTheSaved"></p>
     <p id="t-finished"></p>
     <p id="t-sees"></p>
-    <div class="end"><p></p><button type="button" class="back">Back</button><button class="go" id="t-start">Start</button></div>
+    <div class="end"><p></p><button type="button" class="back" data-t="win.back"></button><button class="go" id="t-start" data-t="win.start"></button></div>
   </form>
 </dialog>
 <dialog id="schedules" aria-labelledby="s-title">
-  <div class="head"><h2 id="s-title">Schedules</h2><button type="button" id="s-close">Close</button></div>
+  <div class="head"><h2 id="s-title" data-t="win.schedules"></h2><button type="button" id="s-close" data-t="win.close"></button></div>
   <p id="s-problem" role="alert"></p>
   <div id="s-list">
-    <p>A schedule starts a template once a week. It runs only while HangarDive is open and your Mac is awake; HangarDive does not open at login. A time that is missed is skipped, not made up for.</p>
-    <button type="button" id="s-new">New Schedule</button>
-    <div id="s-lost" role="alert" hidden><p>Some earlier jobs could not be read. One of them may have an unclear outcome, so no schedule starts. Look at your orders and sent messages, then press I Have Looked.</p><button type="button" id="s-seen">I Have Looked</button></div>
-    <p id="s-none" hidden>There is no schedule yet.</p>
+    <p data-t="win.aScheduleStartsATemplate"></p>
+    <button type="button" id="s-new" data-t="win.newSchedule"></button>
+    <div id="s-lost" role="alert" hidden><p data-t="win.someEarlierJobsCouldNot"></p><button type="button" id="s-seen" data-t="win.iHaveLooked"></button></div>
+    <p id="s-none" hidden data-t="win.thereIsNoScheduleYet"></p>
     <ul id="s-own"></ul>
   </div>
   <form id="s-edit" autocomplete="off" hidden>
-    <label>Template<select id="s-template" required></select></label>
-    <label>Day<select id="s-day"><option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option><option value="0">Sunday</option></select></label>
-    <label>Time<input id="s-time" type="time" required></label>
+    <label><span data-t="win.template"></span><select id="s-template" required></select></label>
+    <label><span data-t="win.day"></span><select id="s-day"><option value="1" data-t="win.monday"></option><option value="2" data-t="win.tuesday"></option><option value="3" data-t="win.wednesday"></option><option value="4" data-t="win.thursday"></option><option value="5" data-t="win.friday"></option><option value="6" data-t="win.saturday"></option><option value="0" data-t="win.sunday"></option></select></label>
+    <label><span data-t="win.time"></span><input id="s-time" type="time" required></label>
     <div id="s-fields"></div>
-    <p>Passwords belong in the saved logins, not in these fields.</p>
+    <p data-t="win.passwordsBelongInTheSaved"></p>
     <p id="s-job"></p>
     <p id="s-sees"></p>
-    <div class="end"><p></p><button type="button" id="s-back">Back</button><button class="go" id="s-save">Save</button></div>
+    <div class="end"><p></p><button type="button" id="s-back" data-t="win.back"></button><button class="go" id="s-save" data-t="win.save"></button></div>
   </form>
 </dialog>
+<script src="../text/en.js"></script>
+<script src="../text/de.js"></script>
+<script src="../text/text.js"></script>
+<script src="../text/page.js"></script>
 <script src="picker.js"></script>
 <script src="words.js"></script>
 <script src="window.js"></script>

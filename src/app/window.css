@@ -115,7 +115,7 @@ summary { font-size: 12px; color: var(--soft); cursor: default; }
 /* Narrow, beside the live view: the names of the models matter more than what they do. */
 #new { container-type: inline-size; }
 .pick span { flex: none; }
-@container (max-width: 460px) { .pick span { font-size: 0; } .pick span::before { font-size: 13px; } #acts span::before { content: "Agent"; } #checks span::before { content: "Check"; } }
+@container (max-width: 460px) { .pick span { font-size: 0; } .pick span::before { font-size: 13px; content: attr(data-short); } }
 #new:focus-within { border-color: light-dark(#b4b4bb, #66666c); }
 #new textarea { display: block; width: 100%; min-height: 24px; max-height: 32vh; field-sizing: content; resize: none; padding: 0; border: 0; outline: none; background: none; color: var(--ink); font: 15px/1.5 inherit; font-family: inherit; user-select: text; }
 .idle:not(.ended) #new textarea { min-height: 46px; }

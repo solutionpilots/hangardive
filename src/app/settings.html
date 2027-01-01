@@ -3,210 +3,214 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:">
-<title>Settings</title>
+<title data-t="set.settings"></title>
 <link rel="stylesheet" href="window.css"><link rel="stylesheet" href="picker.css"><link rel="stylesheet" href="settings.css">
 </head>
 <body>
-<nav aria-label="Settings">
-  <button class="item" data-tab="models" aria-current="true"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8l5.4 3.1v6.2L8 14.2l-5.4-3.1V4.9zM2.6 4.9L8 8l5.4-3.1M8 8v6.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Models</button>
-  <button class="item" data-tab="voice"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8a2.3 2.3 0 0 1 2.3 2.3v3.6a2.3 2.3 0 0 1-4.6 0V4.1A2.3 2.3 0 0 1 8 1.8zM3.4 7.8a4.6 4.6 0 0 0 9.2 0M8 12.4v2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Voice</button>
-  <button class="item" data-tab="machines"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3h12v8H2zM6 14h4M8 11v3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Machines</button>
-  <button class="item" data-tab="spaces"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 5V3.5h4.5L8 5h6v8H2zM2 7.5h12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Workspaces</button>
-  <button class="item" data-tab="signin"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 9.5a4 4 0 1 0-3.6-2.3L2 12.1V14h2.4v-1.6H6v-1.6h1.4l1-1.5c.6.2 1.3.2 2.1.2zM11.3 4.7h.01" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Logins</button>
-  <button class="item" data-tab="asks"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8l5 1.8v4.2c0 3.1-2.1 5.3-5 6.4-2.9-1.1-5-3.3-5-6.4V3.6zM5.9 8l1.5 1.5 2.8-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Approvals</button>
-  <button class="item" data-tab="programs"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5h12v9H2zM4.5 6.5L6.5 8l-2 1.5M8.5 10h3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Other programs</button>
-  <button class="item" data-tab="updates"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v7.5M4.8 7L8 10.2 11.2 7M3 13.5h10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Updates</button>
+<nav data-t-aria-label="set.settings">
+  <button class="item" data-tab="models" aria-current="true"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8l5.4 3.1v6.2L8 14.2l-5.4-3.1V4.9zM2.6 4.9L8 8l5.4-3.1M8 8v6.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-t="set.models"></span></button>
+  <button class="item" data-tab="voice"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8a2.3 2.3 0 0 1 2.3 2.3v3.6a2.3 2.3 0 0 1-4.6 0V4.1A2.3 2.3 0 0 1 8 1.8zM3.4 7.8a4.6 4.6 0 0 0 9.2 0M8 12.4v2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-t="set.voice"></span></button>
+  <button class="item" data-tab="machines"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3h12v8H2zM6 14h4M8 11v3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-t="set.machines"></span></button>
+  <button class="item" data-tab="spaces"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 5V3.5h4.5L8 5h6v8H2zM2 7.5h12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-t="set.workspaces"></span></button>
+  <button class="item" data-tab="signin"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 9.5a4 4 0 1 0-3.6-2.3L2 12.1V14h2.4v-1.6H6v-1.6h1.4l1-1.5c.6.2 1.3.2 2.1.2zM11.3 4.7h.01" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-t="set.logins"></span></button>
+  <button class="item" data-tab="asks"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8l5 1.8v4.2c0 3.1-2.1 5.3-5 6.4-2.9-1.1-5-3.3-5-6.4V3.6zM5.9 8l1.5 1.5 2.8-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-t="set.approvals"></span></button>
+  <button class="item" data-tab="programs"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5h12v9H2zM4.5 6.5L6.5 8l-2 1.5M8.5 10h3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-t="set.otherPrograms"></span></button>
+  <button class="item" data-tab="updates"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v7.5M4.8 7L8 10.2 11.2 7M3 13.5h10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-t="set.updates"></span></button>
 </nav>
 <main>
   <p id="notice" role="alert"></p>
   <div data-page="models">
-    <h2>Models</h2>
-    <p class="soft">The agent plans the steps, the second model judges them. What the agent sees goes to both. HangarDive cannot see whether an address on this Mac passes it on.</p>
+    <h2 data-t="set.models"></h2>
+    <p class="soft" data-t="set.theAgentPlansTheSteps"></p>
     <section>
-      <div class="row"><span>Agent<small>Sees the page and proposes the next step</small></span><button class="pick" id="acts"><b></b></button></div>
-      <div class="row"><span>Checked by<small>Judges steps before they happen, except scrolling and saved logins</small></span><button class="pick" id="checks"><b></b></button></div>
+      <div class="row"><span><span data-t="set.agent"></span><small data-t="set.seesThePageAndProposes"></small></span><button class="pick" id="acts"><b></b></button></div>
+      <div class="row"><span><span data-t="set.checkedBy"></span><small data-t="set.judgesStepsBeforeTheyHappen"></small></span><button class="pick" id="checks"><b></b></button></div>
     </section>
     <ul id="warnings"></ul>
-    <h3>Limit</h3>
-    <section><label class="row"><span>Model calls in one job<small>Of both models together. Then the job pauses until you press Continue. Counts from the next job on.</small></span><input id="calls" type="number" min="1" max="100000" step="1"></label>
-      <label class="row"><span>Money in one job, in US dollars<small>Empty for no limit. It counts by estimate, so it slows you down before it gets expensive. Only your provider can set a hard cap.</small></span><input id="money" type="number" min="0.01" max="10000" step="0.01" placeholder="No limit"></label></section>
-    <h3>Prices</h3>
-    <p class="soft">US dollars per million tokens, in and out. Enter them only where HangarDive does not know them, or knows them wrong.</p>
+    <h3 data-t="set.limit"></h3>
+    <section><label class="row"><span><span data-t="set.modelCallsInOneJob"></span><small data-t="set.ofBothModelsTogetherThen"></small></span><input id="calls" type="number" min="1" max="100000" step="1"></label>
+      <label class="row"><span><span data-t="set.moneyInOneJobIn"></span><small data-t="set.emptyForNoLimitIt"></small></span><input id="money" type="number" min="0.01" max="10000" step="0.01" data-t-placeholder="set.noLimit"></label></section>
+    <h3 data-t="set.prices"></h3>
+    <p class="soft" data-t="set.usDollarsPerMillionTokens"></p>
     <section id="prices"></section>
-    <h3>Providers</h3>
+    <h3 data-t="set.providers"></h3>
     <div id="providers"></div>
-    <div class="add"><button id="add">Add Provider</button></div>
+    <div class="add"><button id="add" data-t="set.addProvider"></button></div>
   </div>
   <div data-page="voice" hidden>
-    <h2>Voice</h2>
-    <p class="soft">Speak a job instead of typing it. The words appear in the field, and you send them yourself. Off until you choose a way.</p>
+    <h2 data-t="set.voice"></h2>
+    <p class="soft" data-t="set.speakAJobInsteadOf"></p>
     <section>
-      <label class="row"><span>Speech becomes text<small id="voice-about"></small></span><select id="voice-kind"><option value="">Off</option><option value="apple">Apple's recognition on this Mac</option><option value="model">A model on this Mac</option><option value="provider">A provider</option></select></label>
-      <label class="row" id="voice-lang-row" hidden><span>Language<small>What you speak</small></span><select id="voice-lang"></select></label>
-      <label class="row" id="voice-local-row" hidden><span>Model<small id="voice-local-about"></small></span><select id="voice-local"></select></label>
-      <div class="row" id="voice-load-row" hidden><span id="voice-load-about"></span><button type="button" id="voice-source">About</button><button type="button" id="voice-get"></button></div>
-      <div class="row" id="voice-far" hidden><progress id="voice-progress" aria-label="Loading the speech model"></progress></div>
-      <label class="row" id="voice-to-row" hidden><span>Provider<small>One you have set up under Models</small></span><select id="voice-to"></select></label>
-      <label class="row" id="voice-model-row" hidden><span>Model<small id="voice-model-about">Only for speech. It never acts or checks</small></span><select id="voice-model"></select></label>
+      <label class="row"><span><span data-t="set.speechBecomesText"></span><small id="voice-about"></small></span><select id="voice-kind"><option value="" data-t="set.off"></option><option value="apple" data-t="set.appleSRecognitionOnThis"></option><option value="model" data-t="set.aModelOnThisMac"></option><option value="provider" data-t="set.aProvider"></option></select></label>
+      <label class="row" id="voice-lang-row" hidden><span><span data-t="set.language"></span><small data-t="set.whatYouSpeak"></small></span><select id="voice-lang"></select></label>
+      <label class="row" id="voice-local-row" hidden><span><span data-t="set.model"></span><small id="voice-local-about"></small></span><select id="voice-local"></select></label>
+      <div class="row" id="voice-load-row" hidden><span id="voice-load-about"></span><button type="button" id="voice-source" data-t="set.about"></button><button type="button" id="voice-get"></button></div>
+      <div class="row" id="voice-far" hidden><progress id="voice-progress" data-t-aria-label="set.loadingTheSpeechModel"></progress></div>
+      <label class="row" id="voice-to-row" hidden><span><span data-t="set.provider"></span><small data-t="set.oneYouHaveSetUp"></small></span><select id="voice-to"></select></label>
+      <label class="row" id="voice-model-row" hidden><span><span data-t="set.model"></span><small id="voice-model-about" data-t="set.onlyForSpeechItNever"></small></span><select id="voice-model"></select></label>
     </section>
-    <h3>Words often heard wrong</h3>
-    <p class="soft">Names, companies, special words, separated by commas. They are given to the recognition, nothing is replaced in the text.</p>
-    <textarea id="voice-words" rows="3" spellcheck="false" aria-label="Words often heard wrong"></textarea>
+    <h3 data-t="set.wordsOftenHeardWrong"></h3>
+    <p class="soft" data-t="set.namesCompaniesSpecialWordsSeparated"></p>
+    <textarea id="voice-words" rows="3" spellcheck="false" data-t-aria-label="set.wordsOftenHeardWrong"></textarea>
     <p class="soft" id="voice-note"></p>
   </div>
   <div data-page="machines" hidden>
-    <h2>Machines</h2>
-    <p class="soft">A machine is a whole computer on this Mac, operated from outside: any program in it, not only websites. The browser is built in and needs nothing here.</p>
-    <div id="machine-status" hidden><p class="result" role="status"></p><progress aria-label="Progress of this step"></progress><p class="soft" id="machine-far"></p><button id="machine-log" hidden>Show Log</button><button id="machine-report">Report…</button></div>
-    <section id="ready"><div class="row"><span>Linux desktop<small>Ready to use, with a file manager, a text editor and spreadsheets. Nothing to set up.</small></span><button id="get" class="go">Get</button></div></section>
-    <section id="renew" hidden><div class="row"><span>A newer Linux desktop<small>The ready desktop has changed since yours was built. You get it as a new machine, yours stay as they are.</small></span><button id="newer">Get</button></div></section>
+    <h2 data-t="set.machines"></h2>
+    <p class="soft" data-t="set.aMachineIsAWhole"></p>
+    <div id="machine-status" hidden><p class="result" role="status"></p><progress data-t-aria-label="set.progressOfThisStep"></progress><p class="soft" id="machine-far"></p><button id="machine-log" hidden data-t="set.showLog"></button><button id="machine-report" data-t="set.report"></button></div>
+    <section id="ready"><div class="row"><span><span data-t="set.linuxDesktop"></span><small data-t="set.readyToUseWithA"></small></span><button id="get" class="go" data-t="set.get"></button></div></section>
+    <section id="renew" hidden><div class="row"><span><span data-t="set.aNewerLinuxDesktop"></span><small data-t="set.theReadyDesktopHasChanged"></small></span><button id="newer" data-t="set.get"></button></div></section>
     <div id="machines"></div>
     <section id="damaged" hidden></section>
-    <section class="machine" id="browser"><details><summary class="row"><span><b>Browser</b><small></small></span></summary>
-    <label class="row"><span>Network<small class="network"></small></span><select name="network"><option value="internet">Internet</option><option value="only">Only these</option><option value="all">Internet and internal network</option></select></label>
-    <div class="targets" hidden><ul></ul><div class="row"><input name="target" maxlength="280" spellcheck="false" placeholder="shop.example.com, *.example.com, 10.1.0.0/16" aria-label="A name, an address or a range, with ports if you like"><button type="button" name="allow">Add</button></div></div>
+    <section class="machine" id="browser"><details><summary class="row"><span><b data-t="set.browser"></b><small></small></span></summary>
+    <label class="row"><span><span data-t="set.network"></span><small class="network"></small></span><select name="network"><option value="internet" data-t="set.internet"></option><option value="only" data-t="set.onlyThese"></option><option value="all" data-t="set.internetAndInternalNetwork"></option></select></label>
+    <div class="targets" hidden><ul></ul><div class="row"><input name="target" maxlength="280" spellcheck="false" placeholder="shop.example.com, *.example.com, 10.1.0.0/16" data-t-aria-label="set.aNameAnAddressOr"><button type="button" name="allow" data-t="set.add"></button></div></div>
     </details></section>
-    <details id="own"><summary>Make a machine of your own</summary>
+    <details id="own"><summary data-t="set.makeAMachineOfYour"></summary>
       <section>
-        <div class="row"><span>From an installation ISO<small>An empty machine: you install the system in its window. For Apple silicon (ARM64) only.</small></span><button data-add="iso">Choose ISO…</button></div>
-        <div class="row"><span>From a disk image<small>A copy of a raw or qcow2 image. Your file stays as it is.</small></span><button data-add="image">Choose Image…</button></div>
-        <div class="row"><span>Another Linux desktop<small>A second ready one, for other programs or data.</small></span><button data-add="ready">Add</button></div>
+        <div class="row"><span><span data-t="set.fromAnInstallationIso"></span><small data-t="set.anEmptyMachineYouInstall"></small></span><button data-add="iso" data-t="set.chooseIso"></button></div>
+        <div class="row"><span><span data-t="set.fromADiskImage"></span><small data-t="set.aCopyOfARaw"></small></span><button data-add="image" data-t="set.chooseImage"></button></div>
+        <div class="row"><span><span data-t="set.anotherLinuxDesktop"></span><small data-t="set.aSecondReadyOneFor"></small></span><button data-add="ready" data-t="set.add"></button></div>
       </section>
     </details>
-    <h3>Connected computers</h3>
-    <p class="soft">A real computer, or a machine that runs somewhere else, controlled over VNC. HangarDive cannot isolate or reset it, so every step of the agent asks you. <button type="button" class="link" id="computer-guide">How to set it up safely</button></p>
+    <h3 data-t="set.connectedComputers"></h3>
+    <p class="soft"><span data-t="set.aRealComputerOrA"></span> <button type="button" class="link" id="computer-guide" data-t="set.howToSetItUp"></button></p>
     <p id="computers-problem" class="bad" role="alert"></p>
     <div id="computers"></div>
-    <div class="add"><button type="button" id="computer-add">Connect a Computer</button></div>
-    <div id="storage" hidden><h3>Space used</h3><p class="soft" id="storage-total"></p><section></section></div>
+    <div class="add"><button type="button" id="computer-add" data-t="set.connectAComputer"></button></div>
+    <div id="storage" hidden><h3 data-t="set.spaceUsed"></h3><p class="soft" id="storage-total"></p><section></section></div>
   </div>
   <div data-page="spaces" hidden>
-    <h2>Workspaces</h2>
-    <p class="soft">A workspace sets what a job in the browser may reach and use, how much it asks, and what it is told first. You choose one next to the job, under “On”. Without one, the browser uses Default.</p>
+    <h2 data-t="set.workspaces"></h2>
+    <p class="soft" data-t="set.aWorkspaceSetsWhatA"></p>
     <p id="space-notice" class="bad" role="alert"></p>
     <div id="spaces"></div>
-    <section id="space-new"><div class="row"><input name="name" maxlength="60" placeholder="Name of a new workspace" aria-label="Name of a new workspace" spellcheck="false"><button type="button">Add</button></div></section>
+    <section id="space-new"><div class="row"><input name="name" maxlength="60" data-t-placeholder="set.nameOfANewWorkspace" data-t-aria-label="set.nameOfANewWorkspace" spellcheck="false"><button type="button" data-t="set.add"></button></div></section>
   </div>
   <div data-page="signin" hidden>
-    <h2>Logins</h2>
-    <p class="soft">The agent sees the name and which parts a login has, never the values. Each sign-in needs Touch ID or your password, except the first one right after you entered the login in a job, if it is still the same page, and only pages of the websites listed with a login can get it. If you choose “Signs in without asking” for a login, the agent uses it without you, on its websites. It still asks where jobs ask about everything, and with Auto if one of your own words is part of the step or the job comes from another program.</p>
+    <h2 data-t="set.logins"></h2>
+    <p class="soft" data-t="set.theAgentSeesTheName"></p>
   <section id="logins"></section>
-  <div class="add"><button id="from-op">Add from 1Password…</button><button id="from-key">New in Keychain…</button><button id="from-file">From Passwords…</button></div>
-  <p class="soft">macOS does not let other apps read the logins in Apple’s Passwords app. <b>From Passwords…</b> takes them from a file you export there with File, Export All Passwords to File. You choose which ones HangarDive gets.</p>
+  <div class="add"><button id="from-op" data-t="set.addFrom1password"></button><button id="from-key" data-t="set.newInKeychain"></button><button id="from-file" data-t="set.fromPasswords"></button></div>
+  <p class="soft"><span data-t="set.macosDoesNotLetOther"></span> <b data-t="set.fromPasswords"></b> <span data-t="set.takesThemFromAFile"></span></p>
   <p id="login-notice" class="result" role="status"></p>
-  <section id="op-help" hidden aria-label="Connect 1Password">
-    <div class="row"><span>1. Let 1Password talk to other programs<small>In the 1Password app: Settings, Developer, then turn on “Integrate with 1Password CLI”.</small></span><button data-open="op-settings">Open 1Password</button></div>
-    <div class="row"><span>2. Install its command line tool<small id="op-state"></small></span><button data-open="op-download">Download…</button></div>
-    <div class="row" id="op-brew"><span><small>Or with Homebrew, in Terminal:</small><code>brew install 1password-cli</code></span><button id="op-copy">Copy</button></div>
-    <div class="row" id="op-privacy"><span>3. Allow it in macOS<small>If macOS asked and you refused: System Settings, Privacy &amp; Security, Files &amp; Folders, HangarDive, “Data shared by 1Password”.</small></span><button data-open="privacy">Open System Settings</button></div>
-    <div class="row"><button class="link" data-open="op-more">More information</button><span></span><button id="op-again" class="go">Try Again</button></div>
+  <section id="op-help" hidden data-t-aria-label="set.connect1password">
+    <div class="row"><span><span data-t="set.1Let1passwordTalkTo"></span><small data-t="set.inThe1passwordAppSettings"></small></span><button data-open="op-settings" data-t="set.open1password"></button></div>
+    <div class="row"><span><span data-t="set.2InstallItsCommandLine"></span><small id="op-state"></small></span><button data-open="op-download" data-t="set.download"></button></div>
+    <div class="row" id="op-brew"><span><small data-t="set.orWithHomebrewInTerminal"></small><code>brew install 1password-cli</code></span><button id="op-copy" data-t="set.copy"></button></div>
+    <div class="row" id="op-privacy"><span><span data-t="set.3AllowItInMacos"></span><small data-t="set.ifMacosAskedAndYou"></small></span><button data-open="privacy" data-t="set.openSystemSettings"></button></div>
+    <div class="row"><button class="link" data-open="op-more" data-t="set.moreInformation"></button><span></span><button id="op-again" class="go" data-t="set.tryAgain"></button></div>
   </section>
-  <section id="vault" hidden><div class="row"><input id="find" type="search" placeholder="Search your 1Password logins" aria-label="Search your 1Password logins"></div><div id="found"></div><div class="row" id="import-end" hidden><span>Done?<small id="import-file"></small></span><button id="import-keep">Keep the File</button><button id="import-trash">Move It to the Trash</button></div></section>
+  <section id="vault" hidden><div class="row"><input id="find" type="search" data-t-placeholder="set.searchYour1passwordLogins" data-t-aria-label="set.searchYour1passwordLogins"></div><div id="found"></div><div class="row" id="import-end" hidden><span><span data-t="set.done"></span><small id="import-file"></small></span><button id="import-keep" data-t="set.keepTheFile"></button><button id="import-trash" data-t="set.moveItToTheTrash"></button></div></section>
   <section id="fresh" hidden>
-    <label class="row"><span>Name</span><input id="k-name" maxlength="80"></label>
-    <label class="row"><span>Websites<small>Several with commas between them</small></span><input id="k-site" placeholder="https://" spellcheck="false"></label>
-    <label class="row"><span>User name</span><input id="k-user" autocomplete="off" spellcheck="false"></label>
-    <label class="row"><span>Password</span><input id="k-password" type="password" autocomplete="off"></label>
-    <label class="row"><span>Setup key<small>Optional, for one-time codes</small></span><input id="k-code" type="password" autocomplete="off"></label>
-    <label class="row"><span>Remove the setup key</span><input id="k-drop" type="checkbox"></label>
-    <p class="soft" id="k-there" hidden>User name, password and one-time code are changed in 1Password.</p>
-    <div class="row"><p class="result"></p><button id="k-cancel">Cancel</button><button id="k-save" class="go">Save</button></div>
+    <label class="row"><span data-t="set.name"></span><input id="k-name" maxlength="80"></label>
+    <label class="row"><span><span data-t="set.websites"></span><small data-t="set.severalWithCommasBetweenThem"></small></span><input id="k-site" placeholder="https://" spellcheck="false"></label>
+    <label class="row"><span data-t="set.userName"></span><input id="k-user" autocomplete="off" spellcheck="false"></label>
+    <label class="row"><span data-t="set.password"></span><input id="k-password" type="password" autocomplete="off"></label>
+    <label class="row"><span><span data-t="set.setupKey"></span><small data-t="set.optionalForOneTimeCodes"></small></span><input id="k-code" type="password" autocomplete="off"></label>
+    <label class="row"><span data-t="set.removeTheSetupKey"></span><input id="k-drop" type="checkbox"></label>
+    <p class="soft" id="k-there" hidden data-t="set.userNamePasswordAndOne"></p>
+    <div class="row"><p class="result"></p><button id="k-cancel" data-t="set.cancel"></button><button id="k-save" class="go" data-t="set.save"></button></div>
   </section>
-  <details><summary>1Password without its app</summary><section><label class="row"><span>Service account token<small>Give it read access to one vault only</small></span><input id="op-token" type="password" autocomplete="off"></label><div class="row"><p class="result"></p><button id="op-save">Save</button></div></section></details>
+  <details><summary data-t="set.1passwordWithoutItsApp"></summary><section><label class="row"><span><span data-t="set.serviceAccountToken"></span><small data-t="set.giveItReadAccessTo"></small></span><input id="op-token" type="password" autocomplete="off"></label><div class="row"><p class="result"></p><button id="op-save" data-t="set.save"></button></div></section></details>
   </div>
   <div data-page="asks" hidden>
-    <h2>Approvals</h2>
-    <p class="soft">Reading and searching run by themselves. Sending, uploading or saving asks you first. Many steps you can allow for the rest of a job. Payments, deletions and account changes need Touch ID or your password every time, unless you chose “Everything allowed”. Saved logins need it too. Those set to sign in without asking need it only in some cases, for example in jobs from other programs, and one you have just entered in a job goes in once without it. Each machine has its own choice, on its page.</p>
-  <section><label class="row"><span>In the browser<small id="browser-mode-about"></small></span><select id="browser-mode"><option value="ask">Ask about everything</option><option value="usual">Auto</option><option value="all">Everything allowed</option></select></label></section>
-  <section><label class="row"><span>When the agent needs you<small id="panel-about"></small></span><select id="panel"><option value="panel">Show it above other apps</option><option value="note">Notification only</option></select></label></section>
-  <section><label class="row"><span>Your words<small>A step with one of these asks you. Separate with commas</small></span><input id="words"></label></section>
+    <h2 data-t="set.approvals"></h2>
+    <p class="soft" data-t="set.readingAndSearchingRunBy"></p>
+  <section><label class="row"><span><span data-t="set.inTheBrowser"></span><small id="browser-mode-about"></small></span><select id="browser-mode"><option value="ask" data-t="set.askAboutEverything"></option><option value="usual" data-t="set.auto"></option><option value="all" data-t="set.everythingAllowed"></option></select></label></section>
+  <section><label class="row"><span><span data-t="set.whenTheAgentNeedsYou"></span><small id="panel-about"></small></span><select id="panel"><option value="panel" data-t="set.showItAboveOtherApps"></option><option value="note" data-t="set.notificationOnly"></option></select></label></section>
+  <section><label class="row"><span><span data-t="set.yourWords"></span><small data-t="set.aStepWithOneOf"></small></span><input id="words"></label></section>
   </div>
   <div data-page="programs" hidden>
-    <h2>Other programs</h2>
-    <p class="soft">Claude Code and other programs that speak MCP can hand over jobs. They can never approve a step or choose how much a job asks.</p>
+    <h2 data-t="set.otherPrograms"></h2>
+    <p class="soft" data-t="set.claudeCodeAndOtherPrograms"></p>
   <section id="clients"></section>
-  <h3>Connect a program</h3>
+  <h3 data-t="set.connectAProgram"></h3>
   <section id="programs"></section>
   <p id="programs-notice" class="soft" role="status"></p>
-  <p class="soft">Another program that speaks MCP needs this command:</p>
-  <section><div class="row"><code id="mcp"></code><button id="copy">Copy</button></div></section>
+  <p class="soft" data-t="set.anotherProgramThatSpeaksMcp"></p>
+  <section><div class="row"><code id="mcp"></code><button id="copy" data-t="set.copy"></button></div></section>
   </div>
   <div data-page="updates" hidden>
-    <h2>Updates</h2>
-    <p class="soft">New versions come from GitHub. macOS installs only one that is signed by the same developer. Your settings, logins and machines stay.</p>
+    <h2 data-t="set.updates"></h2>
+    <p class="soft" data-t="set.newVersionsComeFromGithub"></p>
   <section>
-    <label class="row"><span>Look for updates<small>Once a day. HangarDive tells you about a new version, and you decide whether to install it.</small></span><select id="update-auto"><option value="yes">On</option><option value="no">Off</option></select></label>
-    <div class="row"><span><b id="update-version"></b><small id="update-text" role="status"></small><progress id="update-bar" aria-label="How much of the new version is loaded" hidden></progress><small id="update-far" hidden></small></span><button id="update-skip" hidden>Skip</button><button id="update-go">Check Now</button></div>
-    <div class="row"><span>Browser machine<small id="update-browser"></small><progress id="browser-bar" aria-label="Progress of this step" hidden></progress><small id="browser-far" hidden></small></span></div>
+    <label class="row"><span><span data-t="set.lookForUpdates"></span><small data-t="set.onceADayHangardiveTells"></small></span><select id="update-auto"><option value="yes" data-t="set.on"></option><option value="no" data-t="set.off"></option></select></label>
+    <div class="row"><span><b id="update-version"></b><small id="update-text" role="status"></small><progress id="update-bar" data-t-aria-label="set.howMuchOfTheNew" hidden></progress><small id="update-far" hidden></small></span><button id="update-skip" hidden data-t="set.skip"></button><button id="update-go" data-t="set.checkNow"></button></div>
+    <div class="row"><span><span data-t="set.browserMachine"></span><small id="update-browser"></small><progress id="browser-bar" data-t-aria-label="set.progressOfThisStep" hidden></progress><small id="browser-far" hidden></small></span></div>
   </section>
   </div>
 </main>
 <template id="provider">
   <form autocomplete="off"><details><summary class="row"><span><b></b><small></small></span></summary>
-    <label class="row"><span>Name</span><input name="name" maxlength="60" required></label>
-    <label class="row"><span>API style<small>System One is for models that only decide, such as Jev</small></span><select name="style"></select></label>
-    <label class="row"><span>Address</span><input name="url" spellcheck="false" required></label>
-    <label class="row names"><span>Models<small>Only if the provider sends no list. Separate with commas</small></span><input name="models" spellcheck="false"></label>
-    <div class="row count"><span>Models</span><button type="button" class="link"></button></div>
-    <div class="models" hidden><div class="row"><input type="search" name="search" placeholder="Search models" aria-label="Search models" spellcheck="false"></div><ul tabindex="0" aria-label="Models"></ul><p class="soft" role="status"></p></div>
-    <label class="row"><span>API key</span><input name="key" type="password" autocomplete="off"></label>
-    <div class="row"><p class="result" role="status"></p><button type="button" class="remove stop">Remove</button><button type="button" class="test">Test</button><button class="go save">Save</button></div>
+    <label class="row"><span data-t="set.name"></span><input name="name" maxlength="60" required></label>
+    <label class="row"><span><span data-t="set.apiStyle"></span><small data-t="set.systemOneIsForModels"></small></span><select name="style"></select></label>
+    <label class="row"><span data-t="set.address"></span><input name="url" spellcheck="false" required></label>
+    <label class="row names"><span><span data-t="set.models"></span><small data-t="set.onlyIfTheProviderSends"></small></span><input name="models" spellcheck="false"></label>
+    <div class="row count"><span data-t="set.models"></span><button type="button" class="link"></button></div>
+    <div class="models" hidden><div class="row"><input type="search" name="search" data-t-placeholder="set.searchModels" data-t-aria-label="set.searchModels" spellcheck="false"></div><ul tabindex="0" data-t-aria-label="set.models"></ul><p class="soft" role="status"></p></div>
+    <label class="row"><span data-t="set.apiKey"></span><input name="key" type="password" autocomplete="off"></label>
+    <div class="row"><p class="result" role="status"></p><button type="button" class="remove stop" data-t="set.remove"></button><button type="button" class="test" data-t="set.test"></button><button class="go save" data-t="set.save"></button></div>
   </details></form>
 </template>
-<template id="folder"><li class="row"><span><b></b><small></small></span><label class="aim"><input type="radio"><span>Downloads</span></label><select><option value="write">Add new files</option><option value="read">Read</option><option value="both">Read and write</option></select><button type="button">Remove</button></li></template>
-<template id="target"><li class="row"><span><b></b><small></small></span><label class="inside"><input type="checkbox"><span>Internal</span></label><button type="button">Remove</button></li></template>
+<template id="folder"><li class="row"><span><b></b><small></small></span><label class="aim"><input type="radio"><span data-t="set.downloads"></span></label><select><option value="write" data-t="set.addNewFiles"></option><option value="read" data-t="set.read"></option><option value="both" data-t="set.readAndWrite"></option></select><button type="button" data-t="set.remove"></button></li></template>
+<template id="target"><li class="row"><span><b></b><small></small></span><label class="inside"><input type="checkbox"><span data-t="set.internal"></span></label><button type="button" data-t="set.remove"></button></li></template>
 <template id="computer">
   <form class="machine computer" autocomplete="off"><details><summary class="row"><span><b></b><small></small></span></summary>
-    <label class="row"><span>Name</span><input name="name" maxlength="50" spellcheck="false"></label>
-    <label class="row"><span>Address<small>Name or IP address. With an SSH tunnel: localhost</small></span><input name="host" maxlength="260" spellcheck="false" required></label>
-    <label class="row"><span>Port<small>Usually 5900</small></span><input name="port" inputmode="numeric" maxlength="5" placeholder="5900"></label>
-    <label class="row"><span>VNC password<small>Often only the first 8 characters count. HangarDive saves it encrypted and never gives it to a model</small></span><input name="password" type="password" autocomplete="off" maxlength="200"></label>
-    <div class="row seen" hidden><span><b>Is this the right computer?</b><small></small><img alt="Screen of the connected computer"></span></div>
-    <div class="row"><p class="result" role="status"></p><button type="button" class="remove stop">Remove…</button><button type="button" class="test">Test Connection…</button><button class="go save">Save</button></div>
+    <label class="row"><span data-t="set.name"></span><input name="name" maxlength="50" spellcheck="false"></label>
+    <label class="row"><span><span data-t="set.address"></span><small data-t="set.nameOrIpAddressWith"></small></span><input name="host" maxlength="260" spellcheck="false" required></label>
+    <label class="row"><span><span data-t="set.port"></span><small data-t="set.usually5900"></small></span><input name="port" inputmode="numeric" maxlength="5" placeholder="5900"></label>
+    <label class="row"><span><span data-t="set.vncPassword"></span><small data-t="set.oftenOnlyTheFirst8"></small></span><input name="password" type="password" autocomplete="off" maxlength="200"></label>
+    <div class="row seen" hidden><span><b data-t="set.isThisTheRightComputer"></b><small></small><img data-t-alt="set.screenOfTheConnectedComputer"></span></div>
+    <div class="row"><p class="result" role="status"></p><button type="button" class="remove stop" data-t="set.remove2"></button><button type="button" class="test" data-t="set.testConnection"></button><button class="go save" data-t="set.save"></button></div>
   </details></form>
 </template>
 <template id="space">
   <section class="machine space"><details><summary class="row"><span><b></b><small></small></span></summary>
-    <label class="row more"><span>Name</span><input name="name" maxlength="60"></label>
-    <label class="row tall"><span>Instructions<small>The agent gets this first with every job here, for example where to begin. It allows nothing.</small></span><textarea name="instructions" rows="3" maxlength="2000" placeholder="Begin at login.example.com"></textarea></label>
-    <label class="row more"><span>Network<small class="network"></small></span><select name="network"><option value="internet">Internet</option><option value="only">Only these</option><option value="all">Internet and internal network</option></select></label>
-    <div class="targets more" hidden><ul></ul><div class="row"><input name="target" maxlength="280" spellcheck="false" placeholder="shop.example.com, *.example.com, 10.1.0.0/16" aria-label="A name, an address or a range, with ports if you like"><button type="button" name="allow">Add</button></div></div>
-    <label class="row more"><span>Questions<small class="mode"></small></span><select name="mode"><option value="ask">Ask about everything</option><option value="usual">Auto</option><option value="all">Everything allowed</option></select></label>
-    <label class="row more"><span>Words that always ask<small>In addition to those under Approvals. Separate with commas</small></span><input name="words"></label>
+    <label class="row more"><span data-t="set.name"></span><input name="name" maxlength="60"></label>
+    <label class="row tall"><span><span data-t="set.instructions"></span><small data-t="set.theAgentGetsThisFirst"></small></span><textarea name="instructions" rows="3" maxlength="2000" data-t-placeholder="set.beginAtLoginExampleCom"></textarea></label>
+    <label class="row more"><span><span data-t="set.network"></span><small class="network"></small></span><select name="network"><option value="internet" data-t="set.internet"></option><option value="only" data-t="set.onlyThese"></option><option value="all" data-t="set.internetAndInternalNetwork"></option></select></label>
+    <div class="targets more" hidden><ul></ul><div class="row"><input name="target" maxlength="280" spellcheck="false" placeholder="shop.example.com, *.example.com, 10.1.0.0/16" data-t-aria-label="set.aNameAnAddressOr"><button type="button" name="allow" data-t="set.add"></button></div></div>
+    <label class="row more"><span><span data-t="set.questions"></span><small class="mode"></small></span><select name="mode"><option value="ask" data-t="set.askAboutEverything"></option><option value="usual" data-t="set.auto"></option><option value="all" data-t="set.everythingAllowed"></option></select></label>
+    <label class="row more"><span><span data-t="set.wordsThatAlwaysAsk"></span><small data-t="set.inAdditionToThoseUnder"></small></span><input name="words"></label>
     <div class="logins more"></div>
-    <div class="folders"><div class="row"><span>Shared folders<small>Folders of your Mac that jobs may use, for files to upload and for downloads.</small></span><button type="button" name="share">Add Folder…</button></div><ul></ul></div>
-    <label class="row"><span>Keep sign-ins<small class="stay"></small></span><button type="button" name="forget">Sign Out Everywhere</button><select name="stay"><option value="no">Forget after each job</option><option value="yes">Keep for the next job</option></select></label>
-    <label class="row"><span>“Stay signed in” on websites<small>Whether the agent accepts when a website offers it while signing in.</small></span><select name="remember"><option value="no">Leave it to the job</option><option value="yes">Accept</option></select></label>
-    <label class="row"><span>Bank and card numbers<small class="hide"></small></span><select name="hide"><option value="yes">Hide from the models</option><option value="no">Show to the models</option></select></label>
-    <label class="row"><span>Text to new websites<small class="newSites"></small></span><select name="newSites"><option value="no">No extra question</option><option value="yes">Ask first</option></select></label>
-    <label class="row receivers"><span>May receive text<small>Websites that need no such question. Each subdomain by itself. Separate with commas</small></span><input name="receivers" spellcheck="false" placeholder="example.com, shop.example.com"></label>
-    <label class="row more"><span>Models<small class="models-about"></small></span><select name="own"><option value="no">As under Models</option><option value="yes">Own models</option></select></label>
-    <div class="row more roles" hidden><span>Agent</span><button type="button" class="pick acts"><b></b></button></div>
-    <div class="row more roles" hidden><span>Checked by</span><button type="button" class="pick checks"><b></b></button></div>
+    <div class="folders"><div class="row"><span><span data-t="set.sharedFolders"></span><small data-t="set.foldersOfYourMacThat"></small></span><button type="button" name="share" data-t="set.addFolder"></button></div><ul></ul></div>
+    <label class="row"><span><span data-t="set.keepSignIns"></span><small class="stay"></small></span><button type="button" name="forget" data-t="set.signOutEverywhere"></button><select name="stay"><option value="no" data-t="set.forgetAfterEachJob"></option><option value="yes" data-t="set.keepForTheNextJob"></option></select></label>
+    <label class="row"><span><span data-t="set.staySignedInOnWebsites"></span><small data-t="set.whetherTheAgentAcceptsWhen"></small></span><select name="remember"><option value="no" data-t="set.leaveItToTheJob"></option><option value="yes" data-t="set.accept"></option></select></label>
+    <label class="row"><span><span data-t="set.bankAndCardNumbers"></span><small class="hide"></small></span><select name="hide"><option value="yes" data-t="set.hideFromTheModels"></option><option value="no" data-t="set.showToTheModels"></option></select></label>
+    <label class="row"><span><span data-t="set.textToNewWebsites"></span><small class="newSites"></small></span><select name="newSites"><option value="no" data-t="set.noExtraQuestion"></option><option value="yes" data-t="set.askFirst"></option></select></label>
+    <label class="row receivers"><span><span data-t="set.mayReceiveText"></span><small data-t="set.websitesThatNeedNoSuch"></small></span><input name="receivers" spellcheck="false" placeholder="example.com, shop.example.com"></label>
+    <label class="row more"><span><span data-t="set.models"></span><small class="models-about"></small></span><select name="own"><option value="no" data-t="set.asUnderModels"></option><option value="yes" data-t="set.ownModels"></option></select></label>
+    <div class="row more roles" hidden><span data-t="set.agent"></span><button type="button" class="pick acts"><b></b></button></div>
+    <div class="row more roles" hidden><span data-t="set.checkedBy"></span><button type="button" class="pick checks"><b></b></button></div>
     <div class="others more"></div>
-    <p class="row soft base">Network, questions and logins of Default are on the pages Machines, Approvals and Logins.</p>
-    <div class="row actions more"><button type="button" name="remove">Delete…</button><span></span></div>
+    <p class="row soft base" data-t="set.networkQuestionsAndLoginsOf"></p>
+    <div class="row actions more"><button type="button" name="remove" data-t="set.delete"></button><span></span></div>
   </details></section>
 </template>
 <template id="machine">
   <section class="machine"><details><summary class="row"><span><b></b><small></small></span></summary>
-    <label class="row"><span>Name</span><input name="name" maxlength="60"></label>
-    <label class="row"><span>After a job<small class="after"></small></span><select name="after"><option value="reset">Reset</option><option value="keep">Keep changes</option></select></label>
-    <label class="row"><span>Network<small class="network"></small></span><select name="network"><option value="off">Off</option><option value="only">Only these</option><option value="internet">Internet</option><option value="all">Internet and internal network</option></select></label>
-    <div class="targets" hidden><ul></ul><div class="row"><input name="target" maxlength="280" spellcheck="false" placeholder="db.example.com:1433, *.example.com, 10.1.0.0/16" aria-label="A name, an address or a range, with ports if you like"><button type="button" name="allow">Add</button></div></div>
-    <label class="row"><span>Memory<small>How much of your Mac’s memory it takes while it runs.</small></span><select name="memoryMb"></select></label>
-    <label class="row"><span>Processors<small>More makes it faster and leaves less for your Mac.</small></span><select name="cpus"></select></label>
-    <label class="row"><span>Screen size<small>What the agent sees. Bigger shows more and is slower to read.</small></span><select name="screen"></select></label>
-    <div class="folders"><div class="row"><span>Shared folders<small>Folders of your Mac that the machine can use. A change counts from its next start.</small></span><button type="button" name="share">Add Folder…</button></div><ul></ul></div>
-    <label class="row"><span>Other programs<small>Whether a program you allowed, such as an assistant, may hand over jobs for this machine.</small></span><select name="others"><option value="no">Not this machine</option><option value="yes">May use it</option></select></label>
-    <label class="row"><span>Questions<small class="mode"></small></span><select name="mode"><option value="ask">Ask about everything</option><option value="usual">Auto</option><option value="all">Everything allowed</option></select></label>
-    <label class="row reads"><span>Names of buttons and fields<small>The programs in the machine say what is on the screen, also signs without words, and where the keyboard goes. If that does not fit what the agent types, you are asked. Machines made before this choice existed cannot say it.</small></span><select name="controls"><option value="no">Only the picture</option><option value="yes">Use them, too</option></select></label>
-    <div class="row installing"><span>Installation disk<small>Still in. Take it out once the system is installed.</small></span><button type="button" name="eject">Take Out</button></div>
-    <div class="row blank"><span>Installation disk<small>No system is installed yet. Put an installation ISO in again.</small></span><button type="button" name="attach">Attach ISO…</button></div>
-    <label class="row"><span>Network during Set Up<small>Only while its window is open. Not saved.</small></span><select name="during"><option value="off">Off</option><option value="only">Only these</option><option value="internet">Internet</option><option value="all">Internet and internal network</option></select></label>
-    <div class="row actions"><button type="button" name="remove">Delete…</button><span></span><select name="back" aria-label="Go back to a restore point"></select><button type="button" name="setup" class="go">Set Up…</button></div>
+    <label class="row"><span data-t="set.name"></span><input name="name" maxlength="60"></label>
+    <label class="row"><span><span data-t="set.afterAJob"></span><small class="after"></small></span><select name="after"><option value="reset" data-t="set.reset"></option><option value="keep" data-t="set.keepChanges"></option></select></label>
+    <label class="row"><span><span data-t="set.network"></span><small class="network"></small></span><select name="network"><option value="off" data-t="set.off"></option><option value="only" data-t="set.onlyThese"></option><option value="internet" data-t="set.internet"></option><option value="all" data-t="set.internetAndInternalNetwork"></option></select></label>
+    <div class="targets" hidden><ul></ul><div class="row"><input name="target" maxlength="280" spellcheck="false" placeholder="db.example.com:1433, *.example.com, 10.1.0.0/16" data-t-aria-label="set.aNameAnAddressOr"><button type="button" name="allow" data-t="set.add"></button></div></div>
+    <label class="row"><span><span data-t="set.memory"></span><small data-t="set.howMuchOfYourMac"></small></span><select name="memoryMb"></select></label>
+    <label class="row"><span><span data-t="set.processors"></span><small data-t="set.moreMakesItFasterAnd"></small></span><select name="cpus"></select></label>
+    <label class="row"><span><span data-t="set.screenSize"></span><small data-t="set.whatTheAgentSeesBigger"></small></span><select name="screen"></select></label>
+    <div class="folders"><div class="row"><span><span data-t="set.sharedFolders"></span><small data-t="set.foldersOfYourMacThat2"></small></span><button type="button" name="share" data-t="set.addFolder"></button></div><ul></ul></div>
+    <label class="row"><span><span data-t="set.otherPrograms"></span><small data-t="set.whetherAProgramYouAllowed"></small></span><select name="others"><option value="no" data-t="set.notThisMachine"></option><option value="yes" data-t="set.mayUseIt"></option></select></label>
+    <label class="row"><span><span data-t="set.questions"></span><small class="mode"></small></span><select name="mode"><option value="ask" data-t="set.askAboutEverything"></option><option value="usual" data-t="set.auto"></option><option value="all" data-t="set.everythingAllowed"></option></select></label>
+    <label class="row reads"><span><span data-t="set.namesOfButtonsAndFields"></span><small data-t="set.theProgramsInTheMachine"></small></span><select name="controls"><option value="no" data-t="set.onlyThePicture"></option><option value="yes" data-t="set.useThemToo"></option></select></label>
+    <div class="row installing"><span><span data-t="set.installationDisk"></span><small data-t="set.stillInTakeItOut"></small></span><button type="button" name="eject" data-t="set.takeOut"></button></div>
+    <div class="row blank"><span><span data-t="set.installationDisk"></span><small data-t="set.noSystemIsInstalledYet"></small></span><button type="button" name="attach" data-t="set.attachIso"></button></div>
+    <label class="row"><span><span data-t="set.networkDuringSetUp"></span><small data-t="set.onlyWhileItsWindowIs"></small></span><select name="during"><option value="off" data-t="set.off"></option><option value="only" data-t="set.onlyThese"></option><option value="internet" data-t="set.internet"></option><option value="all" data-t="set.internetAndInternalNetwork"></option></select></label>
+    <div class="row actions"><button type="button" name="remove" data-t="set.delete"></button><span></span><select name="back" data-t-aria-label="set.goBackToARestore"></select><button type="button" name="setup" class="go" data-t="set.setUp"></button></div>
   </details></section>
 </template>
+<script src="../text/en.js"></script>
+<script src="../text/de.js"></script>
+<script src="../text/text.js"></script>
+<script src="../text/page.js"></script>
 <script src="picker.js"></script>
 <script src="settings.js"></script>
 <script src="settings-spaces.js"></script>
