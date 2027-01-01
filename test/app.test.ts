@@ -200,8 +200,8 @@ test("updates: told in the window, never in the middle of a job, and by choice",
 const openSettings = async () => {
   const opened = app.waitForEvent("window"); let there = false; void opened.then(() => { there = true; }, () => {});
   // A window closed just now is known to the app until it is gone entirely, and the menu item then finds it and opens none. So it is chosen until one opens.
-  for (let n = 0; n < (process.env.PROBE_OLD ? 1 : 100) && !there; n++) {
-    await app.evaluate(({ Menu }) => { Menu.getApplicationMenu()!.items[0].submenu!.items.find((i) => i.label === "Settings…")!.click(); }).catch((e) => { if (process.env.PROBE_OLD || !/Object has been destroyed/.test(e.message)) throw e; });
+  for (let n = 0; n < 100 && !there; n++) {
+    await app.evaluate(({ Menu }) => { Menu.getApplicationMenu()!.items[0].submenu!.items.find((i) => i.label === "Settings…")!.click(); }).catch((e) => { if (!/Object has been destroyed/.test(e.message)) throw e; });
     await Promise.race([opened, new Promise((ok) => setTimeout(ok, 200))]);
   }
   const s = await opened; await s.waitForSelector("form").catch(async (e) => { throw new Error(`${s.url()} ${(await s.textContent("body").catch(String))?.slice(0, 300)} ${e.message}`); }); return s;
@@ -798,7 +798,4 @@ test("voice: a change, a lock, a new question or quitting throws the recording a
   sent = 0; await record(); await app.evaluate(({ app }) => { app.emit("before-quit", { preventDefault() {} }); }); await gone("quitting");
   await win.click("#mic"); await win.waitForTimeout(500); assert.equal(await win.textContent("#mic-to"), "Voice two"); assert.equal(sent, 0);
   await s.close(); await app.evaluate(({ dialog }) => { (dialog as any).showMessageBox = (globalThis as any).show; });
-});
-test("probe: the settings open every time", async () => {
-  for (let n = 0; n < 300; n++) { const s = await openSettings().catch((e) => { throw new Error(`round ${n}: ${e.message.slice(0, 200)}`); }); await s.close(); }
 });
