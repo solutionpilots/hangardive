@@ -6,7 +6,7 @@
 2. After the merge, start **Actions, Release, Run workflow** on `main` and agree to the run. GitHub builds the app, signs it, has Apple notarise it, checks it and puts the four files into a draft release with the text from the changelog. Without the tick there is no draft, to try the workflow out. The files are signed and notarised all the same, and anybody signed in to GitHub can load them from the run for three days, and the app before signing for one.
 3. Look at the draft, change the text if you like, and publish it. That makes the tag.
 
-`npm run test:vm` and `npm run test:app` need real virtual machines and run on a Mac before the merge, not on GitHub.
+`npm run test:vm` needs real virtual machines and runs on a Mac before the merge, not on GitHub.
 
 The workflow, `.github/workflows/release.yml`, uses the environment `release`, which only `main` gets and only after a person agreed. Code from npm runs only in the job before, which has no secrets, and for the last check, after the keys are gone. The environment holds five:
 
