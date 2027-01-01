@@ -5,6 +5,7 @@ import type { Extra, Judge } from "./job.ts";
 import { CUT, STALE, type Brain, type StartBrain } from "./loop.ts";
 import { ANSWER, Silent, type HostInput, type Link, type Machine, type Picture, type ScreenSize } from "./machine.ts";
 import { cell, COMPOSED, composes, differs, find, hasPassword, judgeStep, keepsPassword, look, MODIFIERS, nearly, numbered, placed, presses, readStep, settles, shows, SHOWS, switched, terminal, TYPES, written, type Box, type Focus, type Looked, type Reader, type Seen, type Step } from "./screen.ts";
+import { elsewhere, GRACE, keyed, KEYS, LOOKS, readControls, readKeyboard, tellControls, tooLate } from "./controls.ts";
 import { RULE, typable, Work } from "./work.ts";
 import { CONTINUE } from "./models.ts";
 
@@ -230,6 +231,24 @@ export class DesktopJob extends Work {
   /** Also at what a step did that may have arrived, or went out only partly. */
   protected looked() { this.half = ""; this.leaving = false; this.unseen = []; }
 
+  /** What the machine says about its controls, or null. It comes on top of the picture, so a machine that says nothing, or too late, holds nothing up: after three late answers in a row it is not asked again. `beside`: what is waited for anyway. */
+  private async says(what: string, ms: number, beside: Promise<unknown> = Promise.resolve()): Promise<string | null> {
+    if (!this.machine.controls || this.late > 2) return null;
+    const t = performance.now(), over = beside.then(() => wait(GRACE), () => {}).then(() => "late" as const), said = await Promise.race([this.machine.controls(what, ms).catch(() => null), over]);
+    if (said === undefined) { this.late = Infinity; return null; }      // not a machine that could say it
+    const late = said === "late" || said === null && performance.now() - t >= ms - 20 || !!said && tooLate(said);
+    if ((late || said === null) && !this.mute) { this.mute = true; this.jot("control", "The machine did not say which controls are on its screen. Then only the picture counts"); }
+    this.late = late ? this.late + 1 : 0; return late ? null : said;
+  }
+  private late = 0; private mute = false;
+  private keyboard(at: Focus["clicked"], beside?: Promise<unknown>) { return this.says(`keyboard${at ? ` ${at.join(" ")}` : ""}`, KEYS, beside).then(readKeyboard); }
+  /** Where the keyboard is before `text` goes out, and why to ask because of that. */
+  private async keyboardFor(text: string, { clicked, typed }: Pick<Focus, "clicked" | "typed"> = this.focus, keys = this.keyboard(clicked)) {
+    let k = await keys; const why = () => (this.state.mode === "all" ? "" : elsewhere(k, clicked, typed, text));
+    if (why()) { await wait(120); k = await this.keyboard(clicked) ?? k; }      // right after a click a program may still be on its way
+    return { secret: k?.focus?.kind === "password", why: why(), at: JSON.stringify(k?.focus) };
+  }
+
   /** Several steps for one line, each with a check of its own. */
   private async each(lines: string[], gone: () => boolean) {
     for (const [i, l] of lines.entries()) {
@@ -250,7 +269,7 @@ export class DesktopJob extends Work {
     // On a real computer each Enter and each Tab is a step of its own: it can send something, or lead to another field.
     if (this.real && s.act?.do === "type" && /[\n\t]/.test(s.act.text)) { const c = COMPOSED.exec(s.act.text); return c ? this.miss(`“${c[0]}” cannot be typed here: ${ONLY_US}.`) : this.each(s.act.text.split(/([\n\t])/).filter(Boolean).map((t) => (t === "\n" ? "press enter" : t === "\t" ? "press tab" : `type "${t.replace(/["\\]/g, "\\$&")}"`)), gone); }
     if (s.ms) await this.rest(s.ms, gone);
-    if (s.look) { this.old = null; const p = await this.rest(800, gone, 250); this.brain.look(p, await this.text(p)); }
+    if (s.look) { this.old = null; const p = await this.rest(800, gone, 250), read = this.text(p), [words, said] = await Promise.all([read, this.says("look", LOOKS, read)]); this.brain.look(p, words, tellControls(readControls(said), words)); }
     if (s.expect) {
       const text = s.expect, old = this.old, limit = s.limit, almost = async (p: Picture) => !limit && !!old && nearly(old, await this.text(p), text), there = async (p: Picture) => shows(await this.text(p), text, this.echo), was = s.limit || !old ? 0 : written(old, text).length;
       const more = async (p: Picture) => await there(p) && (!was || written(await this.text(p), text).length > was) || await almost(p), p = await this.rest(s.limit ?? (was ? 1500 : 12000), gone, 120, more);
@@ -267,14 +286,14 @@ export class DesktopJob extends Work {
     const t0 = performance.now(), writing = s.act.do === "type", idle = async (p: Picture) => { const t = terminal(await this.text(p)); return !t?.line || t.secret; };
     // Right after a key the picture may still show how it was before: a check needs to see where the text goes.
     // Right after a command its program may ask for a password: what comes next waits until the terminal shows what it is for.
-    const before = this.ran && writing ? await this.rest(1500, gone, 60, idle) : performance.now() - this.tapped < 250 && !SHOWS.test(s.keys ?? "") ? await this.rest(250, gone, 60) : await this.machine.frame(), seen = await this.text(before); let byPlace = !!s.at; this.size = before;
+    const before = this.ran && writing ? await this.rest(1500, gone, 60, idle) : performance.now() - this.tapped < 250 && !SHOWS.test(s.keys ?? "") ? await this.rest(250, gone, 60) : await this.machine.frame(), text = keyed(s), read = this.text(before), keys = text === null ? null : this.keyboard(this.focus.clicked, read), seen = await read; let byPlace = !!s.at; this.size = before;
     const way = s.name && s.count === 1 && s.button === "left" ? cell(seen, s.name) : null; if (way) return this.each(way, gone);
     if (s.name) { const at = find(seen, s.name, s.at), place = typeof at === "string" ? s.at : at; if (!place) return this.stale(String(at)); byPlace = typeof at === "string"; s = placed(s, place); }      // with both, the words come first and the place helps out
     if (on && byPlace && s.at && on.seq !== before.seq && (await this.reader.changed(on.jpeg, before.jpeg, { x: s.at[0] - 60, y: s.at[1] - 18, w: 120, h: 36 })).columns > 4) return this.stale("this place looks different by now");
-    const l = look(s, seen, this.focus, this.behind); if (!l.facts.dialog) this.behind = seen; l.busy = this.ran && writing && !await idle(before); const t1 = performance.now();
+    const l = look(s, seen, this.focus, this.behind); if (!l.facts.dialog) this.behind = seen; l.busy = this.ran && writing && !await idle(before); const at = keys && await this.keyboardFor(text!, this.focus, keys), fills = l.writes || text !== null && s.act!.do !== "enter" && !/^((ctrl|shift|alt)\+)*enter$/.test(s.keys ?? ""), t1 = performance.now();
     if (gone()) return "stopped";
     if (![s.at, s.to].every((p) => !p || this.inside(p))) return this.miss(OUTSIDE);
-    if (l.writes && l.facts.secret) { this.stuck = SIGN_IN; this.brain.halt(); return "stopped"; }
+    if (l.writes && l.facts.secret || fills && at?.secret) { this.stuck = SIGN_IN; this.brain.halt(); return "stopped"; }
     const missing = s.act?.do === "type" ? COMPOSED.exec(s.act.text) : null, refuses = missing && (this.real ? ONLY_US : composes(seen)); if (refuses) return this.miss(`“${missing[0]}” cannot be typed here: ${refuses}.`);
     const free = l.free && !this.real && (this.state.mode !== "ask" || /^page(up|down)$/.test(s.keys!));
     this.by = free ? RULE : ""; let onDisk = false;          // the step is written down as on its way
@@ -283,7 +302,7 @@ export class DesktopJob extends Work {
         // While a question waits there are no new pictures: this one shows the place it is about.
         if (s.at) this.show(before, this.point = [s.at[0] / before.width, s.at[1] / before.height]);
         if (s.at && !l.facts.label) l.facts.cut = await this.reader.cut(before.jpeg, near(s.at, before));
-        const verdict = judgeStep(l, s, this.extra.words, [this.state.title, ...this.state.added].join("\n")); if (this.real) { verdict.reasons.push(REAL); verdict.repeat = false; delete verdict.group; }
+        const verdict = judgeStep(l, s, this.extra.words, [this.state.title, ...this.state.added].join("\n")); for (const why of [this.real && REAL, at?.why]) if (why) { verdict.reasons.push(why); verdict.repeat = verdict.quiet = false; delete verdict.group; }
         const yes = await this.approve(l.facts, s.act!, takes, verdict, { here: l.menu || l.shows, plain: s.act!.do === "scroll" || s.act!.do === "move" }).catch((e) => { if (gone()) return false; throw e; });
         this.point = null;
         if (this.over || takes !== this.takes) return "stopped";
@@ -294,6 +313,10 @@ export class DesktopJob extends Work {
       // Written down before the screen is looked at once more, so that nothing comes between that look and the step.
       if (!free && (this.needed || this.level !== "harmless")) { onDisk = true; await this.keepStep(told(s, l)); }
       if (!free) {
+        // The check can take long, and the person longer.
+        const then = at && await this.keyboardFor(text!);
+        if (fills && then?.secret && !gone()) { this.stuck = SIGN_IN; this.brain.halt(); return "stopped"; }
+        if (then?.why && !(at?.why && then.at === at.at)) return this.miss(`The screen changed after the check. ${then.why}.`);
         const now = await this.machine.frame();
         if (now.width !== before.width || now.height !== before.height) return this.miss(RESIZED);
         const other = await this.other(before, seen, now, s); if (other) return this.miss(`The screen changed after the check: ${other}.`);
@@ -342,7 +365,14 @@ export class DesktopJob extends Work {
         if (other) return cut(`The screen changed: ${other}.`);
         if (enter && words) this.echo = written(words, parts[i - 1].trim());
       }
-      for (const [n, run] of runs(part).entries()) {
+      for (const [n, run] of runs(part).flatMap((r) => (this.machine.controls && this.late < 3 ? r.split(/(?<=\t)/) : [r])).entries()) {
+        // After an Enter or a Tab the rest can go somewhere else, and a field can send the keyboard on by itself before the Enter. Only the machine knows.
+        if (sent && (run === "\n" || /[\n\t]$/.test(sent)) && this.machine.controls && this.late < 3) {
+          if (sent.endsWith("\t")) await wait(60);
+          const { secret, why } = await this.keyboardFor(run === "\n" ? "" : run, { clicked: /[\n\t]/.test(sent) ? undefined : this.focus.clicked, typed: run === "\n" ? /[^\n\t]*$/.exec(sent)![0] : "" });
+          if (gone()) return stop("stopped"); if (run !== "\n" && secret) { this.stuck = SIGN_IN; this.brain.halt(); return stop("stopped"); }
+          if (why) return cut(`${why}.`);
+        }
         if (n && gone()) return stop("stopped"); if (n && this.recalled) return cut("The approvals keep changing.");
         if (COMPOSED.test(run)) {
           const { why, sent: some } = await this.compose(run, async (e) => { const ok = await this.out(e, before); if (ok) this.leaving = true; return ok; }, () => gone() || this.recalled, gone, before), says = `“${run}” cannot be typed here: ${why}.`; if (!this.over) this.leaving = false;

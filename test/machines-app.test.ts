@@ -82,8 +82,8 @@ const status = (t: RegExp) => win.waitForFunction((r) => new RegExp(r).test(docu
 
 before(async () => {
   writeFileSync(join(work, "desktop.raw"), disk); writeFileSync(join(work, "desktop.raw.efi"), "efi"); mkdirSync(shared);
-  // As make-desktop.sh notes it: the desktop is from the version of the script that this app has.
-  writeFileSync(join(work, "desktop.version"), createHash("sha256").update(readFileSync("scripts/make-desktop.sh")).digest("hex"));
+  // As make-desktop.sh notes it: the desktop is from the version of the script and of the reader that this app has.
+  writeFileSync(join(work, "desktop.version"), createHash("sha256").update(readFileSync("scripts/make-desktop.sh")).update(readFileSync("guest/controls.py")).digest("hex"));
   // Two copies for browser jobs that were left: one of a process that is gone, one without a note, as an earlier version made them.
   for (const [name, note] of [["job-dead00", "999999 Thu Jan  1 00:00:00 2026"], ["job-nonote", ""]]) {
     const dir = join(work, name); mkdirSync(dir); writeFileSync(join(dir, "disk.raw"), disk); if (note) writeFileSync(join(dir, "owner"), note); utimesSync(dir, new Date(0), new Date(0));
@@ -329,6 +329,8 @@ test("everything allowed: only after the warning and Touch ID, and again when th
   await dialogs({ answers: [0] }); await touch(true); await mode.selectOption("all"); await until(() => spec("Linux desktop").mode === "all"); await settled("all"); assert.deepEqual(await touched(), ["allow everything on “Linux desktop”"]);
   assert.deepEqual(await asked(), ["Allow everything on “Linux desktop”?"]); for (const t of [/deletes, sends, pays, installs/, /no network/, /no folder of your Mac/, /reset after each job/]) assert.match((await details())[0], t);
   await c.locator("[name=mode]").scrollIntoViewIfNeeded(); await shot(settings, "machines-mode");
+  // Whether the machine also says which controls it shows: on for the Linux desktop, and no choice where nobody could say it.
+  const names = c.locator("[name=controls]"); assert.equal(await names.inputValue(), "yes"); await names.selectOption("no"); await until(() => spec("Linux desktop").controls === false); await until(async () => (await names.inputValue()) === "no");
   await dialogs({ answers: [1] }); await c.locator("[name=network]").selectOption("internet"); await until(async () => (await asked()).length === 1); assert.match((await details())[0], /reaches the internet, but not your internal network/); assert.equal(spec("Linux desktop").network, "off");
   await until(async () => (await c.locator("[name=network]").inputValue()) === "off");
   // A list of targets is more than nothing, and one more target is more again. Taking one away is not.

@@ -81,12 +81,12 @@ export const desktopLog = (p: Place) => failedLog(p, "desktop-failed.log");
 /** The ready Linux desktop, which new machines are copied from. */
 export const desktopImage = (p: Place) => join(p.work, "desktop.raw");
 export const desktopBuilt = (p: Place) => existsSync(desktopImage(p)) && existsSync(`${desktopImage(p)}.efi`);
-/** "old": built by another version of the script than this app has. Machines made from it stay as they are. */
+/** "old": built by another version of the script, or of the reader for controls that it puts in, than this app has. Machines made from it stay as they are. */
 export function desktopState(p: Place): "ready" | "missing" | "old" {
   if (!desktopBuilt(p)) return "missing";
   const script = join(p.root, "scripts/make-desktop.sh");
   if (!existsSync(script)) return "ready";
-  try { return readFileSync(join(p.work, "desktop.version"), "utf8").trim() === createHash("sha256").update(readFileSync(script)).digest("hex") ? "ready" : "old"; } catch { return "old"; }
+  try { return readFileSync(join(p.work, "desktop.version"), "utf8").trim() === createHash("sha256").update(readFileSync(script)).update(readFileSync(join(p.root, "guest/controls.py"))).digest("hex") ? "ready" : "old"; } catch { return "old"; }
 }
 /** A build that was killed leaves its folder behind. It goes once its script and its VM are gone. True: some are still there. */
 export function sweepBuilds(p: Place): boolean {

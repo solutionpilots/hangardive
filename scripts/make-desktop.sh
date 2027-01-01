@@ -50,8 +50,8 @@ echo "Preparing the disk"
 disk
 mkdir "$D/seed"
 echo "instance-id: desktop-$(date +%s)" > "$D/seed/meta-data"
-# Linux checks the owner's ID on a shared folder.
-sed "s/HOST_UID/$(id -u)/" > "$D/seed/user-data" <<'CLOUD'
+# Linux checks the owner's ID on a shared folder. READER is guest/controls.py, which tells the app the controls on the screen if the person wants that.
+sed -e "s/HOST_UID/$(id -u)/" -e "s|READER|$(base64 -i guest/controls.py)|" > "$D/seed/user-data" <<'CLOUD'
 #cloud-config
 hostname: desktop
 ssh_pwauth: false
@@ -64,7 +64,7 @@ bootcmd:
 apt: {conf: 'APT::Install-Recommends "false";'}
 package_update: true
 package_upgrade: true
-packages: [xserver-xorg-core, xserver-xorg-input-libinput, x11-xserver-utils, xauth, lightdm, lightdm-gtk-greeter, xfce4, xfce4-terminal, dbus-x11, fonts-dejavu-core, mousepad, libreoffice-calc, libreoffice-writer, libreoffice-gtk3, sudo, firefox-esr, xarchiver, thunar-archive-plugin, zip, unzip, synaptic, spice-vdagent, curl]
+packages: [xserver-xorg-core, xserver-xorg-input-libinput, x11-xserver-utils, xauth, lightdm, lightdm-gtk-greeter, xfce4, xfce4-terminal, dbus-x11, fonts-dejavu-core, mousepad, libreoffice-calc, libreoffice-writer, libreoffice-gtk3, sudo, firefox-esr, xarchiver, thunar-archive-plugin, zip, unzip, synaptic, spice-vdagent, curl, at-spi2-core]
 write_files:
   - path: /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-desktop.xml
     content: |
@@ -98,6 +98,18 @@ write_files:
       Type=Application
       Name=Keep the screen on
       Exec=sh -c "xset s off -dpms"
+  - {path: /usr/local/lib/hangardive/controls.py, permissions: '0755', encoding: b64, content: READER}
+  - path: /etc/xdg/autostart/controls.desktop
+    content: |
+      [Desktop Entry]
+      Type=Application
+      Name=Tell HangarDive the controls on the screen
+      Exec=/usr/local/lib/hangardive/controls.py
+      NoDisplay=true
+  - path: /etc/X11/Xsession.d/91hangardive-controls
+    content: |
+      # Only a machine that the app asks for its controls has a socket to the Mac (virtio device 19). Without it no program has to report anything.
+      grep -qs 0x0013 /sys/bus/virtio/devices/*/device || export NO_AT_BRIDGE=1
   - path: /etc/systemd/system/shared-folder.service
     content: |
       [Unit]
@@ -133,9 +145,10 @@ runcmd:
   - |
     set -e
     test -e /run/upgraded
-    dpkg -s lightdm xfce4 mousepad libreoffice-calc libreoffice-writer firefox-esr xarchiver synaptic sudo spice-vdagent >/dev/null
+    dpkg -s lightdm xfce4 mousepad libreoffice-calc libreoffice-writer firefox-esr xarchiver synaptic sudo spice-vdagent at-spi2-core >/dev/null
     grep -q '^Exec=sudo' /usr/share/applications/synaptic.desktop
     sudo -u user sudo -n true
+    python3 -c 'import ast; ast.parse(open("/usr/local/lib/hangardive/controls.py").read())'
     test -d /home/user/Desktop
     test -d /home/user/Shared
     grep -q '^hangardive /home/user/Shared virtiofs nofail' /etc/fstab
@@ -157,8 +170,8 @@ if [ "$code" = 75 ]; then
 fi
 [ "$code" = 0 ] || exit "$code"
 echo "Saving the desktop"
-# Tells the app which version of this script built the desktop. Another one means: there is a newer desktop.
-shasum -a 256 scripts/make-desktop.sh | cut -c1-64 > "$D/version"
+# Tells the app which version of this script and of the reader is in the desktop. Another one means: there is a newer desktop.
+cat scripts/make-desktop.sh guest/controls.py | shasum -a 256 | cut -c1-64 > "$D/version"
 rm -f "$W/desktop.version"
 mv -f "$D/disk.raw.efi" "$W/desktop.raw.efi"
 mv -f "$D/disk.raw" "$W/desktop.raw"

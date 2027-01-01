@@ -37,6 +37,7 @@ export function startMachine(place: Place, o: MachineOptions, limit = ANSWER): M
   if (o.cdrom) args.push("--cdrom", o.cdrom);
   if (o.interactive) args.push("--interactive");
   if (o.keep) args.push("--keep");
+  if (o.controls) args.push("--controls");
   // On macOS 27 simultaneous captures can hang if two helpers run from the
   // same path. Give each its own copy of the signed executable.
   sweepHelpers();
@@ -46,7 +47,7 @@ export function startMachine(place: Place, o: MachineOptions, limit = ANSWER): M
   catch (e) { rmSync(dir, { recursive: true, force: true }); throw e; }
   const started = Promise.withResolvers<void>();
   const gone = Promise.withResolvers<string>();
-  const pending = new Map<number, PromiseWithResolvers<Picture | undefined>>();
+  const pending = new Map<number, PromiseWithResolvers<Picture | undefined>>(), said = new Map<number, (line: string) => void>();      // said: answers about the controls. They come from inside the machine, so they can never answer anything else
   let id = 0, width = o.width, height = o.height, why = "", stderr = "";
   let bytes: Buffer = Buffer.alloc(0);
   let line: Duplex | undefined, timeout: NodeJS.Timeout | undefined;
@@ -80,11 +81,13 @@ export function startMachine(place: Place, o: MachineOptions, limit = ANSWER): M
       pending.delete(n);
       return;
     }
+    if (packet[0] === 67) { const line = packet.toString("utf8", 1), n = /^\d{1,10} /.exec(line)?.[0]; if (n) said.get(Number(n))?.(line.slice(n.length)); return; }
     if (packet[0] !== 74) throw new Error("Unknown message from the VM.");
     const msg = JSON.parse(packet.toString("utf8", 1));
     if (msg.event === "started") { clearTimeout(timeout); started.resolve(); }
     if (msg.event === "ended") why = msg.why;
     if (msg.event === "size") { width = msg.width; height = msg.height; }
+    if (said.has(msg.id)) return said.get(msg.id)!("");    // nobody is there who could say it
     if (msg.id !== undefined) {
       const request = pending.get(msg.id);
       if (msg.ok) request?.resolve(undefined);
@@ -119,16 +122,20 @@ export function startMachine(place: Place, o: MachineOptions, limit = ANSWER): M
     }, 30000);
   } catch (e) { why = (e as Error).message; child.kill("SIGKILL"); }     // it ends, and `gone` says so
 
-  async function ask(command: string, data: object = {}) {
-    await started.promise;
-    if (why || !line || line.destroyed) throw new Error(why || "The VM stopped.");
-    const n = ++id;
-    const body = Buffer.from(JSON.stringify({ id: n, do: command, ...data }));
+  function packed(request: object): Buffer {
+    const body = Buffer.from(JSON.stringify(request));
     if (body.length + 1 > 1024 * 1024) throw new Error("Request too large.");
     const packet = Buffer.allocUnsafe(body.length + 5);
     packet.writeUInt32BE(body.length + 1);
     packet[4] = 74;
     body.copy(packet, 5);
+    return packet;
+  }
+  async function ask(command: string, data: object = {}) {
+    await started.promise;
+    if (why || !line || line.destroyed) throw new Error(why || "The VM stopped.");
+    const n = ++id;
+    const packet = packed({ id: n, do: command, ...data });
     const result = Promise.withResolvers<Picture | undefined>();
     pending.set(n, result);
     line!.write(packet);
@@ -143,6 +150,11 @@ export function startMachine(place: Place, o: MachineOptions, limit = ANSWER): M
     },
     release: async () => { await ask("release"); },
     show: async (on) => { await ask("show", { on }); },
+    ...(o.controls ? { controls: async (what: string, ms: number) => {
+      await started.promise; if (why || !line || line.destroyed) return null;
+      const n = ++id, got = Promise.withResolvers<string>(), t = setTimeout(() => got.resolve(""), ms); said.set(n, got.resolve);
+      try { line.write(packed({ id: n, do: "controls", ask: what })); return await got.promise || null; } finally { clearTimeout(t); said.delete(n); }
+    } } : {}),
     shutdown: async () => {
       if (why === "shutdown") return;
       let timer: NodeJS.Timeout;
