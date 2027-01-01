@@ -370,6 +370,7 @@ export function look(s: Step, seen: Seen, focus: Focus, behind: Seen | null = nu
   const runs = s.at ? !!dialog?.runs : focus.where === "run" || focus.where !== "other" && (!!dialog?.runs || !dialog && !!starters.length);
   const text = all.map((p) => p.text).join("\n"), f: Facts = { ...facts(""), dialog: dialog?.text ?? "", screen: text.slice(0, MOST_TEXT), window: windowOf(all, s.at) };
   const paper = dialogs.length ? null : documentOf(all, seen.width), mine = !!paper && !!focus.doc && Math.abs(focus.doc[0] - paper.x) < 6 && Math.abs(focus.doc[1] - paper.y) < 6;
+  const ours: NonNullable<Facts["own"]> = [], wrote = (k: (typeof ours)[number], said: string) => { if (said) ours.push(k); return said; };      // what of the facts the app says itself
   // What was there before a list may have opened is not in that list.
   const listed = (at: [number, number], label: string) => !!focus.popup && !!label && !focus.popup.some((p) => bare(p.text).slice(0, 120) === label && inside({ x: p.x - 24, y: p.y - 10, w: p.w + 48, h: p.h + 20 }, at));
   let doc: Looked["doc"] = "", next = focus, box: Box | null = dialog?.box ?? null, free = false, opens = false, menu = false;
@@ -377,7 +378,7 @@ export function look(s: Step, seen: Seen, focus: Focus, behind: Seen | null = nu
     const once = (s.count ?? 1) === 1, left = act.do === "click" && (s.button ?? "left") === "left", asks = !!dialog && !dialog.files;
     f.label = labelAt(all, s.at); f.near = nearTo(all, s.at);
     f.role = (s.button ?? "left") === "left" ? "" : tr("screen.leftButton", { button: s.button }); f.type = ["", "", tr("screen.doubleClick"), tr("screen.tripleClick")][s.count ?? 1];
-    if (s.to && act.do === "drag") act.text = labelAt(all, s.to) || tr("screen.place", { at: s.to.join(", ") });
+    if (s.to && act.do === "drag") act.text = labelAt(all, s.to) || wrote("text", tr("screen.place", { at: s.to.join(", ") }));
     const [x, y] = s.at; box = { x: x - 60, y: y - 18, w: 120, h: 36 };
     if (act.do === "click") next = { label: f.label, near: f.near, typed: "", clicked: left && once ? s.at : undefined, field: asks && !dialog.buttons.split(", ").includes(f.label) ? plain(dialog.buttons) : "",
       where: dialog?.runs || starters.some((p) => y > p.y && y < p.y + 600 && (Math.abs(x - middle(p)[0]) < 400 || starters.length === 1 && inBar(all, p)) && !titles(all).some((t) => t.y > p.y + 4 && t.y < y)) ? "run" : starters.length ? "other" : undefined };
@@ -392,10 +393,10 @@ export function look(s: Step, seen: Seen, focus: Focus, behind: Seen | null = nu
     if (act.do === "click" && !dialog && (left ? once && opensList(all, s.at, seen.width) : s.button === "right" && !next.doc)) next.popup = all;
     const text = left && !focus.menu && !listed(s.at, f.label) ? textAt(all, s.at, f.label, seen.width) : null; if (text) next = { ...next, text: { at: s.at, others: text.others } };
   } else {
-    f.near = term?.line ? tr("screen.commandLine", { line: term.line.slice(-400) }) : focus.near;
+    f.near = term?.line ? wrote("near", tr("screen.commandLine", { line: term.line.slice(-400) })) : focus.near;
     if (act.do === "type") { f.label = focus.label; next = { ...focus, typed: (focus.typed + act.text).slice(-2000), ...(/[\n\t]/.test(act.text) ? { clicked: undefined } : {}) }; if (act.text.includes("\n")) { next.typed = act.text.slice(act.text.lastIndexOf("\n") + 1); next.popup = undefined; if (next.where === "run") next.where = undefined; } }
-    else if (act.do === "enter") { f.label = term?.line?.slice(-200) || focus.typed.slice(-120) || focus.label; if (dialog?.files) f.choice = tr(/Buttons:.*(save|speichern)/i.test(dialog.text) ? "screen.saveAs" : "screen.openNamed", { name: focus.typed || part(tr("screen.selected")) }); next = { ...focus, typed: "", clicked: undefined, popup: undefined, where: focus.where === "run" ? undefined : focus.where }; }
-    else { f.label = NAMES[s.keys!] ?? ""; free = dialog && !dialog.files && !dialog.runs ? /^(shift\+)?tab$/.test(s.keys!) : SHOWS.test(s.keys!) && !((term || runs) && /^ctrl\+[a-z]$/.test(s.keys!)); if (/super|tab|escape|alt|^f\d|^ctrl\+(shift\+)?[a-z]$/.test(s.keys!) && !/^ctrl\+[aczyxv]$/.test(s.keys!)) next = { label: "", near: "", typed: "", ...(/^(alt\+f2|super\+r)$/.test(s.keys!) ? { where: "run" as const } : /super|escape|^alt\+(f4|tab)$|^ctrl\+[wq]$/.test(s.keys!) || !focus.where ? {} : { where: focus.where }) };
+    else if (act.do === "enter") { f.label = term?.line?.slice(-200) || focus.typed.slice(-120) || focus.label; if (dialog?.files) f.choice = wrote("choice", tr(/Buttons:.*(save|speichern)/i.test(dialog.text) ? "screen.saveAs" : "screen.openNamed", { name: focus.typed || part(tr("screen.selected")) })); next = { ...focus, typed: "", clicked: undefined, popup: undefined, where: focus.where === "run" ? undefined : focus.where }; }
+    else { f.label = wrote("label", NAMES[s.keys!] ?? ""); free = dialog && !dialog.files && !dialog.runs ? /^(shift\+)?tab$/.test(s.keys!) : SHOWS.test(s.keys!) && !((term || runs) && /^ctrl\+[a-z]$/.test(s.keys!)); if (/super|tab|escape|alt|^f\d|^ctrl\+(shift\+)?[a-z]$/.test(s.keys!) && !/^ctrl\+[aczyxv]$/.test(s.keys!)) next = { label: "", near: "", typed: "", ...(/^(alt\+f2|super\+r)$/.test(s.keys!) ? { where: "run" as const } : /super|escape|^alt\+(f4|tab)$|^ctrl\+[wq]$/.test(s.keys!) || !focus.where ? {} : { where: focus.where }) };
       next = { ...next, doc: AWAY.test(s.keys!) ? undefined : focus.doc, text: AWAY.test(s.keys!) ? undefined : focus.text, popup: /super|^alt\+f1$|^shift\+f10$/.test(s.keys!) ? all : s.keys === "escape" ? undefined : focus.popup }; }
   }
   f.same = `${f.window}|${s.at?.map((n) => Math.round(n / 16)).join() ?? ""}|${plain(f.near)}`;      // an approval for the job counts for this window, this place and what is written around it
@@ -409,8 +410,9 @@ export function look(s: Step, seen: Seen, focus: Focus, behind: Seen | null = nu
   const harmless = !!own && !own.runs && !/\?/.test(said.dialog) && !LOST.test(said.dialog) && PLAINLY.some(([title, button]) => button.test(f.label) && all.some((p) => title.test(p.text) && inside({ ...own.box, y: own.box.y - 450, h: own.box.h + 450 }, middle(p))));
   // Opening the list of programs, one of its groups or an ordinary program changes nothing yet, whether or not the job needs it. What happens in it is judged there.
   const starts = act.do === "click" && !!s.at && (s.button ?? "left") === "left" && (s.count ?? 1) === 1 && !dialog && !doc && (inList(all, s.at) && (TITLES.test(entry(f.label)) || GROUPS.test(entry(f.label))) || s.at[1] < 24 && s.at[0] < 120 && /^applications(?!\p{L})/iu.test(f.label));
-  const edits = !s.at && mine && !term && !runs && !focus.menu && !menuOpen(all) && (act.do === "type" || EDITS.test(s.keys ?? "")); if (edits && /backspace|delete/.test(s.keys ?? "")) f.label = tr("screen.deleteUndo");
-  const over = /^(delete|backspace)$/.test(s.keys ?? "") && !edits && focus.text ? textAt(all, focus.text.at, "", seen.width) : null, unsure = over && over.others === focus.text!.others ? over.title : ""; if (unsure) f.label = tr("screen.deleteMaybe");
+  const edits = !s.at && mine && !term && !runs && !focus.menu && !menuOpen(all) && (act.do === "type" || EDITS.test(s.keys ?? "")); if (edits && /backspace|delete/.test(s.keys ?? "")) f.label = wrote("label", tr("screen.deleteUndo"));
+  const over = /^(delete|backspace)$/.test(s.keys ?? "") && !edits && focus.text ? textAt(all, focus.text.at, "", seen.width) : null, unsure = over && over.others === focus.text!.others ? over.title : ""; if (unsure) f.label = wrote("label", tr("screen.deleteMaybe"));
+  if (ours.length) f.own = ours;
   // A field for a message has a button that sends it, or stands outside of a document. The head of a table has neither.
   const sends = all.some((p) => p.text.split(" ").length <= 3 && /^(send|reply|post|submit|senden|antworten|absenden)(?!\p{L})/iu.test(bare(p.text))), writesTo = sends || !mine ? `${focus.near} ${focus.label}` : "";
   return { facts: f, before: focus, focus: next, box, free, writes, runs, files: !!dialog?.files, term, opens, menu, doc, said, harmless, writesTo, unsure, more: text.length > MOST_TEXT, shows: !!(act.do === "press" && SHOWS.test(s.keys!) && !term || starts || edits || doc === "text" && act.do === "click" || act.do === "type" && !!dialog?.files && !act.text.includes("\n")) };

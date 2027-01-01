@@ -8,7 +8,14 @@ const clicks = (f, act) => (act.do === "click" && f.screen !== undefined && (f.t
 const KINDS = { click: "a.click", "double click": "a.doubleClick", "triple click": "a.tripleClick", "right click": "a.rightClick", "middle click": "a.middleClick", "right double click": "a.rightDoubleClick", "middle double click": "a.middleDoubleClick", "right triple click": "a.rightTripleClick", "middle triple click": "a.middleTripleClick" };
 const bare = (a) => a.split("#")[0];
 const typed = (f, text) => f.screen === undefined ? text : text.replaceAll("\n", "⏎\n");
-function rows(f, act, has) {
+/** What the app itself wrote into a step, as what a shortcut does, is said in the chosen language. What was read off the screen stays. */
+function ownWords(f, act) {
+  if (!f.own) return [f, act];
+  const own = Object.fromEntries(f.own.filter((k) => k !== "text").map((k) => [k, txShow(f[k])]));
+  return [{ ...f, ...own }, f.own.includes("text") ? { ...act, text: txShow(act.text) } : act];
+}
+function rows(of, doing, has) {
+  const [f, act] = ownWords(of, doing);
   if (act.do === "attach") return [[tx("a.file"), act.text], [tx("a.website"), f.origin], [tx("a.address"), f.page + f.query], [tx("a.embeddedIn"), f.top], [tx("a.field"), f.label], [tx("a.formSendsTo"), f.submits_to], [tx("a.dialog"), f.dialog], [tx("a.nearby"), f.near]].filter(([, v]) => v);
   if (act.do === "login" && f.signin) return [[tx("a.login"), act.text], [tx("a.uses"), uses(has)], [tx("a.site"), f.page + f.query], [tx("a.embeddedIn"), f.top], [tx("a.sendsTo"), f.submits_to], [tx("a.valid"), tx("a.validOnce")], [tx("a.beginsWith"), f.label], [tx("a.form"), f.form.map(([k, v]) => (v ? `${k}: ${v}` : k)).join("\n")], [tx("a.dialog"), f.dialog], [tx("a.nearby"), f.near]].filter(([, v]) => v);
   const here = f.screen === undefined ? [[tx("a.site"), f.page + f.query]] : [], out = act.do === "open" ? [[tx("a.address"), f.href], [tx("a.from"), f.page + f.query]] : act.do === "login" ? [[tx("a.login"), act.text], [tx("a.fillsIn"), tx(PART[f.choice])], [tx("a.field"), f.label], [tx("a.site"), f.page + f.query], ...(f.submits_to ? [] : [[tx("a.sendsTo"), tx("a.pageDecides")]])] : act.do === "enter" ? [...here, [tx(here.length ? "a.field" : "a.typed"), f.label]] : act.do === "confirm" ? [[tx("a.question"), act.text], [tx("a.site"), f.page + f.query], [tx("a.button"), f.label]] : act.do === "click" ? [...here, [tx("a.button"), f.label]] : act.do === "press" || act.do === "drag" ? [[tx(act.do === "press" ? "a.does" : "a.from"), f.label]] : act.do === "scroll" || act.do === "move" ? [[tx("a.place"), f.label], [tx("a.turnsTheWheel"), txShow(act.text)]] : [[tx(act.do === "choose" ? "a.choice" : "a.text"), typed(f, act.text || tx("a.empties"))], ...here, [tx("a.field"), f.label], ...(f.choice && f.choice !== act.text ? [[tx("a.value"), f.choice]] : [])];
@@ -32,7 +39,8 @@ const site = (a) => { try { return new URL(a).origin; } catch { return a; } };
 /** For who gets a file: a website without https is shown with http:// in front. */
 const web = (a) => (/^http:/i.test(a) ? `http://${host(a)}` : host(a));
 /** What decides at a glance. Everything, in full, is under Details. */
-function glance(f, act, reasons, has) {
+function glance(of, doing, reasons, has) {
+  const [f, act] = ownWords(of, doing);
   const spot = (a) => { try { const u = new URL(a); return brief(u.host + (u.pathname === "/" ? "" : u.pathname) + (u.search ? ((shortened = true), tx("a.withDetails")) : ""), 120); } catch { return brief(a, 90); } }, away = f.submits_to && bare(f.submits_to) !== bare(f.page + f.query);
   const hidden = f.form.filter(([, v]) => v === "<hidden>").length;
   const fields = hidden ? [[tx("a.form"), tx("a.hiddenFields", { n: hidden })]] : [];
@@ -76,7 +84,8 @@ function entering({ facts: f, act }) {
   return [...out, ...texts, ...secret, ...(hidden ? [[tx("a.form"), tx("a.hiddenFields", { n: hidden })]] : []), [tx("a.button"), act.do === "enter" ? f.choice || "Enter" : f.label], ...(f.also?.length ? [[tx("a.alsoPresses"), unseen(f.also.map(([, t]) => t).join("\n"))]] : [])];
 }
 /** The question itself. */
-function headline(a) {
+function headline(q) {
+  const [facts, act] = ownWords(q.facts, q.act), a = { ...q, facts, act };
   if (a.to) return tx(a.act.do === "open" ? "a.letReceiveAddress" : "a.letReceiveText", { sites: sitesOf(a) });
   if (a.file) return tx("a.giveFileTo", { file: a.file.name, site: web(a.file.site) });
   const { do: what } = a.act, name = a.facts.label, kind = first(tx(KINDS[clicks(a.facts, a.act) || "click"]));

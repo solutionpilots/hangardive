@@ -16,6 +16,9 @@ The app works with the English sentence. It compares it, logs it, saves it and h
 - A sentence with nothing put into it is found by its English. Two keys with the same English therefore need the same German.
 - A sentence with something put into it is remembered while the app runs. A job and a schedule keep how to say their sentences in the saved record (`withTexts`, `restore`). Records written before this stay English.
 - What a person or a page wrote goes in as a plain string and is never looked up. A sentence of the app that is part of another one goes in with `part(english)`.
+- Sentences that belong together go through `joined`, never `.join(" ")`: what is glued together by hand is not found any more.
+- A question of the core that becomes a dialog is shown with `txShow` on every part, buttons too (`boxQuestion` for the microphone).
+- In a question about a step on a machine, `facts.own` names the fields the app wrote itself, as what a shortcut does. Only those are translated: what was read off the screen stays.
 - A number with places is `{ dec: x }`, money `{ usd: x }`, gigabytes `{ gb: mb }`, a time `{ when: ms }`, a day `{ date: ms }`, the name of a language `{ language: id }`.
 - A text with a number has the forms `one` and `other`.
 
@@ -31,7 +34,7 @@ The person chooses under Settings: **As on this Mac**, English or Deutsch. As on
 
 ## A new text
 
-Add it to both files and use its key. `test/texts.test.ts` fails if a key is missing in one language, if the placeholders differ, or if a text is written straight into a window.
+Add it to both files and use its key. `test/texts.test.ts` fails if a key is missing in one language, if the placeholders differ, or if a text is written straight into a window. Tests of what asks or warns the person run it in German too: `leftEnglish` in `test/english.ts` finds every English sentence of the catalogue that is left.
 
 ## German
 

@@ -31,11 +31,11 @@ const short = (t: string, n = 80) => (t.length > n ? `${t.slice(0, n - 1)}…` :
 export type Times = { step: string; read: number; check: number; again: number; input: number };
 
 function told(s: Step, l: Looked): string {
-  const act = s.act!, name = l.facts.label ? tr("text.quoted", { t: short(l.facts.label) }) : s.at ? tr("screen.place", { at: s.at.join(", ") }) : "";
+  const act = s.act!, name = l.facts.label ? tr("text.quoted", { t: l.facts.own?.includes("label") ? along(l.facts.label) : short(l.facts.label) }) : s.at ? tr("screen.place", { at: s.at.join(", ") }) : "";
   switch (act.do) {
     case "type": return tr(name ? "desktop.typedInto" : "desktop.typed", { text: short(l.facts.secret ? "•••" : act.text, 60), name: along(name) });
     case "enter": return tr("desktop.pressedEnter");
-    case "press": return tr(name ? "desktop.pressedAt" : "desktop.pressed", { keys: act.text, label: along(short(l.facts.label.split(";")[0].toLowerCase())) });
+    case "press": return tr(name ? "desktop.pressedAt" : "desktop.pressed", { keys: act.text, label: l.facts.own?.includes("label") ? { head: along(l.facts.label) } : along(short(l.facts.label.split(";")[0].toLowerCase())) });
     case "scroll": return tr(name ? "desktop.scrolledAt" : "desktop.scrolled", { how: along(act.text), name: along(name) });
     case "move": return tr("desktop.movedTo", { name: along(name) });
     case "drag": return act.text ? tr("desktop.dragged", { name: along(name), to: along(short(act.text)) }) : tr("desktop.held", { name: along(name) });

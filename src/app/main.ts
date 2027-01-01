@@ -10,7 +10,7 @@ import { counted, judgeWith, planWith, type Log } from "../core/engine.ts";
 import { DesktopJob } from "../core/desktop.ts";
 import { Job, type Judge, type Planner, type State } from "../core/job.ts";
 import { loopWith } from "../core/loop.ts";
-import { CALLS, ENDED, UNANSWERED, usd, type Work } from "../core/work.ts";
+import { CALLS, ENDED, touchReason, UNANSWERED, usd, type Work } from "../core/work.ts";
 import { dialFor, Relay } from "../core/relay.ts";
 import { limits } from "../core/reach.ts";
 import { Attention } from "./attention.ts";
@@ -21,7 +21,7 @@ import { Queue, wordsOf, type Waiting } from "./queue.ts";
 import type { Check } from "../mcp/tools.ts";
 import { granted, jobText, type Workspace } from "../core/workspaces.ts";
 import { accountOf, allOf, allowClient, allowIn, answerOffer, autoUpdate, choices, computerChannels, chooseRole, extra, isAllowed, keyless, known, lock, lookForModels, keepPage, keepsPage, machineChannels, onLanguage, mayAll, offer, openSettings, panelWanted, poses, priced, spaceNamed, spaceOf, target, spacesShown, settingsWindow, tellSettings, unasked, unlock, modelFor, rolesChosen, rolesForJob, settingsChannels, startSettings, updateChannels, addRefused, offers, voiceChannels, voiceDeps, voiceWhere } from "./settings.ts";
-import { refuseMedia, Voice } from "../core/voice.ts";
+import { boxQuestion, refuseMedia, Voice } from "../core/voice.ts";
 import { macVoice, recogniser } from "../platform/voice-mac.ts";
 import { LOCAL_MODELS, localModels, SpeechStore } from "../core/speech-model.ts";
 import { guardDialogs, onPrompt } from "../platform/prompts.ts";
@@ -161,8 +161,6 @@ function keepAwake() {
 }
 
 const brief = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
-/** What the Touch ID dialog says. On a machine the text or the shortcut is what matters, not the field. */
-const doing = ({ act, facts: f }: { act: Action; facts: Facts }) => `${act.do} “${brief(f.screen !== undefined && !f.secret && (act.do === "type" || act.do === "press") ? act.text.trim() : f.label, 60)}”`;
 let checking: { ask: string; end: AbortController; from: "window" | "panel" } | null = null;
 /** An approval, for one click or for the rest of the job. For heavy steps the person first confirms with Touch ID or password; that dialog belongs to this one question. */
 async function reply(ask: string, yes: boolean, forJob: boolean, from: "window" | "panel" = "window") {
@@ -173,7 +171,7 @@ async function reply(ask: string, yes: boolean, forJob: boolean, from: "window" 
   if (!yes || !open.heavy) { answered++; return job.reply(ask, yes, false, forJob); }
   if (checking) return false;
   const mine = checking = { ask, end: new AbortController(), from }; look();
-  try { return (await (open.act.do === "login" ? unlock(open.act.text, open.facts.page, tx("main.touchSignIn", { host: new URL(open.facts.page).host }), mine.end.signal) : present(place, doing(open), mine.end.signal))) && (expire(), !mine.end.signal.aborted) && !locked && (answered++, job.reply(ask, true, true)); }
+  try { return (await (open.act.do === "login" ? unlock(open.act.text, open.facts.page, tx("main.touchSignIn", { host: new URL(open.facts.page).host }), mine.end.signal) : present(place, txShow(touchReason(open.act, open.facts)), mine.end.signal))) && (expire(), !mine.end.signal.aborted) && !locked && (answered++, job.reply(ask, true, true)); }
   finally { checking = null; look(); }
 }
 
@@ -961,7 +959,7 @@ else {
     const stores = (test ? [JSON.parse(readFileSync(test, "utf8"))] : LOCAL_MODELS).map((m) => new SpeechStore(join(app.getPath("userData"), "speech"), m, (url, signal) => net.fetch(url, { signal, credentials: "omit", cache: "no-store" })));
     const programOf = (s: SpeechStore) => process.env.HANGARDIVE_RECOGNIZER ?? join(place.bin, s.model.program), runs = (s: SpeechStore) => existsSync(programOf(s));
     const local = localModels(stores, runs, (s, pcm, words, signal) => recogniser(programOf(s)).transcribe(pcm, s.folder, words, signal));
-    voice = new Voice({ ...voiceDeps(), record: mac.record, apple: mac.apple, local, ask: async (message, detail, yes) => (await dialog.showMessageBox(win!, { type: "question", message, detail, buttons: [yes, tx("main.cancel")], defaultId: 1, cancelId: 1 })).response === 0 });
+    voice = new Voice({ ...voiceDeps(), record: mac.record, apple: mac.apple, local, ask: boxQuestion((q) => dialog.showMessageBox(win!, q)) });
     voiceChannels(mac.apple, stores, runs, async (s) => { if (runs(s)) await local.transcribe(s.model.id, Buffer.alloc(32000), []); }, () => voice?.check());
     handle("voice", async () => { if (closing || loggingOut) return { text: "" }; try { return { text: await voice!.listen((s) => send("voice", s)) }; } catch (e) { return { error: (e as Error).message }; } });
     handle("voice-stop", () => voice!.stop()); handle("voice-cancel", () => voice!.cancel());

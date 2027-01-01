@@ -2,7 +2,7 @@
 // What is written here only says what may be done with them. Nothing in here knows Electron or the operating system.
 import { safeName } from "./files.ts";
 import type { Placed } from "./log.ts";
-import { tr } from "../text/index.ts";
+import { joined, tr } from "../text/index.ts";
 
 /** "write" only adds new files: no name is seen, nothing is replaced or deleted. */
 export type Use = "write" | "read" | "both";
@@ -66,12 +66,12 @@ export const addsTo = (folders: Folder[]) => of(folders, (f) => f.use === "write
 /** What a job in the browser can do with them, in sentences. "" without any. */
 export function inBrowser(folders: Folder[]): string {
   const read = of(folders, reads), into = of(folders, (f) => !!f.downloads);
-  return [read && tr("folder.names", { read }), into && tr("folder.saved", { into })].filter(Boolean).join(" ");
+  return joined([read && tr("folder.names", { read }), into && tr("folder.saved", { into })].filter(Boolean) as string[]);
 }
 /** The same for a machine. */
 export function onMachine(folders: Folder[]): string {
   const both = of(folders, (f) => f.use === "both"), read = of(folders, (f) => f.use === "read"), write = addsTo(folders);
-  return [both && tr("folder.change", { both }), read && tr("folder.read", { read }), write && tr("folder.add", { write })].filter(Boolean).join(" ") || tr("folder.none");
+  return joined([both && tr("folder.change", { both }), read && tr("folder.read", { read }), write && tr("folder.add", { write })].filter(Boolean) as string[]) || tr("folder.none");
 }
 /** For the agent on a machine. One folder is the shared one itself, several are folders in it. */
 export function forAgent(folders: Folder[]): string {

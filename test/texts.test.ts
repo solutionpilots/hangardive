@@ -9,6 +9,8 @@ import { helperTexts } from "../src/platform/machine-mac.ts";
 import { inCatalogue } from "../src/platform/remote-mac.ts";
 import { setLanguage, txShow } from "../src/text/index.ts";
 import { infoPlist, PERMISSIONS } from "../src/text/infoplist.ts";
+import { inBrowser, onMachine, type Folder } from "../src/core/folders.ts";
+import { leftEnglish } from "./english.ts";
 import { literals } from "./literals.ts";
 
 const EN = (globalThis as any).HD_EN as Record<string, string | { one: string; other: string }>;
@@ -169,4 +171,26 @@ test("a window without a preload is told the language with its page, and again a
   const main = readFileSync(join(src, "app", "main.ts"), "utf8"), about = main.slice(main.indexOf("function about()"), main.indexOf("const send = "));
   assert.doesNotMatch(about, /preload: join/); assert.match(about, /loadFile\(join\(import\.meta\.dirname, "about\.html"\), \{ query: \{ version: app\.getVersion\(\), lang: language\(\) \} \}\)/);
   assert.match(main, /onLanguage\(\(\) => \{ menus\(\); changed\(\); sayAbout\(\); \}\);/);
+});
+
+test("the guard for German finds an English sentence, also within a German one and with names put into it", () => {
+  assert.equal(leftEnglish("Bitte beachte: It can read, change and delete the files in “Inbox”.").length, 1);
+  assert.equal(leftEnglish("Send").length, 1);
+  assert.deepEqual(leftEnglish("Senden", "Er kann die Dateien in „Send“ lesen."), []);
+});
+
+test("in German, what jobs can do with several folders leaves no English sentence, whatever their rights", () => {
+  const folder = (path: string, use: Folder["use"], downloads = false) => ({ path, is: 1, use, ...(downloads ? { downloads } : {}) }) as Folder;
+  const all = [folder("/u/Inbox", "both", true), folder("/u/Archive", "read"), folder("/u/Out", "write")];
+  const english = [inBrowser(all), onMachine(all)];
+  assert.match(english[0]!, /“Inbox”.*\. .*“Inbox”/); assert.match(english[1]!, /“Inbox”.*“Archive”.*“Out”/);
+  setLanguage("de");
+  try { for (const some of [all, all.slice(0, 2), all.slice(1)]) assert.deepEqual(leftEnglish(txShow(inBrowser(some)), txShow(onMachine(some))), []); } finally { setLanguage("en"); }
+});
+
+test("no sentences of the app are joined so that they cannot be told apart again", () => {
+  // `desktop.addedLater` is a part of what the model is handed, which stays English.
+  const found: string[] = [];
+  for (const f of files("", /\.ts$/)) read(f).split("\n").forEach((line, i) => { if (/(?<![\w.])tr\([^\[\]]*\]\s*(\.filter\(Boolean\))?\.join\("(?: |\\n)*"\)/.test(line) && !line.includes('tr("desktop.addedLater"')) found.push(`${f}:${i + 1}`); });
+  assert.deepEqual(found, []);
 });

@@ -76,8 +76,15 @@ function rest(s) {
   if (document.activeElement !== $("words")) $("words").value = s.words.join(", ");
   if (document.activeElement !== $("calls")) $("calls").value = s.calls;
   if (document.activeElement !== $("money")) $("money").value = s.money ?? "";
-  if (!$("prices").contains(document.activeElement)) $("prices").replaceChildren(...(s.prices.length ? s.prices.map(price) : [none(tx("js.chooseModelsFirst"))]));
+  if (!$("prices").contains(document.activeElement)) drawPrices(s.prices);
   $("mcp").textContent = s.mcp; $("op-token").placeholder = tx(s.token ? "js.saved" : "js.none");
+}
+/** The prices anew. What is typed and not saved stays, such as one of the two while the other is still to come. */
+function drawPrices(prices) {
+  const fields = () => [...$("prices").querySelectorAll("input")], at = (f) => `${f.parentElement.dataset.of} ${f.dataset.side}`;
+  const typed = new Map(fields().filter((f) => f.value !== f.defaultValue).map((f) => [at(f), f.value]));
+  $("prices").replaceChildren(...(prices.length ? prices.map(price) : [none(tx("js.chooseModelsFirst"))]));
+  for (const f of fields()) if (typed.has(at(f))) f.value = typed.get(at(f));
 }
 /** What a login is, in a line. */
 function loginLine(l) {
@@ -88,9 +95,9 @@ function loginLine(l) {
 /** One model and its price. Empty fields show what counts without them. */
 function price(m) {
   const known = tx(m.else === "sends" ? "js.providerSays" : m.else ? "js.priceKnown" : "js.noPriceKnown");
-  const field = (i, what) => { const f = document.createElement("input"); f.type = "number"; f.min = "0"; f.step = "any"; f.className = "price"; f.setAttribute("aria-label", tx(i ? "js.outPrice" : "js.inPrice", { model: m.model })); f.placeholder = Array.isArray(m.else) ? m.else[i] : tx(what); f.value = m.own?.[i] ?? ""; return f; };
+  const field = (i, what) => { const f = document.createElement("input"); f.type = "number"; f.min = "0"; f.step = "any"; f.className = "price"; f.setAttribute("aria-label", tx(i ? "js.outPrice" : "js.inPrice", { model: m.model })); f.placeholder = Array.isArray(m.else) ? m.else[i] : tx(what); f.defaultValue = m.own?.[i] ?? ""; f.dataset.side = i; return f; };
   const into = field(0, "js.in"), out = field(1, "js.out"), row = document.createElement("div"), title = document.createElement("span"), small = document.createElement("small");
-  row.className = "row"; title.textContent = m.model; small.textContent = m.own ? tx("js.yourPrice", { name: txName(m.name) }) : tx("js.namedPrice", { name: txName(m.name), known }); title.append(small); row.append(title, into, out);
+  row.className = "row"; row.dataset.of = `${m.provider} ${m.model}`; title.textContent = m.model; small.textContent = m.own ? tx("js.yourPrice", { name: txName(m.name) }) : tx("js.namedPrice", { name: txName(m.name), known }); title.append(small); row.append(title, into, out);
   into.onchange = out.onchange = async () => {
     if (!into.value !== !out.value) return;                  // the other one is still to come
     const r = await window.settings.price(m.provider, m.model, into.value ? [Number(into.value), Number(out.value)] : null);

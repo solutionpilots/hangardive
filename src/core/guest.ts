@@ -13,6 +13,7 @@ export type Facts = {
   entry?: boolean;                                         // the address or title says that this page is for signing in
   origin?: string; sends_to?: string; stays?: string;      // for a file field: the website of its frame as the browser counts it, other websites its form can send to, and the names of attached files that stay in the field (as a list in JSON)
   top?: string;                                            // set for an element of an embedded page: the address of the page around it. `page` is then the embedded one
+  own?: ("label" | "near" | "choice" | "text")[];          // which of these the app wrote itself, as what a shortcut does (`text`: of the action). Only those are said in the chosen language
   long?: boolean;                                          // the text that decides about this step goes on after what is shown here
   ticks?: number;                                          // how many real boxes around it are ticked. A hidden field can also say "true"
   alone?: boolean;                                         // no other sign-in form can be seen

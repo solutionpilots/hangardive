@@ -5,9 +5,14 @@ import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe } from "node:test";
+import { createContext, runInContext } from "node:vm";
 import { gunzipSync } from "node:zlib";
+import "../src/text/de.js";
+import { setLanguage, tx, txShow } from "../src/text/index.ts";
+import { leftEnglish } from "./english.ts";
 import { readControls, tellControls } from "../src/core/controls.ts";
 import { DesktopJob, SIGN_IN } from "../src/core/desktop.ts";
+import { touchReason } from "../src/core/work.ts";
 import { loopWith, type Brain, type End, type Hands } from "../src/core/loop.ts";
 import type { Judge, Opinion, Status } from "../src/core/job.ts";
 import { answered, Silent, type HostInput, type Machine, type Picture } from "../src/core/machine.ts";
@@ -1617,4 +1622,47 @@ test("a choice from the list under a field is no keyboard that went somewhere el
 });
 test("a slow machine holds up no step for long, also when the picture is known already", async () => {
   const slow = setup([[...Array.from({ length: 3 }, () => "press space")], ['done "ok"']], { screen: FORM, controls: () => new Promise(() => {}) }), t = performance.now(); await slow.job.finished; assert.equal(slow.job.state.status, "done"); assert.equal(slow.wanted.length, 3); assert.ok(performance.now() - t < 3000);
+});
+
+/** The words of a question in German, as the window makes them: the page asks the app how to say a sentence of it. */
+const german = createContext({ URL });
+for (const f of ["src/text/en.js", "src/text/de.js", "src/text/text.js", "src/app/words.js"]) runInContext(readFileSync(f, "utf8"), german);
+Object.assign(german, { tx, txShow, txLang: () => "de", txNum: (x: number, places: number) => x.toFixed(places).replace(".", ",") });
+const asked = (l: ReturnType<typeof check>["l"], act: object): string[] => {
+  german.a = { id: "1", second: "", heavy: true, reasons: [], act, facts: l.facts };
+  return JSON.parse(runInContext("JSON.stringify([headline(a), ...rows(a.facts, a.act).flat(), ...glance(a.facts, a.act, a.reasons).flat(), consent(a)])", german));
+};
+test("in German, what the app itself wrote into a question is German too, and what stands on the screen stays", () => {
+  const DOC = ALONE, own = after("click 300 200", DOC), FILES: Words = { "Save As": [640, 100], "Name:": [300, 140], "note.txt": [400, 140], Cancel: [900, 100], Save: [980, 100] };
+  const keys = ["ctrl+s", "ctrl+shift+s", "ctrl+v", "ctrl+x", "ctrl+w", "alt+f4", "ctrl+q", "ctrl+p", "f5", "ctrl+r", "f2", "delete", "shift+delete", "backspace", "ctrl+enter", "space", "super"];
+  const cases: [string, Words, Partial<Focus>, string?][] = [...keys.map((k): [string, Words, Partial<Focus>] => [`press ${k}`, EDITOR, {}]), ["press backspace", DOC, own, "Ein Zeichen oder den ausgewählten Text im offenen Dokument löschen"],
+    ["press enter", TERM("rm -rf x"), {}, "Befehlszeile: "], ["press enter", FILES, { typed: "note.txt" }, "Das Dokument als „note.txt“ speichern"], ["drag 400 300 900 600", EDITOR, {}, "die Stelle 900, 600"]];
+  for (const [line, screen, focus, says] of cases) {
+    const step = readStep(line) as Step, l = look(step, seen(screen), { ...NOTHING, ...focus });      // the step is told there where it drags to
+    const english = JSON.stringify([l.facts, step.act]);
+    setLanguage("de");
+    try {
+      const said = asked(l, step.act!);
+      assert.deepEqual(leftEnglish(...said, txShow(touchReason(step.act!, l.facts))), [], line);
+      if (says) assert.ok(said.some((s) => s.includes(says)), `${line}: ${said.join(" | ")}`);
+    } finally { setLanguage("en"); }
+    assert.equal(JSON.stringify([l.facts, step.act]), english, "what is kept and compared stays as it is");
+  }
+  // A button that the screen calls by a word of the app is not translated.
+  const { l } = check("click 300 300", { Print: [300, 300] }); setLanguage("de");
+  try { assert.ok(asked(l, { do: "click" }).includes("Print")); } finally { setLanguage("en"); }
+});
+test("the question of Touch ID names the step, in English as before and in German", () => {
+  const facts = { ...check("click 500 440", LOSE).l.facts, label: "Senden" };
+  for (const what of ["click", "type", "choose", "enter", "confirm", "open", "login", "attach", "press", "drag", "scroll", "move"] as const) {
+    const act = { do: what, text: "x" } as Step["act"] & { text: string }, machine = what === "type" || what === "press";
+    assert.equal(touchReason(act!, facts), `${what} “${machine ? "x" : "Senden"}”`);
+    setLanguage("de"); try { const german = touchReason(act!, facts); assert.deepEqual(leftEnglish(txShow(german)), []); assert.ok(txShow(german).includes(machine ? "„x“" : "„Senden“"), txShow(german)); } finally { setLanguage("en"); }
+  }
+  assert.equal(touchReason({ do: "press", text: "ctrl+s" }, { ...facts, secret: true }), "press “Senden”", "a secret is not named");
+});
+test("in German, the lines of a job about a question and an approved shortcut hold no English sentence of the app", async () => {
+  const t = setup([["press ctrl+s", "done ok"]], { judge: async () => ({ level: "important", covered: true, why: "" }) satisfies Opinion }); await t.until("waiting"); t.job.reply(t.job.state.ask!.id, true); await t.job.finished;
+  const lines = t.job.state.steps.map((s) => s.text); setLanguage("de");
+  try { assert.deepEqual(leftEnglish(...lines.map(txShow)), []); assert.ok(lines.map(txShow).join("\n").includes("Das vordere Dokument")); } finally { setLanguage("en"); }
 });

@@ -10,9 +10,11 @@ import { LOCAL_MODELS, localModels, PARAKEET, sizeOf, SpeechStore, type SpeechMo
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, test } from "node:test";
+import { setLanguage } from "../src/text/index.ts";
+import { leftEnglish } from "./english.ts";
 import { DEFAULTS, listModels, type Provider } from "../src/core/models.ts";
 import { CALLS } from "../src/core/work.ts";
-import { MINUTES, NO_VOICE, readVoice, refuseMedia, speechModels, transcribe, Voice, wav, wordsNote, type Deps, type Recording, type VoiceChoice } from "../src/core/voice.ts";
+import { boxQuestion, MINUTES, NO_VOICE, readVoice, refuseMedia, speechModels, transcribe, Voice, wav, wordsNote, type Deps, type Recording, type VoiceChoice } from "../src/core/voice.ts";
 import { FRESH, readSaved } from "../src/app/saved.ts";
 import { macVoice, recogniser } from "../src/platform/voice-mac.ts";
 import { guardDialogs, onPrompt } from "../src/platform/prompts.ts";
@@ -86,6 +88,19 @@ test("a provider: asked once before the first recording, again for another addre
   await said(w); assert.equal(w.asked.length, 1);
   w.provider = { ...provider, url: at.replace("/v1", "/v2") };
   await said(w); assert.equal(w.asked.length, 2); assert.equal(calls.at(-1)!.url, "/v2/audio/transcriptions");
+});
+test("the questions before the first recording are in the chosen language, each with a yes and a no", async () => {
+  for (const lang of ["en", "de"] as const) for (const choice of [{ kind: "provider", to: "fake", model: "whisper-1" }, { kind: "apple" }] as const) {
+    const w = world(choice, { installed: false }), boxes: any[] = [];
+    w.deps.ask = boxQuestion(async (q) => { boxes.push(q); return { response: 1 }; });
+    setLanguage(lang);
+    try { assert.equal(await w.listen(), ""); } finally { setLanguage("en"); }
+    const said = [boxes[0].message, boxes[0].detail, ...boxes[0].buttons];
+    assert.deepEqual([boxes.length, boxes[0].defaultId, boxes[0].cancelId, w.done], [1, 1, 1, []]);
+    if (lang === "de") assert.deepEqual(leftEnglish(...said), []);
+    else assert.match(said.join("\n"), choice.kind === "apple" ? /Load [^]*English[^]*\nCancel$/ : /Send [^]*Fake[^]*\nSend Recordings\nCancel$/);
+    if (lang === "de") assert.match(said.join("\n"), choice.kind === "apple" ? /Englisch[^]*\nAbbrechen/ : /Fake[^]*\nAbbrechen/);
+  }
 });
 test("cancel: nothing is sent, also while the question is open", async () => {
   const w = world({ kind: "provider", to: "fake", model: "whisper-1" }), before = calls.length;

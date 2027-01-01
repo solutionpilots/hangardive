@@ -5,6 +5,8 @@ import { createHmac } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { registerHooks } from "node:module";
+import { setLanguage, txShow } from "../src/text/index.ts";
+import { leftEnglish } from "./english.ts";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -80,6 +82,7 @@ test("a schedule in the app: what holds it back, what is said first, the last lo
   const preview = await call("schedule-preview", entry);
   // Before saving: both models, what is not known of their price, and both limits.
   assert.match(preview.text, /Acts: one\. Checks: two\./); assert.match(preview.text, /No price is known for one and two/); assert.match(preview.text, /after 500 model calls/); assert.match(preview.text, /no limit in money/); assert.match(preview.text, /at your provider/);
+  setLanguage("de"); try { assert.deepEqual(leftEnglish(txShow(preview.text)), []); } finally { setLanguage("en"); }
   await call("schedule-save", entry, preview.shown);
   const schedule = async () => (await call("schedules")).list[0], id = (await schedule()).id, job = () => call("state"), run = () => call("schedule-run", id);
   const over = () => until(async () => !(await schedule()).run), ends = async () => { await call("stop"); await until(async () => (await job()).status === "stopped"); await over(); };

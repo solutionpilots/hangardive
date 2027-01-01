@@ -620,7 +620,7 @@ function spaceChannels() {
     if (x?.network !== undefined) { if (!forBrowser(x.network)) throw new Error(tr("set.noChoice")); next.browser = { ...next.browser, mode: x.network }; }
     if (x?.targets !== undefined) { if (!Array.isArray(x.targets) || x.targets.length > MOST) throw new Error(tr("set.spaceTargets", { n: MOST })); next.browser = { ...next.browser, only: changedList(next.browser.only, x.seen, readTargets(x.targets.map(readTarget))) }; }
     if (x?.mode !== undefined) next.mode = readMode(x.mode);
-    if (next.mode === "all" && (w.mode !== "all" || widens(w.browser, next.browser, true) || opens(w.folders, next.folders))) asks.push([`all ${JSON.stringify([w.name, next.browser, next.stay, next.folders])}`, () => allowAll(place, win, `in “${w.name}”`, web(next.browser, next.stay, next.newSites, next.folders))]);
+    if (next.mode === "all" && (w.mode !== "all" || widens(w.browser, next.browser, true) || opens(w.folders, next.folders))) asks.push([`all ${JSON.stringify([w.name, next.browser, next.stay, next.folders])}`, () => allowAll(place, win, tr("mode.inSpace", { name: w.name }), web(next.browser, next.stay, next.newSites, next.folders))]);
     if (x?.own !== undefined) next.models = x.own === true ? w.models ?? { acts: settings.acts, checks: settings.checks } : null;
     if (next.models && !w.models && !(next.models.acts && next.models.checks)) throw new Error(tr("set.chooseModelsFirst"));
     if (x?.other !== undefined) {

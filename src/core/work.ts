@@ -52,17 +52,24 @@ export const RULE = tr("work.rule");
 const ASKS: Record<Action["do"], string> = { click: "work.click", type: "work.type", choose: "work.choose", enter: "work.enter", confirm: "work.confirm", open: "work.open", login: "work.login", attach: "work.attach", press: "work.press", drag: "work.drag", scroll: "work.scroll", move: "work.move" };
 const cutTo = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
 /** Which buttons a step presses besides what it names: the one that Enter sends a form with, and what else is set off. Nothing of it is cut. */
-export function presses(act: Action, f: Partial<Pick<Facts, "choice" | "also">>): string {
+export function presses(act: Action, f: Partial<Pick<Facts, "choice" | "also" | "own">>): string {
   if (!/^(click|enter|confirm)$/.test(act.do)) return "";
-  const names = (f.also ?? []).map(([, t]) => part(tr("text.quoted", { t }))), also = { join: names, by: part(tr("text.and")) }, choice = act.do === "enter" ? f.choice : "";
+  const names = (f.also ?? []).map(([, t]) => part(tr("text.quoted", { t }))), also = { join: names, by: part(tr("text.and")) }, choice = act.do !== "enter" ? "" : f.own?.includes("choice") ? part(f.choice!) : f.choice;
   return choice ? tr(names.length ? "work.pressesAlso" : "work.presses", { choice, also }) : names.length ? tr("work.alsoPresses", { also }) : "";
+}
+/** What the Touch ID dialog says. On a machine the text or the shortcut is what matters, not the field. */
+const TOUCH: Record<Action["do"], string> = { click: "touch.click", type: "touch.type", choose: "touch.choose", enter: "touch.enter", confirm: "touch.confirm", open: "touch.open", login: "touch.login", attach: "touch.attach", press: "touch.press", drag: "touch.drag", scroll: "touch.scroll", move: "touch.move" };
+export function touchReason(act: Action, f: Facts): string {
+  const typed = f.screen !== undefined && !f.secret && (act.do === "type" || act.do === "press"), target = cutTo(typed ? (act as { text: string }).text.trim() : f.label, 60);
+  return tr(TOUCH[act.do], { target: !typed && f.own?.includes("label") ? part(f.label) : target });
 }
 /** A question to the person, for the log. */
 function asks({ act, facts: f, to, reasons, second, file }: Omit<Ask, "id">): string {
-  const host = (() => { try { return new URL(f.page).host; } catch { return ""; } })(), text = "text" in act && act.do !== "login" && act.do !== "attach" && !f.secret ? cutTo(act.text, 200) : "";
+  const host = (() => { try { return new URL(f.page).host; } catch { return ""; } })(), text = "text" in act && act.do !== "login" && act.do !== "attach" && !f.secret ? f.own?.includes("text") ? part(act.text) : cutTo(act.text, 200) : "";
+  const label = f.own?.includes("label") ? part(f.label) : cutTo(f.label, 80);      // the app's own words are said whole, so that they can be said in German
   const both = (all: string[]) => ({ join: all, by: part(tr("text.and")) }), more = (s: string) => part(s);
   const what = file ? tr("work.give", { name: file.name, from: more(file.folder ? tr("work.fromFolder", { folder: file.folder }) : ""), site: file.site, inside: more(file.top ? tr("work.inside", { top: file.top }) : ""), form: more(file.to ? tr("work.formSends", { to: both(file.to) }) : "") })
-    : joined([tr(ASKS[act.do], { what: part(f.label ? tr("text.quoted", { t: cutTo(f.label, 80) }) : tr("work.markedPlace")) }), text && act.do !== "open" ? tr("work.typed", { text }) : "", act.do === "login" ? tr("work.fromLogin", { name: act.text }) : "", presses(act, f), host && act.do !== "open" ? tr("work.onHost", { host }) : ""].filter(Boolean), "");
+    : joined([tr(ASKS[act.do], { what: part(f.label ? tr("text.quoted", { t: label }) : tr("work.markedPlace")) }), text && act.do !== "open" ? tr("work.typed", { text }) : "", act.do === "login" ? tr("work.fromLogin", { name: act.text }) : "", presses(act, f), host && act.do !== "open" ? tr("work.onHost", { host }) : ""].filter(Boolean), "");
   return tr("work.asked", { what: part(joined([to ? tr("work.mayReceive", { to: both(to) }) : "", what, reasons.length ? tr("work.reasons", { reasons: { join: reasons.map(part), by: ", " } }) : "", second ? tr("work.second", { said: cutTo(second, 300) }) : ""].filter(Boolean), "")) });
 }
 

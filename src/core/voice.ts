@@ -2,7 +2,7 @@
 import OpenAI, { toFile } from "openai";
 import { explain, type Provider } from "./models.ts";
 import type { SpeechModel } from "./speech-model.ts";
-import { tr } from "../text/index.ts";
+import { tr, tx, txShow } from "../text/index.ts";
 
 export const MINUTES = 5, RATE = 16000;          // the recording: 16 kHz, one channel, 16 bits
 /** `kind`: "" off, "apple" Apple's recognition on this Mac, "model" a model on this Mac (`local`), "provider" (`to`, with its `model`). `lang`: for Apple, "" as macOS is set.
@@ -63,6 +63,10 @@ export type Apple = {
 };
 /** The models on this Mac, see speech-model.ts. `missing`: why this one cannot be used yet, else "". */
 export type Local = { missing(id: string): Promise<string>; transcribe(id: string, pcm: Buffer, words: string[], signal?: AbortSignal): Promise<string> };
+type Box = { type: "question"; message: string; detail: string; buttons: string[]; defaultId: number; cancelId: number };
+/** `Deps.ask` as a dialog: the words come in English and are shown in the chosen language. */
+export const boxQuestion = (show: (q: Box) => Promise<{ response: number }>) => async (message: string, detail: string, yes: string) =>
+  (await show({ type: "question", message: txShow(message), detail: txShow(detail), buttons: [txShow(yes), tx("main.cancel")], defaultId: 1, cancelId: 1 })).response === 0;
 export type Deps = {
   choice(): VoiceChoice; agree(address: string): Promise<void>;
   provider(id: string): Promise<{ provider: Provider; key: string }>;
