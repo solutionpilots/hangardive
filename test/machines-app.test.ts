@@ -103,7 +103,7 @@ test("start page: Browser is chosen, the ready Linux desktop is one click away a
   await win.waitForFunction(() => document.querySelector("#machine b")!.textContent === "Linux desktop");
   assert.equal(await win.isVisible("#setup"), false); assert.equal(await win.getAttribute("#what", "placeholder"), "Describe a job for Linux desktop");
   const m = spec("Linux desktop");
-  assert.deepEqual([m.ready, m.after, m.network, m.share, m.kind], [true, "reset", "off", null, "own"]);
+  assert.deepEqual([m.ready, m.after, m.network, m.folders, m.kind], [true, "reset", "off", [], "own"]);
   await win.click("#machine"); assert.equal(await win.locator(".places em").count(), 0); await shot(win, "start-places");
   await win.locator(".places button", { hasText: "Browser" }).click();
   await win.waitForSelector("#setup", { state: "visible" }); assert.equal(await win.textContent("#machine b"), "Browser");
@@ -151,11 +151,12 @@ test("options: each is saved at once, the folder only through the dialog of the 
   await until(() => spec("Office")?.width === 1920);
   assert.deepEqual([spec("Office").after, spec("Office").network, spec("Office").memoryMb, spec("Office").cpus, spec("Office").height], ["keep", "all", 8192, 1, 1080]);
   assert.match((await o.locator("small.network").textContent())!, /internet and your internal network, not your Mac itself/);
-  await dialogs({ pick: shared }); await o.locator("[name=share]").click(); await until(() => spec("Office").share);
-  assert.equal(spec("Office").share.write, false); await o.locator("[name=write]").check(); await until(() => spec("Office").share.write);
+  await dialogs({ pick: shared }); await o.locator("[name=share]").click(); await until(() => spec("Office").folders.length);
+  assert.equal(spec("Office").folders[0].use, "write"); assert.match((await o.locator(".folders li small").textContent())!, /empty folder in its place/);
+  await o.locator(".folders select").selectOption("both"); await until(() => spec("Office").folders[0].use === "both"); assert.match((await o.locator(".folders li small").textContent())!, /not marked as downloaded/);
   // The window cannot name a folder itself.
-  await settings.evaluate((id) => (window as any).settings.update(id, { share: { path: "/", write: true } }), spec("Office").id);
-  assert.match(spec("Office").share.path, /Shared$/);
+  await settings.evaluate((id) => (window as any).settings.update(id, { share: "/", folders: [{ path: "/", is: 2, use: "both" }], folder: { path: "/", use: "both" } }), spec("Office").id);
+  assert.deepEqual(spec("Office").folders.map((f: any) => f.path), [shared]);
   await dialogs({ pick: data }); await o.locator("[name=share]").click(); await until(async () => /own files/.test((await settings.textContent("#machine-status p"))!));
   await o.locator("[name=name]").fill("Linux desktop"); await o.locator("[name=name]").press("Enter"); await until(async () => /already a machine/.test((await settings.textContent("#machine-status p"))!));
   await until(async () => (await o.locator("[name=name]").inputValue()) === "Office");
@@ -267,7 +268,7 @@ test("a job on a machine: from the window on a copy, from another program by nam
   await win.waitForFunction(() => (document.getElementById("screen") as HTMLImageElement).naturalWidth > 0);
   assert.equal(await win.textContent("#from"), "On Linux desktop"); assert.equal(await win.isVisible("#machine"), false);
   const run = (await fake())!;
-  assert.deepEqual([run.o.net, run.o.share, run.o.interactive], [false, null, undefined]); assert.ok(run.o.disk.startsWith(join(machines, ".jobs")));
+  assert.deepEqual([run.o.net, run.o.folders, run.o.interactive], [false, [], undefined]); assert.ok(run.o.disk.startsWith(join(machines, ".jobs")));
   assert.match(readFileSync(run.o.disk, "latin1"), /Write a note$/);
   await shot(win, "job-running");
   await win.fill("#what", "finish"); await win.press("#what", "Enter"); await status(/^Done/);
@@ -293,7 +294,7 @@ test("a job on a machine: from the window on a copy, from another program by nam
   const j = await call("start_job", { task: "Keep this", machine: "office" }); assert.equal(j.status, "starting");
   await status(/^Running/); assert.equal(await win.textContent("#from"), "On Office · From Tester");
   const own = (await fake())!;
-  assert.deepEqual([own.o.disk, own.o.net.mode, own.o.share.write], [current("Office"), "all", true]);
+  assert.deepEqual([own.o.disk, own.o.net.mode, own.o.folders[0].write], [current("Office"), "all", true]);
   // What it contacted is there on demand, what was refused with it.
   await app.evaluate(() => { const { seen } = (globalThis as any).fakeMachines.at(-1).o; seen("db.example.com:1433", true); seen("192.168.1.1:80", false); });
   await win.waitForFunction(() => document.querySelector("#sites summary")!.textContent === "1 contacted, 1 refused"); assert.equal(await win.isVisible("#sites li"), false);

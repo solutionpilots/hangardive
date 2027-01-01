@@ -56,7 +56,7 @@ const desk: Desk = (home) => ({
     const dir = mkdtempSync(join(tmpdir(), "hd-desk-")), disk = join(dir, "disk.raw"), drop = () => rmSync(dir, { recursive: true, force: true });
     try {
       for (const x of ["", ".efi"]) execFileSync("/bin/cp", ["-c", image + x, disk + x]);
-      const m = startMachine({ root, bin, work: dir }, { disk, cpus: 2, memoryMb: 4096, width: 1280, height: 800, share: { path: join(home, "Shared"), write: true }, net: false });
+      const m = startMachine({ root, bin, work: dir }, { disk, cpus: 2, memoryMb: 4096, width: 1280, height: 800, folders: [{ name: "", path: join(home, "Shared"), write: true }], net: false });
       void m.gone.then(drop); return m;
     } catch (e) { drop(); throw e; }
   },

@@ -153,6 +153,7 @@
     <div class="row"><p class="result" role="status"></p><button type="button" class="remove stop">Remove</button><button type="button" class="test">Test</button><button class="go save">Save</button></div>
   </details></form>
 </template>
+<template id="folder"><li class="row"><span><b></b><small></small></span><label class="aim"><input type="radio"><span>Downloads</span></label><select><option value="write">Add new files</option><option value="read">Read</option><option value="both">Read and write</option></select><button type="button">Remove</button></li></template>
 <template id="target"><li class="row"><span><b></b><small></small></span><label class="inside"><input type="checkbox"><span>Internal</span></label><button type="button">Remove</button></li></template>
 <template id="computer">
   <form class="machine computer" autocomplete="off"><details><summary class="row"><span><b></b><small></small></span></summary>
@@ -173,6 +174,7 @@
     <label class="row more"><span>Questions<small class="mode"></small></span><select name="mode"><option value="ask">Ask about everything</option><option value="usual">Auto</option><option value="all">Everything allowed</option></select></label>
     <label class="row more"><span>Words that always ask<small>In addition to those under Approvals. Separate with commas</small></span><input name="words"></label>
     <div class="logins more"></div>
+    <div class="folders"><div class="row"><span>Shared folders<small>Folders of your Mac that jobs may use, for files to upload and for downloads.</small></span><button type="button" name="share">Add Folder…</button></div><ul></ul></div>
     <label class="row"><span>Keep sign-ins<small class="stay"></small></span><button type="button" name="forget">Sign Out Everywhere</button><select name="stay"><option value="no">Forget after each job</option><option value="yes">Keep for the next job</option></select></label>
     <label class="row"><span>“Stay signed in” on websites<small>Whether the agent accepts when a website offers it while signing in.</small></span><select name="remember"><option value="no">Leave it to the job</option><option value="yes">Accept</option></select></label>
     <label class="row"><span>Bank and card numbers<small class="hide"></small></span><select name="hide"><option value="yes">Hide from the models</option><option value="no">Show to the models</option></select></label>
@@ -195,7 +197,7 @@
     <label class="row"><span>Memory<small>How much of your Mac’s memory it takes while it runs.</small></span><select name="memoryMb"></select></label>
     <label class="row"><span>Processors<small>More makes it faster and leaves less for your Mac.</small></span><select name="cpus"></select></label>
     <label class="row"><span>Screen size<small>What the agent sees. Bigger shows more and is slower to read.</small></span><select name="screen"></select></label>
-    <div class="row"><span>Shared folder<small class="share"></small></span><label class="write"><input type="checkbox" name="write"><span>May change files<small>The machine can leave programs and links here. Opening them on your Mac can run code without warning.</small></span></label><button type="button" name="unshare">Remove</button><button type="button" name="share">Choose…</button></div>
+    <div class="folders"><div class="row"><span>Shared folders<small>Folders of your Mac that the machine can use. A change counts from its next start.</small></span><button type="button" name="share">Add Folder…</button></div><ul></ul></div>
     <label class="row"><span>Other programs<small>Whether a program you allowed, such as an assistant, may hand over jobs for this machine.</small></span><select name="others"><option value="no">Not this machine</option><option value="yes">May use it</option></select></label>
     <label class="row"><span>Questions<small class="mode"></small></span><select name="mode"><option value="ask">Ask about everything</option><option value="usual">Auto</option><option value="all">Everything allowed</option></select></label>
     <div class="row installing"><span>Installation disk<small>Still in. Take it out once the system is installed.</small></span><button type="button" name="eject">Take Out</button></div>

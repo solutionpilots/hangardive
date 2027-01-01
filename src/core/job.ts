@@ -6,6 +6,7 @@ import { around, declinesStay, judge, matters, type Mode, type Verdict } from ".
 import { loginsAt, matchLogin, PARTS, readSite, siteOf, type Login, type Part, type ReadPart } from "./logins.ts";
 import { Guest, type Action, type Facts, type Input, type Outcome, type Screen, type View } from "./guest.ts";
 import { Downloads, risky, safeName, sized, typeOf, type Attached, type Attachments, type JobFile, type Keep, type Limits } from "./files.ts";
+import type { Into, Listing, Shelf, Shelves } from "./folders.ts";
 import { Pages, safeAddress, type Claim, type Got, type Proof } from "./proof.ts";
 import { lasting, receivers, written } from "./receivers.ts";
 import { presses, TAKEN, Work } from "./work.ts";
@@ -16,8 +17,8 @@ import { CONTINUE, ModelError, pauseFor, type Patience } from "./models.ts";
 export type Vm = { line: Duplex; gone: Promise<void>; end: () => void };
 export type StartVm = () => Vm;
 /** `part`: the planner got only a part of the text of the page, so what it scrolls to is new to it in any case. */
-/** The next step: something with one element (without `act` a click), or moving the view, or looking at a picture of it, or giving the page time, or asking the person to take over. */
-export type Step = { id: number; act?: Action } | { scroll: "up" | "down"; id?: number; part?: boolean } | { look: true } | { wait: true } | { help: string };
+/** The next step: something with one element (without `act` a click), or moving the view, or looking at a picture of it, or at the names of the files in the folders of the person (`files`: with this in the name), or giving the page time, or asking the person to take over. */
+export type Step = { id: number; act?: Action } | { scroll: "up" | "down"; id?: number; part?: boolean } | { look: true } | { files: string } | { wait: true } | { help: string };
 export type Previous = Outcome & { before?: Outcome | null };
 /** Proposes the next step, or says that the job is finished: null, or with an answer for the person and quotes for it, which the job checks.
 *  `got`: what the model read of the page for this, {} for a step it had planned before. Without it, all. */
@@ -28,8 +29,8 @@ export type Judge = (facts: Facts, signal: AbortSignal, act: Action) => Promise<
 /** `has`: for a sign-in, which parts the login holds, null if not known yet. `to`: the question is only whether these websites may get text, and nothing else about the step. */
 /** `file`: the step gives this file of the person to the website `file.site`. */
 export type Ask = { second: string; act: Action; has?: Login["has"] | null; to?: string[]; file?: Given } & { id: string; facts: Facts } & Verdict;
-/** A file of the person and who gets it, as the question shows it: never with the words for saved logins in place of a name. `site` and `top` are websites, `to` are others the form can send to, `also` are attached files that stay in the field. */
-export type Given = { name: string; size: number; site: string; top?: string; to?: string[]; also?: string[] };
+/** A file of the person and who gets it, as the question shows it: never with the words for saved logins in place of a name. `site` and `top` are websites, `to` are others the form can send to, `also` are files that stay in the field. `folder`: the one of the person it comes from. */
+export type Given = { name: string; size: number; folder?: string; site: string; top?: string; to?: string[]; also?: string[] };
 export type Status = "starting" | "running" | "open" | "waiting" | "takeover" | "paused" | "stopping" | "done" | "stopped" | "failed" | "unclear";
 /** What one of the two models took so far. `calls`: all requests, also those that failed. `cost` in USD, by estimate. `unpriced`: requests whose cost nobody knows. `guessed`: requests whose tokens the provider did not say. `most`: requests whose cost is an upper limit. */
 export type Tally = { calls: number; tokens: number; cost: number; unpriced: number; guessed: number; most?: number };
@@ -55,7 +56,8 @@ const LOGIN_MS = 180000;                                    // one approved sign
 /** `files`: where downloads are held for the person; without it none is fetched. `stallMs`: a download that stands still so long is not waited for. `downloadMs`: all of them before one answer. `startMs`: what each file gets on top of the least speed. */
 /** `receivers`: ask before text goes to a website that is not in `known`. `given`: what the person wrote for every job, so an address in it is theirs. */
 /** `keepStep`: a step with an effect is about to go out, or "" if it did not happen after all. The job waits until that is written down. */
-export type Extra = { patience?: Patience; calls?: number; money?: number; hide?: { given: string }; receivers?: { known: () => string[]; given: string }; logins?: () => Login[]; read?: ReadPart; words?: string[]; client?: string; connected?: boolean; mode?: Mode; release?: (l: Login, signal: AbortSignal) => Promise<boolean>; released?: (l: Login) => boolean; noAll?: boolean; still?: () => void; linger?: number; remember?: boolean; kept?: Kept; keepStep?: (step: string) => Promise<unknown>; add?: { may: (site: string) => boolean; save: (site: string, x: NewLogin, still: () => boolean) => Promise<string> }; files?: Keep; attached?: Attachments } & Limits;
+export type Extra = { patience?: Patience; calls?: number; money?: number; hide?: { given: string }; receivers?: { known: () => string[]; given: string }; logins?: () => Login[]; read?: ReadPart; words?: string[]; client?: string; connected?: boolean; mode?: Mode; release?: (l: Login, signal: AbortSignal) => Promise<boolean>; released?: (l: Login) => boolean; noAll?: boolean; still?: () => void; linger?: number; remember?: boolean; kept?: Kept; keepStep?: (step: string) => Promise<unknown>; add?: { may: (site: string) => boolean; save: (site: string, x: NewLogin, still: () => boolean) => Promise<string> }; files?: Keep; attached?: Attachments; shelves?: Shelves; into?: Into } & Limits;
+/** `shelves`: folders whose files a website can get, one by one and only after a yes. `into`: the folder that downloads go to. */
 /** A login the person enters while a job waits for it. */
 export type NewLogin = { user: string; password: string; code: string };
 const SIGNS_IN = /log ?-?(in|on)\b|sign ?-?(in|on)\b|anmeld|einlogg|passw|kennwort|\baccount\b|\bkonto\b/i;
@@ -125,7 +127,11 @@ export class Job extends Work {
   private beside = false;                                  // the current step only shows something on the page of the sign-in, such as closing a notice
   private leaning: SignIn | null = null;                   // the current step has no other permission than this sign-in
   /** The file of the current step, and the website that gets it. */
-  private handing: { file: Attached; site: string } | null = null;
+  private handing: { file: { name: string; size: number }; read: (each: (part: Buffer) => Promise<void>) => Promise<unknown>; site: string } | null = null;
+  /** The current step names a file of a folder: what the agent calls it. */
+  private shelf = "";
+  private listing: Listing[] | null = null;
+  private listedRefs = new Set<string>();                    // the files the agent was shown by name: only those it can give to a website
 
   constructor(title: string, start: StartVm, planner: Planner, everyMs = 250, parkMs = 30 * 60000, second: Judge | null = null, blank = false, extra: Extra = {}) {
     super(title, parkMs, second, extra);
@@ -136,6 +142,7 @@ export class Job extends Work {
     if (extra.files) this.downloads = new Downloads(extra.files, (id, at) => this.guest.fetch(id, at), (f) => this.filed(f), extra, this.halted.signal);
     if (extra.receivers) this.state.newSites = true;
     const attached = extra.attached; if (attached?.list.length) { this.state.attached = attached.list.map(({ id, name, size }) => ({ id, name, size })); this.guest.fileFields = true; this.jot("instruction", `Attached: ${attached.list.map((f) => `“${f.name}”`).join(", ")}`); }
+    if (extra.shelves?.names().length) this.guest.fileFields = true;
     void this.guest.lost.then((e) => { this.ended.abort(); if (/did not answer/.test(e.message)) this.emit("frozen"); });
     this.finished = attached ? this.main().finally(() => attached.drop()) : this.main();      // however it ends, its copies go
   }
@@ -183,9 +190,20 @@ export class Job extends Work {
     const { risky: _, ...rest } = f, file = { ...rest, name, site, ...(risky(safeName(name)) ? { risky: true } : {}) };
     this.set({ files: at < 0 ? [...all, file] : all.with(at, file) });
     this.note(f.why ? `Could not fetch “${name}”: ${f.why}` : `Downloaded “${name}”${from}`);
+    if (!f.why && this.extra.into) { const p = this.place(file, this.extra.into).finally(() => this.placing.delete(p)); this.placing.add(p); }
+  }
+  private placing = new Set<Promise<void>>();
+  /** On into the folder that the person set up for downloads. What cannot go there stays with the answer, as without one. */
+  private async place(f: JobFile, into: Into) {
+    const hides = this.veil.over(f.name) !== f.name;       // it may arrive after the job has ended and nothing is hidden any more
+    try { const as = await into.put({ id: f.id, name: f.name, size: f.size }, () => { if (this.over) throw new Error("The job had ended."); }), to = { folder: into.name, ...(as === f.name || hides ? {} : { as }) }; if (into.done) into.done(f.id, to); else this.savedFile(f.id, to); }
+    catch (e) {
+      const stays = (e as Error).message; this.set({ files: this.state.files?.map((x) => (x.id === f.id ? { ...x, stays } : x)) });
+      this.note(`“${f.name}” was not saved to your folder “${into.name}”: ${stays} It is kept with the answer`);
+    }
   }
   private beyond = 0;
-  private tooMany(more = 0) { more += this.downloads!.unlisted; if (more > this.beyond) { this.beyond = more; this.note(`${more} more downloads were not fetched: a job fetches at most 200 files`); } }
+  private tooMany(more = 0) { more += this.downloads!.unlisted; if (more > this.beyond) { this.beyond = more; this.note(`${more} more downloads were not fetched: a job fetches at most ${this.downloads!.most} files`); } }
   private unsure(is: boolean) {
     if (!!this.state.filesUnsure === is) return;
     this.set({ filesUnsure: is });
@@ -206,6 +224,7 @@ export class Job extends Work {
         if (!told) { told = true; this.note("Waiting for a download to finish"); }
         await d.within(() => wait(this.everyMs));
       }
+      if (this.placing.size && takes === this.takes) await d.within(() => Promise.all(this.placing));
     });
     if (takes === this.takes && !this.over) d.missing();
   }
@@ -239,14 +258,15 @@ export class Job extends Work {
       if (takes !== this.takes) continue;
       const { downloads: coming, more: dropped, ...seenPage } = view; view = seenPage;
       if (this.downloads && coming) { await this.downloads.take(coming, view.page); this.tooMany(dropped); if (this.over) return last; }
-      const files = this.downloads?.told(), attached = this.state.attached?.map((f) => ({ name: f.name, type: typeOf(f.name), size: sized(f.size) }));
+      const files = this.downloads?.told(), attached = this.state.attached?.map((f) => ({ name: f.name, type: typeOf(f.name), size: sized(f.size) })), folders = this.extra.shelves?.names();
       // The page may show one only since the picture was taken.
       if (picture && this.shows(view)) { picture = undefined; last = { result: "changed", why: NO_PICTURE }; }
       this.set({ page: this.veil.over(view.page) });
       if (this.signIn && !this.signIn.sent && view.doc !== this.signIn.top) this.endSignIn();      // another page came before the form was sent
       const names = this.extra.read ? loginsAt(this.extra.logins?.() ?? [], view.page) : [];
       // The app looks up quotes in the page as it is. The models get it without bank and card numbers.
-      const deeds = this.pages.open(), real = this.forPerson(view), given = this.forModels({ ...view, ...(names.length ? { logins: names } : {}), ...(deeds.length ? { actions: deeds } : {}), ...(files?.length ? { files } : {}), ...(attached ? { attached } : {}) });
+      const listed = this.listing?.filter((l) => folders?.includes(l.folder)); for (const l of listed ?? []) for (const f of l.files) this.listedRefs.add(f.name);
+      const deeds = this.pages.open(), real = this.forPerson(view), given = this.forModels({ ...view, ...(names.length ? { logins: names } : {}), ...(deeds.length ? { actions: deeds } : {}), ...(files?.length ? { files } : {}), ...(attached ? { attached } : {}), ...(folders?.length ? { folders, ...(this.listing ? { folder_files: listed } : {}) } : {}) });
       this.pages.saw(real, FRAME_TEXT, view);
       let next: Awaited<ReturnType<Planner>>;
       try { next = await this.thisTurn((signal) => this.planner(given, this.forModels(last), signal, picture, (x) => this.forModels(x))); }
@@ -284,6 +304,14 @@ export class Job extends Work {
         else { try { picture = (await this.guest.screen()).jpeg; last = null; } catch (e) { last = { result: "changed", why: (e as Error).message }; } }
         continue;
       }
+      if ("files" in next) {
+        if (++looks > 5) { looks = 0; await this.askForHelp("The agent looked at your folders several times and does not find the file it needs."); continue; }
+        const shelves = this.extra.shelves, names = shelves?.names() ?? [];
+        // A disk in the network may not answer. Neither Stop nor the job waits for that.
+        try { if (!names.length) throw new Error("no folder of the person is open for this job"); this.listing = await this.soon(shelves!.list(next.files)); last = { result: "done" }; this.note(`Looked at the names of the files in ${names.map((n) => `“${n}”`).join(", ")}`); }
+        catch (e) { if (this.over) return last; last = { result: "changed", why: `the folders could not be read: ${(e as Error).message}` }; }
+        continue;
+      }
       looks = 0;
       if ("scroll" in next) {
         if (!scrolls) this.scrolled = false;
@@ -293,14 +321,17 @@ export class Job extends Work {
       }
       scrolls = 0;
       const meant = this.meant(next.act ?? { do: "click" }, next.id, view, names.map((l) => l.name)); if (!meant) { last = { result: "changed", why: NO_ENTRY }; if (++misses >= 5) { misses = 0; await this.askForHelp("The agent does not find the right entry or question of the page, because its bank or card number is hidden from it."); } continue; }
+      // The folder is part of what the agent calls a file, but nothing the VM has to know.
+      this.shelf = meant.do === "attach" && !this.state.attached?.some((f) => f.name === meant.text) && this.listedRefs.has(meant.text) ? meant.text : "";
+      if (this.shelf && "text" in meant) meant.text = this.shelf.slice(this.shelf.indexOf("/") + 1);
       const act: Action = Object.freeze(meant);              // one copy: what is shown is what is sent
       const shown = JSON.stringify([view.doc, view.page, view.query, view.text, view.frames, view.elements.map((e) => [e.label, e.value, e.checked]), files?.length]);      // a download changes nothing on a page, but it is something new
       if (shown !== seen) { seen = shown; tried.clear(); }
-      const again = JSON.stringify([act, next.id]), times = tried.get(again) ?? 0;
+      const again = JSON.stringify([act, next.id, this.shelf]), times = tried.get(again) ?? 0;
       if (times >= SAME) { tried.clear(); await this.askForHelp(`The agent tried the same step ${SAME} times, and nothing on the page changed.`); continue; }
       this.target = { doc: view.doc, id: next.id };
       this.effect = null; this.handing = null; this.presses = {}; this.by = ""; this.links = view.elements; this.guest.sites = !!this.extra.receivers && this.state.mode !== "all";
-      last = await this.guest.act(view.doc, next.id, act, (f) => { this.presses = { choice: f.choice, also: f.also ?? [] }; return this.decide(f, act, takes); }, () => !this.recalled && takes === this.takes && this.relies.every((s) => this.known(s)) && (!this.leaning || this.valid(this.leaning)), (f) => (act.do === "attach" ? this.carry() : this.fill(f, act)), this.leaves);
+      last = await this.guest.act(view.doc, next.id, act, (f) => { this.presses = { choice: f.choice, also: f.also ?? [] }; return this.decide(f, act, takes); }, () => !this.recalled && takes === this.takes && (!this.shelf || !!this.extra.shelves?.open(this.shelf)) && this.relies.every((s) => this.known(s)) && (!this.leaning || this.valid(this.leaning)), (f) => (act.do === "attach" ? this.carry() : this.fill(f, act)), this.leaves);
       const handing = this.handing as Job["handing"];      // a step with a file: from here on the note says which website got it
       const did = told(this.forPerson(act), this.forPerson(view.elements.find((e) => e.id === next.id)?.label ?? ""), this.forPerson(this.presses)) + (act.do === "attach" && handing ? on(this.veil.over(handing.site)) : ""), effect = this.effect as { sites: string[] | null } | null;
       // A page that did not open may have got the request all the same: that is a step nobody is certain of, not one that did not happen.
@@ -338,7 +369,7 @@ export class Job extends Work {
   /** An entry of a list, or a question of the page, that the model knows only with a hidden number in it: here as the page has it. Also the name of a login, which may come from an address. Null unless it stands for exactly one. */
   private meant(act: Action, id: number, view: View, logins: string[]): Action | null {
     // A model knows a file by the name it was given, which can hold the words for a saved login in place of a part.
-    if (act.do === "attach") { const named = this.state.attached?.filter((f) => f.name === act.text || this.forModels(f.name) === act.text) ?? []; return { ...act, text: named.find((f) => f.name === act.text)?.name ?? (named.length === 1 ? named[0]!.name : act.text) }; }
+    if (act.do === "attach") { const named = [...(this.state.attached ?? []).map((f) => f.name), ...this.listedRefs].filter((n) => n === act.text || this.forModels(n) === act.text); return { ...act, text: named.find((n) => n === act.text) ?? (named.length === 1 ? named[0]! : act.text) }; }
     if (!this.numbers || !(act.do === "choose" || act.do === "confirm" || act.do === "login") || !marked(act.text)) return { ...act };
     const all = act.do === "choose" ? view.elements.find((e) => e.id === id)?.options : act.do === "login" ? logins : view.asked?.filter((a) => a.kind === "confirm" && !a.cut).map((a) => a.text), same = [...new Set(all?.filter((t) => this.forModels(t) === act.text))];
     return same.length === 1 ? { ...act, text: same[0] } : null;
@@ -431,22 +462,24 @@ export class Job extends Work {
   private signingIn(f: Facts) { const s = this.signIn; return s && f.signin && this.valid(s) && siteOf(f.page) === s.site && (f.signin === s.form && f.submits_to === s.to || s.sent && this.onward(s, f) && (this.target!.doc !== s.top || doc(f.signin) === doc(s.form) && !!f.alone && !!f.entry) && siteOf(f.submits_to) === siteOf(s.to)) && typeof matchLogin([s.login], s.login.name, { ...f, choice: "user" }) !== "string" ? s : null; }
   /** Every time a website is to get a file, the person says yes to this file for this website, also with "Everything allowed" and whatever was remembered. */
   private async hand(facts: Facts, act: Action & { do: "attach" }, takes: number, verdict: Verdict): Promise<boolean | string> {
-    const file = this.state.attached?.find((f) => f.name === act.text);
-    if (!file) return "there is no attached file with this name";
+    const own = this.shelf ? undefined : this.state.attached?.find((f) => f.name === act.text), shelves = this.extra.shelves; let shelf: Shelf | null = null;
+    // Looked at now, as the person is asked about the file as it is.
+    if (!own) { if (!shelves || !this.shelf) return `there is no attached file with this name${shelves ? ", and none in a folder whose names you have seen" : ""}`; try { shelf = await this.soon(shelves.look(this.shelf)); } catch (e) { return (e as Error).message; } if (this.over || takes !== this.takes) return false; }
+    const file = own ?? shelf!;
     const site = facts.origin ?? "";                        // of the frame, as the browser counts it: its address can read like another website, or like none
     if (!/^https?:\/\/[^/]+$/.test(site)) return "this field is in a part of the page without a website of its own, so no file can go there";
-    this.handing = { file, site };
+    this.handing = { file, site, read: own ? (each) => this.extra.attached!.read(own.id, each) : (each) => shelves!.read(shelf!.ref, each) };
     const also = list(facts.stays), to = (facts.sends_to ?? "").split(" ").filter(Boolean), top = facts.top && /^https?:/.test(facts.top) ? siteOf(facts.top) : facts.top;
-    return this.approve(facts, act, takes, verdict, { here: false, file: { name: file.name, size: file.size, site, ...(top ? { top } : {}), ...(to.length ? { to } : {}), ...(also.length ? { also } : {}) } });
+    return this.approve(facts, act, takes, verdict, { here: false, file: { name: file.name, size: file.size, ...(shelf ? { folder: shelf.folder } : {}), site, ...(top ? { top } : {}), ...(to.length ? { to } : {}), ...(also.length ? { also } : {}) } });
   }
   /** After the yes and right before the step: the copy goes into the VM, part by part. */
   private async carry(): Promise<string> {
-    const file = this.handing!.file; let at = 0, token = "";
-    await this.extra.attached!.read(file.id, async (part) => {
+    const { file, read } = this.handing!; let at = 0, token = "";
+    await this.orLost(read(async (part) => {
       if (this.over || this.recalled) throw new Error("the approval was taken back");
       if (token && !part.length) return;                  // the empty end of a copy: only an empty file has to be named by it
       token = await this.guest.give(token, file.name, at, part); at += part.length;
-    });
+    }));
     if (at !== file.size) throw new Error("the kept copy of the file is not whole");
     return token;
   }

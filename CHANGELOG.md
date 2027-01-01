@@ -1,5 +1,9 @@
 # Changes
 
+## Unreleased
+
+- **Shared folders**: share several folders with a workspace or a machine, and say for each what jobs may do there: **Add new files**, **Read** or **Read and write**. In the browser a job can look up a file by its name and give it to a website, after your yes with the file, the folder and the website, and downloads can go into a folder of yours by themselves. A machine that may only add gets an empty folder in place of yours; its new files come to you once it is closed, marked as downloaded. Folders you shared with a machine before stay as they were. Another program you allowed for the browser before needs a new yes once a folder there is shared or opened further
+
 ## 0.6.0 (2027-01-01)
 
 - You can give a new job in the browser files with **+** or by dropping them onto the field, up to 10 and 100 MB. Before a website gets one, the app asks with the file name and the website. The browser machine is built again after this update

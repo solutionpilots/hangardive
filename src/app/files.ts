@@ -3,12 +3,12 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statfsSync, statSync, writeFileSync } from "node:fs";
 import { chmod, link, open, rename, rm, type FileHandle } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { FULL, safeName, type Keep } from "../core/files.ts";
+import { full, safeName, type Keep } from "../core/files.ts";
 import type { Crypt } from "./history.ts";
 
 const DAYS = 30;
-/** So much of the disk stays free. */
-const FREE = 5e9;
+/** So much of the disk stays free: for files that nobody asked for, and for those that go on into a folder the person set up for them. */
+const FREE = 5e9, LEAST = 1e9;
 const GONE = "This file is no longer kept.", DAMAGED = "The kept copy of this file is damaged.", UNMARKED = "The file could not be marked as downloaded, so it was not saved. Choose another folder.";
 const held = (id: string) => /^[\w-]+$/.test(id);
 /** The ids the app gives its files. Only what has such a name in its folder is the app's to remove by itself. */
@@ -40,15 +40,15 @@ export function fileStore(dir: string, crypt: Crypt, mark: (path: string) => Pro
   const note = (change: (n: Notes) => void) => { make(); const n = notes(); change(n); writeFileSync(`${NOTES}.new`, JSON.stringify(n), { mode: 0o600 }); renameSync(`${NOTES}.new`, NOTES); };
   const forget = (at: string) => note((n) => { n.half = n.half.filter((h) => h.path !== at); });
 
-  const room: Keep["room"] = async (size) => {
+  const room = async (size: number, least = FREE) => {
     if (!(await crypt.ready())) return "the Keychain is not available";
     make();
-    return free() - size < FREE ? FULL : "";
+    return free() - size < least ? full(least) : "";
   };
-  const into: Keep["open"] = async (id) => {
+  const into = async (id: string, least = FREE): ReturnType<Keep["open"]> => {
     const at = path(id), key = randomBytes(32), sealed = await crypt.seal(key.toString("hex"));
     // Looked at before every write: what a website says about the size is not what counts.
-    const spare = (bytes: number) => { if (free() - writing - bytes < FREE) throw new Error(FULL); };
+    const spare = (bytes: number) => { if (free() - writing - bytes < least) throw new Error(full(least)); };
     const write = async (out: FileHandle, bytes: Buffer) => { spare(bytes.length); writing += bytes.length; try { await disk.write(out, bytes); } finally { writing -= bytes.length; } };
     const head = Buffer.concat([length(sealed.length), sealed]);
     make(); spare(head.length); fresh.add(id);
@@ -91,52 +91,58 @@ export function fileStore(dir: string, crypt: Crypt, mark: (path: string) => Pro
   /** Marked before it has a name anybody would open: there is no moment in which the person could open it without the mark. */
   const marked = async (at: string) => { try { await mark(at); } catch { throw new Error(UNMARKED); } };
   /** Under its name, or "name 2" and so on: nothing is ever replaced. A hard link fails if the name is taken. */
-  async function give(id: string, from: string, folder: string, name: string): Promise<string> {
+  async function give(still: () => unknown, from: string, folder: string, name: string): Promise<string> {
     const end = /\.[^. ]{1,16}$/.exec(name)?.[0] ?? "", front = name.slice(0, name.length - end.length);
     for (let n = 1; n < 1000; n++) {
       const as = n === 1 ? name : `${front} ${n}${end}`, to = join(folder, as);
-      still(id);                                            // looked at right before the name is given
+      await still();                                        // looked at right before the name is given
       try { await disk.link(from, to); }
       catch (e) {
         const code = (e as NodeJS.ErrnoException).code;
         if (code === "EEXIST") continue;
         if (!["ENOTSUP", "EPERM", "EOPNOTSUPP", "ENOSYS", "EXDEV"].includes(code ?? "")) throw e;
         // Some disks have none. Then the name is taken with an empty file, and the finished and marked copy moves onto it.
+        await still();
         try { await (await open(to, "wx", 0o600)).close(); } catch (e) { if ((e as NodeJS.ErrnoException).code === "EEXIST") continue; throw e; }
-        try { still(id); await disk.rename(from, to); } catch (e) { if (lstatSync(to, { throwIfNoEntry: false })?.size === 0) rmSync(to, { force: true }); throw e; }
+        try { await still(); await disk.rename(from, to); } catch (e) { if (lstatSync(to, { throwIfNoEntry: false })?.size === 0) rmSync(to, { force: true }); throw e; }
       }
       await chmod(to, 0o644).catch(() => {});
       return as;
     }
     throw new Error("There are too many files of this name in the folder.");
   }
-  async function exporting(id: string, folder: string, name: string, size: number): Promise<string> {
-    const at = path(id);
-    if (ended.has(id) || !existsSync(at) || age(at) > DAYS * 24 * 3600000) throw new Error(GONE);
+  /** A new file in a folder of the person: it has its name only once it is whole and marked. `fill` writes what is in it, `still` throws if it must not get there any more. */
+  async function adding(folder: string, name: string, fill: (out: FileHandle) => Promise<unknown>, still: () => unknown): Promise<string> {
     const temp = join(folder, `${HALF}${disk.name()}`);
+    await still();
     note((n) => { n.half.push({ path: temp }); });         // written down before it is there
-    let made = false, as: string;
+    let made = false;
     try {
       // Private until it is complete and marked.
       const out = await open(temp, "wx", 0o600); made = true;
       try {
         const { ino, birthtimeMs: born } = await out.stat();
         note((n) => { n.half = n.half.map((h) => (h.path === temp ? { path: temp, ino, born } : h)); });
-        if ((await unpack(id, (part) => out.writeFile(part))) !== size) throw new Error(DAMAGED);
+        await fill(out);
         await marked(temp);
       } finally { await out.close(); }
-      as = await give(id, temp, folder, safeName(name));
+      return await give(still, temp, folder, safeName(name));
     } finally {
       // What fails here undoes nothing and keeps nothing from being undone: what is left stays written down and goes at the next start.
       try { if (made) await rm(temp, { force: true }); forget(temp); } catch { /* at the next start */ }
     }
+  }
+  async function exporting(id: string, folder: string, name: string, size: number, also: () => unknown): Promise<string> {
+    const at = path(id);
+    if (ended.has(id) || !existsSync(at) || age(at) > DAYS * 24 * 3600000) throw new Error(GONE);
+    const as = await adding(folder, name, async (out) => { if ((await unpack(id, (part) => out.writeFile(part))) !== size) throw new Error(DAMAGED); }, async () => { await also(); still(id); });
     // Nothing is waited for from here on: a deletion that came meanwhile takes the name back.
     if (ended.has(id)) { rmSync(join(folder, as), { force: true }); throw new Error(GONE); }
     return as;
   }
-  /** Saves a held file into a folder the person chose. Returns the name it got. The copy of the app stays until the job says that the file is saved. */
-  async function save(id: string, folder: string, name: string, size: number): Promise<string> {
-    const run = exporting(id, folder, name, size);
+  /** Saves a held file into a folder the person chose. Returns the name it got. `still`: throws once the folder may not be written to any more. The copy of the app stays until the job says that the file is saved. */
+  async function save(id: string, folder: string, name: string, size: number, still: () => unknown = () => {}): Promise<string> {
+    const run = exporting(id, folder, name, size, still);
     saving.set(id, run);
     try { return await run; } finally { if (saving.get(id) === run) saving.delete(id); }
   }
@@ -169,5 +175,8 @@ export function fileStore(dir: string, crypt: Crypt, mark: (path: string) => Pro
     for (const id of notes().remove) void drop(id);
     sweep(null);
   }
-  return { room, open: into, read: unpack, save, drop, sweep, recover, has: (id: string) => held(id) && existsSync(join(dir, id)) };
+  return { room, open: into, read: unpack, save, add: adding,
+    /** For a job whose downloads go on into a folder: the limit for files nobody asked for does not count. */
+    passing: { room: (size: number) => room(size, LEAST), open: (id: string) => into(id, LEAST) } satisfies Keep,
+    drop, sweep, recover, has: (id: string) => held(id) && existsSync(join(dir, id)) };
 }

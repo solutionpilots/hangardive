@@ -5,9 +5,11 @@ import { sweepCopies, type Swept } from "../platform/copies.ts";
 import { buildDesktop, desktopImage, desktopLog, desktopState, stopBuilding, sweepBuilds, type Progress } from "../platform/image-mac.ts";
 import { sweepHelpers } from "../platform/machine-mac.ts";
 import { spaceUsed } from "../platform/space.ts";
-import { LIMITS, Machines, type Lost, type Source, type Start } from "../platform/machines.ts";
+import { LIMITS, Machines, type Change, type Deliver, type Lost, type Source, type Start } from "../platform/machines.ts";
 import { allowAll, reach, wider } from "./mode.ts";
-import { settle } from "./settings.ts";
+import { foldersShown, ownPlaces, settle } from "./settings.ts";
+import { onMachine, opens } from "../core/folders.ts";
+import { quarantineAll } from "../platform/quarantine.ts";
 import type { Machine } from "../core/machine.ts";
 import type { Mode } from "../core/reach.ts";
 import type { Place } from "../platform/place.ts";
@@ -27,19 +29,17 @@ function loses({ setups, jobs, last, unsure, blank }: Lost) {
 /** Opens in the Mac's program for logs. If there is none, the Finder shows the file. */
 export const openLog = async (path: string) => { if (path && await shell.openPath(path)) shell.showItemInFolder(path); };
 /** `driver` starts the real machine. `window` is where questions appear. `changed`: something the windows show is different now. */
-export function machineDesk(place: Place, userData: string, o: { driver: () => Promise<Start>; window: () => BrowserWindow | null; changed: () => void; progress?: (now: Progress) => void }) {
-  // The app's own code, programs and work files are never a shared folder, like its data.
-  const own = [place.root, place.bin, place.work, app.isPackaged ? join(process.resourcesPath, "..", "..") : ""].filter(Boolean);
+export function machineDesk(place: Place, userData: string, o: { driver: () => Promise<Start>; window: () => BrowserWindow | null; changed: () => void; progress?: (now: Progress) => void; deliver: Deliver }) {
   let swept: Swept = { left: false, stuck: [], unclear: [], more: [] };        // the copies for browser jobs, at the last look
   const sweep = () => { const builds = sweepBuilds(place), helpers = sweepHelpers(), copies = swept = sweepCopies(place.work); return builds || helpers || copies.left; };
-  const store = new Machines(join(userData, "machines"), { own, sweep, trash: (path) => shell.trashItem(path), changed: () => o.changed() });
+  const store = new Machines(join(userData, "machines"), { own: ownPlaces(place), deliver: o.deliver, sweep, trash: (path) => shell.trashItem(path), changed: () => o.changed() });
   store.recover();
   const open = new Map<string, { machine: Machine; done: Promise<unknown> }>();     // machines in a "Set up" window
   let working = "", far: Progress | null = null, problem = "", log = "", closing = false;          // a sentence while something takes long, or why it failed and the log about it
 
   const view = () => ({
-    machines: store.list().map((m) => ({ ...m, share: m.share && { ...m.share, name: basename(m.share.path) }, dates: m.points.map((at) => ({ at, text: day(at) })) })),
-    damaged: store.damaged().map((path) => basename(path)), spare: store.spare().map(({ id, name }) => ({ id, name })), desktop: desktopState(place),
+    machines: store.list().map((m) => ({ ...m, folders: foldersShown(m.folders), dates: m.points.map((at) => ({ at, text: day(at) })) })),
+    damaged: store.damaged().map((path) => basename(path)), spare: store.spare().map(({ id, name }) => ({ id, name })), left: store.left().map(({ id, name }) => ({ id, name })), desktop: desktopState(place),
     working, far, problem, log: !!log, limits: LIMITS,
   });
   const used = () => {
@@ -64,9 +64,16 @@ export function machineDesk(place: Place, userData: string, o: { driver: () => P
   });
 
   /** "Everything allowed", and everything that lets such a machine reach more, needs the warning and Touch ID. */
-  const change = (id: string, x: Parameters<Machines["update"]>[1]) => settle(Object.keys(x).map((k) => `machine ${id} ${k}`), () => {
-    const old = store.get(id), share = x.share === undefined ? old.share : x.share && { ...old.share, ...x.share } as typeof old.share, next = { ...old, ...x, share };
-    return { asks: next.mode === "all" && (old.mode !== "all" || wider(old, next)) ? [[JSON.stringify([old.name, next.network, next.targets, next.share, next.after]), () => allowAll(place, o.window(), `on “${old.name}”`, reach(next))]] : [], save: () => { store.update(id, x); } };
+  const change = (id: string, x: Change) => settle(Object.keys(x).map((k) => `machine ${id} ${k} ${k === "folder" ? x.folder?.path : k === "share" ? x.share : ""}`), () => {
+    const old = store.get(id), folders = store.folders(id, x), next = { ...old, ...x, folders }, asks: [string, () => Promise<unknown>][] = [];
+    // Programs were let in when the machine saw less of the Mac. The person says whether this is for them, too.
+    const more = old.others && next.others && opens(old.folders, folders) ? `others ${JSON.stringify([old.name, folders])}` : "";
+    if (more) asks.push([more, async () => {
+      const r = await ask({ type: "question", message: `May other programs still hand over jobs for “${old.name}”?`, detail: `Then this counts for their jobs, too: ${onMachine(folders)}`, buttons: ["Only My Own Jobs", "Other Programs, Too", "Cancel"], defaultId: 0, cancelId: 2 });
+      return r.response === 2 ? null : r.response === 1 ? "yes" : "no";
+    }]);
+    if (next.mode === "all" && (old.mode !== "all" || wider(old, next))) asks.push([JSON.stringify([old.name, next.network, next.targets, next.folders, next.after]), () => allowAll(place, o.window(), `on “${old.name}”`, reach(next))]);
+    return { asks, save: (got) => { store.update(id, { ...x, ...(more && got.get(more) === "no" ? { others: false } : {}) }); } };
   });
   async function setUp(id: string, net: string) {
     if (!Object.hasOwn(REACHES, net)) throw new Error("There is no such choice for the network.");
@@ -76,7 +83,7 @@ export function machineDesk(place: Place, userData: string, o: { driver: () => P
     if (r.response !== 0) return;
     const now = await store.setUp(id, net as Mode, start);
     open.set(id, now); o.changed();
-    void now.done.finally(() => { open.delete(id); o.changed(); }).then(({ clean, why, point }) => (closing ? undefined : after(id, clean, why, point))).catch((e) => { problem = (e as Error).message; log = ""; o.changed(); });
+    void now.done.finally(() => { if (open.get(id) === now) open.delete(id); o.changed(); }).then(async ({ clean, why, point, told }) => { if (closing) return; if (told.length) { problem = `${told.join(". ")}.`; log = ""; o.changed(); } await after(id, clean, why, point); }).catch((e) => { problem = (e as Error).message; log = ""; o.changed(); });
   }
   /** What is left to say or ask after "Set up". `point`: how it was before, null if nothing was touched. */
   async function after(id: string, clean: boolean, why: string, point: number | null) {
@@ -119,14 +126,13 @@ export function machineDesk(place: Place, userData: string, o: { driver: () => P
       if (file) await long("Copying", () => add(basename(file, extname(file)), iso ? { iso: file } : { image: file }));
     },
     update: async (id: unknown, changes: any) => {
-      const x = { ...changes };
       // A folder to share is only ever chosen in the dialog of the Mac. The window can remove it or change what may be done with it.
-      if (x.share !== undefined) x.share = x.share ? { write: x.share.write === true } : null;
+      const { share: _, folders: __, ...x } = changes ?? {};
       await change(String(id), x);
     },
     share: async (id: unknown) => {
-      const path = await choose({ title: "Choose a folder the machine can see", properties: ["openDirectory", "createDirectory"] });
-      if (path) await change(String(id), { share: { path, write: false } });
+      const path = await choose({ buttonLabel: "Share", message: "Choose a folder for this machine. It can only add new files there until you choose otherwise.", properties: ["openDirectory", "createDirectory"] });
+      if (path) await change(String(id), { share: path });
     },
     restore: (id: unknown, at: unknown) => goBack(String(id), Number(at)),
     eject: async (id: unknown) => {
@@ -138,8 +144,13 @@ export function machineDesk(place: Place, userData: string, o: { driver: () => P
       const m = store.get(String(id)), file = await choose({ title: "Choose an installation ISO for ARM64", properties: ["openFile"], filters: [{ name: "Installation ISO", extensions: ["iso"] }] });
       if (file) await long("Copying", () => store.attach(m.id, file));
     },
-    /** Shows the folder of a machine that cannot be read, or what lies unused in a machine's folder. */
-    reveal: (id: unknown) => { const path = store.damaged().find((p) => basename(p) === id) ?? store.spare().find((s) => s.id === id)?.path; if (path) shell.showItemInFolder(path); },
+    /** Shows the folder of a machine that cannot be read, what lies unused in a machine's folder, or new files that did not get to a folder of the person. */
+    reveal: async (id: unknown) => {
+      const left = store.left().find((s) => s.id === id)?.path, path = store.damaged().find((p) => basename(p) === id) ?? store.spare().find((s) => s.id === id)?.path ?? left;
+      // Not everything in there has been looked at. Before the person can open it, it all counts as downloaded.
+      if (left) await quarantineAll(left).catch(() => { throw new Error("These files could not be marked as downloaded, so HangarDive does not show them. Choose the folder again, or try again later."); });
+      if (path) shell.showItemInFolder(path);
+    },
     log: () => openLog(log),
     remove: async (id: unknown) => {
       const m = store.get(String(id));

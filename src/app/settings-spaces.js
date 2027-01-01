@@ -27,6 +27,21 @@ const reach = (c, { network, targets }, during, save, says = SAYS, warn = false)
   }));
 };
 
+/** The shared folders of a card, one row each. `says`: what a choice means there. `save` sends one change; only the main process brings in a folder. */
+let aims = 0;
+const shares = (c, folders, says, save, browser = false) => {
+  const box = c.querySelector(".folders ul"), now = JSON.stringify(folders); if (c.foldersShown === now) return; c.foldersShown = now;
+  const writable = folders.filter((f) => f.use !== "read"), group = `aim-${++aims}`;
+  box.replaceChildren(...folders.map((f) => {
+    const li = $("folder").content.firstElementChild.cloneNode(true), use = li.querySelector("select"), about = li.querySelector("small"), aim = li.querySelector(".aim"), at = aim.querySelector("input"), off = li.querySelector("button"), change = async (x) => { c.foldersShown = ""; await save({ folder: { path: f.path, ...x } }); };
+    li.querySelector("b").textContent = f.name; li.querySelector("b").title = f.path; about.textContent = says(f); about.className = !browser && f.use === "both" ? "warn" : "";
+    use.value = f.use; use.setAttribute("aria-label", `What may be done with ${f.name}`); use.onchange = () => change({ use: use.value });
+    aim.hidden = !browser || f.use === "read" || writable.length < 2; at.name = group; at.checked = !!f.downloads; at.setAttribute("aria-label", `Save downloads to ${f.name}`); at.onchange = () => change({ downloads: true });
+    off.setAttribute("aria-label", `Remove ${f.name}`); off.onclick = () => change({ drop: true });
+    return li;
+  }));
+};
+
 {
   const list = $("spaces"), cards = new Map(), say = (t) => { $("space-notice").textContent = t; }; let state = null, opened = "";
   /** What was refused goes back to what counts. */
@@ -37,12 +52,14 @@ const reach = (c, { network, targets }, during, save, says = SAYS, warn = false)
   const select = (what, values, now, change) => { const s = document.createElement("select"); s.setAttribute("aria-label", what); s.append(...Object.entries(values).map(([k, v]) => option(k, v))); s.value = now; s.onchange = () => change(s.value); return s; };
   const row = (title, small, control) => { const d = document.createElement("div"), t = document.createElement("span"), m = document.createElement("small"); d.className = "row"; t.textContent = title; m.textContent = small; t.append(m); d.append(t, control); return d; };
   let made = 0;
+  const SEES = "Jobs see the names of the files that lie directly in it, and so does your model provider. A website gets a file only after your yes.", PUTS = (f) => (f.downloads ? "Downloads are saved here by themselves, under a new name if one is taken." : "Nothing goes here now: downloads go to another folder.");
+  const says = (f) => (f.use === "read" ? SEES : f.use === "write" ? `${PUTS(f)} Jobs do not see what is in it.` : `${SEES} ${PUTS(f)} No file is changed or deleted.`);
   const card = (id) => {
     const c = $("space").content.firstElementChild.cloneNode(true), e = (n) => c.querySelector(`[name=${n}]`), save = (x) => act("spaceUpdate", id, x); c.dataset.id = id;
     e("name").onchange = () => save({ name: e("name").value }); e("name").onkeydown = (k) => { if (k.key === "Enter") e("name").blur(); };
     e("instructions").onchange = () => save({ instructions: e("instructions").value }); e("words").onchange = () => save({ words: e("words").value.split(",") });
     e("mode").onchange = () => save({ mode: e("mode").value }); e("receivers").onchange = () => save({ receivers: e("receivers").value.split(",") }); for (const k of ["stay", "remember", "hide", "newSites", "own"]) e(k).onchange = () => save({ [k]: e(k).value === "yes" });
-    e("forget").onclick = () => act("spaceForget", id); e("remove").onclick = () => act("spaceRemove", id);
+    e("share").onclick = () => act("spaceShare", id); e("forget").onclick = () => act("spaceForget", id); e("remove").onclick = () => act("spaceRemove", id);
     for (const x of c.querySelectorAll(".more")) if (!id) x.remove();
     if (id) {
       c.querySelector(".base").remove(); wire(c, () => ({ targets: spec(id).browser.only }), save, (t) => { say(t); drawSpaces(state); });
@@ -58,6 +75,7 @@ const reach = (c, { network, targets }, during, save, says = SAYS, warn = false)
     text("hide", w.hide ? "IBANs and card numbers in the text of a page are replaced before a model gets it. It is a help, not a guarantee: pictures the agent asks for can still show them. Switch it off for jobs that have to copy or tell such a number." : "The models get IBANs and card numbers as they stand in a page.");
     e("newSites").value = w.newSites ? "yes" : "no"; put("receivers", w.receivers.map((x) => x.replace("https://", "")).join(", ")); c.querySelector(".receivers").hidden = !w.newSites;
     text("newSites", !w.newSites ? "What the agent enters is checked like any other step." : (w.id ? w.mode : s.mode) === "all" ? "Off for now, because everything is allowed here. Text goes to any website without a question." : "You see the website and the whole text before the agent enters or sends something there for the first time in a job, or opens an address it wrote itself.");
+    shares(c, w.folders, says, (x) => act("spaceUpdate", w.id, x), true);
     if (!w.id) { c.querySelector("summary small").textContent = w.stay ? "For the browser. Sign-ins are kept" : "For the browser, as long as you choose no other"; return; }
     const on = s.logins.filter((l) => w.logins[l.id]).length;
     c.querySelector("summary small").classList.toggle("warn", unchosen(w)); c.querySelector("summary small").textContent = unchosen(w) ? "Choose its models again" : `${NETS[w.browser.mode] ?? `Only ${w.browser.only.length} ${w.browser.only.length === 1 ? "address" : "addresses"}`}, ${on ? `${on} ${on === 1 ? "login" : "logins"}` : "no logins"}, ${ASKS[w.mode]}`;

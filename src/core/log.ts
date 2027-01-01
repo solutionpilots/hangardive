@@ -12,8 +12,10 @@ export type Logged = { log?: Entry[]; lost?: number };
 /** So many lines a job keeps, besides its sites. Those have a limit of their own, so a page that calls a thousand of them pushes nothing out. */
 export const LINES = 2000;
 
-/** The person has saved a file of the job, perhaps long after its end. Where to is not said. */
-export const savedLine = (name = ""): Entry & { what: "control" } => ({ at: Date.now(), what: "control", text: `You saved “${name}”` });
+/** The person has saved a file of the job, perhaps long after its end. Where to is not said. `to`: the app did it, into a folder they had set up. */
+export const savedLine = (name = "", to?: Placed): Entry & { what: "control" } => ({ at: Date.now(), what: "control", text: to ? `Saved “${name}” to your folder “${to.folder}”${to.as ? ` as “${to.as}”` : ""}` : `You saved “${name}”` });
+/** Where the app put a file. `as`: its name there, if it is another one. */
+export type Placed = { folder: string; as?: string };
 
 export class JobLog {
   private lines: Entry[] = [];

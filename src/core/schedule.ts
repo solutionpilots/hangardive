@@ -91,7 +91,7 @@ export function mayDo(t: Template, values: Record<string, unknown>, models: stri
   const { placeName: _, ...template } = t, sorted = (list: string[]) => [...list].sort();
   return createHash("sha256").update(JSON.stringify([
     template, Object.entries(values).sort(([a], [b]) => (a < b ? -1 : 1)), models,
-    [w.browser, atMost(w.mode), w.newSites, sorted(w.receivers), w.instructions, w.remember, w.stay, w.hide],
+    [w.browser, atMost(w.mode), w.newSites, sorted(w.receivers), w.instructions, w.remember, w.stay, w.hide, ...(w.folders.length ? [w.folders] : [])],
     [...logins].sort((a, b) => (a.id < b.id ? -1 : 1)).map((l) => [l.id, l.name, l.sites, l.version]), sorted(words),
   ])).digest("hex");
 }

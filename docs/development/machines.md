@@ -21,7 +21,7 @@ type MachineSpec = {
   network: "off" | "only" | "internet" | "all";   // default off, see network.md
   targets: { to: string; ports: string; inside: boolean }[];       // for "only", kept when another choice is made
   cpus: number; memoryMb: number; width: number; height: number;   // 2, 4096, 1280, 800
-  share: { path: string; write: boolean } | null;                  // a folder of the Mac, virtiofs tag "hangardive"
+  folders: { path: string; is: number; use: "write" | "read" | "both" }[];   // of the Mac, virtiofs tag "hangardive". `is`: its number on the disk
   others: boolean;                        // default false. Only the person switches it on: other programs may then hand over jobs for it
   mode: "ask" | "usual" | "all";          // how much its jobs ask. Missing means "usual", unreadable "ask"
 };
@@ -32,6 +32,8 @@ type MachineSpec = {
 **Other programs.** A permission to hand over jobs is for the browser. A machine takes a job from another program only if `others` is on for it.
 
 **How much a job asks.** Chosen for the browser and for each machine. `ask`: every step that does more than look or scroll. `usual`: the check in [Architecture](architecture.md#jobs-on-a-machine). `all`: no question about a step and no second model. The mode is read when a job starts. The person can change it for the running job: stricter at once, freer with Touch ID, and to `all` only after the warning that also stands before the setting. The same warning comes again before a machine in this mode reaches more: a wider network, one more target, a folder, keeping its changes. For the browser it is the network. Other programs cannot choose or see it, and their jobs get `all` only if the person allowed that for the program, else `usual`. The same counts when they add an instruction to a job that the person has switched to `all` since. A machine without this setting has `usual`, one with a value that cannot be read has `ask`. Going back to a restore point changes no setting. A picture that changed since it was read still stops a step in every mode, and a password on a machine is always the person's.
+
+**Folders.** Each start looks at them again: the same place, the same number, no link on the way. One that is gone stops the start, before a copy is made. In place of one with `write` the machine gets an empty folder in `machines/.out/<uuid>/`, with `box.json` beside it that says where its files belong. Once the helper has ended, `src/app/outbox.ts` brings them over: opened without following a link, ordinary files only, copied as content, marked, and given a name that is free. What cannot go there is held like a download of the job; what cannot be held either stays in `.out`, is tried again at the next start of the app and shown on the page. A held file leaves the box only once the entry of the job is written. A disk without a sign of life for 15 seconds is not waited for, nor a box for more than ten minutes, less when the app quits (`WAITS`): what hangs then keeps the box and puts nothing anywhere any more. A box is only opened if no process has it, and only if its note names every folder it was made for. Before the Finder shows it, all in it gets the quarantine mark. The one `share` of versions up to 0.6.0 is read as a folder with `both` or `read`.
 
 **On disk** a machine has one folder per state (the disk and what belongs to it). `machine.json` names the current one, so going back is one rename; a restore point is a whole folder that appears by one rename. What a session has to note ("not shut down", "a point holds this") is written into the state before the machine starts, so that ending only removes. A lock names its process and also counts while a helper still uses the folder. A shared folder is checked again right before every start and never holds the app's own folders.
 
@@ -53,7 +55,9 @@ Importing copies (`cp -c`) and never changes the file the person chose. Today: r
 
 ## The helper
 
-`hangardive-vm --machine --disk F --cpus N --memory-mb N --width W --height H [--net] [--share PATH [--share-write]] [--title=T] [--show] [--cdrom ISO] [--interactive] [--keep]`
+`hangardive-vm --machine --disk F --cpus N --memory-mb N --width W --height H [--net] [--folders JSON] [--title=T] [--show] [--cdrom ISO] [--interactive] [--keep]`
+
+`--folders` takes a list of `{"path", "name", "write"}`. One folder is the shared one itself, several are folders in it under their names.
 
 `--interactive` is "Set up": a normal window that takes the person's input. Input over the descriptor is refused then. The Keyboard menu chooses between translating Mac characters for a US guest and passing the keys through. Closing the window or choosing Quit asks the guest to shut down. A second request or a wait of 20 seconds offers the choice to turn it off or keep it running. When macOS requests a logout or restart, the helper allows the same 20 seconds and then lets the Mac continue without a question.
 
