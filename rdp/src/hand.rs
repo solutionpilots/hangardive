@@ -100,7 +100,7 @@ pub type Write = Box<dyn Fn(&mut dyn FnMut(i64, i64) -> Vec<Event>) -> Done + Se
 
 pub struct Hand {
     write: Write,
-    /// The other computer takes characters, not only keys.
+    /// The other computer takes characters, not only keys. It may say something else when it changes its screen.
     pub unicode: bool,
     held: Held,
     /// Let go, but nobody knows yet whether that has arrived.
@@ -119,8 +119,8 @@ fn mouse(flags: PointerFlags, wheel: i16, x: i64, y: i64) -> Event {
 }
 
 impl Hand {
-    pub fn new(unicode: bool, write: Write) -> Hand {
-        Hand { write, unicode, held: Held::default(), loose: Held::default(), rest: (0.0, 0.0) }
+    pub fn new(write: Write) -> Hand {
+        Hand { write, unicode: false, held: Held::default(), loose: Held::default(), rest: (0.0, 0.0) }
     }
     /// What may still be pressed there if the connection breaks now.
     pub fn open(&self) -> Held {
@@ -211,7 +211,7 @@ impl Hand {
         for e in events {
             if let (Some(x), Some(y)) = (e.x, e.y) { (all.x, all.y) = (x, y); }
             match e.t.as_str() {
-                "text" => for (name, _) in e.text.iter().flat_map(|t| t.chars()).filter_map(stroke) { if !self.unicode || name.len() > 1 { names.push(name); names.push("shift".into()); } },
+                "text" => for (name, _) in e.text.iter().flat_map(|t| t.chars()).filter_map(stroke) { names.push(name); names.push("shift".into()); },
                 "key" => if e.down == Some(true) { names.extend(e.key.as_ref().map(|k| k.to_lowercase())); },
                 "down" => all.buttons.extend(e.button.clone().filter(|b| button(b).is_some())),
                 _ => {}

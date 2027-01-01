@@ -4,7 +4,7 @@ import type { Input, Outcome, Screen } from "./guest.ts";
 import type { Extra, Judge } from "./job.ts";
 import { CUT, STALE, type Brain, type StartBrain } from "./loop.ts";
 import { ANSWER, Silent, type HostInput, type Link, type Machine, type Picture, type ScreenSize } from "./machine.ts";
-import { cell, COMPOSED, composes, differs, find, hasPassword, judgeStep, keepsPassword, look, MODIFIERS, nearly, numbered, placed, presses, readStep, settles, shows, SHOWS, switched, terminal, TYPES, written, type Box, type Focus, type Looked, type Reader, type Seen, type Step } from "./screen.ts";
+import { cell, COMPOSED, composes, differs, find, hasPassword, judgeStep, keepsPassword, look, MODIFIERS, nearly, numbered, placed, presses, readStep, settles, shows, SHOWS, switched, terminal, TYPES, WRITES, written, type Box, type Focus, type Looked, type Reader, type Seen, type Step } from "./screen.ts";
 import { elsewhere, GRACE, keyed, KEYS, LOOKS, readControls, readKeyboard, tellControls, tooLate } from "./controls.ts";
 import { RULE, typable, Work } from "./work.ts";
 import { CONTINUE } from "./models.ts";
@@ -75,6 +75,7 @@ export class DesktopJob extends Work {
   private mouseKeys: string[] = [];                        // modifiers sent with the mouse button
   /** The other computer takes characters, not only keys. */
   private get writes() { return !!this.machine.link?.writes?.(); }
+  private async words(jpeg: Buffer): Promise<Seen> { const s = await this.reader.words(jpeg); return this.machine.link?.windows?.() ? { ...s, windows: true } : s; }
   private readonly real: boolean;                          // a connected computer: every step asks, and a lost connection pauses
   private offline = "";                                    // why its connection is gone
   private linking = false;
@@ -188,7 +189,7 @@ export class DesktopJob extends Work {
   private show(p: Picture, point: [number, number] | null) { this.emit("screen", { jpeg: p.jpeg.toString("base64"), point } satisfies Screen); }
   /** What is written on a picture. Read ahead for every new picture, so that a step rarely waits for it. */
   private text(p: Picture): Promise<Seen> {
-    if (this.read?.seq !== p.seq) { this.reading = true; const seen = this.reader.words(p.jpeg); this.read = { seq: p.seq, seen }; seen.then(() => true, () => false).then((ok) => { if (this.read?.seen !== seen) return; this.reading = false; if (!ok) this.read = null; }); }      // what failed is read again at the next look
+    if (this.read?.seq !== p.seq) { this.reading = true; const seen = this.words(p.jpeg); this.read = { seq: p.seq, seen }; seen.then(() => true, () => false).then((ok) => { if (this.read?.seen !== seen) return; this.reading = false; if (!ok) this.read = null; }); }      // what failed is read again at the next look
     return this.read!.seen;
   }
 
@@ -265,7 +266,7 @@ export class DesktopJob extends Work {
     if (gone()) return "stopped";
     this.recalled = this.leaving = false; this.going = this.by = "";
     this.nth++; const several = presses(line); if (several) return this.each(several, gone);
-    let s = readStep(line);
+    let s = readStep(line, this.writes);
     if (typeof s === "string") return this.miss(s);
     if (this.real && s.events.filter((e) => e.t === "key" && e.down && !MODIFIERS.includes(e.key)).length > 1) return this.miss("Only one key at a time can be pressed here, with ctrl, alt, shift or super.");
     // On a real computer each Enter and each Tab is a step of its own: it can send something, or lead to another field.
@@ -447,7 +448,7 @@ export class DesktopJob extends Work {
       if (!await moved({ x: 0, y, w: d.width, h: size })) continue;
       let x = 0; while (x < d.width && !await moved({ x, y, w: size, h: size })) x += size;
       const left = Math.max(0, x - 120), top = Math.max(0, y - 40), box = { x: left, y: top, w: Math.min(320, d.width - left), h: Math.min(120, d.height - top) }; places++;
-      const [was, is] = await Promise.all([u, d].map(async (p) => this.reader.words(Buffer.from(await this.reader.cut(p.jpeg, box), "base64"))));
+      const [was, is] = await Promise.all([u, d].map(async (p) => this.words(Buffer.from(await this.reader.cut(p.jpeg, box), "base64"))));
       if (await numbered(is, number, [was], (b) => moved({ ...b, x: b.x + left, y: b.y + top }))) return true;
     }
     return false;
@@ -528,7 +529,7 @@ export class DesktopJob extends Work {
     }
   }
 
-  protected unpastable(text: string) { if (this.real && !this.writes) return US.test(text) ? "" : `Nothing was pasted: ${ONLY_US}.`; return TYPES.test(text) ? "" : "This text has characters that cannot be typed on a machine, so nothing was pasted."; }
+  protected unpastable(text: string) { if (this.real && !this.writes) return US.test(text) ? "" : `Nothing was pasted: ${ONLY_US}.`; return (this.writes ? WRITES : TYPES).test(text) ? "" : "This text has characters that cannot be typed on a machine, so nothing was pasted."; }
   /** The Finder writes “ü” as two characters. */
   async paste(clipboard: string, lines: () => Promise<"keep" | "join" | null>) { const text = clipboard.normalize("NFC"); if (this.unpasted) { this.unpasted = false; this.missed = 0; } return super.paste(text, lines); }
   private unpasted = false;                                // the notice is only about a text that did not go out at all: the next Paste answers it
@@ -542,7 +543,7 @@ export class DesktopJob extends Work {
     for (const f of this.fields) if (keepsPassword(await this.fieldBefore(f), now)) return "there is a password field on this page";
     return "";
   }
-  private fieldBefore(b: NonNullable<DesktopJob["began"]>) { return (b.seen ??= this.reader.words(b.picture.jpeg)); }
+  private fieldBefore(b: NonNullable<DesktopJob["began"]>) { return (b.seen ??= this.words(b.picture.jpeg)); }
   /** The person's mouse and keys. The place of a key on their keyboard does not matter, only what it writes. */
   protected async pass(events: Input[]) {
     // What came before a pasted text goes out in any case.

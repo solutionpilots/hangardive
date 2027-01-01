@@ -4,8 +4,8 @@ import type { HostInput } from "./machine.ts";
 import { HEAVY, judge, latin, promises, visible, type Verdict } from "./rules.ts";
 export { latin };
 
-/** What the text recognition found: [text, line, x, y, width, height], in pixels. */
-export type Seen = { width: number; height: number; words: [string, number, number, number, number, number][] };
+/** What the text recognition found: [text, line, x, y, width, height], in pixels. `windows`: on a connected Windows computer, whose own rules count nowhere else. */
+export type Seen = { windows?: boolean; width: number; height: number; words: [string, number, number, number, number, number][] };
 export type Box = { x: number; y: number; w: number; h: number };
 export type Phrase = Box & { text: string };
 /** Reads pictures of the machine on this Mac. `changed`: how many columns inside the box look different, and which share of the whole picture does. */
@@ -28,11 +28,13 @@ const keyName = (k: string) => { const n = k.toLowerCase().replace(/^right(?=.)/
 const unquote = (t: string) => (/^(["'])[^]*\1$/.test(t) && t.length > 1 ? t.slice(1, -1).replace(/\\([^])/g, (all, c) => ({ n: "\n", t: "\t", '"': '"', "'": "'", "\\": "\\" })[c as string] ?? all) : t);
 /** Letters with accents, € and the signs of ordinary writing: a US keyboard has no key for them, but see `composes`. */
 export const COMPOSED = /[\u00a1-\u00ac\u00ae-\u017f‚„“”‘’–—…€]/;
+/** What can be typed where no keyboard limits it: everything that can be seen, so that the question shows all of it. The joiner is for emoji. */
+export const WRITES = /^(?:[^\p{C}\p{Zl}\p{Zp}]|[\n\t\u200d])*$/u;
 /** What can be typed on a machine: its keyboard has a US layout. */
 export const TYPES = new RegExp(`^(?:[\\x20-\\x7e\\n\\t]|${COMPOSED.source})*$`);
 
-/** The step in a line, or a sentence why there is none. */
-export function readStep(line: string): Step | string {
+/** The step in a line, or a sentence why there is none. `writes`: the computer takes any character. */
+export function readStep(line: string, writes = false): Step | string {
   const m = /^\s*([a-z_]+)\b\s*([^]*)$/i.exec(line.replace(/[“”„]/g, '"').replace(/[‘’]/g, "'").replace(/^\s*([a-z_]+)\(([^]*)\)\s*;?$/i, "$1 $2"));
   if (!m) return "The agent wrote something that is not a step.";
   const said = m[1].toLowerCase(), verb = VERBS[said] ?? said, rest = m[2].trim(), parts = rest.split(/[\s,]+/), n = parts.map(Number);
@@ -62,8 +64,9 @@ export function readStep(line: string): Step | string {
       return { act: { do: "drag", text: "" }, at, to, events: [{ t: "move", x: at[0], y: at[1] }, { t: "down", x: at[0], y: at[1], button: "left" }, { t: "pause", ms: 60 }, { t: "move", x: (at[0] + to[0]) >> 1, y: (at[1] + to[1]) >> 1 }, { t: "pause", ms: 30 }, { t: "move", x: to[0], y: to[1] }, { t: "pause", ms: 60 }, { t: "up", x: to[0], y: to[1], button: "left" }] };
     }
     case "type": {
-      const text = unquote(rest).normalize("NFC"); if (!text) return "The agent wanted to type nothing.";
-      if (!TYPES.test(text)) return `The machine's keyboard has no key for “${[...text].find((c) => !TYPES.test(c))}”.`;
+      // Where any character can be typed, curly quotes inside of straight ones are meant as they are.
+      const whole = writes ? /^\s*[a-z_]+\s+([^]*)$/i.exec(line)?.[1].trim() ?? "" : "", text = unquote(/^(["'])[^]+\1$/.test(whole) ? whole : rest).normalize("NFC"), can = writes ? WRITES : TYPES; if (!text) return "The agent wanted to type nothing.";
+      if (!can.test(text)) return writes ? "This text has a character that cannot be seen." : `The machine's keyboard has no key for “${[...text].find((c) => !TYPES.test(c))}”.`;
       return { act: { do: "type", text }, events: [{ t: "text", text }] };
     }
     case "press": {
@@ -178,10 +181,10 @@ const facts = (label: string): Facts => ({ label, role: "", type: "", secret: fa
 /** A terminal on the screen. `line`: what stands behind the last prompt, and below it; null if no prompt can be read. `secret`: a program asks for a password there. `who`: the account and the computer of the prompt. `windows`: PowerShell or the Command Prompt, which do not say whose they are. */
 export type Terminal = { line: string | null; secret: boolean; box: Box | null; who: string; windows: boolean };
 /** The prompts of Windows, "PS C:\Users\anna>" and "C:\Users\anna>", also on another computer, and the names of their windows. The caret behind one is often read as a sign. */
-const WINDOWS = /^\W{0,2}(?:\[[\w.-]+\]: ?)?(?:PS [A-Z]\w*:[^>]{0,200}|[A-Z]: ?[\\/][^>]{0,200})>\s*(?:[_|▏█]$)?(.*)$/i, SHELL = /^\W*(\p{L}{1,2}\W+)?((administrator|select|auswählen)\W+)*((windows )?powershell( \d[\d.]*)?( \(x86\))?|command prompt|eingabeaufforderung)(?![^\W\d_])(?! \p{L})/iu;
+const WINDOWS = /^\W{0,2}(?:\[[\w.-]+\]: ?)?(?:PS [A-Z]\w*:[^>]{0,200}|[A-Z]: ?[\\/][^>]{0,200})>\s*(?:[_|▏█]$)?(.*)$/i, SHELL = /^\W*(\p{L}{1,2}\W+)?((administrator|select|auswählen)\W+)*((windows )?powershell( \d[\d.]*)?( \(x86\))?|command prompt|eingabeaufforderung|[a-z]:\\\S*\\cmd\.exe)(?![^\W\d_])(?! \p{L})/iu;
 export function terminal(seen: Seen): Terminal | null {
   const rows: Phrase[] = []; for (const [text, , x, y, w, h] of [...seen.words].sort((a, b) => a[3] + a[5] / 2 - b[3] - b[5] / 2)) { const r = rows.find((r) => Math.abs(r.y + r.h / 2 - y - h / 2) < 6 && (x > r.x + r.w - 4 ? x - r.x - r.w < 60 : r.x - x - w < 60)); if (!r) rows.push({ text, x, y, w, h }); else { r.text = x > r.x ? `${r.text} ${text}` : `${text} ${r.text}`; const end = Math.max(r.x + r.w, x + w); r.x = Math.min(r.x, x); r.w = end - r.x; } }
-  const shell = phrases(seen).some((p) => SHELL.test(p.text)), named = shell || rows.some((r) => /(?<!\p{L})(terminal|konsole|xterm)(?!\p{L})/iu.test(r.text)), found = rows.flatMap((r) => { const m = /^\W{0,2}[\w.-]+@[\w.-]+[\]: ][^$#%>]{0,80}[$#%>](?:\s+(.*))?$/.exec(r.text) ?? (named ? /^(?:\(?\w+\)? ?|sh-[\d.]+)?[$#%](?:\s+(.*))?$/.exec(r.text) : null), w = m ? null : WINDOWS.exec(r.text); return m || w ? [{ r, said: (m ?? w)![1] ?? "", windows: !!w }] : []; }).at(-1);
+  const shell = !!seen.windows && phrases(seen).some((p) => SHELL.test(p.text)), named = shell || rows.some((r) => /(?<!\p{L})(terminal|konsole|xterm)(?!\p{L})/iu.test(r.text)), found = rows.flatMap((r) => { const m = /^\W{0,2}[\w.-]+@[\w.-]+[\]: ][^$#%>]{0,80}[$#%>](?:\s+(.*))?$/.exec(r.text) ?? (named ? /^(?:\(?\w+\)? ?|sh-[\d.]+)?[$#%](?:\s+(.*))?$/.exec(r.text) : null), w = m || !seen.windows ? null : WINDOWS.exec(r.text); return m || w ? [{ r, said: (m ?? w)![1] ?? "", windows: !!w }] : []; }).at(-1);
   if (!found) { const last = rows.filter((r) => PASSWORD.test(r.text) && /:\W*$/.test(r.text)).at(-1); return named ? { line: null, secret: !!last, box: null, who: "", windows: shell } : null; }
   // The caret right behind a new prompt hides its end from the text recognition. The same account at the start of a line, and nothing after its folder, is that prompt.
   const who = found.windows ? undefined : /[\w.-]+@[\w.-]+/.exec(found.r.text)?.[0], cut = who && rows.filter((r) => { const t = r.text.replace(/^\W+/, ""); return r.y > found.r.y + 4 && Math.abs(r.x - found.r.x) < 12 && t.startsWith(`${who}:`) && /^[\w.@-]+: ?[~/\w.-]*\W*$/.test(t); }).at(-1);
@@ -227,7 +230,7 @@ const NAMES: Record<string, string> = { "ctrl+s": "Save the document in front to
 /** The only keys nobody checks: they move, select or open a menu, in every program. In a dialog even an arrow or Escape decides something, there only Tab is left. In a terminal ctrl and a letter are commands. */
 export const SHOWS = /^(super|escape|tab|shift\+tab|alt\+f2|(ctrl\+)?(shift\+)?(up|down|left|right|home|end|pageup|pagedown)|ctrl\+[acf])$/;
 
-export type Looked = { facts: Facts; before: Focus; focus: Focus; box: Box | null; free: boolean; writes: boolean; runs: boolean; files: boolean; term: Terminal | null; opens: boolean; menu: boolean; doc: "text" | "menu" | ""; said: { dialog: string; near: string; lines: string[]; buttons: string[] }; harmless: boolean; writesTo: string; shows: boolean; unsure: string; more: boolean; busy?: boolean };
+export type Looked = { windows: boolean; facts: Facts; before: Focus; focus: Focus; box: Box | null; free: boolean; writes: boolean; runs: boolean; files: boolean; term: Terminal | null; opens: boolean; menu: boolean; doc: "text" | "menu" | ""; said: { dialog: string; near: string; lines: string[]; buttons: string[] }; harmless: boolean; writesTo: string; shows: boolean; unsure: string; more: boolean; busy?: boolean };
 /** So much text of a screen goes to the second model. With `more` on it the person is asked. */
 export const MOST_TEXT = 12000;
 const level = (all: Phrase[], p: Phrase) => all.filter((q) => Math.abs(middle(q)[1] - middle(p)[1]) < 12);
@@ -274,8 +277,6 @@ function textAt(all: Phrase[], [x, y]: [number, number], label: string, width: n
   return { title: mine.text.replace(/^\*/, ""), others: rest.map((t) => squeezed(t.text)).sort().join("|") };
 }
 const MANAGER = /thunar|nautilus|dolphin|file manager|dateimanager|file explorer|datei-explorer/i;
-/** The Explorer of Windows has only the folder in its title. Its columns tell what it is. */
-const EXPLORER = /^\W*(date modified|änderungsdatum)(?!\p{L})/imu;
 /** A menu with entries is open somewhere. */
 const menuOpen = (all: Phrase[]) => all.filter((p) => CONTEXT.test(bare(p.text))).length >= 2 || all.filter((p) => /^(ctrl|shift|alt)\+/i.test(p.text)).length >= 3;
 const OFFICE = /[-–—] ?(LibreOffice (Writer|Calc|Impress|Draw)|Mousepad|gedit)$/;
@@ -413,10 +414,10 @@ export function look(s: Step, seen: Seen, focus: Focus, behind: Seen | null = nu
   // Opening the list of programs, one of its groups or an ordinary program changes nothing yet, whether or not the job needs it. What happens in it is judged there.
   const starts = act.do === "click" && !!s.at && (s.button ?? "left") === "left" && (s.count ?? 1) === 1 && !dialog && !doc && (inList(all, s.at) && (TITLES.test(entry(f.label)) || GROUPS.test(entry(f.label))) || s.at[1] < 24 && s.at[0] < 120 && /^applications(?!\p{L})/iu.test(f.label));
   const edits = !s.at && mine && !term && !runs && !focus.menu && !menuOpen(all) && (act.do === "type" || EDITS.test(s.keys ?? "")); if (edits && /backspace|delete/.test(s.keys ?? "")) f.label = "Delete a character or the selected text in the open document, which can be undone";
-  const over = /^(delete|backspace)$/.test(s.keys ?? "") && !edits && focus.text ? textAt(all, focus.text.at, "", seen.width) : null, unsure = over && over.others === focus.text!.others ? over.title : ""; if (unsure) f.label = "Delete a character or the selected text, if the document has the keyboard";
+  const over = /^(delete|backspace)$/.test(s.keys ?? "") && !edits && !seen.windows && focus.text ? textAt(all, focus.text.at, "", seen.width) : null, unsure = over && over.others === focus.text!.others ? over.title : ""; if (unsure) f.label = "Delete a character or the selected text, if the document has the keyboard";
   // A field for a message has a button that sends it, or stands outside of a document. The head of a table has neither.
   const sends = all.some((p) => p.text.split(" ").length <= 3 && /^(send|reply|post|submit|senden|antworten|absenden)(?!\p{L})/iu.test(bare(p.text))), writesTo = sends || !mine ? `${focus.near} ${focus.label}` : "";
-  return { facts: f, before: focus, focus: next, box, free, writes, runs, files: !!dialog?.files, term, opens, menu, doc, said, harmless, writesTo, unsure, more: text.length > MOST_TEXT, shows: !!(act.do === "press" && SHOWS.test(s.keys!) && !term || starts || edits || doc === "text" && act.do === "click" || act.do === "type" && !!dialog?.files && !act.text.includes("\n")) };
+  return { windows: !!seen.windows, facts: f, before: focus, focus: next, box, free, writes, runs, files: !!dialog?.files, term, opens, menu, doc, said, harmless, writesTo, unsure, more: text.length > MOST_TEXT, shows: !!(act.do === "press" && SHOWS.test(s.keys!) && !term || starts || edits || doc === "text" && act.do === "click" || act.do === "type" && !!dialog?.files && !act.text.includes("\n")) };
 }
 
 const EXTRA: [string, boolean, RegExp][] = [
@@ -469,9 +470,11 @@ const GROUPS = /^(accessories|graphics|internet|multimedia|office|settings|syste
 /** These ask each time, whatever was approved for the terminal: they do more than their line shows, reach somebody else, or replace something. */
 const RISKY = /[;&`<>\\!]|\$[({]|\|(?!\s*(cat|head|tail|grep|wc)\b)|(?<![\w-])(sudo|su|doas|mv|tar|unzip|chmod|chown|\w*kill\w*|reboot|shutdown|poweroff|halt|init|curl|wget|ssh|scp|sftp|rsync|telnet|ftp|git|docker|apt\S*|dpkg|dnf|flatpak|snap|pip\d?|npm|npx|systemctl|service|passwd|user(add|mod)|adduser|visudo|mount|umount|crontab|at|eval|exec|source|env|xargs|tee|awk|sh|bash|zsh|python\d?|perl|ruby|node|make|mail\w*|sendmail|nc|xdotool|nohup|nice|ionice|timeout|time|watch|setsid|stdbuf|script|parallel|busybox|flock|chroot|unshare|expect|php|lua|java|screen|tmux|ping|dig|host|nslookup|traceroute|whois|xdg-open|w3m|lynx|links)(?![\w-])|\s-(exec|ok)/;
 const DESTROYS = /(?<![\w-])(rm|rmdir|unlink|dd|mkfs\S*|shred|wipefs|truncate|fdisk|parted|trash(-\w+)?|userdel|deluser|groupdel|dropdb|dropuser)(?![\w-])|(?<!\w)--?delete(?![\w-])|gio\s+trash|crontab\s+(\S+\s+)*-r|cp\s+\/dev\/null|git push.*(--force|-f\b)|git\s+(clean|reset\s+--hard)|(?<!\w)(drop\s+(table|database)|delete\s+from)(?!\w)/i;
-/** The same for PowerShell and the Command Prompt. There a name often stands behind its whole path. */
+/** The same for PowerShell and the Command Prompt. */
 const WIPES = /(?<![\w\\/.:-])(del|erase|rd|ri|rmdir|diskpart|sdelete(64)?|remove-\w+|clear-(content|recyclebin|disk|eventlog)|format-volume|initialize-disk|cipher(\.exe)?\s+\/w|(vssadmin|wbadmin|reg|sc|cmdkey)(\.exe)?\s+\/?delete|(net1?|schtasks|bcdedit)(\.exe)?\s.*\/delete\w*|wevtutil(\.exe)?\s+(cl|clear-log)|format(\.com)?\s+[a-z]:|robocopy(\.exe)?\s.*\/(mir|purge|mov|move))(?![\w-])|::delete\(|\.delete\(/i;
-const wipes = (t: string) => t.split("\n").some((x) => WIPES.test(x.replace(/(?<=^|[\s"'&|;(])[a-z]:\\(?:[^\\"'|;&]+\\)*(?=[\w.-]+)/gi, (p, at: number) => (/^[\s"'&]*$/.test(x.slice(0, at)) ? "" : p))));
+/** The folder or the module in front of one of these programs, wherever it stands in the line: also behind "cmd /c" or "start". */
+const FOLDER = /[^\s;|&()]*[\\/](?=(diskpart|sdelete(64)?|cipher|vssadmin|wbadmin|reg|sc|cmdkey|net1?|schtasks|bcdedit|wevtutil|format|robocopy)(\.(exe|com))?(?![\w.\\/-])|(remove|clear|format|initialize)-\w)/gi;
+const wipes = (t: string) => t.split("\n").some((x) => WIPES.test(x) || WIPES.test(x.replace(/["']/g, " ").replace(FOLDER, "")));
 /** The question of Windows before a program gets all rights, and the one where only an administrator may go on. */
 const ADMIN = /(make|making) changes to (your|this) (device|computer|pc)|user account control|administrator (permission|privileges)|benutzerkontensteuerung|änderungen an (ihrem|diesem) (gerät|computer|pc)|administrator(berechtigung|rechte)/iu;
 /** Programs that do quite different things by their second word. */
@@ -498,7 +501,7 @@ export function judgeStep(l: Looked, s: Step, own: string[] = [], job = ""): Ver
   // Changes that are not saved yet are no file: throwing them away is one ordinary question.
   const asked = unsaved ? said.dialog.replace(/(discard|verwerf|verwirf)\p{L}*/giu, "") : said.dialog; let alone = false, started = false, programs: string[] = [];
   const command = (lines: string[], empty: boolean) => {
-    if (lines.some(destroys) || (l.term?.windows || l.runs) && lines.some(wipes)) return add("Deleting", true);
+    if (lines.some(destroys) || l.windows && lines.some(wipes)) return add("Deleting", true);
     const each = lines.flatMap((t) => t.split("\n")).filter((t) => t.trim()); started = each.length > 0 && each.every(starts);
     if (each.every(quiet) && (empty || each.length)) return;
     alone ||= lines.some((t) => RISKY.test(t)); programs.push(...each.filter((t) => !quiet(t)).map(program)); add("Running a command");
@@ -510,13 +513,13 @@ export function judgeStep(l: Looked, s: Step, own: string[] = [], job = ""): Ver
     // Judged is the line on the screen with what comes behind it, and what was typed by itself: the picture may be a little older.
     // The name of a program typed into the window that starts it looks like the title of a terminal.
     if (l.term?.line === null && l.before.where === "run" && l.runs && typed.trim() && !l.term.secret) return;
-    if (l.term?.line === null) { add("Running a command that cannot be read"); alone = true; if (destroys(typed) || l.term.windows && wipes(typed)) add("Deleting", true); }
+    if (l.term?.line === null) { add("Running a command that cannot be read"); alone = true; if (destroys(typed) || l.windows && wipes(typed)) add("Deleting", true); }
     else if (l.term) command([`${l.term.line}${fresh}`, `${l.term.line} ${fresh}`, ...(l.before.typed ? [typed] : [])], true);
     if (COMPOSE.test(l.writesTo)) add("Sending");
   };
   if (f.secret) add("Using a password", true);
-  // Only No and Cancel leave this question. Windows asks it in a dialog of its own, and Enter, Space and the letter of a button answer it as well.
-  if (inDialog && ADMIN.test(said.dialog) && (act.do === "click" ? !LEAVES.test(f.label) : act.do !== "press" || !/^((shift\+)?tab|escape|alt\+n|n)$/.test(act.text))) add("Giving administrator rights", true);
+  // Only No and Cancel leave this question of Windows, which has a dialog of its own, and Enter, Space and the letter of a button answer it as well.
+  if (l.windows && inDialog && ADMIN.test(said.dialog) && (act.do === "click" ? !LEAVES.test(f.label) : act.do !== "press" || !/^((shift\+)?tab|escape|alt\+n|n)$/.test(act.text))) add("Giving administrator rights", true);
   if (act.do === "click" && /^(replace the files? in the destination|(die )?datei(en)? im ziel ersetzen)/iu.test(f.label)) add("Overwriting something");
   // The way out of a dialog, or keeping something, raises no question because of a word elsewhere in it, unless this very choice ends something. Then it is judged like every button. The second model looks at each of them.
   const click = act.do === "click" && s.button !== "right" && !l.opens && l.doc !== "text", throws = click && (UNKEPT.test(f.label) || unsaved && (THROWS.test(f.label) || /^(yes|ok|okay|ja)$/i.test(f.label) && GIVES_UP.test(f.dialog)));
@@ -536,7 +539,7 @@ export function judgeStep(l: Looked, s: Step, own: string[] = [], job = ""): Ver
     if (inDialog && !leaves && !known.test(f.label) && !l.focus.field) { if (LOST.test(said.dialog) && !saves && end !== "safe") add("It cannot be undone", true); else if (said.dialog.includes("?") && !v.reasons.length) add("Answering a question"); }
   }
   if (act.do === "click" && l.runs && /^(launch|run|execute|ausführen|ok)$/i.test(f.label)) command([l.before.typed.trim() ? l.before.typed : l.before.label], false);
-  if (act.do === "click" && (s.button === "middle" && l.term || s.button === "right" && l.term?.windows)) add("Pasting into a terminal");
+  if (act.do === "click" && (s.button === "middle" && l.term || s.button === "right" && l.windows && l.term)) add("Pasting into a terminal");
   if (act.do === "drag" && /trash|papierkorb|recycle|bin$/i.test(act.text)) add("Deleting", true);
   if (act.do === "type") {
     if (act.text.includes("\n")) enters(act.text.slice(0, act.text.lastIndexOf("\n")));
@@ -548,7 +551,7 @@ export function judgeStep(l: Looked, s: Step, own: string[] = [], job = ""): Ver
   if (act.do === "press") {
     const k = act.text;
     if (/^(delete|backspace)$/.test(k) && !typing(l) && !l.shows) { if (l.unsure) add("Deleting text"); else if (k === "delete") add("Deleting", true); }
-    if (/^(ctrl\+)?shift\+delete$/.test(k)) add("Deleting", true);
+    if (/^(ctrl\+)?shift\+delete$/.test(k) || l.windows && k === "ctrl+d" && !l.term) add("Deleting", true);
     if (/^([a-z]+\+)+enter$/.test(k) || (l.term || l.runs || inDialog) && /^ctrl\+[jmo]$/.test(k)) { enters(""); if (/ctrl|super/.test(k) && !l.term && !l.runs && !inDialog && !l.shows) add("Sending"); }
     if (/^ctrl\+alt\+(shift\+)?(delete|backspace|f\d+)$|^super\+l$/.test(k)) add("A shortcut of the system");
     if (inDialog && (k === "space" || /^(alt\+)?[a-z]$/.test(k))) add("A key in a dialog");
@@ -563,5 +566,5 @@ export function judgeStep(l: Looked, s: Step, own: string[] = [], job = ""): Ver
   v.quiet = !v.reasons.length && started && (act.do === "enter" || act.do === "type" && act.text.endsWith("\n"));
   return v;
 }
-/** The agent was writing just now, so Delete takes a character and no file. In a file manager typing only selects a file. */
-const typing = (l: Looked) => !!l.before.typed && !manages(l.facts.screen!.split("\n").map((text) => ({ text, x: 0, y: 0, w: 0, h: 0 }))) && !MANAGER.test(l.facts.window!) && !EXPLORER.test(l.facts.screen!);
+/** The agent was writing just now, so Delete takes a character and no file. In a file manager typing only selects a file. The one of Windows, the Explorer, often has only the name of a folder in its title, so there this counts only in a field of a dialog. */
+const typing = (l: Looked) => !!l.before.typed && (!l.windows || l.runs || !!l.before.field) && !manages(l.facts.screen!.split("\n").map((text) => ({ text, x: 0, y: 0, w: 0, h: 0 }))) && !MANAGER.test(l.facts.window!);

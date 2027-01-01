@@ -11,7 +11,7 @@ import type { HostInput } from "../src/core/machine.ts";
 import type { Reader } from "../src/core/screen.ts";
 import type { Place } from "../src/platform/place.ts";
 import { connectTo, type Address, type Guard, type NotConnected } from "../src/platform/remote-mac.ts";
-import { buildRdp, elsewhere, fakeRdp, noRust, printOf } from "./fake-rdp.ts";
+import { between, buildRdp, elsewhere, fakeRdp, kindOf, noRust, other, piece, printOf, shareId } from "./fake-rdp.ts";
 
 const bin = mkdtempSync(join(tmpdir(), "rdp-")), place = { bin } as Place, open: (() => void)[] = [];
 const until = async (f: () => unknown, ms = 5000) => { for (const end = Date.now() + ms; !f();) { if (Date.now() > end) throw new Error(`it never came: ${f}`); await new Promise((r) => setTimeout(r, 5)); } };
@@ -63,8 +63,26 @@ describe("Windows computers", { concurrency: 4, skip: elsewhere || noRust }, () 
     await c.input([{ t: "key", key: "shift", down: true }], { width, height }); s.tell({ end: "taken" }); assert.match(await lost, /Somebody else has signed in.*Continue takes it back/); await assert.rejects(c.frame()); s.heard.length = 0;
     await c.link.again(); assert.equal((await c.frame()).width, 1280); await until(() => keys(s.heard).includes("42 up")); assert.ok(!keys(s.heard).some((k) => k.endsWith("down")));
   });
-  test("a server that does not draw again when asked still gives a picture", async () => {
-    const { s, c } = await meet(); await c.frame(); s.tell({ quiet: true }); await new Promise((r) => setTimeout(r, 30)); const t = performance.now(), p = await c.frame({ fresh: true } as object); assert.equal(p.width, 1280); assert.ok(performance.now() - t < 4000);
+  test("without a new picture of the whole screen nobody can tell that it is not this Mac, so it is not used", async () => {
+    const s = await server(); s.tell({ quiet: true }); const c = connect(s.port, { look: async (frame) => { await frame(); return ""; } }); assert.equal((await c.frame()).width, 1280);
+    const clock = setInterval(() => s.tell({ paint: [1200, 780, 40, 10, Date.now() % 0xffffff] }), 200); assert.match((await refused(c)).message, /does not send a new picture/); clearInterval(clock);
+  });
+  test("a computer that breaks off, or never comes to an end, pauses the job", async () => {
+    const big = Buffer.alloc(30000), broken: [RegExp, (b: Awaited<ReturnType<typeof between>>, s: Awaited<ReturnType<typeof server>>) => void][] = [
+      [/stopped in the middle/, (b) => b.send(Buffer.from([0, 0x90, 0, 1]))], [/stopped in the middle/, (b) => b.send(piece(2, big))], [/closed the connection/, (b) => b.bye()], [/closed the connection/, (b) => { b.send(piece(2, big)); b.bye(); }],
+      [/could not be read/, (b) => { b.send(piece(2, big)); for (let n = 0; n < 500; n++) b.send(piece(3, big)); }], [/does not send a picture/, (b, s) => { blind = true; s.tell({ size: [1024, 768] }); }],
+    ]; let blind = false;
+    await Promise.all(broken.map(async ([says, cut], i) => {
+      const s = await server(), b = await between(bin, s.port, (m, from) => (blind && i === broken.length - 1 && from === "server" && m[0] === 0 ? null : m)), c = connect(b.port); open.push(b.close); await c.link.checked; const p = await c.frame(); assert.equal(p.width, 1280);
+      const lost = new Promise<string>((r) => c.link.dropped(r)); cut(b, s); assert.match(await lost, says); await assert.rejects(c.frame());
+    }));
+  });
+  test("what the computer says about itself with a new size counts from then on", async () => {
+    let anew = false; const asked: number[] = [], s = await server(), b = await between(bin, s.port, (m, from) => { if (from === "client" && kindOf(m) === "data 35") asked.push(shareId(m)); return anew && from === "server" && kindOf(m) === "demand" ? other(m, 0x5a5b5c5d, false) : m; });
+    const c = connect(b.port, { look: async (frame) => { await frame(); return ""; } }); open.push(b.close); await c.link.checked; let p = await c.frame(); assert.equal(c.link.writes!(), true); const before = asked.length; assert.ok(before > 0);
+    anew = true; s.tell({ size: [1024, 768] }); await until(async () => p.width === 1024 || (p = await c.frame())); while (p.width !== 1024) p = await c.frame({ after: p.seq, waitMs: 500 }); assert.equal(c.link.writes!(), false);
+    await c.frame({ fresh: true } as object); assert.ok(asked.length > before); assert.ok(asked.slice(before).every((id) => id === 0x5a5b5c5d)); await assert.rejects(c.input([{ t: "text", text: "ü" }], p), /US keyboard/);
+    s.heard.length = 0; await c.input([{ t: "text", text: "a" }], p); await until(() => keys(s.heard).length === 2); assert.deepEqual(keys(s.heard), ["30 down", "30 up"]);
   });
   test("it is not used if it turns out to be this Mac", async () => {
     const { s, c } = await meet({}, { look: async () => "This is the screen of this Mac." }); assert.match((await refused(c)).message, /this Mac/); await until(() => s.heard.some((v) => v.gone));

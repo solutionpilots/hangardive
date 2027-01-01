@@ -38,6 +38,7 @@ export interface Link {
   dropped(then: (why: string) => void): void;      // told before anything on its way fails
   again(): Promise<void>;                          // connects once more, with the same checks
   writes?(): boolean;                              // it takes any character as text, so no keyboard limits what can be typed
+  windows?(): boolean;                             // the rules for Windows count for what is on its screen
   readonly checked: Promise<void>;                 // it is not the Mac this app runs on, as far as that can be told. No model gets a picture before
 }
 

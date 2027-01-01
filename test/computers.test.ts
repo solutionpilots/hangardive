@@ -19,7 +19,7 @@ function setup(file = join(mkdtempSync(join(tmpdir(), "computers-")), "computers
   });
   return { desk, file, asked, answers, went, s };
 }
-const far = { name: "Office", host: "10.0.0.7", port: "5900", password: "secret12" }, windows = { kind: "rdp", name: "Windows", host: "10.0.0.9", port: "", user: "DESK\\agent", password: "secret12" };
+const far = { name: "Office", host: "192.0.2.7", port: "5900", password: "secret12" }, windows = { kind: "rdp", name: "Windows", host: "192.0.2.9", port: "", user: "DESK\\agent", password: "secret12" };
 
 test("addresses are read strictly", () => {
   assert.deepEqual(readAddress({ host: " [fe80::1%en0] ", port: "" }), { kind: "vnc", host: "fe80::1%en0", port: 5900, user: "" }); assert.deepEqual(readAddress({ host: "mini.local", port: "5901" }), { kind: "vnc", host: "mini.local", port: 5901, user: "" });
@@ -31,25 +31,25 @@ test("the first connection needs the notice and, outside this Mac, trust in the 
   const { desk, asked, answers, went } = setup();
   answers.push(1); await assert.rejects(desk.test(far), /Not connected/); assert.equal(went.length, 0); assert.ok(asked[0].detail!.startsWith(NOTICE));
   answers.push(0, 1); await assert.rejects(desk.test(far), /Not connected/); assert.equal(went.length, 0); assert.match(asked[2].message, /not encrypted/);
-  answers.push(0, 0); assert.deepEqual(await desk.test(far), { picture: Buffer.from("picture").toString("base64"), width: 320, height: 200, renewed: false }); assert.deepEqual(went, [{ host: "10.0.0.7", port: 5900, password: "secret12", local: false }]);
-  asked.length = 0; await desk.test(far); assert.equal(asked.length, 0, "confirmed for this address"); await desk.test({ ...far, host: "10.0.0.8" }); assert.equal(asked.length, 2, "another address asks again");
+  answers.push(0, 0); assert.deepEqual(await desk.test(far), { picture: Buffer.from("picture").toString("base64"), width: 320, height: 200, renewed: false }); assert.deepEqual(went, [{ host: "192.0.2.7", port: 5900, password: "secret12", local: false }]);
+  asked.length = 0; await desk.test(far); assert.equal(asked.length, 0, "confirmed for this address"); await desk.test({ ...far, host: "192.0.2.8" }); assert.equal(asked.length, 2, "another address asks again");
   asked.length = 0; await desk.test({ ...far, host: "localhost", port: "5901" }); assert.equal(asked.length, 1); assert.match(asked[0].detail!, /cannot tell whether an encrypted tunnel/);
 });
 test("only what was tested is saved, and the password only encrypted", async () => {
   const { desk, file, s } = setup();
   await assert.rejects(desk.save(far), /Test the connection first/); await desk.test(far);
-  for (const other of [{ host: "10.0.0.9" }, { port: "5901" }, { password: "other" }]) await assert.rejects(desk.save({ ...far, ...other }), /Test the connection first/);
+  for (const other of [{ host: "192.0.2.9" }, { port: "5901" }, { password: "other" }]) await assert.rejects(desk.save({ ...far, ...other }), /Test the connection first/);
   s.keychain = false; await assert.rejects(desk.save(far), /Keychain/); assert.ok(!existsSync(file)); s.keychain = true; await desk.save(far);
   const text = readFileSync(file, "utf8"); assert.ok(!text.includes("secret12")); assert.equal(statSync(file).mode & 0o777, 0o600); assert.equal(s.changed, 1);
-  assert.ok(!JSON.stringify([desk.view(), desk.places()]).includes("password")); assert.deepEqual(desk.words(), ["Office", "10.0.0.7"]);
-  s.fails = "wrong"; await assert.rejects(desk.test({ ...far, host: "10.0.0.8", name: "Two" }), /wrong/); await assert.rejects(desk.save({ ...far, host: "10.0.0.8", name: "Two" }), /Test the connection first/); assert.equal(s.ended, 2, "each test ends its connection");
+  assert.ok(!JSON.stringify([desk.view(), desk.places()]).includes("password")); assert.deepEqual(desk.words(), ["Office", "192.0.2.7"]);
+  s.fails = "wrong"; await assert.rejects(desk.test({ ...far, host: "192.0.2.8", name: "Two" }), /wrong/); await assert.rejects(desk.save({ ...far, host: "192.0.2.8", name: "Two" }), /Test the connection first/); assert.equal(s.ended, 2, "each test ends its connection");
 });
 test("changing, using and removing", async () => {
   const { desk, file, asked, answers, went, s } = setup(); await desk.test(far); await desk.save(far); const { id } = desk.view().computers[0], now = { ...far, id, password: "" };
   await desk.save({ ...now, name: "Desk" }); assert.equal(desk.get(id).name, "Desk"); await assert.rejects(desk.test({ ...far, name: "desk" }), /already/);
   asked.length = 0; went.length = 0; await desk.test(now); assert.equal(asked.length, 0); assert.equal(went[0].password, "secret12", "the saved one");
-  await assert.rejects(desk.test({ ...now, host: "10.0.0.8" }), /Enter the password again/, "a saved password never goes to another address");
-  const was = desk.get(id); await desk.open(was).frame(); assert.deepEqual(went[1], { host: "10.0.0.7", port: 5900, password: "secret12", local: false });
+  await assert.rejects(desk.test({ ...now, host: "192.0.2.8" }), /Enter the password again/, "a saved password never goes to another address");
+  const was = desk.get(id); await desk.open(was).frame(); assert.deepEqual(went[1], { host: "192.0.2.7", port: 5900, password: "secret12", local: false });
   await desk.save({ ...now, name: "Desk 2" }); assert.throws(() => desk.open(was), /changed just now/); await desk.save({ ...now, name: "Desk" });
   s.used = id; for (const f of [() => desk.save(now), () => desk.test(now), () => desk.remove(id)]) await assert.rejects(f(), /A job is using/); assert.equal(desk.places()[0].used, "job"); s.used = "";
   const again = setup(file).desk; assert.equal(again.view().computers[0].name, "Desk"); assert.equal(again.problem(), "");
@@ -62,15 +62,15 @@ test("a file changed by hand is told, and a password never goes to another addre
 });
 test("two cards saved at the same time do not get the same name, and a test counts once", async () => {
   const { desk } = setup(); await desk.test(far); const both = await Promise.allSettled([desk.save(far), desk.save(far)]); assert.deepEqual(both.map((r) => r.status).sort(), ["fulfilled", "rejected"]); assert.equal(desk.places().length, 1);
-  await desk.test({ ...far, host: "10.0.0.8", name: "Two" }); await desk.save({ ...far, host: "10.0.0.8", name: "Two" }); const names = await Promise.allSettled(desk.view().computers.map((c) => desk.save({ ...c, port: String(c.port), name: "Same" }))); assert.deepEqual(names.map((r) => r.status), ["fulfilled", "rejected"]);
+  await desk.test({ ...far, host: "192.0.2.8", name: "Two" }); await desk.save({ ...far, host: "192.0.2.8", name: "Two" }); const names = await Promise.allSettled(desk.view().computers.map((c) => desk.save({ ...c, port: String(c.port), name: "Same" }))); assert.deepEqual(names.map((r) => r.status), ["fulfilled", "rejected"]);
 });
 test("a Windows computer: the certificate is confirmed before the name and the password leave, and once", async () => {
-  const { desk, asked, answers, went, file, s } = setup(), to = { host: "10.0.0.9", port: 3389, local: false, kind: "rdp", user: "DESK\\agent" };
+  const { desk, asked, answers, went, file, s } = setup(), to = { host: "192.0.2.9", port: 3389, local: false, kind: "rdp", user: "DESK\\agent" };
   await assert.rejects(desk.test({ ...windows, user: " " }), /user name/); await assert.rejects(desk.test({ ...windows, password: "" }), /password of the account/); assert.equal(asked.length, 0);
   answers.push(0, 1); await assert.rejects(desk.test(windows), /Nothing was sent/); assert.deepEqual(went, [{ ...to, password: "", fingerprint: "" }], "the helper does not get the password yet");
   assert.ok(asked[0].detail!.startsWith(NOTICE)); assert.match(asked[0].detail!, /locks the screen.*takes over/); assert.match(asked[1].message, /Is this the certificate of “Windows”/); assert.ok(asked[1].detail!.replace(/\n/g, "-").includes(PRINT)); assert.ok(!asked.some((q) => /not encrypted/.test(q.message)));
   asked.length = went.length = 0; assert.equal((await desk.test(windows)).renewed, false); assert.equal(asked.length, 1, "the notice was confirmed, the certificate not"); assert.deepEqual(went.at(-1), { ...to, password: "secret12", fingerprint: PRINT });
-  asked.length = 0; await desk.test(windows); assert.equal(asked.length, 0); await desk.save(windows); const { id } = desk.view().computers[0]; assert.deepEqual(desk.words(), ["Windows", "10.0.0.9", "DESK\\agent", "agent"]); assert.ok(!readFileSync(file, "utf8").includes("secret12"));
+  asked.length = 0; await desk.test(windows); assert.equal(asked.length, 0); await desk.save(windows); const { id } = desk.view().computers[0]; assert.deepEqual(desk.words(), ["Windows", "192.0.2.9", "DESK\\agent", "agent"]); assert.ok(!readFileSync(file, "utf8").includes("secret12"));
   went.length = 0; await desk.open(desk.get(id)).frame(); assert.deepEqual(went, [{ ...to, password: "secret12", fingerprint: PRINT }]); assert.equal(setup(file).desk.get(id).fingerprint, PRINT);
   await assert.rejects(desk.test({ ...windows, id, password: "", user: "other" }), /or the user name is another one/); assert.equal(s.ended, 4);
 });

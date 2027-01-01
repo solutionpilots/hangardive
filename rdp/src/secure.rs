@@ -1,6 +1,6 @@
 // The way to a signed-in session: negotiation, TLS, the certificate, Network Level Authentication, and the rest of the handshake.
 // Nothing about the person goes out before the certificate is known, and nothing weaker is taken instead: without Network Level Authentication there is no connection.
-use crate::line::{Fail, Line, fail, lost};
+use crate::line::{Fail, Line, closed, fail, lost};
 use ironrdp_connector::credssp::{CredsspAuth, CredsspSequence};
 use ironrdp_connector::sspi::credssp::TsRequest;
 use ironrdp_connector::sspi::generator::GeneratorState;
@@ -52,25 +52,36 @@ impl ServerCertVerifier for Any {
 pub struct Come {
     pub raw: Vec<u8>,
     pub plain: Vec<u8>,
+    /// Since when the record at the front of `raw` has been waiting for its end.
+    pub part: Option<Instant>,
+    /// The other side has said that nothing more comes. Everything before that is in `plain`.
+    pub closed: bool,
 }
 impl Come {
     /// Opens every whole TLS record. A part of one stays in `raw`.
     pub fn open(&mut self, tls: &mut ClientConnection) -> Result<(), Fail> {
         let mut at = 0;
-        while let Some(head) = self.raw.get(at..at + 5) {
+        while !self.closed && let Some(head) = self.raw.get(at..at + 5) {
             let end = at + 5 + usize::from(u16::from_be_bytes([head[3], head[4]]));
             let Some(mut record) = self.raw.get(at..end) else { break };
             at = end;
-            while !record.is_empty() { tls.read_tls(&mut record).map_err(|_| lost())?; }
-            tls.process_new_packets().map_err(|_| lost())?;
+            while !record.is_empty() { if tls.read_tls(&mut record).map_err(|_| lost())? == 0 { return Err(lost()); } }
+            self.closed = tls.process_new_packets().map_err(|_| lost())?.peer_has_closed();
             match tls.reader().read_to_end(&mut self.plain) {
                 Err(e) if e.kind() != ErrorKind::WouldBlock => return Err(lost()),
                 _ => {}
             }
         }
         self.raw.drain(..at);
+        if self.closed { self.raw.clear(); }
+        self.part = waiting(self.part, at > 0, !self.raw.is_empty());
         Ok(())
     }
+}
+
+/// Since when something begun waits for its end. `moved`: the last one is done, so what is there now is another one.
+pub fn waiting(since: Option<Instant>, moved: bool, part: bool) -> Option<Instant> {
+    part.then(|| since.filter(|_| !moved).unwrap_or_else(Instant::now))
 }
 
 /// The line during the handshake, when only one thread uses it.
@@ -106,6 +117,7 @@ impl Talk<'_> {
     fn read(&mut self, hint: &dyn PduHint) -> Result<Vec<u8>, Fail> {
         loop {
             if let Some((_, n)) = hint.find_size(&self.come.plain).map_err(|_| odd())? && n <= self.come.plain.len() { return Ok(self.come.plain.drain(..n).collect()); }
+            if self.come.closed { return Err(closed()); }
             self.more()?;
             if let Some(tls) = &mut self.tls { self.come.open(tls)?; self.flush()?; }
         }
@@ -131,7 +143,7 @@ impl Talk<'_> {
             if !self.line.wait(250) { continue; }
             let Some(n) = self.line.take(&mut part).map_err(|_| weak())? else { continue };
             let mut rest = &part[..n];
-            while !rest.is_empty() { tls.read_tls(&mut rest).map_err(|_| weak())?; }
+            while !rest.is_empty() { if tls.read_tls(&mut rest).map_err(|_| weak())? == 0 { return Err(weak()); } }
             // An alert goes out as well, so that the other side knows why.
             if tls.process_new_packets().is_err() { let mut out = Vec::new(); let _ = tls.write_tls(&mut out); let _ = self.line.write(&out); return Err(weak()); }
         }

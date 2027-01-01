@@ -1,8 +1,8 @@
 // One session: a thread that takes in what the computer sends, a queue for the input, and the pictures the app asks for.
 use crate::hand::{self, Hand, Held, Stop};
-use crate::line::{Fail, Line, fail, lost};
+use crate::line::{Fail, Line, closed, fail, lost};
 use crate::picture::{Canvas, Cover, jpeg};
-use crate::secure::{self, Come, SIZE, To};
+use crate::secure::{self, Come, SIZE, To, waiting};
 use crate::{Request, lock, no, say, send};
 use ironrdp_connector::connection_activation::{ConnectionActivationFactory, ConnectionActivationState};
 use ironrdp_connector::{DesktopSize, Sequence};
@@ -26,6 +26,10 @@ use std::time::{Duration, Instant};
 
 const BEAT: Duration = Duration::from_millis(33); // 30 pictures a second are enough, whatever film runs there
 const MOST: (u16, u16) = (1920, 1200);
+/// An update in several pieces may be this long: the largest screen without any compression, and some room.
+const PIECES: usize = 12 * 1024 * 1024;
+/// What has begun has to end within this time: a message, an update in several pieces, a new screen up to its first picture.
+const PATIENCE: Duration = Duration::from_secs(if cfg!(debug_assertions) { 3 } else { 30 }); // the tests use a debug build
 
 struct State {
     shown: Canvas,
@@ -39,9 +43,24 @@ struct State {
     receiving: bool,
     /// Until then the screen is known to be as in `shown`.
     known: Instant,
-    /// How often the whole screen was asked for, and how often it has come since.
+    /// How often the whole screen was asked for, and how often all of it has come since.
     asked: u32,
     got: u32,
+    /// What the computer can do. It may be another answer each time it sets the screen up anew.
+    able: Able,
+}
+#[derive(Clone)]
+struct Able {
+    /// Asks for the whole screen. Empty: the computer does not know how.
+    redraw: Vec<Vec<u8>>,
+    /// Takes characters, not only keys.
+    unicode: bool,
+}
+impl Able {
+    fn new(stage: &ActiveStage, size: DesktopSize, flags: InputFlags, refresh: bool, suppress: bool) -> Result<Able, Fail> {
+        if !flags.intersects(InputFlags::FASTPATH_INPUT | InputFlags::FASTPATH_INPUT_2) { return Err(fail("server", "This computer does not take mouse and keyboard in the way HangarDive sends them.")); }
+        Ok(Able { redraw: stage.request_full_redraw(size.width, size.height, refresh, suppress).map_err(|_| lost())?, unicode: flags.contains(InputFlags::UNICODE) })
+    }
 }
 /// The way out: one message after the other, in the order in which TLS counts them.
 struct Out {
@@ -65,8 +84,10 @@ type Job = Box<dyn FnOnce(&mut Hand) + Send>;
 struct Drawn {
     seq: u32,
     data: Vec<u8>,
-    size: (usize, usize),
+    look: Look,
 }
+/// Width and height, and whether the computer takes characters.
+type Look = (usize, usize, bool);
 
 pub struct Remote {
     out: Out,
@@ -77,9 +98,9 @@ pub struct Remote {
     /// Something of the input on its way has gone out.
     sent: AtomicBool,
     jobs: Sender<Job>,
-    drawing: Mutex<(Option<Drawn>, (usize, usize))>,
-    redraw: Vec<Vec<u8>>,
-    unicode: bool,
+    drawing: Mutex<(Option<Drawn>, Look)>,
+    /// One at a time asks for the whole screen.
+    asking: Mutex<()>,
 }
 
 /// What only the thread that reads uses.
@@ -94,8 +115,12 @@ pub struct Reader {
     /// How many bytes have come, and with which of them everything up to a moment was there.
     total: u64,
     mark: Option<(Instant, u64)>,
-    /// A part of an update in several pieces has come.
-    open: bool,
+    /// A part of a message has come, and since when.
+    part: Option<Instant>,
+    /// A part of an update in several pieces has come: since when, and how many bytes.
+    open: Option<(Instant, usize)>,
+    /// Until then the first picture of the screen has to be there, as it is laid out now.
+    due: Option<Instant>,
     last: Instant,
     why: Option<Fail>,
 }
@@ -111,27 +136,25 @@ impl Remote {
         let line = Line::open(host, port, r.local == Some(true))?;
         let (c, tls, come) = secure::sign_in(&line, &To { user: user.clone(), password: password.clone(), print: r.fingerprint.clone().filter(|p| !p.is_empty()) })?;
         let (w, h) = fits(c.desktop_size)?;
-        if !c.input_flags.intersects(InputFlags::FASTPATH_INPUT | InputFlags::FASTPATH_INPUT_2) { return Err(fail("server", "This computer does not take mouse and keyboard in the way HangarDive sends them.")); }
         let stage = ActiveStageBuilder {
             static_channels: c.static_channels, user_channel_id: c.user_channel_id, io_channel_id: c.io_channel_id, message_channel_id: c.message_channel_id,
             share_id: c.share_id, compression_type: c.compression_type, enable_server_pointer: false, pointer_software_rendering: false,
         }.build();
-        let redraw = stage.request_full_redraw(c.desktop_size.width, c.desktop_size.height, c.refresh_rect_support, c.suppress_output_support).map_err(|_| lost())?;
+        let able = Able::new(&stage, c.desktop_size, c.input_flags, c.refresh_rect_support, c.suppress_output_support)?;
         let now = Instant::now();
-        let reader = Reader { stage, image: picture(c.desktop_size), come, again: c.activation_factory, dirty: vec![], cover: Some((Cover::new(w, h), 0, None)), total: 0, mark: None, open: false, last: now, why: None };
+        let reader = Reader { stage, image: picture(c.desktop_size), come, again: c.activation_factory, dirty: vec![], cover: Some((Cover::new(w, h), 0, None)), total: 0, mark: None, part: None, open: None, due: Some(now + Duration::from_secs(10)), last: now, why: None };
         let (jobs, todo) = channel::<Job>();
-        let unicode = c.input_flags.contains(InputFlags::UNICODE);
         let remote = Arc::new_cyclic(|me: &Weak<Remote>| {
             let (me, other) = (me.clone(), me.clone());
             // The input, one after the other. The hand lives here alone.
             std::thread::spawn(move || {
-                let mut hand = Hand::new(unicode, Box::new(move |make| me.upgrade().ok_or(Stop::Cancelled)?.put(make)));
+                let mut hand = Hand::new(Box::new(move |make| me.upgrade().ok_or(Stop::Cancelled)?.put(make)));
                 for job in todo { if catch_unwind(AssertUnwindSafe(|| job(&mut hand))).is_err() && let Some(all) = other.upgrade() { all.broke(lost()); } }
             });
             Remote {
                 out: Out { line, order: Mutex::new(()), tls: Mutex::new(tls) },
-                state: Mutex::new(State { shown: Canvas::new(w, h), seq: 0, stop: 0, ending: false, lost: false, layout: None, receiving: true, known: now, asked: 0, got: 0 }),
-                news: Condvar::new(), gate: Mutex::new(None), sent: AtomicBool::new(false), jobs, drawing: Mutex::new((None, (0, 0))), redraw, unicode,
+                state: Mutex::new(State { shown: Canvas::new(w, h), seq: 0, stop: 0, ending: false, lost: false, layout: None, receiving: true, known: now, asked: 0, got: 0, able }),
+                news: Condvar::new(), gate: Mutex::new(None), sent: AtomicBool::new(false), jobs, drawing: Mutex::new((None, (0, 0, false))), asking: Mutex::new(()),
             }
         });
         let mut reader = reader;
@@ -147,12 +170,8 @@ impl Remote {
 
     /// The first whole picture.
     fn first(&self, r: &mut Reader) -> Result<(), Fail> {
-        let end = Instant::now() + Duration::from_secs(10);
         self.out.write(&encode_fastpath_input(&[Event::SyncEvent(SynchronizeFlags::empty())]).map_err(|_| lost())?.concat())?; // Caps Lock and the like are off, so that keys write what they say
-        while self.state().layout.is_none() {
-            if Instant::now() > end { return Err(fail("server", "The computer does not send a picture of its screen.")); }
-            self.turn(r)?;
-        }
+        while self.state().layout.is_none() { self.turn(r)?; }
         Ok(())
     }
 
@@ -166,7 +185,7 @@ impl Remote {
         let late = r.last + BEAT;
         // With something to show it only waits until the next picture is due.
         let ms = if r.dirty.is_empty() { 1000 } else { late.saturating_duration_since(Instant::now()).as_micros().div_ceil(1000) as i32 };
-        let ms = if r.cover.is_none() { ms } else if self.state().layout.is_some() { ms.min(100) } else { 100 };
+        let ms = if self.state().layout.is_some() { ms } else { 100 };
         let before = r.dirty.len();
         let mut drained = true;
         if self.out.line.wait(ms) {
@@ -175,7 +194,7 @@ impl Remote {
                 let mut s = self.state();
                 s.receiving = true;
                 // Somebody has asked for the whole screen: from here on it is counted what comes of it.
-                if r.cover.is_none() && s.asked != s.got { r.cover = Some((Cover::new(s.shown.width, s.shown.height), s.asked, None)); }
+                if r.cover.as_ref().is_none_or(|(_, n, _)| *n <= s.got) && s.asked != s.got { r.cover = Some((Cover::new(s.shown.width, s.shown.height), s.asked, None)); }
             }
             let now = Instant::now();
             if let Some(n) = self.out.line.take(&mut part).map_err(|f| r.why.take().unwrap_or(f))? {
@@ -190,27 +209,47 @@ impl Remote {
             if wants { self.out.write(&[])?; }
         }
         self.apply(r)?;
-        // Some computers send only what there is to see. After a while of silence that counts as all.
-        let mut full = None;
+        if r.come.closed { return Err(r.why.take().unwrap_or_else(closed)); }
+        self.stuck(r)?;
+        // Some computers send only what there is to see. For the first picture a while of silence counts as all. Who asked for the whole screen gets no such answer.
+        let whole = self.state().layout.is_some();
+        let (mut full, mut first) = (None, false);
         if let Some((cover, n, silent)) = &mut r.cover {
             if r.dirty.len() != before { *silent = Some(Instant::now() + Duration::from_millis(1500)); }
-            if cover.whole() || silent.is_some_and(|t| Instant::now() >= t) { full = Some(*n); r.cover = None; }
+            if cover.whole() { full = Some(*n); } else { first = !whole && silent.is_some_and(|t| Instant::now() >= t); }
+            if full.is_some() || first { r.cover = None; }
         }
         // A new screen is shown once all of it has come, anything else at the next beat.
-        let whole = self.state().layout.is_some();
-        if full.is_some() || whole && (r.dirty.is_empty() || drained && Instant::now() >= late || Instant::now() >= late + BEAT) { self.show(r, full); } else { self.settle(r, false); }
+        if full.is_some() || first || whole && (r.dirty.is_empty() || drained && Instant::now() >= late || Instant::now() >= late + BEAT) { self.show(r, full); } else { self.settle(r, false); }
+        Ok(())
+    }
+
+    /// A computer that stops in the middle is as good as gone, though the line still stands.
+    fn stuck(&self, r: &Reader) -> Result<(), Fail> {
+        if r.due.is_some_and(|t| Instant::now() >= t) { return Err(fail("server", "The computer does not send a picture of its screen.")); }
+        let over = |t: Option<Instant>| t.is_some_and(|t| t.elapsed() >= PATIENCE);
+        if over(r.come.part) || over(r.part) || over(r.open.map(|o| o.0)) { return Err(fail("lost", "The computer stopped in the middle of a picture.")); }
         Ok(())
     }
 
     /// Applies every whole message.
     fn apply(&self, r: &mut Reader) -> Result<(), Fail> {
+        // Each time the screen is set up anew it takes what comes up to there, and the rest is for the new one.
+        let mut moved = false;
+        while self.messages(r, &mut moved)? { self.anew(r)?; }
+        r.part = waiting(r.part, moved, !r.come.plain.is_empty());
+        Ok(())
+    }
+    /// true: the computer sets the screen up anew, and the answers to that come next.
+    fn messages(&self, r: &mut Reader, moved: &mut bool) -> Result<bool, Fail> {
         let odd = || fail("lost", "What the computer sent could not be read.");
         let mut at = 0;
         let all = std::mem::take(&mut r.come.plain);
         while let Some(pdu) = find_size(&all[at..]).map_err(|_| odd())? {
             let Some(bytes) = all.get(at..at + pdu.length) else { break };
             at += pdu.length;
-            if pdu.action == Action::FastPath { r.open = unfinished(bytes).unwrap_or(r.open); }
+            *moved = true;
+            if pdu.action == Action::FastPath { r.open = pieces(bytes, r.open).ok_or_else(odd)?; }
             let outputs = r.stage.process(&mut r.image, pdu.action, bytes, None).map_err(|_| odd())?;
             for d in r.stage.take_damage_regions() {
                 if let Some((cover, ..)) = &mut r.cover { cover.add(&d); }
@@ -224,30 +263,36 @@ impl Remote {
                     ActiveStageOutput::ServerRedirection(_) => return Err(fail("lost", "The computer passes the connection on to another one.")),
                     ActiveStageOutput::DeactivateAll => {
                         r.come.plain = all[at..].to_vec();
-                        return self.anew(r).and_then(|()| self.apply(r));
+                        return Ok(true);
                     }
                     _ => {}
                 }
             }
         }
         r.come.plain = all[at..].to_vec();
-        Ok(())
+        Ok(false)
     }
 
     /// The computer sets the screen up anew, mostly with another size. No input goes out until the new picture is there.
     fn anew(&self, r: &mut Reader) -> Result<(), Fail> {
         { let _gate = lock(&self.gate); self.state().layout = None; self.news.notify_all(); }
-        let (mut again, mut out, end) = (r.again.create(), WriteBuf::new(), Instant::now() + Duration::from_secs(20));
+        // Another one before the picture of the last has come gets no more time.
+        r.due = r.due.or_else(|| Some(Instant::now() + PATIENCE));
+        r.open = None;
+        let (mut again, mut out) = (r.again.create(), WriteBuf::new());
         let odd = || fail("lost", "The computer changed its screen in a way that HangarDive does not know.");
         loop {
-            if let ConnectionActivationState::Finalized { desktop_size, share_id, static_channel_chunk_size, .. } = again.connection_activation_state() {
+            self.stuck(r)?;
+            if let ConnectionActivationState::Finalized { desktop_size, share_id, input_flags, static_channel_chunk_size, refresh_rect_support, suppress_output_support, .. } = again.connection_activation_state() {
                 let (w, h) = fits(desktop_size).map_err(|f| fail("lost", f.why))?;
                 if !r.stage.reactivate(r.again.io_channel_id(), r.again.user_channel_id(), share_id, false, false, static_channel_chunk_size) { return Err(odd()); }
+                let able = Able::new(&r.stage, desktop_size, input_flags, refresh_rect_support, suppress_output_support)?;
                 r.image = picture(desktop_size);
                 r.dirty.clear();
                 let mut s = self.state();
                 r.cover = Some((Cover::new(w, h), s.asked, None));
                 s.shown = Canvas::new(w, h);
+                s.able = able;
                 return Ok(());
             }
             out.clear();
@@ -260,7 +305,8 @@ impl Remote {
                         if pdu.first().is_some_and(|b| b & 3 == 0) { continue; }
                         break again.step(&pdu, None, &mut out).map_err(|_| odd())?;
                     }
-                    if Instant::now() > end { return Err(odd()); }
+                    if r.come.closed { return Err(r.why.take().unwrap_or_else(closed)); }
+                    self.stuck(r)?;
                     if !self.out.line.wait(250) { continue; }
                     let mut part = [0; 65536];
                     if let Some(n) = self.out.line.take(&mut part)? { r.total += n as u64; r.come.raw.extend_from_slice(&part[..n]); r.come.open(&mut lock(&self.out.tls))?; }
@@ -275,8 +321,8 @@ impl Remote {
         let mut s = self.state();
         let mut new = false;
         for d in r.dirty.drain(..) { new |= s.shown.take(r.image.data(), &d); }
-        if let Some(n) = full { s.got = n; }
-        if s.layout.is_none() { s.layout = Some(s.seq.wrapping_add(1)); new = true; }
+        if let Some(n) = full { s.got = s.got.max(n); }
+        if s.layout.is_none() { s.layout = Some(s.seq.wrapping_add(1)); new = true; r.due = None; }
         if new { s.seq = s.seq.wrapping_add(1); r.last = Instant::now(); }
         drop(s);
         self.settle(r, true);
@@ -284,7 +330,7 @@ impl Remote {
     /// `done`: all that was applied can be seen.
     fn settle(&self, r: &mut Reader, done: bool) {
         // Up to the last whole message, with nothing behind it that has only come in part.
-        let clean = done && r.come.plain.is_empty() && !r.open;
+        let clean = done && r.come.plain.is_empty() && r.open.is_none();
         let mut s = self.state();
         if clean && let Some((t, at)) = r.mark && r.total - r.come.raw.len() as u64 >= at { s.known = s.known.max(t); r.mark = None; }
         s.receiving = !(clean && r.come.raw.is_empty());
@@ -350,15 +396,18 @@ impl Remote {
         Err(if s.ending { Stop::Cancelled } else { lost().into() })
     }
 
-    /// Asks for the whole screen as it is now. Twice, as the first answer may have been on its way already. A computer that does not know this request sends every change by itself, so a while without an answer is enough.
-    fn renew(&self) {
+    /// Asks for the whole screen as it is now. Twice, as the first answer may have been on its way already. false: not all of it has come.
+    fn renew(&self) -> bool {
+        let _one = lock(&self.asking);
+        let end = Instant::now() + Duration::from_secs(10);
         for _ in 0..2 {
-            let end = Instant::now() + Duration::from_secs(1);
-            let need = { let mut s = self.state(); s.asked += 1; s.asked };
-            for m in &self.redraw { if self.out.write(m).is_err() { return; } }
+            let (need, redraw) = { let mut s = self.state(); s.asked += 1; (s.asked, s.able.redraw.clone()) };
+            let sent = !redraw.is_empty() && redraw.iter().all(|m| self.out.write(m).is_ok());
             let mut s = self.state();
-            while !s.lost && !s.ending && (s.got < need || s.layout.is_none()) && Instant::now() < end { s = self.wait(s, end); }
+            while sent && !s.lost && !s.ending && (s.got < need || s.layout.is_none()) && Instant::now() < end { s = self.wait(s, end); }
+            if s.got < need || s.layout.is_none() { s.got = s.asked; return false; } // nobody waits for it any more
         }
+        true
     }
 
     /// With nothing on its way, the picture is true up to now. The time first: something may come while it looks.
@@ -369,7 +418,10 @@ impl Remote {
 
     fn frame(&self, r: &Request) {
         let came = Instant::now();
-        if r.fresh == Some(true) { self.renew(); }
+        // An older picture would prove nothing, so there is none at all.
+        if r.fresh == Some(true) && !self.renew() {
+            return no(r.id, &if self.state().lost { lost() } else { fail("server", "The computer does not send a new picture, so HangarDive cannot check that it is not this Mac.") }, false);
+        }
         let end = Instant::now() + Duration::from_millis(r.wait_ms.unwrap_or(0).clamp(0, 60_000) as u64);
         let mut s = self.state();
         self.confirm(&mut s);
@@ -382,12 +434,12 @@ impl Remote {
         let mut d = lock(&self.drawing);
         // Several may wait for the same picture. An older one is not drawn again after a newer one.
         if d.0.as_ref().is_none_or(|j| seq.wrapping_sub(j.seq) as i32 > 0) {
-            let (shown, seq) = { let s = self.state(); (s.shown.clone(), s.seq) };
+            let (shown, seq, text) = { let s = self.state(); (s.shown.clone(), s.seq, s.able.unicode) };
             let Some(data) = jpeg(&shown) else { return no(r.id, &fail("server", "The picture of the computer cannot be shown."), false) };
-            d.0 = Some(Drawn { seq, data, size: (shown.width, shown.height) });
+            d.0 = Some(Drawn { seq, data, look: (shown.width, shown.height, text) });
         }
         let (Some(j), told) = &mut *d else { return };
-        if *told != j.size { *told = j.size; say(&json!({ "event": "size", "width": j.size.0, "height": j.size.1, "text": self.unicode })); }
+        if *told != j.look { *told = j.look; say(&json!({ "event": "size", "width": j.look.0, "height": j.look.1, "text": j.look.2 })); }
         send(b'P', &[&r.id.to_be_bytes()[..], &j.seq.to_be_bytes(), &old.to_be_bytes(), &j.data].concat());
     }
 
@@ -415,7 +467,8 @@ impl Remote {
         };
         let first = full()?;
         *lock(&self.gate) = Some(first);
-        hand::check(events, w, h, self.unicode)?;
+        hand.unicode = self.state().able.unicode;
+        hand::check(events, w, h, hand.unicode)?;
         for e in events {
             drop(now()?);
             let (x, y) = (e.x.unwrap_or(0), e.y.unwrap_or(0));
@@ -464,12 +517,19 @@ fn cancelled() -> Fail {
 fn picture(s: DesktopSize) -> DecodedImage {
     DecodedImage::new(PixelFormat::BgrX32, s.width, s.height)
 }
-/// Does the last update in this message go on in the next one?
-fn unfinished(pdu: &[u8]) -> Option<bool> {
+/// Goes along with the updates that come in several pieces: how much of one is there after this message. None: the message cannot be read, or the update is longer than agreed. The decoder itself would go on collecting.
+fn pieces(pdu: &[u8], mut open: Option<(Instant, usize)>) -> Option<Option<(Instant, usize)>> {
     let mut at = ReadCursor::new(pdu);
     FastPathHeader::decode(&mut at).ok()?;
-    let mut last = None;
-    while !at.is_empty() { last = Some(FastPathUpdatePdu::decode(&mut at).ok()?.fragmentation); }
-    last.map(|f| matches!(f, Fragmentation::First | Fragmentation::Next))
+    while !at.is_empty() {
+        let Ok(u) = FastPathUpdatePdu::decode(&mut at) else { return Some(None) }; // the decoder decides what becomes of it, and keeps nothing
+        open = match u.fragmentation {
+            Fragmentation::First => Some((Instant::now(), u.data.len())),
+            Fragmentation::Next => Some(open.map_or((Instant::now(), u.data.len()), |(t, n)| (t, n + u.data.len()))),
+            Fragmentation::Single | Fragmentation::Last => None,
+        };
+        if open.is_some_and(|(_, n)| n > PIECES) { return None; }
+    }
+    Some(open)
 }
 const _: () = assert!(SIZE.0 <= MOST.0 && SIZE.1 <= MOST.1);

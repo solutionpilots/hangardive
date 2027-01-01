@@ -63,6 +63,8 @@ On the Windows computer:
 Get-ChildItem 'Cert:\LocalMachine\Remote Desktop' | ForEach-Object { [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($_.RawData)) }
 ```
 
+This lists the certificate Windows makes by itself. If an administrator has set another one for Remote Desktop, as some companies do on a Windows Server, ask them for the SHA-256 fingerprint of that one.
+
 In HangarDive:
 
 1. Open **Settings, Machines, Connected computers**, press **Connect a Computer** and choose **Windows (RDP)** as kind.
@@ -85,6 +87,7 @@ There is no clipboard, no shared drive, no printer and no sound. Accounts of Mic
 | The account may not use Remote Desktop | add it to the Remote Desktop users |
 | The computer shows another certificate | see above: compare before you confirm |
 | Somebody else has signed in to this computer | agree with them, then press **Continue** |
+| The computer does not send a new picture | HangarDive cannot check that it is not this Mac, so it does not connect. Try again over a faster network |
 
 ## The Mac HangarDive runs on
 
@@ -98,6 +101,7 @@ Choose the computer next to the text field on the start page. The job says all t
 - **Stop** ends the job, tries to let go of all keys and buttons, and disconnects. The computer keeps running, and everything the job did there stays. If the connection is bad or already gone in that moment, a key such as Shift can stay pressed there: press it once on the computer itself.
 - **If the connection is lost, the job pauses.** (If the answer was there already, the job is finished.) An open question is gone. Press **Continue**: HangarDive connects again and shows the screen. Look at it, then press **Continue** once more. A step that was on its way, or went out within the last two seconds, is never repeated by itself. HangarDive tells you which one it was and asks you to check what it did.
 - **With VNC the keyboard is a US keyboard.** If another layout is chosen on the computer, other characters arrive. Choose the US layout there. Letters such as ä and é cannot be typed. On Windows text arrives as it is, whatever keyboard is set there. Only shortcuts such as Ctrl+Z go by the place of the key on a US keyboard.
+- **Delete on Windows** needs your Touch ID or password each time, as nobody can tell from the picture whether a letter or a file goes. Only in a field of a window that asks for something does it count as writing.
 - **Administrator rights on Windows.** If Windows asks whether a program may make changes to the computer, only your Touch ID or password lets the agent say yes. Signing in there as an administrator stays with you.
 - **Signing in** is up to you: press **Take Over**, as on a machine.
 - The size of the picture is what the computer sends. With Windows HangarDive asks for 1280 × 800. A very large screen is made smaller for the models, so small text is harder to read for them.

@@ -20,7 +20,9 @@ import { type Step, cell, composes, latin, settles, terminal, dialogOf, find, ju
 import { test } from "./part.ts";
 
 type Words = Record<string, [number, number]>;             // text → its middle
-const seen = (w: Words): Seen => ({ width: 1280, height: 800, words: Object.entries(w).flatMap(([t, [x, y]], line) => { let at = x - t.length * 4; return t.split(" ").map((s): Seen["words"][number] => { const r: Seen["words"][number] = [s, line, at, y - 7, s.length * 8 - 2, 14]; at += s.length * 8 + 3; return r; }); }) });
+/** What is read inside of `onWindows` is on a connected Windows computer. */
+let windows = false; const onWindows = (f: () => void) => () => { windows = true; try { f(); } finally { windows = false; } };
+const seen = (w: Words): Seen => ({ ...(windows ? { windows } : {}), width: 1280, height: 800, words: Object.entries(w).flatMap(([t, [x, y]], line) => { let at = x - t.length * 4; return t.split(" ").map((s): Seen["words"][number] => { const r: Seen["words"][number] = [s, line, at, y - 7, s.length * 8 - 2, 14]; at += s.length * 8 + 3; return r; }); }) });
 const EDITOR: Words = { File: [40, 40], Edit: [90, 40], "Untitled 1 - Mousepad": [640, 15] };
 /** A terminal: a prompt with a command, and the lines below it. */
 const TERM = (cmd = "", ...below: string[]): Words => Object.fromEntries([`user@desktop: ~$ ${cmd}`.trim(), ...below].map((t, i) => [t, [20 + t.length * 4, 60 + i * 18]]));
@@ -1358,40 +1360,54 @@ test("much text on the screen goes to the second model, and more than it can get
 
 /** Windows as the text recognition reads it: a prompt with a command and the lines below it. */
 const SHELL = (prompt: string, cmd = "", ...below: string[]): Words => Object.fromEntries([`${prompt} ${cmd}`.trim(), ...below].map((t, i) => [t, [20 + t.length * 4, 60 + i * 18]]));
-test("the prompts of Windows are read, and what a program asks for there", () => {
+test("the prompts of Windows are read, and what a program asks for there", onWindows(() => {
   for (const p of ["PS C:\\Users\\anna>", "C:\\Users\\anna>", "C: \\Users\\anna>", "[srv-01]: PS C:\\>", "PS HKLM:\\Software>", "PS C:\\Program Files (x86)>"]) {
     const t = terminal(seen(SHELL(p, "dir /s", "Volume in drive C")))!; assert.deepEqual([t?.line, t?.secret, t?.who, t?.windows], ["dir /s Volume in drive C", false, "", true], p);
     for (const empty of ["", "_", "|"]) assert.equal(terminal(seen(SHELL(p, empty)))!.line, "", p);
   }
   for (const no of ["This PC > Local Disk (C:) > Users", "C:\\Users\\anna", "a > b", "PSALM 23: text > more"]) assert.equal(terminal(seen({ [no]: [200, 60] })), null, no);
   assert.equal(terminal(seen(SHELL("C:\\>", "runas /user:admin cmd", "Enter the password for admin:")))!.secret, true);
-  for (const name of ["Administrator: Windows PowerShell", "Command Prompt", "Eingabeaufforderung", "PowerShell 7.5"]) assert.deepEqual([terminal(seen({ [name]: [200, 10] }))?.line, terminal(seen({ [name]: [200, 10] }))?.windows], [null, true], name);
+  for (const name of ["Administrator: Windows PowerShell", "Command Prompt", "Eingabeaufforderung", "PowerShell 7.5", "Administrator: C:\\WINDOWS\\system32\\cmd.exe"]) assert.deepEqual([terminal(seen({ [name]: [200, 10] }))?.line, terminal(seen({ [name]: [200, 10] }))?.windows], [null, true], name);
   for (const no of ["PowerShell scripts for beginners", "How to open the Command Prompt"]) assert.equal(terminal(seen({ [no]: [200, 10] })), null, no);
   assert.ok(check('type "x"', SHELL("C:\\>", "runas /user:admin cmd", "Enter the password for admin:")).l.facts.secret);
-});
-test("a command that deletes on Windows needs the person's finger, others ask, and none is allowed for the rest of the job", () => {
+}));
+test("a command that deletes on Windows needs the person's finger, others ask, and none is allowed for the rest of the job", onWindows(() => {
   const PS = "PS C:\\Users\\anna>", CMD = "C:\\Users\\anna>";
-  for (const c of ["del a.txt", "erase a.txt", "rd /s /q old", "Remove-Item -Recurse old", "ri old", "gci | ri", "Get-ChildItem | Remove-Item", "Clear-Content a.txt", "Clear-RecycleBin -Force", "format d:", "C:\\Windows\\System32\\format.com d:", "diskpart", "cipher /w:c", "vssadmin delete shadows /all", "reg delete HKCU\\Software\\X", "net user bob /delete", "schtasks /delete /tn x", "sc.exe delete x", "robocopy a b /MIR", "[IO.File]::Delete('a')", "cmd /c \"del a.txt\"", "Remove-ADUser bob"]) for (const p of [PS, CMD]) asks("press enter", /Deleting/, SHELL(p, c), {}, true);
-  for (const c of ["Get-ChildItem C:\\del", "cd C:\\Users\\anna\\rd", "Format-Table", "Get-Process | Format-List", "git log --format=%h", "reg query HKCU", "net user", "New-Item a.txt"]) { asks("press enter", /^Running a command$/, SHELL(PS, c)); assert.equal(check("press enter", SHELL(PS, c)).v.repeat, false, c); }
+  for (const c of ["del a.txt", "erase a.txt", "rd /s /q old", "Remove-Item -Recurse old", "ri old", "gci | ri", "Get-ChildItem | Remove-Item", "Clear-Content a.txt", "Clear-RecycleBin -Force", "format d:", "C:\\Windows\\System32\\format.com d:", "cmd /c C:\\Windows\\System32\\format.com d:", "cmd /k \"C:\\Windows\\System32\\net.exe\" user bob /delete", "start C:/Windows/System32/reg.exe delete HKCU\\X", "& 'C:\\Program Files\\Tools\\sdelete64.exe' a.txt", "%windir%\\system32\\diskpart.exe /s x", "Microsoft.PowerShell.Management\\Remove-Item a", "diskpart", "cipher /w:c", "vssadmin delete shadows /all", "reg delete HKCU\\Software\\X", "net user bob /delete", "schtasks /delete /tn x", "sc.exe delete x", "robocopy a b /MIR", "[IO.File]::Delete('a')", "cmd /c \"del a.txt\"", "Remove-ADUser bob"]) for (const p of [PS, CMD]) asks("press enter", /Deleting/, SHELL(p, c), {}, true);
+  for (const c of ["Get-ChildItem C:\\del", "cd C:\\Users\\anna\\rd", "cd C:\\format\\d", "Get-ChildItem C:\\tools\\format.com.txt", "Format-Table", "Get-Process | Format-List", "git log --format=%h", "reg query HKCU", "net user", "New-Item a.txt"]) { asks("press enter", /^Running a command$/, SHELL(PS, c)); assert.equal(check("press enter", SHELL(PS, c)).v.repeat, false, c); }
   asks('type "rd /s old\\n"', /Deleting/, SHELL(CMD), {}, true); asks('type "del a.txt\\n"', /cannot be read.*Deleting/, { "Windows PowerShell": [200, 10] }, {}, true);
-  asks("press enter", /^Running a command$/, TERM("del a.txt")); asks("right 300 70", /Pasting into a terminal/, SHELL(PS)); assert.doesNotMatch(check("right 300 70", TERM("ls")).v.reasons.join(), /Pasting/);
-});
-test("the window of Windows that starts programs is one", () => {
+  asks("right 300 70", /Pasting into a terminal/, SHELL(PS));
+}));
+test("the window of Windows that starts programs is one", onWindows(() => {
   const WIN: Words = { Run: [60, 560], "Type the name of a program, folder, document, or Internet": [300, 600], "resource, and Windows will open it for you.": [260, 616], "Open:": [60, 650], OK: [200, 700], Cancel: [300, 700], "Browse...": [400, 700] };
   const typed = { where: "run" as const, typed: "powershell rd old" }; assert.ok(check("press enter", WIN, typed).l.runs); asks("press enter", /Deleting/, WIN, typed, true); asks("click 200 700", /Deleting/, WIN, typed, true); asks("click 200 700", /Running a command/, WIN, { where: "run", typed: "\\\\server\\x" });
-});
-test("only a person gives a program the rights of an administrator", () => {
+}));
+test("only a person gives a program the rights of an administrator", onWindows(() => {
   const UAC: Words = { "User Account Control": [500, 300], "Do you want to allow this app to make changes to your": [640, 330], "device?": [480, 350], "Registry Editor": [520, 400], Yes: [520, 480], No: [760, 480] };
   const DE: Words = { Benutzerkontensteuerung: [500, 300], "Möchten Sie zulassen, dass durch diese App Änderungen an Ihrem Gerät": [640, 330], "vorgenommen werden?": [480, 350], Ja: [520, 480], Nein: [760, 480] };
   for (const w of [UAC, DE]) { for (const l of ["click 520 480", "press enter", "press space", "press alt+y", "press left", 'type "y"', 'type "\\n"']) asks(l, /administrator rights/, w, {}, true); for (const l of ["click 760 480", "press escape", "press tab"]) assert.doesNotMatch(check(l, w).v.reasons.join(), /administrator/, l); }
   const COPY: Words = { "Destination Folder Access Denied": [560, 300], "You need to provide administrator permission to copy to this folder": [640, 330], Continue: [520, 480], Skip: [640, 480], Cancel: [760, 480] }; asks("click 520 480", /administrator rights/, COPY, {}, true); assert.doesNotMatch(check("click 760 480", COPY).v.reasons.join(), /administrator/);
   asks("click 520 480", /Windows warns about/, { "Windows protected your PC": [560, 300], "Run anyway": [520, 480], "Don't run": [700, 480] }, {}, true);
-});
-test("the Explorer of Windows: Delete takes a file, and replacing, emptying and restarting have their own words", () => {
+}));
+test("the Explorer of Windows: Delete takes a file, and replacing, emptying and restarting have their own words", onWindows(() => {
   const FOLDER: Words = { Documents: [200, 10], Name: [300, 120], "Date modified": [500, 120], Type: [650, 120], "report.docx": [320, 150] };
-  asks("press delete", /Deleting/, FOLDER, { typed: "rep" }, true); asks("press delete", null, EDITOR, { typed: "rep" });
+  asks("press delete", /Deleting/, FOLDER, { typed: "rep" }, true); 
+  // Shown as pictures a folder has no columns, and its title may be nothing but its name. So only a field of a dialog counts as text.
+  for (const w of [{ Pictures: [200, 10], "summer.jpg": [320, 150] }, EDITOR] as Words[]) { asks("press delete", /Deleting/, w, { typed: "sum" }, true); asks("press ctrl+d", /Deleting/, w, { typed: "sum" }, true); }
+  asks("press delete", null, { Open: [60, 560], "File name:": [60, 650], Open2: [200, 700], Cancel: [300, 700] }, { typed: "rep", field: "x" });
   asks("click 400 300", /Overwriting/, { "Replace the file in the destination": [400, 300], "Skip this file": [400, 340] }); asks("click 400 300", /Deleting/, { "Empty Recycle Bin": [400, 300] }, {}, true);
   asks("click 400 300", /Ending the session/, { "Update and restart": [400, 300] }); asks("drag 320 150 60 60", /Deleting/, { ...FOLDER, "Recycle Bin": [60, 60] }, {}, true);
+}));
+
+test("the rules for Windows count nowhere else", () => {
+  asks("press enter", /^Running a command$/, TERM("del a.txt")); assert.doesNotMatch(check("right 300 70", TERM("ls")).v.reasons.join(), /Pasting/);
+  for (const w of [{ "Command Prompt": [200, 10] }, { "Windows PowerShell": [200, 10], "Password:": [200, 90] }, { "C:\\Users\\anna>": [200, 90] }] as Words[]) assert.equal(terminal(seen(w)), null);
+  asks("press delete", null, { ...EDITOR, "Date modified": [500, 120] }, { typed: "rep" }); asks("press ctrl+d", null, EDITOR); assert.doesNotMatch(check("press enter", { ...EDITOR, "Command Prompt": [200, 80] }, { typed: "hello" }).v.reasons.join(), /command/);
+});
+test("where every character can be typed, text stays as it was written, and only what nobody could see is refused", () => {
+  const text = (l: string) => { const s = readStep(l, true); return typeof s === "string" ? s : (s.act as { text: string }).text; };
+  for (const t of ["漢字", "Привет", "👩‍💻 ok", "Say “hi” and ‘bye’", "„Ja“"]) assert.equal(text(`type "${t}"`), t); assert.equal(text("type “hello”"), "hello"); assert.match(readStep('type "漢字"') as string, /no key/);
+  for (const t of ["a\u202eb", "a\u200bb", "a\u0007b", "a\u2028b", "a\ue000b"]) assert.match(text(`type "${t}"`), /cannot be seen/);
 });
 
 describe("a connected computer", { concurrency: true }, () => {
@@ -1420,10 +1436,10 @@ describe("a connected computer", { concurrency: true }, () => {
   });
   test("one that takes characters gets them as they are, from the agent and from the person, also in a terminal", async () => {
     const letter = (c: string) => ({ t: "key" as const, down: true, key: c, code: "", vk: 0, text: c, mods: 0, repeat: false }), idle = async (t: ReturnType<typeof setup>) => { const job = t.job as any; while (job.sending) await job.sending; };
-    const link = { writes: () => true }, text = (t: ReturnType<typeof setup>) => t.sent.flat().flatMap((e: any) => (e.t === "text" ? [e.text] : e.t === "key" && e.down ? [e.key] : [])).join(" "), screen = SHELL("PS C:\\>");
-    const t = real([['type "Grüße €"', 'type "für\\nÄ"', 'done "ok"']], { link, screen }); for (let i = 0; i < 4; i++) { await t.until("waiting"); say(t); await once(t.job, "state"); } await t.job.finished; assert.equal(t.job.state.status, "done"); assert.equal(text(t), "Grüße € für enter Ä");
+    const link = { writes: () => true, windows: () => true }, text = (t: ReturnType<typeof setup>) => t.sent.flat().flatMap((e: any) => (e.t === "text" ? [e.text] : e.t === "key" && e.down ? [e.key] : [])).join(" "), screen = SHELL("PS C:\\>");
+    const t = real([['type "Grüße “漢”"', 'type "für\\nÄ"', 'done "ok"']], { link, screen }); for (let i = 0; i < 4; i++) { await t.until("waiting"); say(t); await once(t.job, "state"); } await t.job.finished; assert.equal(t.job.state.status, "done"); assert.equal(text(t), "Grüße “漢” für enter Ä");
     const p = real([["ask help"]], { link, screen }); await p.until("waiting"); p.job.take(); p.sent.length = 0;
-    p.job.input([..."ñ漢"].map(letter)); await idle(p); await p.job.paste("Prüfung „ab“", async () => "keep"); await idle(p); assert.equal(p.job.state.notice, ""); assert.equal(text(p).replaceAll(" ", ""), "ñ漢Prüfung„ab“"); p.job.stop(); await p.job.finished;
+    p.job.input([..."ñ漢"].map(letter)); await idle(p); await p.job.paste("Prüfung „ab“漢😀", async () => "keep"); await idle(p); assert.equal(p.job.state.notice, ""); assert.equal(text(p).replaceAll(" ", ""), "ñ漢Prüfung„ab“漢😀"); p.job.stop(); await p.job.finished;
   });
   test("a lost connection takes the open question away and pauses; the next picture is shown, and only then it goes on", async () => {
     let tries = 0; const shown: number[] = [], t = real([['click "File"'], ['click "Edit"', 'done "ok"']], { link: { again: async () => { if (!tries++) throw new Error("Nothing answers."); } } });

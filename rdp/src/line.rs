@@ -20,6 +20,10 @@ pub fn lost() -> Fail {
     fail("lost", "The connection to the computer was lost.")
 }
 
+pub fn closed() -> Fail {
+    fail("lost", "The computer closed the connection.")
+}
+
 pub struct Line {
     tcp: TcpStream,
     /// Stop was pressed: a write that is stuck then goes on trying, as the keys are let go behind it. The process ends soon anyway.
@@ -79,7 +83,7 @@ impl Line {
         let n = unsafe { libc::recv(self.tcp.as_raw_fd(), into.as_mut_ptr().cast(), into.len(), libc::MSG_DONTWAIT) };
         match n {
             1.. => Ok(Some(n as usize)),
-            0 => Err(fail("lost", "The computer closed the connection.")),
+            0 => Err(closed()),
             _ => match Error::last_os_error().kind() {
                 ErrorKind::Interrupted | ErrorKind::WouldBlock => Ok(None),
                 _ => Err(lost()),

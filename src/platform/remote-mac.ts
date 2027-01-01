@@ -87,10 +87,10 @@ function connection(place: Place, { kind, ...to }: Address, lost: (why: string) 
 /** `to` is asked anew for every connection, so the password is nowhere in between. */
 export function connectTo(place: Place, to: () => Promise<Address>, guard: () => Guard, patience = 20000, limit = ANSWER): Machine & { link: Link } {
   const gone = Promise.withResolvers<string>(), heard: ((why: string) => void)[] = [];
-  let own: Guard | null = null, line: ReturnType<typeof connection> | null = null, left: Held | null = null, maybe: { events: HostInput[] } & ScreenSize | null = null, over = false, cut = "", base = 0, seq = 0, safe = false, trying: Promise<void> | null = null;
+  let own: Guard | null = null, line: ReturnType<typeof connection> | null = null, left: Held | null = null, maybe: { events: HostInput[] } & ScreenSize | null = null, over = false, cut = "", base = 0, seq = 0, safe = false, windows = false, trying: Promise<void> | null = null;
   function end(why = "") { if (over) return; over = true; if (!line) return gone.resolve(why); line.end(); void line.gone.then(() => gone.resolve(why)); }
   async function open() {
-    own = guard(); const address = await to(); if (over) throw new Error("stopped");
+    own = guard(); const address = await to(); if (over) throw new Error("stopped"); windows = address.kind === "rdp";
     const made = connection(place, address, (why) => { if (line !== made || over) return; cut = why; if (!safe) return end(why); for (const f of heard) f(why); }, limit);
     line = made; base = seq;
     try { await made.ready; } catch (e) { made.end(); throw e; }
@@ -114,7 +114,7 @@ export function connectTo(place: Place, to: () => Promise<Address>, guard: () =>
     release: async () => { await (await live()).release(); },
     show: async () => {}, shutdown: async () => { end(); await gone.promise; }, end: () => end(), gone: gone.promise,
     link: {
-      dropped: (f) => { heard.push(f); }, checked, writes: () => !!line?.writes(),
+      dropped: (f) => { heard.push(f); }, checked, writes: () => !!line?.writes(), windows: () => windows,
       again: () => trying ??= (async () => {
         if (over || !cut) return;
         const was = line!, why = cut; await Promise.race([was.gone, new Promise((r) => setTimeout(r, 1000))]); was.end(); left = both(left, was.held()); if (was.unsure().length) maybe = { events: [...maybe?.events ?? [], ...was.unsure()], ...was.size() }; was.fail(why);      // nothing that still waits for the old one may act on the new one
