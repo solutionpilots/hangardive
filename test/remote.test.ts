@@ -128,10 +128,15 @@ test("a picture says until when it is known to be the screen: not while a newer 
 });
 test("a screen that never rests is still known up to shortly before", async () => {
   const { server, c } = await meet({ width: 1280, height: 800 }), p = await c.frame(); await c.link.checked; let n = 0; const t = setInterval(() => server.paint(++n), 5);
-  // For two seconds, and the one in the middle counts: a busy Mac may hold up single pictures, but if nothing were known any more, they would all get older and older.
-  const ages: number[] = [], began = performance.now();
-  try { let seq = p.seq; while (performance.now() - began < 2000 || ages.length < 5) { const asked = performance.now(), q = await c.frame({ after: seq, waitMs: 100 }); ages.push(asked - q.at!); seq = q.seq; } } finally { clearInterval(t); }
-  ages.sort((a, b) => a - b); assert.ok(ages[ages.length >> 1]! < 500, `${ages.map(Math.round)} ms old`); c.end(); await c.gone;
+  // For two seconds, and the one in the middle counts: a busy Mac may hold up single pictures, but if nothing were known any more, they would all get older and older. And at the end one has to be fresh again, so that it did not stop on the way.
+  const ages: number[] = [], began = performance.now(); let seq = p.seq;
+  const age = async () => { const asked = performance.now(), q = await c.frame({ after: seq, waitMs: 100 }); seq = q.seq; assert.ok(Number.isFinite(q.at), "it says until when it is known"); return asked - q.at!; };
+  try {
+    while (performance.now() - began < 2000 || ages.length < 5) ages.push(await age());
+    ages.sort((a, b) => a - b); assert.ok(ages[ages.length >> 1]! < 500, `${ages.map(Math.round)} ms old`);
+    await new Promise((r) => setTimeout(r, 600)); let last = Infinity; for (const end = performance.now() + 5000; last >= 500 && performance.now() < end; ) last = await age(); assert.ok(last < 500, `${Math.round(last)} ms old at the end`);
+  } finally { clearInterval(t); }
+  c.end(); await c.gone;
 });
 test("nothing goes out for a picture of another layout, also if both look equally large here", async () => {
   const { server, c } = await meet({ width: 3840, height: 2160, zrle: true }), p = await c.frame(); server.resize(2560, 1440); const q = await c.frame({ after: p.seq, waitMs: 3000 });
