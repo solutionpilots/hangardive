@@ -14,7 +14,7 @@ let app: ElectronApplication, win: Page, s: Page, server: Server;
 const shares = realpathSync(mkdtempSync(join(tmpdir(), "shares-"))), data = mkdtempSync(join(tmpdir(), "hangardive-")), log = join(data, "claude.log"), pictures = process.env.PICTURES; process.on("exit", () => { for (const d of [data, shares]) rmSync(d, { recursive: true, force: true }); });
 const more = () => JSON.parse(readFileSync(join(data, "settings.json"), "utf8")).more, space = (name: string) => more().spaces.find((w: any) => w.name === name);
 const until = async (f: () => unknown) => { for (let n = 0; n < 400; n++) { if (await f()) return; await new Promise((r) => setTimeout(r, 50)); } assert.fail(`did not happen: ${f}`); };
-const status = (t: RegExp) => win.waitForFunction((r) => new RegExp(r).test(document.getElementById("status")!.textContent!), t.source, { timeout: 40000 });
+const status = (t: RegExp) => win.waitForFunction((r) => new RegExp(r).test(document.getElementById("status")!.textContent!), t.source, { timeout: 40000 }).catch(async (e) => { console.log("WHY status", JSON.stringify(await win.evaluate(() => document.getElementById("status")!.textContent)), "state", JSON.stringify(await win.evaluate(async () => { const x = await (window as any).hangardive.state(); return { ...x, image: undefined }; })).slice(0, 3000), "heard", JSON.stringify(heard.map((h) => [h.model, h.job.slice(0, 40)]))); throw e; });
 const shot = async (p: Page, name: string) => { if (pictures) for (const mode of ["light", "dark"] as const) { await app.evaluate(({ nativeTheme }, m) => { nativeTheme.themeSource = m; }, mode); await p.waitForTimeout(150); await p.screenshot({ path: `${pictures}/${name}-${mode}.png` }); } };
 /** Which button the next dialogs get, whether the sensor is touched, and what was asked so far. */
 const answers = (press: number, confirm = true) => app.evaluate((_, o) => { Object.assign(globalThis as any, { boxes: [], asked: [], ...o }); }, { press, confirm });
@@ -38,6 +38,7 @@ before(async () => {
   // One older list of jobs that cannot be read: schedules start only once the person has seen that.
   writeFileSync(join(data, "jobs.unreadable-1"), "nonsense");
   app = await _electron.launch({ args: [".", "--background", "--use-mock-keychain", `--user-data-dir=${data}`], colorScheme: null, env: { ...process.env, ...fakeVm().env, HANGARDIVE_TEST_PAGE: "1", HANGARDIVE_OP: resolve("test/bin/op"), HANGARDIVE_PROGRAMS: resolve("test/bin/programs"), PROGRAMS_LOG: log } as Record<string, string> });
+  app.process().stderr!.on("data", (d) => console.log("APP", String(d).slice(0, 2000)));
   app.context().setDefaultTimeout(20000); win = await app.firstWindow();
   await app.evaluate(({ BrowserWindow, dialog }) => {
     const g = globalThis as any, w = BrowserWindow.getAllWindows()[0] as any, cp = (process as any).getBuiltinModule("node:child_process"); w.isFocused = () => false; w.emit("blur");
