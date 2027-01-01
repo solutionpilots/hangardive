@@ -47,7 +47,7 @@ final class Controls: NSObject, VZVirtioSocketListenerDelegate {
                 line.append(contentsOf: rest[..<end]); rest = rest[(end + 1)...]
                 if line.count > Self.most { break loop }
                 let whole = line; line = Data()
-                let id = UInt32(String(decoding: whole.prefix(11).prefix { $0 != 32 }, as: UTF8.self))
+                let id = whole.prefix(11).firstIndex(of: 32).flatMap { UInt32(String(decoding: whole[..<$0], as: UTF8.self)) }
                 lock.lock(); let wanted = id.map { open.remove($0) != nil } ?? false; lock.unlock()
                 if wanted { stray = 0; DispatchQueue.main.async { self.tell(whole) } } else { stray += 1 }
                 if stray > Self.stray { break loop }

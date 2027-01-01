@@ -47,9 +47,11 @@ const PRESSES = /^(toggle |radio )?button$|^check box$|^switch$|^link$/;
 const called = (c: Control) => (c.name ? `“${c.name}” (${c.kind})` : `${/^[aeiou]/.test(c.kind) ? "an" : "a"} ${c.kind} without a name`);
 const far = (b: Box, [x, y]: [number, number]) => Math.max(b.x - x, x - b.x - b.w, b.y - y, y - b.y - b.h, 0);
 /** The text that a step sends to whatever has the keyboard: "" for Enter, a space and a paste, null if it is no such step. */
-export function keyed({ act, keys = "" }: Step): string | null {
+export function keyed({ act, keys = "", events }: Step): string | null {
   if (act?.do === "type") return act.text;
-  return act?.do === "enter" || /^((ctrl|shift|alt)\+)*(enter|space)$|^ctrl\+(shift\+)?v$|^shift\+insert$/.test(keys) ? "" : /^(shift\+)?.$/u.exec(keys) ? keys.at(-1)! : null;
+  if (act?.do === "enter" || /^((ctrl|shift|alt)\+)*(enter|space)$|^ctrl\+(shift\+)?v$|^shift\+insert$/.test(keys)) return "";
+  const down = events.flatMap((e) => (e.t === "key" && e.down ? [e.key] : []));
+  return down.some((k) => /^(ctrl|alt|super)$/.test(k)) ? null : down.filter((k) => k.length === 1).join("") || (down.includes("space") ? "" : null);
 }
 /** Why the person is asked before keys go out: the machine says that they would arrive somewhere else than where the agent believes. "" if it does not say so, or nobody knows.
  *  `clicked`: where the agent put the keyboard with its last click. `typed`: what it has typed since. `text`: what goes out now, "" for Enter, a space or a paste. */

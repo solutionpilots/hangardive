@@ -234,9 +234,9 @@ export class DesktopJob extends Work {
   /** What the machine says about its controls, or null. It comes on top of the picture, so a machine that says nothing, or too late, holds nothing up: after three late answers in a row it is not asked again. `beside`: what is waited for anyway. */
   private async says(what: string, ms: number, beside: Promise<unknown> = Promise.resolve()): Promise<string | null> {
     if (!this.machine.controls || this.late > 2) return null;
-    const over = beside.then(() => wait(GRACE), () => {}).then(() => "late" as const), said = await Promise.race([this.machine.controls(what, ms).catch(() => null), over]);
+    const t = performance.now(), over = beside.then(() => wait(GRACE), () => {}).then(() => "late" as const), said = await Promise.race([this.machine.controls(what, ms).catch(() => null), over]);
     if (said === undefined) { this.late = Infinity; return null; }      // not a machine that could say it
-    const late = said === "late" || !!said && tooLate(said);
+    const late = said === "late" || said === null && performance.now() - t >= ms - 20 || !!said && tooLate(said);
     if ((late || said === null) && !this.mute) { this.mute = true; this.jot("control", "The machine did not say which controls are on its screen. Then only the picture counts"); }
     this.late = late ? this.late + 1 : 0; return late ? null : said;
   }
@@ -246,7 +246,7 @@ export class DesktopJob extends Work {
   private async keyboardFor(text: string, keys = this.keyboard(), { clicked, typed } = this.focus) {
     let k = await keys; const why = () => (this.state.mode === "all" ? "" : elsewhere(k, clicked, typed, text));
     if (why()) { await wait(120); k = await this.keyboard() ?? k; }      // right after a click a program may still be on its way
-    return { secret: k?.focus?.kind === "password", why: why() };
+    return { secret: k?.focus?.kind === "password", why: why(), at: JSON.stringify(k?.focus) };
   }
 
   /** Several steps for one line, each with a check of its own. */
@@ -316,7 +316,7 @@ export class DesktopJob extends Work {
         // The check can take long, and the person longer.
         const then = at && await this.keyboardFor(text!);
         if (fills && then?.secret && !gone()) { this.stuck = SIGN_IN; this.brain.halt(); return "stopped"; }
-        if (then?.why && !at?.why) return this.miss(`The screen changed after the check. ${then.why}.`);
+        if (then?.why && !(at?.why && then.at === at.at)) return this.miss(`The screen changed after the check. ${then.why}.`);
         const now = await this.machine.frame();
         if (now.width !== before.width || now.height !== before.height) return this.miss(RESIZED);
         const other = await this.other(before, seen, now, s); if (other) return this.miss(`The screen changed after the check: ${other}.`);
@@ -366,11 +366,11 @@ export class DesktopJob extends Work {
         if (enter && words) this.echo = written(words, parts[i - 1].trim());
       }
       for (const [n, run] of runs(part).flatMap((r) => (this.machine.controls && this.late < 3 ? r.split(/(?<=\t)/) : [r])).entries()) {
-        // After an Enter or a Tab the rest can go somewhere else, and only the machine knows.
-        if (run !== "\n" && /[\n\t]$/.test(sent) && this.machine.controls && this.late < 3) {
+        // After an Enter or a Tab the rest can go somewhere else, and a field can send the keyboard on by itself before the Enter. Only the machine knows.
+        if (sent && (run === "\n" || /[\n\t]$/.test(sent)) && this.machine.controls && this.late < 3) {
           if (sent.endsWith("\t")) await wait(60);
-          const k = await this.says("keyboard", KEYS).then(readKeyboard), why = this.state.mode === "all" ? "" : elsewhere(k, undefined, "", run);
-          if (gone()) return stop("stopped"); if (k?.focus?.kind === "password") { this.stuck = SIGN_IN; this.brain.halt(); return stop("stopped"); }
+          const k = await this.says("keyboard", KEYS).then(readKeyboard), why = this.state.mode === "all" ? "" : elsewhere(k, undefined, run === "\n" ? /[^\n\t]*$/.exec(sent)![0] : "", run);
+          if (gone()) return stop("stopped"); if (run !== "\n" && k?.focus?.kind === "password") { this.stuck = SIGN_IN; this.brain.halt(); return stop("stopped"); }
           if (why) return cut(`${why}.`);
         }
         if (n && gone()) return stop("stopped"); if (n && this.recalled) return cut("The approvals keep changing.");

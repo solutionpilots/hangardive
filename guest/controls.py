@@ -327,6 +327,9 @@ class Screen:
         if x:                     # mostly it is where it was, and then nothing else has to be looked at
             top = list(x.line())[-1]
             self.states([x, top] if x is not top else [x])
+            role = self.bus.one(*x.ref, A + "Accessible", "GetRoleName")      # a field can begin to hide what is in it
+            x.role = role[0] if role else ""
+            x.name = "" if x.role in UNNAMED else x.name
             if {"focused", "showing"} <= x.states and "active" in top.states and x.role not in MENUS:
                 self.places([x])
                 if x.box and len(x.box) == 4 and (not at or far(x.box, at) <= 20):

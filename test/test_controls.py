@@ -103,6 +103,10 @@ class Reader(unittest.TestCase):
         say("3 keyboard 10 110")
         self.assertLess(len(bus.asked) - asked, 6)           # it is where it was: nothing else is looked at
         self.assertEqual(say("4 keyboard")["at"], None)
+        city = next(x for x in bus.nodes.values() if x["name"] == "City")
+        city["role"] = "password text"                       # it hides its text from now on
+        self.assertEqual(say("4 keyboard 10 110")["focus"][:2], ["password", ""])
+        city["role"] = "entry"
         nodes = [x for x in bus.nodes.values() if x["role"] == "paragraph"]
         next(x for x in bus.nodes.values() if x["name"] == "City")["states"].remove("focused")
         nodes[0]["states"].append("focused")
