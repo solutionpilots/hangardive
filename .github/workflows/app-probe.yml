@@ -1,6 +1,6 @@
 name: App probe
 # Temporary, while the app tests move to GitHub. Removed before the pull request.
-# The two app jobs of test.yml, each repeated to find tests that fail now and then. They end green whatever comes out: a red run sends a mail.
+# It ends green whatever comes out, with the findings as warnings: a red run sends a mail.
 on:
   push:
     branches: [maximilianredt/app-tests-on-github]
@@ -11,16 +11,9 @@ concurrency:
   cancel-in-progress: true
 jobs:
   app:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { part: "1/2", times: "1 2 3" }
-          - { part: "2/2", times: "1 2 3 4 5 6" }
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 40
     env:
-      PART: ${{ matrix.part }}
       HANGARDIVE_TEST_WINDOWS: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -34,8 +27,13 @@ jobs:
       - run: npx playwright-core install chromium
       - run: scripts/build.sh
       - run: |
-          for i in ${{ matrix.times }}; do
+          for old in 1 ""; do
+            echo "=== open and close 300 times, old helper: ${old:-no}"
+            PROBE_OLD=$old perl -e 'alarm shift; exec @ARGV' 600 npm run test:app -- --test-name-pattern=probe test/app.test.ts > out.txt 2>&1 || echo "::warning::failed, old helper: ${old:-no}"
+            grep -E '^# (pass|fail|duration_ms)|round [0-9]' out.txt | cut -c1-300
+          done
+          for i in 1 2 3 4; do
             echo "=== try $i"
-            if ! perl -e 'alarm shift; exec @ARGV' 600 npm run test:app > out.txt 2>&1; then echo "::warning::try $i failed"; cat out.txt; break; fi
+            if ! perl -e 'alarm shift; exec @ARGV' 600 npm run test:app -- test/app.test.ts > out.txt 2>&1; then echo "::warning::try $i failed"; cat out.txt; break; fi
             grep -E '^# (tests|pass|fail|cancelled|duration_ms)' out.txt
           done
