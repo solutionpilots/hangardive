@@ -72,7 +72,6 @@ export type Deps = {
   ask(message: string, detail: string, yes: string): Promise<boolean>;
   record(): Recording; apple: Apple; local: Local;
 };
-export const langName = (id: string) => new Intl.DisplayNames(["en"], { type: "language" }).of(id.replace("_", "-")) ?? id;
 export type Stage = { stage: "preparing" | "recording" | "working"; to: string };
 
 /** One recording at a time, from the press of the button to the text. */
@@ -138,7 +137,7 @@ export class Voice {
     if (!s.language) throw new Error(tr("voice.language"));
     const lang = s.language;
     if (!s.installed) {
-      if (signal.aborted || !(await this.question(tr("voice.loadAsk", { language: langName(lang) }), tr("voice.loadMore"), tr("voice.load")))) return null;
+      if (signal.aborted || !(await this.question(tr("voice.loadAsk", { language: { language: lang } }), tr("voice.loadMore"), tr("voice.load")))) return null;
       if (signal.aborted) return null;
       await apple.load(lang, signal);
     }

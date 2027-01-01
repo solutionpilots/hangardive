@@ -1,0 +1,44 @@
+# Texts and languages
+
+Every text a person sees is in `src/text/en.js`, with its German in `src/text/de.js` under the same key. English is the source. Documentation, the changelog, what goes to the models, what other programs get over MCP, log files and the problem report are English.
+
+## How a text gets to a person
+
+The app works with the English sentence. It compares it, logs it, saves it and hands it to models and programs. Only where a person looks is it shown in the chosen language, so no rule can depend on a translation.
+
+| Call | Where | What it gives |
+|---|---|---|
+| `tr(key, args)` | `src/core`, `src/platform`, main process | the English sentence, and remembers how to say it in another language |
+| `txShow(english)` | where a sentence from above is shown | that sentence in the chosen language. Anything else stays as it is |
+| `tx(key, args)` | windows, menus, dialogs, notifications | the text in the chosen language |
+| `data-t="key"` | HTML | the same for the text of an element, `data-t-title` and its like for attributes |
+
+- A sentence with nothing put into it is found by its English. Two keys with the same English therefore need the same German.
+- A sentence with something put into it is remembered while the app runs. What is saved keeps the pair with it: `remembered(record)`, and `restore(pairs)` when it is read back.
+- What a person or a page wrote goes in as a plain string and is never looked up. A sentence of the app that is part of another one goes in with `part(english)`.
+- A number with places is `{ dec: x }`, money `{ usd: x }`, gigabytes `{ gb: mb }`, a time `{ when: ms }`, a day `{ date: ms }`, the name of a language `{ language: id }`.
+- A text with a number has the forms `one` and `other`.
+
+## A new text
+
+Add it to both files and use its key. `test/texts.test.ts` fails if a key is missing in one language, if the placeholders differ, or if a text is written straight into a window.
+
+## German
+
+Use "du", short and plain, in sentence case. HangarDive, Touch ID, Workspace and the names of other programs stay. A question, reason or warning of an approval says exactly what the English one says.
+
+| English | German |
+|---|---|
+| job | Auftrag |
+| machine, virtual machine | Maschine, virtuelle Maschine |
+| template, schedule | Vorlage, Zeitplan |
+| activity, settings | Aktivität, Einstellungen |
+| saved login | gespeicherter Zugang |
+| approval | Freigabe |
+| provider, model | Anbieter, Modell |
+| step, restore point | Schritt, Wiederherstellungspunkt |
+| take over, give back | übernehmen, zurückgeben |
+| Keychain | Schlüsselbund |
+| finish (a job) | abschließen |
+
+macOS words a Touch ID request as "HangarDive" möchte …, so the German reasons for it are phrases that end in a verb.

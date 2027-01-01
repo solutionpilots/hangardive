@@ -402,14 +402,14 @@ export async function tryModel(p: Provider, key: string, model: string, timeout 
   try {
     if (p.decides?.includes(model)) {
       const start = performance.now(), a = await decide(p, key, model, `The door is ${colour}.`, { colour: { type: "choice", instructions: "Which colour is the door?", criteria: { red: "The door is red.", green: "The door is green.", blue: "The door is blue." } } }, timeout, signal);
-      return a?.colour?.choice === colour ? { ok: true, pictures: false, text: tr("model.decides", { seconds: ((performance.now() - start) / 1000).toFixed(1) }) } : { ok: false, pictures: false, text: tr("model.wrong") };
+      return a?.colour?.choice === colour ? { ok: true, pictures: false, text: tr("model.decides", { seconds: { dec: (performance.now() - start) / 1000 } }) } : { ok: false, pictures: false, text: tr("model.wrong") };
     }
     const a = await ask(p, key, model, {
       system: "You check whether a connection works.", text: `Which colour fills the picture? Also repeat the number ${number}.`, name: "connection_test",
       image: { type: "image/png", base64: picture(COLOURS[colour]) },
       schema: { type: "object", properties: { colour: { type: "string", enum: names }, number: { type: "integer" } }, required: ["colour", "number"], additionalProperties: false },
     }, timeout, signal);
-    const v = a.value as any, time = joined([tr("model.times", { first: (a.firstMs / 1000).toFixed(1), all: (a.ms / 1000).toFixed(1) }),
+    const v = a.value as any, time = joined([tr("model.times", { first: { dec: a.firstMs / 1000 }, all: { dec: a.ms / 1000 } }),
       ...(sameModel(model, a.model) ? [] : [tr("model.anotherModel", { model: (key ? a.model.replaceAll(key, "[key]") : a.model).slice(0, 80) })])]);
     if (!hasForm(v, "colour", "number") || v.number !== number || !names.includes(v.colour)) return { ok: false, pictures: false, text: tr("model.badForm") };
     if (v.colour !== colour) return { ok: true, pictures: false, text: tr("model.noPictureSeen", { time: part(time) }) };

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import "../src/text/de.js";
 import "../src/text/en.js";
 import { literals } from "./literals.ts";
 
@@ -84,4 +85,34 @@ test("a text is handed everything it names", () => {
     }
   }
   assert.deepEqual(found, []);
+});
+
+const DE = (globalThis as any).HD_DE as typeof EN;
+type Text = (typeof EN)[string];
+const forms = (v: Text) => (typeof v === "string" ? ["text"] : Object.keys(v).sort());
+/** The names that are put into a text, over all its forms. */
+const puts = (v: Text) => [...new Set(Object.values(typeof v === "string" ? { text: v } : v).join("\n").match(/\{\w+\}/g) ?? [])].sort();
+
+test("German has every text of English and no other", () => {
+  assert.deepEqual(Object.keys(EN).filter((k) => !(k in DE)), [], "missing in German");
+  assert.deepEqual(Object.keys(DE).filter((k) => !(k in EN)), [], "not in English");
+});
+
+test("a German text has the forms and placeholders of the English one", () => {
+  const wrong = Object.keys(EN).filter((k) => k in DE && (String(forms(EN[k]!)) !== String(forms(DE[k]!)) || String(puts(EN[k]!)) !== String(puts(DE[k]!))));
+  assert.deepEqual(wrong, []);
+  assert.deepEqual(Object.keys(DE).filter((k) => Object.values(DE[k] as object | string).some((t) => !t)), [], "empty");
+});
+
+/** Said by their key only, never looked up by the English: where one English word needs two German ones. */
+const BY_KEY = new Set(["set.on", "a.yesClick"]);
+test("one English sentence has one German one: it is found by the sentence", () => {
+  // Only a text into which nothing is put is looked up this way, and of two equal ones the first counts.
+  const first = new Map<string, string>(), wrong: string[] = [];
+  for (const [k, v] of Object.entries(EN)) {
+    if (typeof v !== "string" || /\{\w+\}/.test(v) || BY_KEY.has(k)) continue;
+    const other = first.get(v);
+    if (other === undefined) first.set(v, k); else if (DE[k] !== DE[other]) wrong.push(`${other} / ${k}: ${v}`);
+  }
+  assert.deepEqual(wrong, []);
 });

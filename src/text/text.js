@@ -7,6 +7,8 @@
     if (x && typeof x === "object") {
       if (x.k !== undefined) return render(lang, x);
       if (Array.isArray(x.join)) return x.join.map((y) => value(y, lang)).join(typeof x.by === "string" ? x.by : value(x.by, lang));
+      if (x.dec !== undefined) return lang === "de" ? x.dec.toFixed(1).replace(".", ",") : x.dec.toFixed(1);
+      if (x.language !== undefined) { const id = x.language.replace("_", "-"); return new Intl.DisplayNames([lang], { type: "language" }).of(id) ?? id; }
       if (x.gb !== undefined) return `${lang === "de" ? x.gb.toFixed(1).replace(".", ",") : x.gb.toFixed(1)} GB`;
       if (x.count !== undefined) return x.count.toLocaleString(lang === "de" ? "de-DE" : "en");
       if (x.when !== undefined) return new Date(x.when).toLocaleString(lang === "de" ? "de-DE" : "en-GB", { dateStyle: "medium", timeStyle: "short" });

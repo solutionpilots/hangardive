@@ -22,6 +22,7 @@ New here? Begin with [Getting started](getting-started.md).
 ## Changing it
 
 - [Architecture](development/architecture.md): the parts, and how a step is judged
+- [Texts and languages](development/texts.md): where the texts are, how they are shown in German, which German words
 - [Machines](development/machines.md): on disk, the helper and its protocol, where a picture comes from
 - [Network of a machine](development/network.md): the network stack, its rules and its speed
 - [How jobs are stored](development/storage.md): the one list, its files, what is kept and for how long

@@ -70,3 +70,11 @@ test("sentences put together are shown as one, and a date is written in the lang
   assert.equal(render("en", { k: "main.madeOn", a: { date: { date: at }, failed: "" } }).slice(0, 16), "From 5 Mar 2026.");
   assert.match(render("de", { k: "main.madeOn", a: { date: { date: at }, failed: "" } }), /05\.03\.2026|5\. März 2026/);
 });
+
+test("a number with places and the name of a language are written in the chosen language", () => {
+  Object.assign(EN, { "t.took": "Done after {s} s, spoken in {name}" }); Object.assign(DE, { "t.took": "Fertig nach {s} s, gesprochen auf {name}" });
+  const m = { k: "t.took", a: { s: { dec: 2 }, name: { language: "de_DE" } } };
+  assert.equal(render("en", m), `Done after 2.0 s, spoken in ${new Intl.DisplayNames(["en"], { type: "language" }).of("de-DE")}`);
+  assert.equal(render("de", m), `Fertig nach 2,0 s, gesprochen auf ${new Intl.DisplayNames(["de"], { type: "language" }).of("de-DE")}`);
+  assert.equal(render("de", { k: "image.minutes", a: { n: 3 } }), "noch etwa 3 Minuten");
+});
