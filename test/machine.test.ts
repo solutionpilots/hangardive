@@ -672,3 +672,25 @@ test("clone, boot, type, shut down", { skip: !cycles }, async () => {
       times[0].toFixed(1), "to", times.at(-1)!.toFixed(1));
   }
 });
+
+test("the ready desktop says which controls it shows, and the person is asked if the keyboard is not where the agent clicked", apps, async () => {
+  const share = join(dir, "controls"); mkdirSync(share, { mode: 0o700 });
+  writeFileSync(join(share, "form.html"), `<!doctype html><meta charset=utf-8><title>Order form</title><body style="margin:0;font:20px monospace"><style>input{position:absolute;left:300px;width:300px}button{position:absolute;left:300px;top:340px}</style>
+    <input aria-label=Street style="top:40px"><input aria-label=City style="top:140px" onclick="other.focus()"><input id=other aria-label=Country style="top:240px"><button aria-label=Trash>&#9851;</button><input aria-label=Code type=password style="top:440px">`);
+  const reader = startReader(place); let m!: Machine, hands!: (line: string) => Promise<string>, told = "", ran = () => {}; const on = new Promise<void>((r) => (ran = r));
+  const job = new DesktopJob("Write", () => (m = startMachine(place, { disk: clone("controls"), cpus: 2, memoryMb: 4096, width: 1280, height: 800, net: false, folders: [{ name: "", path: share, write: false }], controls: true })),
+    (h) => { hands = h; return { look: (_, __, c) => { told = c ?? ""; }, end() {}, halt() {}, run: () => new Promise(() => ran()) }; }, 100, 1800000, async () => ({ level: "harmless", covered: true, why: "" }), () => reader);
+  try {
+    await on; await desktop(m); await launch(m, "firefox-esr file:///home/user/Shared/form.html");
+    type Said = { focus: unknown[] | null; controls: [string, string, number, number, number, number][] }; let all: Said = { focus: null, controls: [] };
+    const find = (name: string) => all.controls.find((c) => c[1] === name);
+    for (const until = performance.now() + 30000; !find("Trash") && performance.now() < until; await new Promise((r) => setTimeout(r, 300))) all = JSON.parse(await m.controls!("look", 1000) ?? '{"controls":[]}');
+    assert.ok(find("Trash"), JSON.stringify(all)); assert.equal(all.controls.find((c) => c[0] === "password")![1], "");
+    const click = (c: (string | number)[]) => `click ${Number(c[2]) + Number(c[4]) / 2 | 0} ${Number(c[3]) + Number(c[5]) / 2 | 0}`;
+    assert.equal(await hands(click(find("Street")!)), ""); assert.equal(await hands('type "Main Street 1"'), ""); assert.equal(await hands("look"), "");
+    assert.match(told, /the keyboard goes to: entry "Street"/); assert.match(told, /button "Trash"/); assert.doesNotMatch(told, /Main Street/);
+    assert.equal(await hands(click(find("City")!)), ""); const typed = hands('type "Berlin"');
+    for (let n = 0; job.state.status !== "waiting"; n++) { assert.ok(n < 100, "nobody was asked"); await new Promise((r) => setTimeout(r, 50)); }
+    assert.match(job.state.ask!.reasons.join(), /the agent clicked into “City” \(entry\), and the machine says it is in “Country” \(entry\)/); job.reply(job.state.ask!.id, false); assert.equal(await typed, "refused");
+  } finally { job.stop(); await job.finished; }
+});
