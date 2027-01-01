@@ -1,7 +1,7 @@
 name: Test
 on:
   # Not after a merge: main takes only a branch that holds all of main, so what is merged is what was tested here. GitHub's Macs are scarce.
-  workflow_dispatch:   # probe commit only, put back after
+  pull_request:
 permissions:
   contents: read
 concurrency:
@@ -57,9 +57,7 @@ jobs:
       - run: node node_modules/electron/install.js
       - run: npx playwright-core install chromium
       - run: scripts/build.sh
-      # PART=1/2 does not pass every time yet: on GitHub's Macs the app now and then ends while its settings are opened.
-      # Until that is understood its failures are only a warning here and do not count. PART=2/2 counts.
-      - run: npm run test:app || { [ "$PART" = 1/2 ] && echo "::warning::App tests of PART=1/2 failed. They do not count yet, read the log."; }
+      - run: npm run test:app
   # main asks for this one: it is green only if all parts are.
   test:
     needs: [part, app]
