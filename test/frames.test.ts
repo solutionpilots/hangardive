@@ -206,7 +206,7 @@ test("a flood of questions leaves no memory behind and is slowed down", async ()
   let last = ""; for (let i = 0; last !== "93.184.215.15" && i < 10; i++) last = await g.ask("b.example").then((a) => a.ips[0], () => ""); assert.equal(last, "93.184.215.15"); g.end();
 });
 test("nonsense does no harm", async () => {
-  const port = await serve((c) => c.end("still here")), g = guest("only", ["127.0.0.1"]);
+  const port = await serve((c) => c.end("still here")), g = guest("only", [`127.0.0.1:${port}`]);
   for (let i = 0; i < 20000; i++) {
     const f = randomBytes(1 + Math.floor(Math.random() * 120)); if (f.length > 40) { MAC.copy(f, 6); f.writeUInt16BE(i % 9 ? 0x800 : 0x806, 12); f[14] = i % 5 ? 0x45 : f[14]; f[23] = [6, 17, 1, 2][i % 4]; if (i % 3) f.writeUInt16BE(f.length - 14, 16); if (i % 7) f.writeUInt16BE(0, 20); if (i % 2) ip4(HERE).copy(f, 30); if (i % 4 === 1 && i % 8 > 3) f.writeUInt16BE(i % 16 > 7 ? 67 : 53, 36); }
     g.raw(f);
