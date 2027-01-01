@@ -198,8 +198,8 @@ impl Remote {
             {
                 let mut s = self.state();
                 s.receiving = true;
-                // Somebody has asked for the whole screen: from here on it is counted what comes of it.
-                if s.layout.is_some() && s.asked != s.got && r.cover.as_ref().is_none_or(|(_, n, _)| *n <= s.got) { r.cover = Some((Cover::new(s.shown.width, s.shown.height), s.asked, None)); }
+                // Somebody has asked for the whole screen: from here on it is counted what comes of it. Each request begins anew, as nobody waits for an earlier one any more.
+                if s.layout.is_some() && s.asked != s.got && r.cover.as_ref().is_none_or(|(_, n, _)| *n != s.asked) { r.cover = Some((Cover::new(s.shown.width, s.shown.height), s.asked, None)); }
             }
             let now = Instant::now();
             if let Some(n) = self.out.line.take(&mut part).map_err(|f| r.why.take().unwrap_or(f))? {
