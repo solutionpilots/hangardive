@@ -1590,6 +1590,9 @@ test("a field for a password takes the keyboard while the step is checked, or in
     assert.ok(u.keys().startsWith(`"${out}"`), u.keys()); assert.doesNotMatch(u.keys(), /hunter2/); u.job.stop(); await u.job.finished;
   }
 });
+test("after a Tab in a text the place of the click is not asked for any more", async () => {
+  const t = setup([["click 300 200", 'type "user\\tBerlin"'], ['done "ok"']], { screen: FORM, controls: keysAt(FIELD("Name", 200), true) }); await t.job.finished; assert.equal(t.job.state.status, "done"); assert.equal(t.wanted.at(-1), "keyboard"); assert.match(t.keys(), /Berlin/);
+});
 test("the keyboard moves to a button while the person thinks: the agent looks again", async () => {
   let moved = false; const t = setup([['type "Berlin"'], ['done "ok"']], { mode: "ask", screen: FORM, controls: (ask) => keysAt(moved ? FIELD("Send", 300, "button") : FIELD("Name", 200), !moved)(ask) });
   await t.until("waiting"); moved = true; t.job.reply(t.job.state.ask!.id, true); await t.job.finished; assert.equal(t.keys(), ""); assert.match(t.answers[0], /^stale_target.*it is on “Send”/);

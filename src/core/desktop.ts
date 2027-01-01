@@ -241,11 +241,11 @@ export class DesktopJob extends Work {
     this.late = late ? this.late + 1 : 0; return late ? null : said;
   }
   private late = 0; private mute = false;
-  private keyboard(beside?: Promise<unknown>) { const at = this.focus.clicked; return this.says(`keyboard${at ? ` ${at.join(" ")}` : ""}`, KEYS, beside).then(readKeyboard); }
+  private keyboard(at: Focus["clicked"], beside?: Promise<unknown>) { return this.says(`keyboard${at ? ` ${at.join(" ")}` : ""}`, KEYS, beside).then(readKeyboard); }
   /** Where the keyboard is before `text` goes out, and why to ask because of that. */
-  private async keyboardFor(text: string, keys = this.keyboard(), { clicked, typed }: Pick<Focus, "clicked" | "typed"> = this.focus) {
+  private async keyboardFor(text: string, { clicked, typed }: Pick<Focus, "clicked" | "typed"> = this.focus, keys = this.keyboard(clicked)) {
     let k = await keys; const why = () => (this.state.mode === "all" ? "" : elsewhere(k, clicked, typed, text));
-    if (why()) { await wait(120); k = await this.keyboard() ?? k; }      // right after a click a program may still be on its way
+    if (why()) { await wait(120); k = await this.keyboard(clicked) ?? k; }      // right after a click a program may still be on its way
     return { secret: k?.focus?.kind === "password", why: why(), at: JSON.stringify(k?.focus) };
   }
 
@@ -286,11 +286,11 @@ export class DesktopJob extends Work {
     const t0 = performance.now(), writing = s.act.do === "type", idle = async (p: Picture) => { const t = terminal(await this.text(p)); return !t?.line || t.secret; };
     // Right after a key the picture may still show how it was before: a check needs to see where the text goes.
     // Right after a command its program may ask for a password: what comes next waits until the terminal shows what it is for.
-    const before = this.ran && writing ? await this.rest(1500, gone, 60, idle) : performance.now() - this.tapped < 250 && !SHOWS.test(s.keys ?? "") ? await this.rest(250, gone, 60) : await this.machine.frame(), text = keyed(s), read = this.text(before), keys = text === null ? null : this.keyboard(read), seen = await read; let byPlace = !!s.at; this.size = before;
+    const before = this.ran && writing ? await this.rest(1500, gone, 60, idle) : performance.now() - this.tapped < 250 && !SHOWS.test(s.keys ?? "") ? await this.rest(250, gone, 60) : await this.machine.frame(), text = keyed(s), read = this.text(before), keys = text === null ? null : this.keyboard(this.focus.clicked, read), seen = await read; let byPlace = !!s.at; this.size = before;
     const way = s.name && s.count === 1 && s.button === "left" ? cell(seen, s.name) : null; if (way) return this.each(way, gone);
     if (s.name) { const at = find(seen, s.name, s.at), place = typeof at === "string" ? s.at : at; if (!place) return this.stale(String(at)); byPlace = typeof at === "string"; s = placed(s, place); }      // with both, the words come first and the place helps out
     if (on && byPlace && s.at && on.seq !== before.seq && (await this.reader.changed(on.jpeg, before.jpeg, { x: s.at[0] - 60, y: s.at[1] - 18, w: 120, h: 36 })).columns > 4) return this.stale("this place looks different by now");
-    const l = look(s, seen, this.focus, this.behind); if (!l.facts.dialog) this.behind = seen; l.busy = this.ran && writing && !await idle(before); const at = keys && await this.keyboardFor(text!, keys), fills = l.writes || text !== null && s.act!.do !== "enter" && !/^((ctrl|shift|alt)\+)*enter$/.test(s.keys ?? ""), t1 = performance.now();
+    const l = look(s, seen, this.focus, this.behind); if (!l.facts.dialog) this.behind = seen; l.busy = this.ran && writing && !await idle(before); const at = keys && await this.keyboardFor(text!, this.focus, keys), fills = l.writes || text !== null && s.act!.do !== "enter" && !/^((ctrl|shift|alt)\+)*enter$/.test(s.keys ?? ""), t1 = performance.now();
     if (gone()) return "stopped";
     if (![s.at, s.to].every((p) => !p || this.inside(p))) return this.miss(OUTSIDE);
     if (l.writes && l.facts.secret || fills && at?.secret) { this.stuck = SIGN_IN; this.brain.halt(); return "stopped"; }
@@ -369,7 +369,7 @@ export class DesktopJob extends Work {
         // After an Enter or a Tab the rest can go somewhere else, and a field can send the keyboard on by itself before the Enter. Only the machine knows.
         if (sent && (run === "\n" || /[\n\t]$/.test(sent)) && this.machine.controls && this.late < 3) {
           if (sent.endsWith("\t")) await wait(60);
-          const { secret, why } = await this.keyboardFor(run === "\n" ? "" : run, this.keyboard(), { clicked: /[\n\t]/.test(sent) ? undefined : this.focus.clicked, typed: run === "\n" ? /[^\n\t]*$/.exec(sent)![0] : "" });
+          const { secret, why } = await this.keyboardFor(run === "\n" ? "" : run, { clicked: /[\n\t]/.test(sent) ? undefined : this.focus.clicked, typed: run === "\n" ? /[^\n\t]*$/.exec(sent)![0] : "" });
           if (gone()) return stop("stopped"); if (run !== "\n" && secret) { this.stuck = SIGN_IN; this.brain.halt(); return stop("stopped"); }
           if (why) return cut(`${why}.`);
         }
