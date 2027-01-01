@@ -1,7 +1,7 @@
 // Workspaces in the real app window with the real VM: settings, the choice next to the job, and jobs from another program. Run: npm run test:app
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -10,7 +10,7 @@ import { after, before, test } from "node:test";
 import { _electron, type ElectronApplication, type Page } from "playwright-core";
 
 let app: ElectronApplication, win: Page, s: Page, server: Server;
-const data = mkdtempSync(join(tmpdir(), "hangardive-")), log = join(data, "claude.log"), pictures = process.env.PICTURES; process.on("exit", () => rmSync(data, { recursive: true, force: true }));
+const shares = realpathSync(mkdtempSync(join(tmpdir(), "shares-"))), data = mkdtempSync(join(tmpdir(), "hangardive-")), log = join(data, "claude.log"), pictures = process.env.PICTURES; process.on("exit", () => { for (const d of [data, shares]) rmSync(d, { recursive: true, force: true }); });
 const more = () => JSON.parse(readFileSync(join(data, "settings.json"), "utf8")).more, space = (name: string) => more().spaces.find((w: any) => w.name === name);
 const until = async (f: () => unknown) => { for (let n = 0; n < 400; n++) { if (await f()) return; await new Promise((r) => setTimeout(r, 50)); } assert.fail(`did not happen: ${f}`); };
 const status = (t: RegExp) => win.waitForFunction((r) => new RegExp(r).test(document.getElementById("status")!.textContent!), t.source, { timeout: 40000 });
@@ -18,7 +18,7 @@ const shot = async (p: Page, name: string) => { if (pictures) for (const mode of
 /** Which button the next dialogs get, whether the sensor is touched, and what was asked so far. */
 const answers = (press: number, confirm = true) => app.evaluate((_, o) => { Object.assign(globalThis as any, { boxes: [], asked: [], ...o }); }, { press, confirm });
 const boxes = () => app.evaluate(() => (globalThis as any).boxes as string[]), sensor = () => app.evaluate(() => ((globalThis as any).asked as string[][]).map((a) => a[1]));
-const heard: { model: string; job: string }[] = [];
+let tried = 0; const pages: any[] = [], heard: { model: string; job: string }[] = [];
 const card = (name: string) => s.locator(".space").filter({ has: s.locator("summary b", { hasText: new RegExp(`^${name}$`) }) });
 const update = (name: string, x: object) => s.evaluate(async ([id, x]) => { const r = await (window as any).settings.spaceUpdate(id, x); return r.error ?? ""; }, [space(name)?.id ?? "", x] as const);
 
@@ -27,7 +27,10 @@ before(async () => {
   server = createServer(async (q, r) => {
     if (q.method === "GET") { r.writeHead(404); return r.end(); }
     let raw = ""; for await (const c of q) raw += c; const b = JSON.parse(raw), x = JSON.parse(b.messages[1].content[0].text), judge = b.response_format.json_schema.name === "judgement"; heard.push({ model: b.model, job: x.job }); if (x.job === "Slow job") return;      // no answer: the request is open until it is broken off
-    const out = judge ? { level: "important", covered: true, why: "Pays." } : x.page.elements.some((o: any) => /^Paid [1-9]/.test(o.label)) ? { step: "done", id: 0, text: "", note: "Paid." } : { step: "click", id: x.page.elements.find((o: any) => o.label === "Pay invoice").id, text: "", note: "" };
+    const field = x.page?.elements.find((o: any) => o.label === "Bill file")?.id, seen = JSON.stringify(x.page ?? {}); if (x.job.includes("Send my bill") && !judge) pages.push(x.page);
+    // Looks for the bill in the folder, wants to give it to the page and downloads the report.
+    const bill = seen.includes("test-report.csv") ? { step: "done", id: 0, text: "", note: "Sent." } : !x.page?.folder_files ? { step: "list_files", id: 0, text: "bill", note: "" } : tried++ ? { step: "click", id: x.page?.elements.find((o: any) => o.label === "Download report")?.id, text: "", note: "" } : { step: "attach", id: field, text: x.page.folder_files[0].files[0].name, note: "" };
+    const out = x.job.includes("Send my bill") && !judge ? bill : judge ? { level: "important", covered: true, why: "Pays." } : x.page.elements.some((o: any) => /^Paid [1-9]/.test(o.label)) ? { step: "done", id: 0, text: "", note: "Paid." } : { step: "click", id: x.page.elements.find((o: any) => o.label === "Pay invoice").id, text: "", note: "" };
     r.writeHead(200, { "content-type": "text/event-stream" }); r.end(`data: ${JSON.stringify({ model: "fake", choices: [{ index: 0, delta: { content: JSON.stringify(out) }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
   });
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
@@ -58,7 +61,7 @@ test("only Default at first: nothing about workspaces in the menu, and its own p
 });
 test("a new workspace: public web, Auto, every login asks; what is entered counts, what is refused goes back", async () => {
   await s.fill("#space-new input", "Accounting"); await s.click("#space-new button"); const c = card("Accounting"); await c.locator("[name=instructions]").waitFor({ state: "visible" });
-  const id = more().logins[0].id; assert.deepEqual({ ...space("Accounting"), id: 0 }, { id: 0, name: "Accounting", browser: { mode: "internet", only: [] }, mode: "usual", words: [], instructions: "", logins: { [id]: "ask" }, stay: false, remember: false, hide: true, newSites: false, receivers: [], models: null, others: [] });
+  const id = more().logins[0].id; assert.deepEqual({ ...space("Accounting"), id: 0 }, { id: 0, name: "Accounting", browser: { mode: "internet", only: [] }, mode: "usual", words: [], instructions: "", logins: { [id]: "ask" }, stay: false, remember: false, hide: true, newSites: false, receivers: [], folders: [], models: null, others: [] });
   for (const [name, why] of [["accounting", /already/], ["Browser", /taken/], ["x".repeat(61), /60/]] as const) assert.match(await s.evaluate(async (n) => (await (window as any).settings.spaceAdd(n)).error, name), why);
   await c.locator("[name=instructions]").fill("Begin at login.example."); await c.locator("[name=words]").fill("Falcon, Osprey"); await c.locator("[name=words]").blur(); await until(() => space("Accounting").words.length === 2); assert.equal(space("Accounting").instructions, "Begin at login.example.");
   await c.locator("[name=network]").selectOption("only"); await c.locator("[name=target]").fill("shop.example"); await c.locator("[name=allow]").click(); await until(() => space("Accounting").browser.only.length === 1); assert.equal(space("Accounting").browser.mode, "only");
@@ -69,6 +72,15 @@ test("a new workspace: public web, Auto, every login asks; what is entered count
   // Models of its own, chosen on the card. The general choice stays.
   await c.locator("[name=own]").selectOption("yes"); await c.locator(".acts").click(); await s.keyboard.type("two"); await s.keyboard.press("Enter"); await until(() => space("Accounting").models?.acts.model === "two"); assert.equal(space("Accounting").models.checks.model, "one");
   assert.equal(await s.evaluate(async () => (await (window as any).settings.get()).ok.acts.model), "one"); await shot(s, "workspace");
+});
+test("shared folders: each with its choice, one takes the downloads, and only the dialog brings one in", async () => {
+  const c = card("Accounting"), [inbox, reports] = ["Invoices", "Reports"].map((n) => { const d = join(shares, n); mkdirSync(d); return d; }), pick = (path: string) => app.evaluate(({ dialog }, p) => { dialog.showOpenDialog = (async () => ({ canceled: !p, filePaths: p ? [p] : [] })) as any; }, path), rows = c.locator(".folders li"), kept = () => space("Accounting").folders.map((f: any) => [f.path, f.use, !!f.downloads]);
+  await pick(inbox); await c.locator("[name=share]").click(); await until(async () => (await rows.count()) === 1); assert.deepEqual(kept(), [[inbox, "write", true]]); assert.match(await rows.first().innerText(), /Invoices\s+Downloads are saved here by themselves.*do not see what is in it/s); assert.equal(await rows.first().locator(".aim").isVisible(), false);
+  await rows.first().locator("select").selectOption("read"); await until(() => kept()[0][1] === "read"); assert.deepEqual(kept(), [[inbox, "read", false]]); assert.match(await rows.first().innerText(), /so does your model provider\. A website gets a file only after your yes/);
+  await pick(reports); await c.locator("[name=share]").click(); await until(async () => (await rows.count()) === 2); await rows.first().locator("select").selectOption("both"); await until(() => kept()[0][1] === "both"); assert.deepEqual(kept().map((f: any) => f[2]), [false, true]);
+  await rows.first().locator(".aim input").check(); await until(() => kept()[0][2] === true); assert.deepEqual(kept().map((f: any) => f[2]), [true, false]); await rows.first().scrollIntoViewIfNeeded(); await shot(s, "folders");
+  await c.locator("[name=share]").click(); await until(async () => /in the list already/.test((await s.textContent("#space-notice"))!)); await pick(data); await c.locator("[name=share]").click(); await until(async () => /own files/.test((await s.textContent("#space-notice"))!)); assert.equal(await rows.count(), 2);
+  await rows.last().locator("button").click(); await until(async () => (await rows.count()) === 1); assert.deepEqual(kept(), [[inbox, "both", true]]); assert.deepEqual(more().base.folders ?? [], []);
 });
 test("keeping sign-ins, everything allowed and a login without asking need Touch ID; without it nothing changes", async () => {
   const c = card("Accounting"), id = more().logins[0].id, file = () => join(data, "sessions", space("Accounting").id);
@@ -92,6 +104,15 @@ test("the job runs in the chosen workspace: its instructions, its models, its na
   await win.evaluate(() => (window as any).hangardive.stop()); await status(/^Stopped/);
   await win.click("#fresh"); await win.click("#machine"); await win.locator(".places button", { hasText: "Browser" }).first().click(); heard.length = 0; await win.fill("#what", "Pay the invoice"); await win.click("#go"); await status(/Waiting for approval/);
   assert.deepEqual([...new Set(heard.map((h) => `${h.model} ${h.job}`))], ["one Pay the invoice"]); assert.doesNotMatch((await win.textContent("#from"))!, /In /); await win.evaluate(() => (window as any).hangardive.stop()); await status(/^Stopped/);
+});
+test("a job finds a file in a shared folder, a page that is no website gets none, and its download is in the folder with the answer", async () => {
+  const dir = space("Accounting").folders[0].path; writeFileSync(join(dir, "bill.txt"), "42 euro"); writeFileSync(join(dir, "salary.txt"), "private"); writeFileSync(join(dir, "test-report.csv"), "mine"); await answers(0); await update("Accounting", { mode: "all" });
+  await win.click("#fresh"); await win.click("#machine"); await win.locator(".places button", { hasText: "Accounting" }).click(); await win.fill("#what", "Send my bill"); await win.click("#go"); await status(/^Done/); await shot(win, "folder-done"); assert.equal(tried, 2);
+  assert.deepEqual(readdirSync(dir).sort(), ["bill.txt", "salary.txt", "test-report 2.csv", "test-report.csv"]); assert.equal(readFileSync(join(dir, "test-report.csv"), "utf8"), "mine"); assert.equal(readFileSync(join(dir, "test-report 2.csv"), "utf8"), "a;b\n".repeat(750000));
+  assert.match(execFileSync("/usr/bin/xattr", ["-p", "com.apple.quarantine", join(dir, "test-report 2.csv")], { encoding: "utf8" }), /HangarDive/); assert.ok(!existsSync(join(data, "files")) || !readdirSync(join(data, "files")).length);
+  // The page of these tests lies in the VM itself. What a website gets is in folders-job.test.ts and vm.test.ts.
+  assert.ok(pages.every((p) => !/42 euro/.test(JSON.stringify(p)))); assert.deepEqual(pages.at(-1).folder_files, [{ folder: "Invoices", files: [{ name: "Invoices/bill.txt", size: "7 B" }] }]); const told = JSON.stringify([pages, heard]); for (const no of [shares, "salary", "private"]) assert.ok(!told.includes(no), no);
+  assert.match(await win.locator("#files").innerText(), /test-report\.csv[^]*Invoices/); await update("Accounting", { mode: "usual" });
 });
 test("an address the job was refused is added from the list, after the question of the app, for the next job", async () => {
   // Jobs in these tests have no network, so the relay's word is played, and so is the name server.

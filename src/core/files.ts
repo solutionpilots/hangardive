@@ -2,20 +2,22 @@
 // The VM is not trusted: a name is only ever a name, a size only a claim. Nothing in here knows Electron or the operating system.
 import { randomUUID } from "node:crypto";
 
-/** A file of a job, as the person sees it. `until`: the app holds it up to then. `why`: it never arrived, and this is why. */
-export type JobFile = { id: string; name: string; size: number; site: string; until?: number; why?: string; saved?: boolean; risky?: boolean };
+/** A file of a job, as the person sees it. `until`: the app holds it up to then. `why`: it never arrived, and this is why. `folder`: the app saved it there by itself, `as`: under this other name. `stays`: why it could not. */
+export type JobFile = { id: string; name: string; size: number; site: string; until?: number; why?: string; saved?: boolean; risky?: boolean; folder?: string; as?: string; stays?: string };
 /** What the VM says about one download. `id` is the VM's own and only ever goes back to it. */
 export type Download = { id: string; name: string; url: string; size: number; got: number; state: "running" | "done" | "failed" };
 /** Where the app holds files until the person saves them. `room`: why a file of this size cannot come in, or "". `close` says until when it is held. */
 export type Keep = { room: (size: number) => Promise<string>; open: (id: string) => Promise<{ write: (part: Buffer) => Promise<void>; close: () => Promise<number>; drop: () => Promise<void> }> };
 
-export const MOST_FILES = 200;
+/** Without a folder for them, and with one: more the VM does not report. */
+export const MOST_FILES = 200, MOST_INTO = 300;
 /** So much comes in one reply. A line to the VM takes a megabyte, so the same size works in the other direction. */
 export const PART = 256 * 1024;
-const LISTED = 300;
+const LISTED = MOST_INTO;
 /** More than the VM ever sends in a name or an address. */
 const NAME = 1000, ADDRESS = 2000;
-export const FULL = "your Mac would have less than 5 GB free";
+export const full = (least: number) => `your Mac would have less than ${least / 1e9} GB free`, FULL = full(5e9);
+const isFull = (e: Error) => /^your Mac would have less than/.test(e.message);
 const HERE = "it could not be stored on this Mac", NOT_THERE = "it could not be fetched from the VM", CHANGED = "the VM changed what it said about it", SLOW = "it came in too slowly", LONG = "the downloads took too long";
 /** Everything that is fetched before one answer shares this time. */
 const DOWNLOAD_MS = 10 * 60000;
@@ -60,7 +62,8 @@ const host = (url: string) => { try { const u = new URL(url); return /^https?:$/
 
 /** `d`: what the VM says now. `mark`, `moved`: how far it was when it last moved, and when. */
 type Known = { d: Download; file: JobFile; mark: number; moved: number; settled: boolean };
-export type Limits = { stallMs?: number; downloadMs?: number; startMs?: number };
+/** `most`: so many files a job fetches. */
+export type Limits = { stallMs?: number; downloadMs?: number; startMs?: number; most?: number };
 /** The downloads of one job. Each finished one is fetched once; what does not arrive is listed with the reason. */
 export class Downloads {
   private known = new Map<string, Known>();
@@ -72,12 +75,13 @@ export class Downloads {
   private downloadMs: number;
   private startMs: number;
   private stop: AbortSignal;
+  readonly most: number;
   /** Time that went into downloads since the last answer, and since when something for them is under way. */
   private spent = 0;
   private since: number | null = null;
   /** `part`: null if the VM does not give it; it throws once the VM is out of reach. `tell`: a file arrived, or will not. `stop`: the job is stopped. */
-  constructor(keep: Keep, part: (id: string, at: number) => Promise<Buffer | null>, tell: (f: JobFile) => void, { stallMs = 30000, downloadMs = DOWNLOAD_MS, startMs = START_MS }: Limits = {}, stop: AbortSignal = new AbortController().signal) {
-    this.keep = keep; this.part = part; this.tell = tell; this.stop = stop; this.stallMs = stallMs; this.downloadMs = downloadMs; this.startMs = startMs;
+  constructor(keep: Keep, part: (id: string, at: number) => Promise<Buffer | null>, tell: (f: JobFile) => void, { stallMs = 30000, downloadMs = DOWNLOAD_MS, startMs = START_MS, most = MOST_FILES }: Limits = {}, stop: AbortSignal = new AbortController().signal) {
+    this.keep = keep; this.part = part; this.tell = tell; this.stop = stop; this.stallMs = stallMs; this.downloadMs = downloadMs; this.startMs = startMs; this.most = most;
   }
   /** How much of the time before this answer is left. */
   left() { return this.downloadMs - this.spent - (this.since === null ? 0 : Date.now() - this.since); }
@@ -111,11 +115,11 @@ export class Downloads {
     for (const d of list) {
       let k = this.known.get(d.id);
       if (!k) {
-        const over = this.known.size >= MOST_FILES;
+        const over = this.known.size >= this.most;
         if (this.known.size >= LISTED) { this.beyond.add(d.id); continue; }
         const name = safeName(d.name);
         this.known.set(d.id, (k = { d, mark: d.got, moved: Date.now(), settled: false, file: { id: randomUUID(), name, size: 0, site: host(d.url) || host(page), ...(risky(name) ? { risky: true } : {}) } }));
-        if (over) { this.miss(k, `a job fetches at most ${MOST_FILES} files`); k.settled = true; }
+        if (over) { this.miss(k, `a job fetches at most ${this.most} files`); k.settled = true; }
       } else if (k.settled) continue;
       // What was announced under an id stays: the name, the address and, once it is complete, the size.
       else if (d.name !== k.d.name || d.url !== k.d.url || (k.d.state === "done" && d.size !== k.d.size)) { this.miss(k, CHANGED); k.settled = true; continue; }
@@ -145,7 +149,7 @@ export class Downloads {
     const no = await this.within(() => this.keep.room(size).catch(() => HERE));
     if (no === undefined) return fail(LONG);
     if (no) return fail(no);
-    const into = await this.within(() => this.keep.open(k.file.id).catch((e: Error) => (e.message === FULL ? FULL : HERE)), undefined, (x) => (typeof x === "string" ? 0 : x.drop()));
+    const into = await this.within(() => this.keep.open(k.file.id).catch((e: Error) => (isFull(e) ? e.message : HERE)), undefined, (x) => (typeof x === "string" ? 0 : x.drop()));
     if (into === undefined) return fail(LONG);
     if (typeof into === "string") return fail(into);
     // Not waited for: a write that hangs would hang this, too.
@@ -158,7 +162,7 @@ export class Downloads {
         if (part === undefined) return gone(late);
         if (!part || part.length !== Math.min(PART, size - at)) return gone(NOT_THERE);
         if (!part.length) break;
-        const no = await this.within(() => into.write(part).then(() => "", (e: Error) => (e.message === FULL ? FULL : HERE)), until);
+        const no = await this.within(() => into.write(part).then(() => "", (e: Error) => (isFull(e) ? e.message : HERE)), until);
         if (no === undefined) return gone(late);
         if (no) return gone(no);
         at += part.length;

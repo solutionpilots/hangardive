@@ -37,6 +37,8 @@
     const all = [...new Set([...values, now])].sort((a, b) => parseInt(a) - parseInt(b));
     select.replaceChildren(...all.map((v) => option(String(v), label(v)))); select.value = String(now);
   };
+  const SAYS_OF = ({ use }) => ({ write: "The machine gets an empty folder in its place. New files from there come here once it is closed, marked as downloaded. It does not see what is in this one.", read: "The machine can read everything in it, and change nothing.",
+    both: "The machine changes and deletes files here directly. What it leaves here, also programs and links, is not marked as downloaded: opening it on your Mac can run code without warning." })[use];
   const spec = (id) => view.machines.find((m) => m.id === id);
   const machineCard = (id) => {
     const c = $("machine").content.firstElementChild.cloneNode(true), e = (name) => c.querySelector(`[name=${name}]`);
@@ -49,8 +51,6 @@
     e("others").onchange = () => act("update", id, { others: e("others").value === "yes" });
     e("mode").onchange = () => act("update", id, { mode: e("mode").value });
     e("screen").onchange = () => { const [width, height] = e("screen").value.split("x").map(Number); void act("update", id, { width, height }); };
-    e("write").onchange = () => act("update", id, { share: { write: e("write").checked } });
-    e("unshare").onclick = () => act("update", id, { share: null });
     e("share").onclick = () => act("share", id);
     e("eject").onclick = () => act("eject", id);
     e("attach").onclick = () => act("attach", id);
@@ -66,7 +66,7 @@
     c.querySelector("summary b").textContent = m.name;
     const small = c.querySelector("summary small"); small.textContent = state; small.className = m.unclean && !busy ? "warn" : "";
     if (document.activeElement !== e("name")) e("name").value = m.name;
-    e("after").value = m.after; say("after", m.after === "reset" ? "Each job gets a fresh copy, and files saved inside the machine are gone after it. To keep a result, share a folder with “May change files” and have it saved in Shared, or keep changes." : "Jobs work on this machine itself, one at a time. Everything stays.");
+    e("after").value = m.after; say("after", m.after === "reset" ? "Each job gets a fresh copy, and files saved inside the machine are gone after it. To keep a result, share a folder and have it saved in Shared, or keep changes." : "Jobs work on this machine itself, one at a time. Everything stays.");
     reach(c, m, e("during").value, (x) => act("update", m.id, x));
     e("others").value = m.others ? "yes" : "no";
     e("mode").value = m.mode; say("mode", ABOUT[m.mode]);
@@ -74,9 +74,7 @@
     choices(e("memoryMb"), GIGABYTES.map((g) => g * 1024).filter((v) => v >= low && v <= high), m.memoryMb, (v) => `${+(v / 1024).toFixed(1)} GB`);
     choices(e("cpus"), PROCESSORS.filter((v) => v <= most), m.cpus, String);
     choices(e("screen"), SIZES.map(([w, h]) => `${w}x${h}`), `${m.width}x${m.height}`, (v) => v.replace("x", " × "));
-    say("share", m.share ? `“${m.share.name}”: the machine can ${m.share.write ? "see and change" : "see"} its files.` : "A folder of your Mac that the machine can see. None now.");
-    e("share").parentElement.querySelector("small").title = m.share?.path ?? "";
-    c.querySelector(".write").hidden = e("unshare").hidden = !m.share; e("write").checked = !!m.share?.write;
+    shares(c, m.folders, SAYS_OF, (x) => act("update", m.id, x));
     c.querySelector(".installing").hidden = !m.installing; c.querySelector(".blank").hidden = !m.blank || m.installing;
     e("back").replaceChildren(option("", "Go back to…"), ...m.dates.map((d) => option(String(d.at), d.text))); e("back").hidden = !m.dates.length;
     for (const x of c.querySelectorAll("input, select, button")) x.disabled = busy;
@@ -103,7 +101,8 @@
     $("ready").hidden = v.machines.some((m) => m.ready);
     $("renew").hidden = v.desktop !== "old" || !v.machines.some((m) => m.ready);
     const found = [...v.damaged.map((id) => [id, "A machine cannot be read", "Its files are still there."]),
-      ...v.spare.map((s) => [s.id, `“${s.name}” has files that are not used`, "Perhaps from a step that was cut short. Delete them in Finder if the machine is as you expect."])];
+      ...v.spare.map((s) => [s.id, `“${s.name}” has files that are not used`, "Perhaps from a step that was cut short. Delete them in Finder if the machine is as you expect."]),
+      ...v.left.map((s) => [s.id, `Files from “${s.name}” did not get to your folder`, "HangarDive tries again at its next start. You can also take them from here."])];
     $("damaged").hidden = !found.length;
     $("damaged").replaceChildren(...found.map(([id, title, more]) => {
       const row = document.createElement("div"), text = document.createElement("span"), about = document.createElement("small"), show = document.createElement("button");

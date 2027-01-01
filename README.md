@@ -48,7 +48,7 @@ Agents that click through your own desktop use your screen, your mouse and every
 - **Browser.** Every job gets a fresh machine with nothing but a browser, and it is deleted afterwards. The quickest way for websites.
 - **Desktop.** The agent sees the screen of a machine and uses its mouse and keyboard, as you would. So it can operate software that has no interface for agents. Take the ready Linux desktop with one click, or set up a machine of your own and install what you need. It starts from the same state for every job, or keeps everything, as you like.
 
-The agent itself runs outside the machine. It has no access to your clipboard or your open programs, it never moves your mouse, and of your files it reaches only a folder you share with a machine.
+The agent itself runs outside the machine. It has no access to your clipboard or your open programs, it never moves your mouse, and of your files it reaches only those you give it and folders you share.
 
 ## You decide
 
@@ -91,7 +91,7 @@ The desktop is young. Small jobs in a text editor go well, long ones in a spread
 
 **What leaves my Mac?** Your job, its steps so far and what the agent sees, as text and pictures, go to the model providers you chose. In the browser, IBANs and card numbers the app recognises in the text of a page are replaced first, unless you switch that off. The app names them before each job. Of a model at an address on your Mac it cannot see whether something there passes it on. Once a day it asks GitHub for a new version, which you can switch off. There is no telemetry and no server of ours in between. See [Security](docs/security.md#what-you-have-to-trust).
 
-**Why a virtual machine and not just a browser profile?** Because the wall is then outside of what the agent and a web page can touch: no shared clipboard, no files but a folder you share with a machine, and a network that is decided on your Mac.
+**Why a virtual machine and not just a browser profile?** Because the wall is then outside of what the agent and a web page can touch: no shared clipboard, no files but those you give it and folders you share, and a network that is decided on your Mac.
 
 **Does it need my passwords?** No. If a job needs a login, you can release one from 1Password or the Keychain, or take over and sign in yourself.
 

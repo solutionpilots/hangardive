@@ -73,7 +73,7 @@ test("a new machine copies the chosen file, never changes it, and starts with sa
   const { folder, image, store } = setup();
   chmodSync(image, 0o400); const before = statSync(image).mtimeMs;
   const m = await store.create("  Work  ", { image });
-  assert.deepEqual([m.name, m.kind, m.os, m.after, m.network, m.share, m.ready, m.installing], ["Work", "own", "linux", "reset", "off", null, false, false]);
+  assert.deepEqual([m.name, m.kind, m.os, m.after, m.network, m.folders, m.ready, m.installing], ["Work", "own", "linux", "reset", "off", [], false, false]);
   assert.deepEqual([m.memoryMb, m.width, m.height, m.points], [4096, 1280, 800, []]);
   assert.equal(statSync(current(folder, m.id)).mode & 0o777, 0o600);
   assert.equal(statSync(image).mtimeMs, before); assert.equal(statSync(image).mode & 0o777, 0o400);
@@ -157,7 +157,7 @@ test("reset: every job works in a clone, several at once, and nothing stays", as
   const m = await store.create("Work", { image });
   const one = (await store.lease(m.id)).start(start), a = last(), two = (await store.lease(m.id)).start(start), b = last();
   assert.notEqual(a.o.disk, b.o.disk); assert.ok(a.o.disk.startsWith(join(folder, ".jobs/")));
-  assert.deepEqual([a.o.cpus, a.o.memoryMb, a.o.width, a.o.height, a.o.net, a.o.share, a.o.interactive, a.o.show], [Math.min(2, a.o.cpus), 4096, 1280, 800, false, null, undefined, undefined]);
+  assert.deepEqual([a.o.cpus, a.o.memoryMb, a.o.width, a.o.height, a.o.net, a.o.folders, a.o.interactive, a.o.show], [Math.min(2, a.o.cpus), 4096, 1280, 800, false, [], undefined, undefined]);
   assert.equal(store.get(m.id).used, "job"); assert.throws(() => store.update(m.id, { cpus: 1 }), /in use/); await assert.rejects(store.remove(m.id), /in use/);
   await one.input([{ t: "text", text: "from the job" }]); assert.ok(readFileSync(a.o.disk).includes("from the job"));
   one.end(); two.end(); await Promise.all([one.gone, two.gone]);
@@ -192,7 +192,7 @@ test("keep: a machine that does not shut down is switched off, and that is noted
 test("whether a job can have a machine now: a copy always, the original only one at a time, or once its job makes room", async () => {
   const { folder, files, image, store } = setup(), m = await store.create("Work", { image });
   const copy = await store.lease(m.id); assert.equal(store.hinders(m.id), null); copy.drop(); const shared = join(files, "shared"); mkdirSync(shared);
-  store.update(m.id, { after: "keep", share: { path: shared, write: false } }); assert.equal(store.hinders(m.id), null); const own = await store.lease(m.id);
+  store.update(m.id, { after: "keep", share: shared }); store.update(m.id, { folder: { path: realpathSync(shared), use: "read" } }); assert.equal(store.hinders(m.id), null); const own = await store.lease(m.id);
   assert.deepEqual(store.hinders(m.id), { busy: true, why: "A job is using this machine." }); await assert.rejects(store.lease(m.id), /A job is using this machine/); assert.equal(store.hinders(m.id, true), null);
   renameSync(shared, `${shared}-gone`); const no = store.hinders(m.id)!; assert.equal(no.busy, false); await assert.rejects(store.lease(m.id), (e: Error) => e.message === no.why); renameSync(`${shared}-gone`, shared);
   own.drop(); assert.equal(store.hinders(m.id), null);
@@ -213,7 +213,7 @@ test("set up: the original in a window, a restore point before each, network onl
   assert.deepEqual([o.disk, o.interactive, o.show, o.net, o.title], [current(folder, m.id), true, true, { mode: "internet", only: [] }, "Work"]);
   assert.equal(store.get(m.id).used, "setup");
   await assert.rejects(store.lease(m.id), /being set up/); await assert.rejects(store.setUp(m.id, false, start), /being set up/); assert.match(store.hinders(m.id)!.why, /being set up/); assert.equal(store.hinders(m.id)!.busy, true);
-  last().finish("shutdown"); assert.deepEqual(await done, { clean: true, why: "shutdown", point: store.get(m.id).points[0] });
+  last().finish("shutdown"); assert.deepEqual(await done, { clean: true, why: "shutdown", point: store.get(m.id).points[0], told: [] });
   assert.equal(store.get(m.id).used, ""); assert.equal(store.get(m.id).network, "off", "the window's network is not the machine's");
   const stopped = await setUp(store, m.id, "x", "the machine stopped");
   assert.deepEqual([stopped.clean, stopped.why, stopped.point], [false, "the machine stopped", store.get(m.id).points[0]]);
@@ -278,11 +278,11 @@ test("settings are checked; a shared folder can never hold the app's own files",
   const { data, files, image, store } = setup();
   const m = await store.create("Work", { image });
   for (const bad of [{ cpus: 0 }, { cpus: 1000 }, { memoryMb: 100 }, { width: 100 }, { height: 1.5 }, { network: "lan" }, { after: "drop" }]) assert.throws(() => store.update(m.id, bad as any));
-  for (const path of [data, join(data, "machines"), join(data, "machines", m.id), "/", tmpdir(), "relative", image]) assert.throws(() => store.update(m.id, { share: { path, write: true } }), /folder/i);
-  const shared = store.update(m.id, { share: { path: files, write: false } }).share!;
-  assert.equal(shared.write, false); (await store.lease(m.id)).start(start); assert.deepEqual(last().o.share, shared); last().end();
-  assert.equal(store.hinders(m.id), null); renameSync(files, `${files}-gone`); await assert.rejects(store.lease(m.id), /shared folder is not there/); assert.match(store.hinders(m.id)!.why, /shared folder is not there/); assert.equal(store.hinders(m.id)!.busy, false);
-  assert.equal(store.update(m.id, { share: null }).share, null);
+  for (const path of [data, join(data, "machines"), join(data, "machines", m.id), "/", tmpdir(), "relative", image]) assert.throws(() => store.update(m.id, { share: path }), /folder/i);
+  store.update(m.id, { share: files }); const path = realpathSync(files), [shared] = store.update(m.id, { folder: { path, use: "read" } }).folders;
+  assert.deepEqual(shared, { path, is: statSync(files).ino, use: "read" }); (await store.lease(m.id)).start(start); assert.deepEqual(last().o.folders, [{ name: "", path, write: false }]); last().end();
+  assert.equal(store.hinders(m.id), null); renameSync(files, `${files}-gone`); await assert.rejects(store.lease(m.id), /The folder “.*” is not there/); assert.match(store.hinders(m.id)!.why, /is not there/); assert.equal(store.hinders(m.id)!.busy, false);
+  assert.deepEqual(store.update(m.id, { folder: { path, drop: true } }).folders, []);
   assert.equal(store.update(m.id, { name: "Other", id: "x", kind: "browser", ready: true } as any).id, m.id); assert.deepEqual([store.get(m.id).name, store.get(m.id).kind, store.get(m.id).ready], ["Other", "own", false]);
 });
 
@@ -483,19 +483,19 @@ test("a shared folder stays the very one that was chosen, and never holds the ap
   const app = join(files, "app"), out = join(files, "out"); mkdirSync(join(app, "bin"), { recursive: true }); mkdirSync(out);
   const store = new Machines(join(data, "machines"), { trash: async () => {}, own: [app] });
   const m = await store.create("Work", { image });
-  const refused = (path: string) => assert.throws(() => store.update(m.id, { share: { path, write: true } }), /own files|Choose a folder/, path);
+  const refused = (path: string) => assert.throws(() => store.update(m.id, { share: path }), /own files|Choose a folder/, path);
   for (const path of [app, join(app, "bin"), files]) refused(path);
   // Other spellings of the same folders.
   for (const path of [`/System/Volumes/Data${realpathSync(data)}`, realpathSync(app).replace(/app$/, "APP")]) if (existsSync(path)) refused(path);
-  store.update(m.id, { share: { path: out, write: false } });
-  assert.equal(store.update(m.id, { share: { write: true } }).share!.write, true);
+  store.update(m.id, { share: out }); const path = realpathSync(out);
+  assert.equal(store.update(m.id, { folder: { path, use: "both" } }).folders[0]!.use, "both");
   renameSync(out, `${out}-old`); symlinkSync(data, out);
   await assert.rejects(store.lease(m.id), /own files/);
   rmSync(out); mkdirSync(out);
   await assert.rejects(store.lease(m.id), /not the one you chose/);
-  assert.throws(() => store.update(m.id, { share: { write: false } }), /not the one you chose/);
+  assert.throws(() => store.update(m.id, { folder: { path, use: "read" } }), /not the one you chose/);
   // Also right before the start, after the copy was made.
-  store.update(m.id, { share: { path: `${out}-old`, write: true } });
+  store.update(m.id, { folder: { path, drop: true } }); store.update(m.id, { share: `${out}-old` }); store.update(m.id, { folder: { path: `${path}-old`, use: "both" } });
   const lease = await store.lease(m.id);
   renameSync(`${out}-old`, `${out}-moved`); symlinkSync(app, `${out}-old`);
   assert.throws(() => lease.start(start), /own files/); assert.equal(store.get(m.id).used, "");
@@ -518,11 +518,11 @@ test("what is in machine.json is checked like any input, and a name is only ever
   const { folder, image, store } = setup();
   const m = await store.create("--net", { image }), file = join(folder, m.id, "machine.json");
   (await store.lease(m.id)).start(start); assert.deepEqual([last().o.title, last().o.net], ["--net", false]); last().end();
-  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), cpus: "--net", network: "Web", after: "x", share: { path: folder, write: "yes" }, others: "yes" }));
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), cpus: "--net", network: "Web", after: "x", folders: undefined, share: { path: folder, write: "yes" }, shareIs: 7, others: "yes" }));
   const x = store.get(m.id);
-  assert.deepEqual([x.cpus, x.network, x.after, x.others, x.share!.write], [store.get(m.id).cpus, "off", "reset", false, false]); assert.equal(typeof x.cpus, "number");
+  assert.deepEqual([x.cpus, x.network, x.after, x.others, x.folders[0]!.use], [store.get(m.id).cpus, "off", "reset", false, "read"]); assert.equal(typeof x.cpus, "number");
   await assert.rejects(store.lease(m.id), /own files/);
-  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), share: null, state: "state-/../../x" }));
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), folders: [], state: "state-/../../x" }));
   assert.throws(() => store.get(m.id), /damaged/);
 });
 
@@ -675,7 +675,7 @@ test("a job that starts while the image is replaced gets both files from the sam
 
 test("folders of macOS are never shared, a locked image can be used, and a damaged machine is named", async () => {
   const x = setup(), m = await x.store.create("A", { image: x.image });
-  for (const path of ["/System", "/System/Volumes/Data", "/system/Library"]) assert.throws(() => x.store.update(m.id, { share: { path, write: true } }), /cannot be shared/);
+  for (const path of ["/System", "/System/Volumes/Data", "/system/Library"]) assert.throws(() => x.store.update(m.id, { share: path }), /cannot be shared/);
   execFileSync("/usr/bin/chflags", ["uchg", x.image]);
   try { const b = await x.store.create("B", { image: x.image }); await x.store.remove(b.id); } finally { execFileSync("/usr/bin/chflags", ["nouchg", x.image]); }
   assert.deepEqual(readdirSync(x.folder).filter((f) => f.startsWith(".new")), []);

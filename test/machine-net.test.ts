@@ -21,7 +21,7 @@ const key = (key: string, down: boolean): HostInput => ({ t: "key", key, down })
 async function guest(mode: Mode, targets: string[], use: (sh: (script: string, seconds?: number) => Promise<string>, seen: string[]) => Promise<void>) {
   const dir = mkdtempSync(join(tmpdir(), "net-")), disk = join(dir, "disk.raw"), share = join(dir, "share"), seen: string[] = []; mkdirSync(share, { mode: 0o700 });
   for (const x of ["", ".efi"]) execFileSync("/bin/cp", ["-c", image + x, disk + x]);
-  const m = startMachine({ root, bin: join(root, ".build/release"), work: dir }, { disk, cpus: 4, memoryMb: 4096, width: 1280, height: 800, share: { path: share, write: true }, net: { mode, only: targets.map(readTarget) }, seen: (w, ok) => seen.push(`${w} ${ok ? "yes" : "no"}`) });
+  const m = startMachine({ root, bin: join(root, ".build/release"), work: dir }, { disk, cpus: 4, memoryMb: 4096, width: 1280, height: 800, folders: [{ name: "", path: share, write: true }], net: { mode, only: targets.map(readTarget) }, seen: (w, ok) => seen.push(`${w} ${ok ? "yes" : "no"}`) });
   try {
     writeFileSync(join(share, "loop.sh"), 'cd /home/user/Shared; echo up > up\nwhile :; do for f in *.cmd; do [ -f "$f" ] || continue; b="${f%.cmd}"; mv "$f" "$b.run"; sh "$b.run" > "$b.part" 2>&1; mv "$b.part" "$b.out"; done; sleep 0.1; done\n');
     for (let i = 0; i < 30 && !existsSync(join(share, "up")); i++) {

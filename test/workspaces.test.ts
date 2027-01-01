@@ -2,12 +2,12 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { registerHooks } from "node:module";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { Duplex } from "node:stream";
 import { pathToFileURL } from "node:url";
@@ -22,12 +22,12 @@ import { judge } from "../src/core/rules.ts";
 import { granted, jobText, loginsIn, readWorkspace } from "../src/core/workspaces.ts";
 import { test } from "./part.ts";
 
-const db = readTarget("db.example.com:443"), whole = { id: "a", name: "Accounting", browser: { mode: "only", only: [db] }, mode: "all", words: ["falcon"], instructions: "Begin at login.example.", logins: { "1": "ask", "2": "alone" }, stay: true, remember: true, hide: false, newSites: true, receivers: ["https://shop.example"], models: null, others: [{ id: "c", agreed: "x", reach: { mode: "only", only: [db] } }] };
+const db = readTarget("db.example.com:443"), whole = { id: "a", name: "Accounting", browser: { mode: "only", only: [db] }, mode: "all", words: ["falcon"], instructions: "Begin at login.example.", logins: { "1": "ask", "2": "alone" }, stay: true, remember: true, hide: false, newSites: true, receivers: ["https://shop.example"], folders: [], models: null, others: [{ id: "c", agreed: "x", reach: { mode: "only", only: [db] } }] };
 
 test("a saved workspace: whole ones stay as they are, unclear parts get narrower", () => {
   assert.deepEqual(readWorkspace(JSON.parse(JSON.stringify(whole))), whole);
   const w = readWorkspace({ id: "a", name: "A", mode: "alll", browser: "all", words: [], models: null, logins: { "1": "always", "2": true }, stay: "yes", remember: 1, hide: 0, others: [{ id: "c" }, 7] });
-  assert.deepEqual(w, { id: "a", name: "A", mode: "ask", browser: { mode: "only", only: [] }, words: [], instructions: "", logins: {}, stay: false, remember: false, hide: true, newSites: false, receivers: [], models: null, others: [] });
+  assert.deepEqual(w, { id: "a", name: "A", mode: "ask", browser: { mode: "only", only: [] }, words: [], instructions: "", logins: {}, stay: false, remember: false, hide: true, newSites: false, receivers: [], folders: [], models: null, others: [] });
   assert.equal(readWorkspace({ id: "a", name: "A", words: [], models: null }).mode, "ask");
   for (const x of [null, 7, {}, { ...whole, id: "../x" }, { ...whole, name: "" }, { ...whole, name: "Browser" }, { ...whole, words: undefined }, { ...whole, words: ["a", 7] }, { ...whole, id: "default" }, { ...whole, instructions: "x".repeat(2001) }]) assert.throws(() => readWorkspace(x));
 });
@@ -50,8 +50,8 @@ test("a browser choice that is missing or unreadable is damage; files of 0.1 and
 });
 test("the settings file: workspaces are read one by one, damage makes all of them ask, older files have none", () => {
   const read = (more: object, cut = 0) => { const t = JSON.stringify({ settings: DEFAULTS, keys: {}, more: { browser: { mode: "internet", only: [] }, logins: [], words: [], clients: [], token: "", mode: "usual", released: [], ...more } }); return readSaved(t.slice(0, t.length - cut)); };
-  const old = read({}); assert.deepEqual([old.lost, old.more.spaces, old.more.base, old.more.links], [[], [], { instructions: "", stay: false, remember: false, hide: true, newSites: false, receivers: [] }, []]);
-  const good = read({ spaces: [whole], base: { instructions: "Hello", stay: true, remember: true, hide: false, newSites: true, receivers: ["https://a.example:8443"] } }); assert.deepEqual([good.lost, good.more.spaces, good.more.base], [[], [whole], { instructions: "Hello", stay: true, remember: true, hide: false, newSites: true, receivers: ["https://a.example:8443"] }]);
+  const old = read({}); assert.deepEqual([old.lost, old.more.spaces, old.more.base, old.more.links], [[], [], { instructions: "", stay: false, remember: false, hide: true, newSites: false, receivers: [], folders: [] }, []]);
+  const good = read({ spaces: [whole], base: { instructions: "Hello", stay: true, remember: true, hide: false, newSites: true, receivers: ["https://a.example:8443"] } }); assert.deepEqual([good.lost, good.more.spaces, good.more.base], [[], [whole], { instructions: "Hello", stay: true, remember: true, hide: false, newSites: true, receivers: ["https://a.example:8443"], folders: [] }]);
   // Version 0.3 knows nothing of hiding numbers. That is no damage, and they are hidden.
   const { hide: _, ...before } = whole, first = read({ spaces: [before], base: { instructions: "", stay: false, remember: false } }); assert.deepEqual([first.lost, first.more.spaces[0].hide, first.more.base.hide], [[], true, true]);
   const bad = read({ base: { instructions: "", stay: false, remember: false }, spaces: [{ id: 7 }, whole] }); assert.deepEqual([bad.lost, bad.more.spaces.map((w) => [w.name, w.mode]), bad.more.mode], [["workspaces"], [["Accounting", "ask"]], "ask"]);
@@ -281,6 +281,12 @@ test("models that changed while the last job makes room: the next one does not s
     // More for such a machine, taken back before the person confirmed.
     await set({ network: "off" }); await late(() => set({ network: "internet" }), () => set({ network: "off" })); assert.equal(spec().network, "off"); await set({ mode: "usual" });
   });
+  await t.test("a folder for a machine that other programs may use, too: they get it only if the person says so", async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "in-"))), spec = () => JSON.parse(readFileSync(at("machines", "m", "machine.json"), "utf8")), set = async (x: object) => assert.equal((await settings("settings:machine-update", "m", x)).error, undefined); t.after(() => rmSync(dir, { recursive: true, force: true })); g.electron.dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
+    const share = async (press: number) => { const n = dialogs.length, on = settings("settings:machine-share", "m"); await until(() => dialogs.length > n); assert.match(dialogs[n].message, /other programs still hand over jobs/); assert.ok(dialogs[n].detail.includes(basename(dir))); dialogs[n].press(press); await soon(on); return [spec().folders.length, spec().others]; };
+    assert.deepEqual(await share(2), [0, true]); assert.deepEqual(await share(0), [1, false]); await set({ folder: { path: dir, drop: true } }); await set({ others: true }); assert.deepEqual(await share(1), [1, true]);
+    const n = dialogs.length; await soon(set({ folder: { path: dir, drop: true } })); assert.equal(dialogs.length, n, "less asks nothing"); assert.deepEqual(spec().folders, []);
+  });
   await job("First"); assert.equal(jobs().length, 1);
   const second = job("Second").then(() => "started", (e: Error) => e.message); await until(() => jobs()[0].stopping); await settings("settings:remove", "other"); jobs()[0].leave(); assert.match(await second, /Choose both models/); assert.equal(jobs().length, 1);
   await until(() => existsSync(at("mcp", "app.sock"))); const s = connect(at("mcp", "app.sock")), lines = createInterface({ input: s })[Symbol.asyncIterator](); t.after(() => s.destroy());
@@ -448,6 +454,26 @@ test("an open dialog holds up no other change; what changed meanwhile is asked a
   // Switched off while the sensor still waits: it stays off.
   await s.call("space-update", "", { stay: false }); touch(null); const seen = readFileSync(at("asked"), "utf8").length, on = s.call("space-update", "", { stay: true }); await until(() => readFileSync(at("asked"), "utf8").length > seen);
   await soon(s.call("space-update", "", { stay: false })); touch(true); await soon(on); assert.equal(onDisk().base.stay, false);
+});
+test("folders: only the dialog of the Mac names one, more of a folder asks again, and programs need a new yes", async () => {
+  const web = { mode: "internet" as const, only: [] }, who = { name: "Tester", id: "" }, inbox = at("Inbox"), other = at("Other"); for (const d of [inbox, other]) mkdirSync(d, { recursive: true }); const real = realpathSync(inbox);
+  plant({ clients: [{ name: "Tester", agreed: "x", reach: web }], base: { instructions: "", stay: false, remember: false } }, { mode: "all" }); const s = await launch(); s.loadSettings(); s.open(); touch(true); let chosen = ""; g.electron.dialog.showOpenDialog = async () => ({ canceled: !chosen, filePaths: chosen ? [chosen] : [] });
+  // The app's data are where the test's folders are, so those are outside of it here.
+  const place = s.ownPlaces({ root: "/x", bin: "/x", work: "/x" } as any); assert.ok(place.includes(files)); chosen = inbox; await assert.rejects(s.call("space-share", ""), /own files/);
+  const outside = realpathSync(mkdtempSync(join(tmpdir(), "in-"))), second = realpathSync(mkdtempSync(join(tmpdir(), "in-"))); process.on("exit", () => { for (const d of [outside, second]) rmSync(d, { recursive: true, force: true }); });
+  for (const bad of [null, { path: outside, use: "both" }, { path: "/", use: "read" }, {}, "x"]) await s.call("space-update", "", { folder: bad }).catch(() => {}); await s.call("space-update", "", { folders: [{ path: "/", is: 2, use: "both" }] }); assert.deepEqual(onDisk().base.folders, [], "a window cannot name a folder");
+  assert.equal(s.isAllowed(who, "x"), true); assert.equal(s.target(""), undefined); assert.equal(s.extra().shelves, undefined);
+  chosen = outside; const shown = await s.call("space-share", ""); assert.deepEqual(shown.base.folders.map((f: any) => [f.path, f.use, "is" in f]), [[outside, "write", false]]); assert.equal(onDisk().base.folders[0].is, statSync(outside).ino);
+  assert.equal(s.isAllowed(who, "x"), false, "the program was let in before this folder"); await s.allowClient(who, "x", web, s.spaceOf("")!.folders); assert.equal(s.isAllowed(who, "x"), true);
+  await s.call("space-update", "", { folder: { path: outside, use: "read" } }); assert.equal(s.isAllowed(who, "x"), false); assert.deepEqual(await s.extra().shelves!.names(), [basename(outside)]);
+  await s.call("space-update", "", { folder: { path: outside, use: "both", downloads: true } }); const to = s.target("")!; assert.equal(to.folder, outside); await to.still(); await s.allowClient(who, "x", web, s.spaceOf("")!.folders);
+  await s.call("space-update", "", { folder: { path: outside, use: "read" } }); assert.equal(s.isAllowed(who, "x"), true, "less than agreed to needs no new yes"); await assert.rejects(to.still(), /closed this folder/); assert.equal(s.target(""), undefined);
+  await s.call("space-update", "", { folder: { path: outside, drop: true } }); assert.deepEqual(onDisk().base.folders, []);
+  // Everything allowed in the workspace: a folder asks once more, names it, and without a yes nothing is opened.
+  chosen = second; let n = dialogs.length, add = s.call("space-share", "a"); await until(() => dialogs.length > n); assert.ok(dialogs[n].detail.includes(basename(second)), dialogs[n].detail); dialogs[n].press(1); await soon(add); assert.deepEqual(onDisk().spaces[0].folders, []);
+  n = dialogs.length; add = s.call("space-share", "a"); await until(() => dialogs.length > n); dialogs[n].press(0); await soon(add); assert.deepEqual(onDisk().spaces[0].folders.map((f: any) => f.path), [second]);
+  n = dialogs.length; add = s.call("space-update", "a", { folder: { path: second, use: "both" } }); await until(() => dialogs.length > n); dialogs[n].press(1); await soon(add); assert.equal(onDisk().spaces[0].folders[0].use, "write"); assert.ok(real);
+  chosen = ""; await s.call("space-share", "a"); assert.equal(onDisk().spaces[0].folders.length, 1); assert.deepEqual(onDisk().base.folders, [], "Default sees nothing of it");
 });
 test("everything allowed for a program: taken back, removed or let in anew while the person is asked, it does not come back", async () => {
   const web = { mode: "internet" as const, only: [] }, who = { name: "Tester", id: "" }; plant({ clients: [{ name: "Tester", agreed: "x", reach: web }, { name: "Other", agreed: "x", reach: web }] }); const s = await launch(); s.loadSettings(); s.open();

@@ -20,7 +20,7 @@ import { BOTH, Bridge, Denied, mayAdd, type Caller } from "./bridge.ts";
 import { Queue, wordsOf, type Waiting } from "./queue.ts";
 import type { Check } from "../mcp/tools.ts";
 import { granted, jobText, type Workspace } from "../core/workspaces.ts";
-import { accountOf, allOf, allowClient, allowIn, answerOffer, autoUpdate, choices, computerChannels, chooseRole, extra, isAllowed, keyless, known, lock, lookForModels, keepPage, keepsPage, machineChannels, mayAll, offer, openSettings, panelWanted, poses, priced, spaceNamed, spaceOf, spacesShown, settingsWindow, tellSettings, unasked, unlock, modelFor, rolesChosen, rolesForJob, settingsChannels, startSettings, updateChannels, addRefused, offers, voiceChannels, voiceDeps, voiceWhere } from "./settings.ts";
+import { accountOf, allOf, allowClient, allowIn, answerOffer, autoUpdate, choices, computerChannels, chooseRole, extra, isAllowed, keyless, known, lock, lookForModels, keepPage, keepsPage, machineChannels, mayAll, offer, openSettings, panelWanted, poses, priced, spaceNamed, spaceOf, target, spacesShown, settingsWindow, tellSettings, unasked, unlock, modelFor, rolesChosen, rolesForJob, settingsChannels, startSettings, updateChannels, addRefused, offers, voiceChannels, voiceDeps, voiceWhere } from "./settings.ts";
 import { refuseMedia, Voice } from "../core/voice.ts";
 import { macVoice, recogniser } from "../platform/voice-mac.ts";
 import { LOCAL_MODELS, localModels, SpeechStore } from "../core/speech-model.ts";
@@ -30,10 +30,12 @@ import { jobList, newest, type Crypt, type Listed, type Origin } from "./history
 import { activityFile } from "./activity.ts";
 import { openActivity, startActivity, tellActivity } from "./activity-window.ts";
 import { fileStore } from "./files.ts";
+import { delivery } from "./outbox.ts";
 import { attachments, type Attach } from "./attach.ts";
 import { quarantine } from "../platform/quarantine.ts";
-import { risky, safeName, type Attached, type JobFile } from "../core/files.ts";
-import { savedLine } from "../core/log.ts";
+import { MOST_INTO, risky, safeName, type Attached, type JobFile } from "../core/files.ts";
+import { savedLine, type Placed } from "../core/log.ts";
+import { addsTo, forAgent } from "../core/folders.ts";
 import { openReport, startReport } from "./report.ts";
 import { templateList } from "./templates.ts";
 import { scheduler, type Doors } from "./schedules.ts";
@@ -69,7 +71,7 @@ const linked = new WeakMap<Work, { id: string; name: string; local: boolean }>()
 const within = new WeakMap<Work, Workspace>();
 /** The two models of a job, as they are chosen right now. */
 const chose = new WeakMap<Work, { roles: Roles }>();
-const where = (j: Work) => { const m = on.get(j), c = linked.get(j); return c ? { name: c.name, keep: true, trouble: "" as const, real: c.local ? "local" as const : "open" as const } : m && { name: m.name, keep: m.keep, trouble: m.trouble() }; };
+const where = (j: Work) => { const m = on.get(j), c = linked.get(j); return c ? { name: c.name, keep: true, trouble: "" as const, real: c.local ? "local" as const : "open" as const } : m && { name: m.name, keep: m.keep, trouble: m.trouble(), adds: addsTo(m.spec.folders) }; };
 /** Unclear jobs the person has looked at since the app started. */
 const seen = new Set<string>();
 const shown = () => (job ? { ...job.state, ...(seen.has(job.state.id) ? { checked: true } : {}), machine: where(job), space: spaceName(job), queued: fromQueue.has(job), offers: offered(job), missing: missingIn(job.state) } : null);
@@ -383,9 +385,10 @@ async function remove(id: unknown) {
   });
   tellActivity(true); tidy(); tellPast(); changed();
 }
-async function savedFile(id: unknown, file: string) {
+/** `to`: the app itself has put it there. */
+async function savedFile(id: unknown, file: string, to?: Placed) {
   let running: Promise<boolean> | undefined;
-  if (job?.state.id === id) { job!.savedFile(file); running = keepRunning(job!); } else past = past.map((p) => (p.id === id ? { ...p, files: p.files?.map((f) => (f.id === file ? { ...f, saved: true } : f)), ...(p.log ? { log: [...p.log, savedLine(p.files?.find((f) => f.id === file)?.name)] } : {}) } : p));
+  if (job?.state.id === id) { job!.savedFile(file, to); running = keepRunning(job!); } else past = past.map((p) => (p.id === id ? { ...p, files: p.files?.map((f) => (f.id === file ? { ...f, saved: true, ...to } : f)), ...(p.log ? { log: [...p.log, savedLine(p.files?.find((f) => f.id === file)?.name, to)] } : {}) } : p));
   tellPast();
   // First the entry, then the file: if the app ends in between, the list still says what is true.
   const kept = await running, list = await onDisk(); if (list && (kept || list.some((j) => j.id === id))) void files().drop(file);
@@ -479,8 +482,9 @@ function full(client: Caller): string {
 function start(title: string, plan: Planner, second: Judge | null = null, online = false, client = "", mode: Mode = "usual", space = spaceOf("")!, unattended = false, held?: Attached[], connected = false): Work {
   free(); const missing = noImage(); if (missing) throw new Error(missing);
   const dial = dialFor(space.browser);                      // as it is now, for the whole job
+  const to = target(space.id, space);
   return begin(() => {
-    const made: Job = new Job(title, () => startVm(place, online ? new Relay((h, ok, port) => made.contacted(ok ? h : `${h.includes(":") ? `[${h}]` : h}:${port}`, ok), dial) : undefined), plan, undefined, unattended ? 2 * ANSWER : undefined, second, online, { ...extra(space.id, space), client, connected, mode, linger: unattended ? 0 : linger(), noAll: unattended, still: expire, keepStep: () => keepRunning(made), files: files(), ...(held?.length ? { attached: attached().of(held) } : {}) }); within.set(made, space);
+    const made: Job = new Job(title, () => startVm(place, online ? new Relay((h, ok, port) => made.contacted(ok ? h : `${h.includes(":") ? `[${h}]` : h}:${port}`, ok), dial) : undefined), plan, undefined, unattended ? 2 * ANSWER : undefined, second, online, { ...extra(space.id, space), client, connected, mode, linger: unattended ? 0 : linger(), noAll: unattended, still: expire, keepStep: () => keepRunning(made), files: to ? files().passing : files(), ...(to ? { most: MOST_INTO, into: { name: to.name, put: (f, may) => files().save(f.id, to.folder, f.name, f.size, async () => { may(); await to.still(); may(); }), done: (file, at) => void savedFile(made.state.id, file, at) } } : {}), ...(held?.length ? { attached: attached().of(held) } : {}) }); within.set(made, space);
     // A frozen VM is rare and hard to provoke. Its kernel's last words are kept; pages are never in there.
     made.on("frozen", () => { try { copyFileSync(join(place.work, "console.log"), join(place.work, `frozen-${Date.now()}.log`)); } catch { /* no log */ } });
     return made;
@@ -709,7 +713,7 @@ function scheduleChannels() {
     const values = Object.fromEntries(Object.entries(x?.values ?? {}).map(([k, v]) => [k, String(v)])), p = await prepareTemplate(x?.template, values);
     if (p.machine) throw new Error(BROWSER_ONLY);
     const w = spaceOf(p.space)!, { logins } = unasked(p.space), entry = { id: typeof x?.id === "string" && x.id ? x.id : undefined, template: p.tpl.t.id, title: p.tpl.t.name, values, day, time };
-    const text = [`Every ${DAYS[day]} at ${time}, while HangarDive is open and the Mac is awake. A time that is missed is skipped.`, seenBy(p, atMost(p.tpl.asks.mode)), web(w.browser, w.stay),
+    const text = [`Every ${DAYS[day]} at ${time}, while HangarDive is open and the Mac is awake. A time that is missed is skipped.`, seenBy(p, atMost(p.tpl.asks.mode)), web(w.browser, w.stay, false, w.folders),
       aboutCost(p.roles, p.space),
       logins.length ? `It signs in without asking: ${logins.map((l) => `${l.name} (${l.sites.map((s) => new URL(s).host).join(", ")})`).join(", ")}.` : "",
       "A run that needs you waits 24 hours for your answer, then ends."].filter(Boolean).join(" ");
@@ -758,7 +762,7 @@ function startWords(what: string, roles: Roles, by: Caller | null, at_: Workspac
     const { lease, parts, spec, stop } = desktop;
     let machine: Machine | undefined, refused = false, got: Lease | undefined; void lease.then((l) => { got = l; }, () => {});
     const run: Start = (o) => desktop.start({ ...o, seen: (target, ok) => { refused ||= !ok; now?.contacted(target, ok); } });
-    try { now = begin(() => { const made = new parts.DesktopJob(what, () => (machine = later(lease.then((l) => { if (stop.signal.aborted) { l.drop(); throw new Error("stopped"); } return l.start(run); }), () => stop.abort())), parts.loopWith(() => counts("acts"), () => limits(spec.network, refused)), undefined, undefined, second, () => parts.startReader(place), { words: extra().words, calls: extra().calls, money: extra().money, client, connected: !!by?.id, mode, linger: linger(), keepStep: () => keepRunning(made) }); on.set(made, { spec, name: spec.name, keep: spec.after === "keep", trouble: () => got?.trouble() ?? "" }); return made; }); }
+    try { now = begin(() => { const made = new parts.DesktopJob(what, () => (machine = later(lease.then((l) => { if (stop.signal.aborted) { l.drop(); throw new Error("stopped"); } return l.start(run, { hold: files().passing, begins: () => now?.jot("control", "The machine is closed. Bringing its new files to your folders"), done: (d) => { if (!now) return false; now.delivered(d); return keepRunning(now); } }); }), () => stop.abort())), parts.loopWith(() => counts("acts"), () => [limits(spec.network, refused), forAgent(spec.folders)].filter(Boolean).join("\n")), undefined, undefined, second, () => parts.startReader(place), { words: extra().words, calls: extra().calls, money: extra().money, client, connected: !!by?.id, mode, linger: linger(), keepStep: () => keepRunning(made) }); on.set(made, { spec, name: spec.name, keep: spec.after === "keep", trouble: () => got?.trouble() ?? "" }); return made; }); }
     catch (e) { machine?.end(); stop.abort(); void lease.then((l) => l.drop(), () => {}); throw e; }
     dropped = now.finished.then(() => lease.then((l) => l.drop(), () => {})).then(keepList);                // a job that never started its machine. Then whether the copy is gone is written down
   } else now = start(what, plan, second, !process.env.HANGARDIVE_TEST_PAGE, client, tpl?.schedule ? atMost(mode) : mode, space, !!tpl?.schedule, held, !!by?.id);      // nobody is there: never "Everything allowed"
@@ -792,10 +796,10 @@ async function permitted(who: Caller, id: string, gone: AbortSignal): Promise<st
   if (gone.aborted) return null;
   if (yet()) return agreed;
   asking = (async () => {
-    const reach = at.browser, then = `${web(reach, at.stay)} ${sees(roles.acts, roles.checks)}`;
+    const reach = at.browser, folders = at.folders, then = `${web(reach, at.stay, false, folders)} ${sees(roles.acts, roles.checks)}`;
     const yes = id ? await askProgram(`Let “${client}” hand over jobs in “${at.name}”?`, `The jobs then use the settings and logins of this workspace. ${at.mode === "all" && allOf(who) ? "It runs them without asking you, because you allowed everything here and for this program. Only logins set to ask still ask." : "Approvals stay with you."}\n\n${then}`, gone)
       : await askProgram(`Let “${client}” hand over jobs?`, `It can start and stop jobs in the browser, and on a machine or in another workspace only if you allow that there. It can add instructions and read the results. Approvals stay with you.\n\n${then}`, gone);
-    if (yes) await (id ? allowIn(id, who, agreed, reach) : allowClient(who, agreed, reach));
+    if (yes) await (id ? allowIn(id, who, agreed, reach, folders) : allowClient(who, agreed, reach, folders));
     return yes;
   })();
   try { return (await asking) && yet() ? agreed : null; } finally { asking = null; }
@@ -919,7 +923,7 @@ else {
     void others().load(); startActivity(() => [...(job ? [listed(job)] : []), ...past], others);
     panel = new Panel(place.bin, { drawn: (id) => attention.drawn(id), click: clicked, lost: (id) => { attention.close(id); look(); } }); locked = powerMonitor.getSystemIdleState(3600) === "locked";
     settingsChannels(place, () => { send("models", null); send("machines", null); if (job) send("state", shown()); look(); });
-    desk = machineDesk(place, app.getPath("userData"), { driver, window: () => settingsWindow() ?? win, changed: () => { send("machines", null); send("update", update()); tellSettings("machines"); }, progress: (now) => { send("far", now); tellSettings("far", now); } });
+    desk = machineDesk(place, app.getPath("userData"), { deliver: delivery({ add: (...a) => files().add(...a) }, quarantine, app.getPath("userData")), driver, window: () => settingsWindow() ?? win, changed: () => { send("machines", null); send("update", update()); tellSettings("machines"); }, progress: (now) => { send("far", now); tellSettings("far", now); } });
     machineChannels(desk);
     computers = computerDesk(join(app.getPath("userData"), "computers.json"), {
       crypt: { ready: () => safeStorage.isAsyncEncryptionAvailable(), seal: async (text) => (await safeStorage.encryptStringAsync(text)).toString("base64"), open: async (sealed) => (await safeStorage.decryptStringAsync(Buffer.from(sealed, "base64"))).result },
@@ -1059,7 +1063,7 @@ else {
       const at = job, mode = readMode(m), order = ["ask", "usual", "all"]; if (!at || at.state.id !== id || !busy() || at.state.real || mode === "all" && at.state.noAll) return;      // a real computer always asks, a scheduled job never allows everything
       const mine = ++choice, added = at.state.added.length;
       const machine = on.get(at), now = at.state.mode;
-      const yes = order.indexOf(mode) <= order.indexOf(now) || (mode === "all" ? await allowAll(place, win, "for the rest of this job", machine ? reach(machine.spec) : ((w) => web(w.browser, w.stay, w.newSites))(within.get(at) ?? spaceOf("")!)) : await present(place, "be asked less in this job", AbortSignal.timeout(120000)));
+      const yes = order.indexOf(mode) <= order.indexOf(now) || (mode === "all" ? await allowAll(place, win, "for the rest of this job", machine ? reach(machine.spec) : ((w) => web(w.browser, w.stay, w.newSites, w.folders))(within.get(at) ?? spaceOf("")!)) : await present(place, "be asked less in this job", AbortSignal.timeout(120000)));
       if (yes && mine === choice && job === at && at.state.mode === now && at.state.added.length === added) { answers(); at.setMode(mode); }
     });
     handle("forget", () => job?.forget());

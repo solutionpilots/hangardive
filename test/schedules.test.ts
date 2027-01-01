@@ -74,7 +74,7 @@ test("nothing starts by itself while the app closes or updates, or while an outc
 test("Auto at most, and what a schedule may do changes with anything the person confirmed", () => {
   assert.deepEqual([atMost("all"), atMost("usual"), atMost("ask")], ["usual", "usual", "ask"]);
   const t = { id: "t1", name: "Bills", text: "Get {what}", place: "", placeName: "Browser", acts: { provider: "p", model: "a" }, checks: { provider: "p", model: "b" }, want: "", columns: [] };
-  const w: Workspace = { id: "", name: "Default", browser: { mode: "internet", only: [] }, mode: "usual", words: [], instructions: "", logins: {}, stay: false, remember: false, hide: true, newSites: false, receivers: ["b.example", "a.example"], models: null, others: [] };
+  const w: Workspace = { id: "", name: "Default", browser: { mode: "internet", only: [] }, mode: "usual", words: [], instructions: "", logins: {}, stay: false, remember: false, hide: true, newSites: false, receivers: ["b.example", "a.example"], folders: [], models: null, others: [] };
   const login = { id: "l1", name: "Shop", sites: ["https://a.example"], version: "a" }, base = () => mayDo(t, { what: "x" }, "models", w, [login], ["pay", "buy"]);
   assert.equal(base(), mayDo({ ...t, placeName: "Renamed" }, { what: "x" }, "models", { ...w, mode: "all", receivers: ["a.example", "b.example"], name: "Other" }, [login], ["buy", "pay"]), "nothing that counts is different");
   for (const other of [

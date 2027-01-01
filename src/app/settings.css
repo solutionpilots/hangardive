@@ -33,8 +33,8 @@ section summary::after { content: ""; flex: 0 0 6px; height: 6px; margin-right: 
 section summary:hover { background: var(--hover); } section summary:focus-visible { outline-offset: -3px; border-radius: 12px; } section summary + .row { border-top: 1px solid var(--line); }
 .machine select { flex: 0 1 200px; } .machine input[name=name] { flex-basis: 200px; } .machine :is(input, select):disabled { opacity: .4; }
 .machine small.warn { color: var(--warn); }
-.machine .write { display: flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; } .write input { flex: none; height: auto; margin: 0; accent-color: var(--go); }
-.machine .write small { max-width: 210px; white-space: normal; }
+.folders { border-top: 1px solid var(--line); } .folders + .row { border-top: 1px solid var(--line); } .folders ul { margin: 0; padding: 0; list-style: none; } .folders li { padding-left: 24px; border-top: 1px solid var(--line); } .folders b { font-weight: 500; overflow-wrap: anywhere; } .folders small.warn { color: var(--warn); } .folders li select { flex: 0 0 140px; }
+.folders .aim { display: flex; align-items: center; gap: 6px; font-size: 12px; } .folders .aim[hidden] { display: none; } .aim input { flex: none; height: auto; margin: 0; accent-color: var(--go); }
 #computer-guide { height: auto; font: inherit; } #computers + .add { margin-bottom: 24px; } .machine.computer input[name=name] { flex-basis: 340px; } .computer img { display: block; max-width: 100%; max-height: 320px; margin-top: 8px; border: 1px solid var(--line); border-radius: 6px; } .computer .seen > span { flex: 1; } .computer .seen small { max-width: none; }
 .machine .actions > span { flex: 1; } .machine .actions select { flex-basis: 190px; }
 .targets { border-top: 1px solid var(--line); } .targets ul { margin: 0; padding: 0; list-style: none; } .targets ul:not(:empty) + .row { border-top: 1px solid var(--line); }

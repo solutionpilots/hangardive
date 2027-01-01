@@ -5,20 +5,25 @@
 //   <id>/install.iso       the installation disk, while it is in
 //   <id>/restore/<time>/   a restore point: a state put aside
 //   <id>/lock              who changes the current state right now
+//   .out/<uuid>/           what a machine wrote into the folders it may only add to, until it is in those of the person
 //
 // A state is switched with one rename of machine.json, a restore point appears with one rename of its folder.
 //
 // Tidying up after a crash removes only what the app named as temporary: a lock of nobody, .new-… and .old-…, …part, and copies
-// in .jobs. It does so only for a machine whose current state and disk are there. Everything else stays, and the person is told.
+// in .jobs. What is in .out goes on into the folders of the person. It does so only for a machine whose current state and disk are there. Everything else stays, and the person is told.
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statfsSync, statSync, truncateSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statfsSync, statSync, truncateSync, writeFileSync } from "node:fs";
+import { opendir, rm } from "node:fs/promises";
 import { cpus, totalmem } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
+import type { JobFile, Keep } from "../core/files.ts";
+import { addFolder, changeFolder, labels, readFolders, writes, type Folder } from "../core/folders.ts";
 import type { Machine, MachineOptions } from "../core/machine.ts";
 import { readMode, type Mode } from "../core/rules.ts";
 import { MOST, readTarget, readTargets, type Mode as Net, type Target } from "../core/reach.ts";
 import { checkIso, diskKind } from "./disk-image.ts";
+import { chosen, pick, still } from "./folders.ts";
 import { alive, inUse, me } from "./owner.ts";
 
 export type MachineSpec = {
@@ -28,25 +33,41 @@ export type MachineSpec = {
   network: Net;
   targets: Target[];                      // what it reaches with "only". They stay when another choice is made
   cpus: number; memoryMb: number; width: number; height: number;
-  share: { path: string; write: boolean } | null;
+  folders: Folder[];                      // of the Mac, which it can use
   others: boolean;                        // other programs may hand over jobs for it
   mode: Mode;                             // how much its jobs ask
 };
-/** `ready`: made from the ready desktop. `state`: the folder with the current state. `shareIs`: the number of the folder that was chosen to be shared. */
-type Stored = MachineSpec & { ready: boolean; state: string; shareIs: number };
+/** `ready`: made from the ready desktop. `state`: the folder with the current state. */
+type Stored = MachineSpec & { ready: boolean; state: string };
 /** `installing`: the installation disk is in. `blank`: no system is installed yet. */
 export type Listed = MachineSpec & { ready: boolean; unclean: boolean; used: "" | "setup" | "job"; installing: boolean; blank: boolean; points: number[] };
+/** `share`: a folder from the dialog of the Mac. `folder`: what is to happen with one of those that are there. */
+export type Change = Partial<Omit<MachineSpec, "folders">> & { share?: string; folder?: Parameters<typeof changeFolder>[1] };
 /** What happened to a state: a "Set up" or a job that keeps, and when. "unknown": what was before cannot be told. Entries from before had no id. */
 type Entry = { id?: string; at: number; what: "setup" | "job" | "unknown" };
 /** What going back would lose. `unsure`: perhaps more than this. `blank`: no system was installed yet at that time. */
 export type Lost = { setups: number; jobs: number; last: number; unsure: boolean; blank: boolean };
 export type Source = { iso: string } | { image: string } | { ready: string };
 export type Start = (o: MachineOptions) => Machine;
+type Boxed = Box & { dir: string; id: string };
+/** Where new files for one folder of the person wait: `at`, until they are in `path`. `name`: what the folder is called. */
+export type Place = Pick<Folder, "path" | "is"> & { name: string; at: string };
+export type Box = { machine: string; places: Place[] };
+/** What became of a box. `files`: for the list of the job. `left`: so many things are still in it. */
+export type Delivered = { files: JobFile[]; notes: string[]; left: number };
+/** While a box is emptied. `got`: what has become of it so far; `kept`: where the files lie that a job holds now. `moved`: it still goes on. */
+export type Going = { signal: AbortSignal; moved: () => void; got: Delivered & { kept: string[] } };
+/** Puts what is in a box where it belongs. `hold`: keeps for a job what cannot go there. */
+export type Deliver = (box: Box, may: (p: Place) => Promise<void>, hold: Keep | null, going: Going) => Promise<void>;
+/** What a job wants to know of its box, before its machine counts as gone. `done` says whether that is written down: only then what the job holds is no longer needed here. */
+export type Emptied = { hold: Keep | null; begins?: () => void; done: (d: Delivered) => unknown };
+/** A disk that does not answer for so long is not waited for, and all of a box gets so much. When the app quits, less. */
+const WAITS = { still: 15000, all: 600000, quitStill: 3000, quitAll: 20000 };
 /** A machine prepared for one job. `start` once; `drop` if it is never started. `trouble`, once it has ended: not shut down cleanly, or its copy is still there. */
-export type Lease = { spec: MachineSpec; start: (s: Start) => Machine; drop: () => void; trouble: () => "" | "unclean" | "leftover" };
+export type Lease = { spec: MachineSpec; start: (s: Start, out?: Emptied) => Machine; drop: () => void; trouble: () => "" | "unclean" | "leftover" };
 
 const GB = 1e9, ROOM = 2 * GB, INSTALL = 10 * GB, DISK = 64 * GB, KEPT = 3;
-export const DEFAULTS = { kind: "own", os: "linux", after: "reset", network: "off", targets: [] as Target[], cpus: Math.min(2, cpus().length), memoryMb: 4096, width: 1280, height: 800, share: null, others: false, mode: "usual" } as const;
+export const DEFAULTS = { kind: "own", os: "linux", after: "reset", network: "off", targets: [] as Target[], cpus: Math.min(2, cpus().length), memoryMb: 4096, width: 1280, height: 800, folders: [] as Folder[], others: false, mode: "usual" } as const;
 export const LIMITS = { cpus: [1, cpus().length], memoryMb: [1024, Math.max(4096, Math.floor(totalmem() / 2 ** 20 * 0.75))], width: [800, 3840], height: [600, 2160] } as const;
 const MODES: Net[] = ["off", "only", "internet", "all"];
 const QEMU = ["/opt/homebrew/bin/qemu-img", "/usr/local/bin/qemu-img"];
@@ -59,7 +80,8 @@ const run = (file: string, args: string[], signal?: AbortSignal) => new Promise<
 const CARRIED = ["log.json", "open", "installing"];
 /** `saved` stays behind: a restore point holds this state from before jobs that keep. */
 const NOTES = [...CARRIED, "saved"];
-const sameFile = (a: string, b: string) => { const x = statSync(a), y = statSync(b); return x.dev === y.dev && x.ino === y.ino; };
+/** The one folder of earlier versions. The machine could change what is in it, or only read it. */
+const before = ({ share, shareIs }: any): Folder[] => (typeof share?.path === "string" ? readFolders([{ path: share.path, is: shareIs, use: share.write === true ? "both" : "read" }], () => {}) : []);
 /** machine.json is read like any input: what does not fit falls back to the safe default, and `state` can only name a folder of this machine.
  *  "web" is from an earlier version: the internet and the internal network, as the person was told then. Now without the Mac itself. */
 function sane(x: any, id: string): Stored {
@@ -68,11 +90,9 @@ function sane(x: any, id: string): Stored {
   return {
     id, name: String(x.name ?? ""), kind: "own", os: ["macos", "windows"].includes(x.os) ? x.os : "linux", after: x.after === "keep" ? "keep" : "reset", network: MODES.includes(x.network) ? x.network : x.network === "web" ? "all" : "off", targets: readTargets(x.targets),
     cpus: number("cpus"), memoryMb: number("memoryMb"), width: number("width"), height: number("height"), others: x.others === true, mode: readMode(x.mode),
-    share: typeof x.share?.path === "string" ? { path: x.share.path, write: x.share.write === true } : null, ready: x.ready === true, state: x.state, shareIs: Number(x.shareIs),
+    folders: x.folders === undefined ? before(x) : readFolders(x.folders, () => {}).map(({ downloads: _, ...f }) => f), ready: x.ready === true, state: x.state,
   };
 }
-/** Whether `path` is `folder` or lies in it. Compared as files, not as text: a folder has more than one spelling. */
-const within = (path: string, folder: string): boolean => { for (let p = path; ; p = dirname(p)) { if (sameFile(p, folder)) return true; if (p === dirname(p)) return false; } };
 /** Tidying up may fail, on a full disk or otherwise. It is tried again at the next start and never stops anything. */
 const attempt = (f: () => unknown) => { try { f(); return true; } catch { return false; } };
 const entries = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir) : []);
@@ -123,15 +143,19 @@ export class Machines {
   private running = new Map<Promise<unknown>, AbortController>();      // everything that takes a while, so that Quit can stop it and wait
   private closed = false;
   private others: () => boolean;
+  private deliver: Deliver | null;
+  private waits: typeof WAITS;
+  private stuck = new Set<string>();                        // boxes in which something hangs on a disk that does not answer
   private retry: number;
   private timer: NodeJS.Timeout | undefined;
 
   private own: string[];                                    // folders a machine must never see
 
   /** `folder`: inside the app's own data. `own`: further folders of the app, never to be shared. */
-  /** `sweep`: tidies what else a crash can leave, and says whether something is still there. `retry`: when to look again then. */
-  constructor(folder: string, o: { trash: (path: string) => Promise<void>; own?: string[]; free?: () => number; qemu?: string | null; changed?: () => void; patience?: number; sweep?: () => boolean; retry?: number }) {
-    this.others = o.sweep ?? (() => false); this.retry = o.retry ?? 30000;
+  /** `deliver`: takes new files out of a box. `sweep`: tidies what else a crash can leave, and says whether something is still there. `retry`: when to look again then. */
+  constructor(folder: string, o: { trash: (path: string) => Promise<void>; own?: string[]; free?: () => number; qemu?: string | null; changed?: () => void; patience?: number; sweep?: () => boolean; retry?: number; deliver?: Deliver; waits?: Partial<typeof WAITS> }) {
+    this.waits = { ...WAITS, ...o.waits };
+    this.deliver = o.deliver ?? null; this.others = o.sweep ?? (() => false); this.retry = o.retry ?? 30000;
     this.folder = folder; this.own = [dirname(folder), ...(o.own ?? [])];
     attempt(() => mkdirSync(folder, { recursive: true, mode: 0o700 }));
     this.trash = o.trash; this.patience = o.patience ?? 30000;          // for a shutdown, before a machine is switched off
@@ -148,6 +172,7 @@ export class Machines {
       for (const f of readdirSync(this.folder)) {
         const at = join(this.folder, f);
         if (f === ".jobs") for (const copy of entries(at).filter((c) => COPY.test(c))) attempt(() => { if (!this.sweep(join(at, copy))) left = true; });
+        else if (f === ".out") for (const box of entries(at).filter((c) => COPY.test(c))) attempt(() => { if (!this.unpack(join(at, box))) left = true; });
         else if (HALF.test(f)) attempt(() => { if (!this.sweep(at)) left = true; });
         else if (!f.startsWith(".")) attempt(() => { if (!this.tidy(f)) left = true; });
       }
@@ -212,7 +237,7 @@ export class Machines {
   private point(id: string, at: number) { return join(this.folder, id, "restore", String(at)); }
   private points(id: string) { return entries(join(this.folder, id, "restore")).filter((f) => /^\d+$/.test(f)).map(Number).sort((a, b) => b - a); }
   get(id: string, look = false): Listed {
-    const { state, shareIs: _, ...m } = this.read(id), used = this.used(id, look);
+    const { state, ...m } = this.read(id), used = this.used(id, look);
     return { ...m, used, unclean: !used && existsSync(join(this.folder, id, state, "open")), installing: existsSync(join(this.folder, id, "install.iso")), blank: blank(join(this.folder, id, state)), points: this.points(id) };
   }
   /** The ready desktop first, then by name. */
@@ -271,7 +296,7 @@ export class Machines {
   /** A new machine. The file the person chose is only read. */
   create(name: string, source: Source): Promise<Listed> {
     return this.track(async (signal) => {
-      const m: Stored = { ...DEFAULTS, id: randomUUID(), name: this.name(name), ready: "ready" in source, state: `state-${randomUUID()}`, shareIs: 0 };
+      const m: Stored = { ...DEFAULTS, id: randomUUID(), name: this.name(name), ready: "ready" in source, state: `state-${randomUUID()}` };
       const dir = join(this.folder, `.new-${m.id}`), disk = join(dir, m.state, "disk.raw"), owner = join(dir, "owner"), doing = `create “${m.name}”`;
       const file = "iso" in source ? source.iso : "image" in source ? source.image : source.ready;
       if (!isAbsolute(file) || !existsSync(file) || !statSync(file).isFile()) throw new Error("This file is not there.");
@@ -305,8 +330,16 @@ export class Machines {
     });
   }
 
+  /** The folders of a machine after such a change, before it is made. */
+  folders(id: string, x: Change): Folder[] {
+    const { folders } = this.read(id), added = x.share === undefined ? folders : addFolder(folders, pick(String(x.share), this.own), false);
+    if (x.folder === undefined) return added;
+    const next = changeFolder(added, x.folder, false);
+    if (x.folder?.drop !== true) chosen(next.find((f) => f.path === x.folder!.path)!, this.own);      // the same folder, another permission
+    return next;
+  }
   /** Changes what the person can change, and nothing else. */
-  update(id: string, x: Partial<Omit<MachineSpec, "share">> & { share?: { path?: string; write: boolean } | null }): Listed {
+  update(id: string, x: Change): Listed {
     const m = this.read(id), next = { ...m };
     if (this.used(id)) throw new Error("This machine is in use. Change it when it is free.");
     if (x.name !== undefined) next.name = this.name(x.name, id);
@@ -324,22 +357,10 @@ export class Machines {
     }
     if (x.others !== undefined) next.others = x.others === true;
     if (x.mode !== undefined) next.mode = readMode(x.mode);
-    if (x.share === null) next.share = null;
-    else if (x.share?.path === undefined) { if (x.share) next.share = this.chosen(m) && { ...m.share!, write: x.share.write === true }; }   // the same folder, another permission
-    else { next.share = this.share(x.share as NonNullable<MachineSpec["share"]>); next.shareIs = statSync(next.share.path).ino; }
+    next.folders = this.folders(id, x);
     this.write(next);
     return this.get(id);
   }
-  private share(x: { path: string; write: boolean }) {
-    let path: string;
-    try { path = realpathSync.native(String(x.path)); if (!isAbsolute(String(x.path)) || !statSync(path).isDirectory()) throw new Error(); }
-    catch { throw new Error("Choose a folder to share."); }
-    // A machine must not reach the settings, logins, other machines or the app itself. /System also holds everybody's files, in /System/Volumes/Data.
-    if (this.own.filter((o) => existsSync(o)).some((o) => within(path, o) || within(realpathSync.native(o), path))) throw new Error("This folder holds HangarDive's own files. Choose another one.");
-    if (/^\/System(\/|$)/i.test(path)) throw new Error("Folders of macOS cannot be shared. Choose another one.");
-    return { path, write: x.write === true };
-  }
-
   private lock(id: string, what: "setup" | "job") {
     if (this.used(id) === "setup") throw new Error(SETUP);
     if (this.copying.get(id)) throw new Error("A job is just starting on this machine. Try again in a moment.");
@@ -482,40 +503,99 @@ export class Machines {
     });
   }
 
-  /** The shared folder, if it is still the very one that was chosen and may still be shared. */
-  private chosen(m: Stored): MachineSpec["share"] {
-    if (!m.share) return null;
-    if (!existsSync(m.share.path)) throw new Error("The shared folder is not there. Choose it again.");
-    const share = this.share(m.share);
-    if (share.path !== m.share.path || statSync(share.path).ino !== m.shareIs) throw new Error("The shared folder is not the one you chose any more. Choose it again.");
-    return share;
-  }
-  /** What the helper is started with. The folder to share is looked at again, right before the start. */
-  private options(m: Stored, disk: string): MachineOptions {
-    return { disk, cpus: m.cpus, memoryMb: m.memoryMb, width: m.width, height: m.height, net: m.network === "off" ? false : { mode: m.network, only: m.targets }, share: this.chosen(m), title: m.name };
+  /** What the helper is started with. The folders are looked at again, right before the start. In place of one it may only add to, the machine gets an empty one from `box`. */
+  private options(m: Stored, disk: string, box: Boxed | null): MachineOptions {
+    const names = labels(m.folders);
+    const folders = m.folders.map((f, i) => { chosen(f, this.own); return { name: m.folders.length > 1 ? names[i]! : "", path: f.use === "write" ? box?.places.find((p) => p.path === f.path)?.at ?? "" : f.path, write: writes(f) }; });
+    return { disk, cpus: m.cpus, memoryMb: m.memoryMb, width: m.width, height: m.height, net: m.network === "off" ? false : { mode: m.network, only: m.targets }, folders, title: m.name };
   }
 
-  /** "Set up": the original in a window of its own, used by the person. `net`: what it reaches while it is open. Resolves when the window is open, `done` when it has ended; `point` is the restore point from before, null if nothing was touched. */
-  setUp(id: string, net: Net | false, start: Start): Promise<{ machine: Machine; done: Promise<{ clean: boolean; why: string; point: number | null }> }> {
+  /** The empty folders for one start of a machine, null if it needs none. What they are for is written down with them, so that a later start of the app still knows. */
+  private box(m: Stored): Boxed | null {
+    const names = labels(m.folders), to = m.folders.flatMap((f, i) => (f.use === "write" ? [{ path: f.path, is: f.is, name: names[i]! }] : [])); if (!to.length) return null;
+    if (!this.deliver) throw new Error("This machine has a folder for new files, and nothing here can bring them there.");
+    const dir = join(this.folder, ".out", randomUUID()), places = to.map((f, i) => ({ ...f, at: join(dir, String(i)) }));
+    try {
+      mkdirSync(dir, { recursive: true, mode: 0o700 }); claim(join(dir, "owner"), "out");
+      writeFileSync(join(dir, "box.json"), JSON.stringify({ id: m.id, machine: m.name, count: to.length, to: to.map((f, at) => ({ ...f, at })) }), { mode: 0o600 });
+      for (const p of places) mkdirSync(p.at, { mode: 0o700 });
+    } catch (e) { mine.delete(join(dir, "owner")); attempt(() => remove(dir)); throw e; }
+    return { dir, id: m.id, machine: m.name, places };
+  }
+  /** A box as it was written down. Null if that cannot be read: then nobody knows where its files belong, and it stays. */
+  private boxed(dir: string): Boxed | null {
+    try {
+      const x = JSON.parse(readFileSync(join(dir, "box.json"), "utf8")); let bad = !Array.isArray(x.to) || x.to.length !== x.count || x.to.some((f: any, i: number) => f?.at !== i);       // each has to be the one it was made for
+      if (readdirSync(dir).some((n) => n !== "owner" && n !== "box.json" && !x.to.some((_: unknown, i: number) => n === String(i)))) bad = true;       // and none may be missing in the note
+      const to = readFolders(x.to.map((f: any) => ({ path: f?.path, is: f?.is, use: "write" })), () => { bad = true; }), names = labels(to);
+      return bad ? null : { dir, id: String(x.id), machine: String(x.machine ?? ""), places: to.map((f, i) => ({ path: f.path, is: f.is, name: names[i]!, at: join(dir, String(i)) })) };
+    } catch { return null; }
+  }
+  /** Once the machine is gone: its new files go where the person wanted them, and the box goes if nothing is left in it. Never throws. */
+  private async empty(box: Boxed, out: Emptied | null, signal?: AbortSignal): Promise<void> {
+    const stop = new AbortController(), began = Date.now(), owner = join(box.dir, "owner"), got: Going["got"] = { files: [], notes: [], left: 0, kept: [] }; let last = began;
+    const over = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal, w = this.waits, tick = Math.min(500, w.quitStill), late = (since: number) => Date.now() - since > (this.closed || signal?.aborted ? w.quitStill : w.still);
+    const watch = setInterval(() => { if (late(last) || Date.now() - began > (this.closed ? w.quitAll : w.all)) stop.abort(new Error("The disk took too long.")); }, tick);
+    // Something that hangs in a disk cannot be called back. It ends by itself some time: until then the box is not touched by anybody else.
+    const under = new Set<Promise<unknown>>(), begun = <T>(p: Promise<T>) => { under.add(p); void p.catch(() => {}).then(() => under.delete(p)); return p; };
+    /** For everything but the delivery itself: `or` if it takes too long, also when the app begins to quit meanwhile. */
+    const within = async <T, O>(p: Promise<T>, or: O, inBox = true): Promise<T | O> => { const since = Date.now(); let t!: ReturnType<typeof setInterval>; try { return await Promise.race([inBox ? begun(p) : p, new Promise<O>((ok) => { t = setInterval(() => { if (late(since)) ok(or); }, tick); })]); } finally { clearInterval(t); } };
+    const away = () => within(rm(box.dir, { recursive: true, force: true }).catch(() => {}), null), at = box.places.map((p) => p.at);
+    const free = () => { mine.delete(owner); attempt(() => rmSync(owner, { force: true })); this.stuck.delete(box.dir); this.changed(); };
+    try {
+      const may = async (p: Place) => {
+        // Only as long as the machine still has it, for new files.
+        const has = () => { let all: Folder[]; try { all = this.read(box.id).folders; } catch { throw new Error("The machine is not there any more."); } if (!all.some((f) => f.path === p.path && f.is === p.is && f.use === "write")) throw new Error("The machine does not have this folder for new files any more."); };
+        has(); await still(p, this.own); has();
+      };
+      if (!await within(holds(at), true)) { await away(); return; }
+      out?.begins?.(); last = Date.now();
+      const work = begun(this.deliver!(box, may, out?.hold ?? null, { signal: over, moved: () => { last = Date.now(); }, got }));
+      try { await Promise.race([work, new Promise<never>((_, no) => { const end = () => no(over.reason); if (over.aborted) end(); else over.addEventListener("abort", end, { once: true }); })]); }
+      catch (e) { got.left++; got.notes.push(over.aborted ? `Not everything “${box.machine}” saved is in your folders yet: ${stop.signal.aborted ? "a disk took too long." : "HangarDive was quit."} HangarDive tries the rest again when it starts. See Settings, Machines` : `What “${box.machine}” saved could not be looked at: ${(e as Error).message} See Settings, Machines`); }
+      const told = { files: [...got.files], notes: [...got.notes], left: got.left }, kept = [...got.kept];
+      // Writing down can take long, too. Without a word that it is done, the files stay here. It touches nothing in the box, so it does not hold it either.
+      const noted = out ? await within(Promise.resolve(out.done(told)).catch(() => false), false, false) : true;
+      if (noted !== false) await within(Promise.all(kept.map((f) => rm(f, { force: true }).catch(() => {}))), null);
+      if (!told.left && !under.size && !await within(holds(at, true), true)) await away();
+    } catch (e) { attempt(() => out?.done({ files: [], notes: [`What “${box.machine}” saved could not be looked at: ${(e as Error).message} See Settings, Machines`], left: 1 })); }
+    finally { clearInterval(watch); if (under.size) { this.stuck.add(box.dir); this.changed(); const wait = setInterval(() => { if (!under.size) { clearInterval(wait); free(); } }, 1000); wait.unref(); } else free(); }
+  }
+  /** One that is left from a start before. False: its machine still runs. */
+  private unpack(dir: string): boolean {
+    const owner = join(dir, "owner"); if (holder(owner, dir) !== null) return mine.has(owner);
+    const box = this.boxed(dir); if (!box || !this.deliver) return true;
+    rmSync(owner, { force: true }); claim(owner, "out");
+    void this.track((signal) => this.empty(box, null, signal)).catch(() => { mine.delete(owner); }); return true;
+  }
+  /** Boxes that still hold something nobody brings away any more: a folder is gone, or its disk is full. */
+  left(): { id: string; name: string; path: string }[] {
+    const all = join(this.folder, ".out");
+    return entries(all).filter((c) => COPY.test(c) && (this.stuck.has(join(all, c)) || !mine.has(join(all, c, "owner")))).flatMap((c) => (this.stuck.has(join(all, c)) || holder(join(all, c, "owner"), join(all, c)) === null ? [{ id: c, name: this.boxed(join(all, c))?.machine ?? "A machine", path: join(all, c) }] : []));
+  }
+
+  /** "Set up": the original in a window of its own, used by the person. `net`: what it reaches while it is open. Resolves when the window is open, `done` when it has ended; `point` is the restore point from before, null if nothing was touched, `told` what did not get to a folder of the person. */
+  setUp(id: string, net: Net | false, start: Start): Promise<{ machine: Machine; done: Promise<{ clean: boolean; why: string; point: number | null; told: string[] }> }> {
     return this.track((signal) => this.opening(id, net, start, signal));
   }
-  private async opening(id: string, net: Net | false, start: Start, signal: AbortSignal): Promise<{ machine: Machine; done: Promise<{ clean: boolean; why: string; point: number | null }> }> {
+  private async opening(id: string, net: Net | false, start: Start, signal: AbortSignal): Promise<{ machine: Machine; done: Promise<{ clean: boolean; why: string; point: number | null; told: string[] }> }> {
     if (net && !MODES.includes(net)) throw new Error("There is no such choice for the network.");
     const m = this.read(id), iso = join(this.folder, id, "install.iso");
     if (!existsSync(iso) && blank(this.state(id))) throw new Error(`No system is installed on “${m.name}” yet. Attach an installation disk first.`);
     this.lock(id, "setup");
-    let machine: Machine, session: Awaited<ReturnType<Machines["session"]>> | null = null;
+    let machine: Machine, session: Awaited<ReturnType<Machines["session"]>> | null = null, box: Boxed | null = null;
     try {
       session = await this.session(id, "setup", signal);
       signal.throwIfAborted();                              // no window opens while the app is quitting
-      session.begin();
-      machine = start({ ...this.options({ ...m, network: net || "off" }, join(this.state(id), "disk.raw")), show: true, interactive: true, ...(existsSync(iso) ? { cdrom: iso } : {}) });
-    } catch (e) { session?.end(null); this.unlock(id); throw e; }
+      box = this.box(m); session.begin();
+      machine = start({ ...this.options({ ...m, network: net || "off" }, join(this.state(id), "disk.raw"), box), show: true, interactive: true, ...(existsSync(iso) ? { cdrom: iso } : {}) });
+    } catch (e) { session?.end(null); this.unlock(id); if (box) void this.empty(box, null); throw e; }
     const { end, point } = session;
-    const done = machine.gone.catch((e) => String(e.message)).then((why) => {
+    const done = machine.gone.catch((e) => String(e.message)).then(async (why) => {
       let touched = true;
-      try { touched = end(why); } finally { this.unlock(id); }
-      return { clean: why === "shutdown", why, point: touched ? point : null };
+      let told: string[] = [];
+      try { touched = end(why); if (box) await this.empty(box, { hold: null, done: (d) => { if (d.left) told = d.notes; } }); } finally { this.unlock(id); }
+      return { clean: why === "shutdown", why, point: touched ? point : null, told };
     });
     return { machine, done };
   }
@@ -537,7 +617,7 @@ export class Machines {
     if (m.os !== "linux") throw new Error("Only Linux machines start so far.");
     if (existsSync(join(this.folder, id, "install.iso"))) throw new Error(`“${m.name}” still has its installation disk in. Install the system with “Set Up”, then take the disk out.`);
     if (blank(this.state(id))) throw new Error(`No system is installed on “${m.name}” yet. Attach an installation disk and install it with “Set Up”.`);
-    this.options(m, "");                                    // fails here, not in the middle of the job
+    this.options(m, "", null);                              // fails here, not in the middle of the job
   }
   private async prepare(id: string, signal: AbortSignal): Promise<Lease> {
     const m = this.read(id);
@@ -570,12 +650,12 @@ export class Machines {
       spec: m,
       trouble: () => trouble,
       drop: () => { if (!used) { used = true; release(null); } },
-      start: (start) => {
+      start: (start, out) => {
         if (used) throw new Error("This copy was used already.");
         used = true;
-        let machine: Machine;
-        try { begin(); machine = start({ ...this.options(m, disk), ...(m.after === "keep" ? { keep: true } : {}) }); } catch (e) { release(null); throw e; }
-        return held(machine, m.after === "keep", release, this.patience);
+        let machine: Machine, box: Boxed | null = null;
+        try { box = this.box(m); begin(); machine = start({ ...this.options(m, disk, box), ...(m.after === "keep" ? { keep: true } : {}) }); } catch (e) { release(null); if (box) void this.empty(box, null); throw e; }
+        return held(machine, m.after === "keep", release, this.patience, () => (box ? this.empty(box, out ?? null) : null));
       },
     };
   }
@@ -590,9 +670,14 @@ export function later(made: Promise<Machine>, stop: () => void): Machine {
   };
 }
 
-/** The same machine, with its files cleaned up before `gone` resolves. A machine that keeps its disk is shut down properly, not switched off. */
-function held(machine: Machine, keep: boolean, release: (why: string) => void, patience: number): Machine {
-  const gone = machine.gone.catch((e) => String(e.message)).then((why) => { attempt(() => release(why)); return why; });
+/** Whether something is in one of them. `real`: more than empty folders. What cannot be looked at counts. */
+async function holds(dirs: string[], real = false): Promise<boolean> {
+  for (const dir of dirs) try { for await (const e of await opendir(dir)) if (!real || !e.isDirectory() || await holds([join(dir, e.name)], true)) return true; } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") return true; }
+  return false;
+}
+/** The same machine, with its files cleaned up and what it saved for the person brought there before `gone` resolves. A machine that keeps its disk is shut down properly, not switched off. */
+function held(machine: Machine, keep: boolean, release: (why: string) => void, patience: number, empty: () => Promise<void> | null): Machine {
+  const gone = machine.gone.catch((e) => String(e.message)).then(async (why) => { attempt(() => release(why)); await empty(); return why; });
   let asked: Promise<void> | null = null, ending = false;
   const shutdown = () => (asked ??= machine.shutdown());
   return {

@@ -867,7 +867,7 @@ json({ event: "started" }); let n = 0, all = Buffer.alloc(0);
 s.on("data", (d) => { for (all = Buffer.concat([all, d]); all.length > 4 && all.length >= 4 + all.readUInt32BE(0);) { const size = all.readUInt32BE(0), { id } = JSON.parse(all.toString("utf8", 5, 4 + size)); all = all.subarray(4 + size);
   if (n++ === 1) { const b = Buffer.alloc(9); b.writeUInt32BE(id, 0); b.writeUInt32BE(7, 4); say("P", b); } else json({ id, ok: false, why: n === 1 ? "Error Domain=SCStreamErrorDomain Code=-3811 \\"x\\"" : "No pixels." }); } });
 s.on("end", () => process.exit());\n`, { mode: 0o755 });
-  const m = startMachine({ bin } as any, { disk: "x", cpus: 1, memoryMb: 1, width: 10, height: 10, net: false, share: null });
+  const m = startMachine({ bin } as any, { disk: "x", cpus: 1, memoryMb: 1, width: 10, height: 10, net: false, folders: [] });
   try { assert.equal((await m.frame()).seq, 7); await assert.rejects(m.frame(), /No pixels/); } finally { m.end(); await m.gone; rmSync(bin, { recursive: true, force: true }); }
 });
 /** From now on nothing answers any more, as when a helper program hangs, until `off`. */
@@ -894,7 +894,7 @@ test("a helper program that hangs is given up after its time: the machine's fail
   const bin = mkdtempSync(join(tmpdir(), "hangs-")), jpeg = Buffer.from("x"), runs = join(bin, "runs"); writeFileSync(runs, "");
   writeFileSync(join(bin, "hangardive-vm"), `#!${process.execPath}\nconst s = new (require("net").Socket)({ fd: 3 }), b = Buffer.from("J" + JSON.stringify({ event: "started" })), h = Buffer.alloc(4); h.writeUInt32BE(b.length); s.write(Buffer.concat([h, b])); s.resume(); s.on("end", () => process.exit());\n`, { mode: 0o755 });
   writeFileSync(join(bin, "hangardive-read"), `#!${process.execPath}\nconst fs = require("fs"); fs.appendFileSync(${JSON.stringify(runs)}, "x"); const first = fs.readFileSync(${JSON.stringify(runs)}, "utf8").length === 1; process.stdin.on("data", () => { if (!first) console.log('{"width":1,"height":1,"words":[]}'); });\n`, { mode: 0o755 });
-  const m = startMachine({ bin } as any, { disk: "x", cpus: 1, memoryMb: 1, width: 10, height: 10, net: false, share: null }, 200), r = startReader({ bin }, 1500);
+  const m = startMachine({ bin } as any, { disk: "x", cpus: 1, memoryMb: 1, width: 10, height: 10, net: false, folders: [] }, 200), r = startReader({ bin }, 1500);
   try { await assert.rejects(m.frame({ waitMs: 50 }), /sent no picture/); await assert.rejects(r.words(jpeg), /gave no answer/); assert.deepEqual((await r.words(jpeg)).words, []); assert.equal(readFileSync(runs, "utf8"), "xx"); }
   finally { r.end(); m.end(); await m.gone; rmSync(bin, { recursive: true, force: true }); }
 });

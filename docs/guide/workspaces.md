@@ -18,12 +18,27 @@ Add one in **Settings, Workspaces**, and choose it next to the job, under **On**
 | **Text to new websites** | Goes there like any other step, or asks you first, see [Approvals](approvals.md#text-to-new-websites). Off at first |
 | **May receive text** | Only with that question on: the websites that need no question, such as `example.com, www.example.com` |
 | **Bank and card numbers** | Hidden from the models unless you switch that off, see [below](#bank-and-card-numbers) |
+| **Shared folders** | Folders of your Mac that jobs here may use, see [below](#shared-folders). None at first |
 | **Models** | The same as everywhere, or two of its own. If one of its own is no longer available, no job starts here until you choose again |
 | **Other programs** | Which connected programs may hand over jobs here, see [Other programs](other-programs.md) |
 
 If you take away a workspace, the program can still read the results of its own jobs as long as it may use HangarDive.
 
-Default has the instructions, the two settings for staying signed in and those for text to new websites and for bank and card numbers on this page. The rest of it is under Machines, Approvals, Logins and Models. Saved machines have settings of their own and use no workspace.
+Default has the instructions, the shared folders, the two settings for staying signed in and those for text to new websites and for bank and card numbers on this page. The rest of it is under Machines, Approvals, Logins and Models. Saved machines have settings of their own and use no workspace.
+
+## Shared folders
+
+**Add Folder…** opens the dialog of the Mac, for up to 20 folders. Each workspace has its own, and so has Default. The browser itself never gets a folder: HangarDive reads and writes there for it.
+
+- **Add new files** (at first). What a job downloads is saved there by itself, before the answer. If a name is taken, the new file is called “report 2.pdf”; nothing there is changed or deleted. Each file is marked as downloaded from the internet, programs and scripts too, so that macOS asks before it opens one. With several such folders you choose the one for **Downloads**; that counts from the next job on.
+- **Read.** If a website needs a file, the agent can look at the names of the files in the folder, find the right one and ask to give it to the website. You see the name of the file, the folder and the website, every time, also with Everything allowed. Only that file goes into the browser, and only after your yes.
+- **Read and write.** Both. Here, too, no file that is there already is changed or deleted.
+
+The agent sees names, sizes and the name of the folder, and with it your model provider does, too: never what is in a file, and not where the folder lies. It sees only files directly in the folder, not those in folders below, no hidden ones, no links and no packages, and at most the 100 newest at a time, but it can search for a part of the name. If names alone tell too much, share a folder of its own for such files.
+
+A folder you add or open further counts from the next job on. An alias made in the Finder is listed like a file, but never given to a website. One you remove or narrow is closed for a running job at once. If the folder is gone, or another one is in its place, nothing is read or written there: a download then stays with the answer, with the reason, to be saved as before.
+
+A program you allowed to hand over jobs needs a new yes once a folder is shared or opened further, or downloads go to another one, and so does a confirmed [schedule](jobs.md).
 
 ## Staying signed in
 
