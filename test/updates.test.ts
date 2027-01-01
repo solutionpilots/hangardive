@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -137,7 +137,7 @@ test("after the restart it says that the new version is there, once", async () =
 test("the installed app forgets every variable that is for tests, except the one its own test needs", () => {
   const used = new Set(["app", "core", "platform"].flatMap((d) => readdirSync(join("src", d)).flatMap((f) => [...readFileSync(join("src", d, f), "utf8").matchAll(/env\.(HANGARDIVE_\w+)/g)].map((m) => m[1])))); assert.ok(used.size > 5);
   const run = (packed: boolean) => JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", `import { registerHooks } from "node:module";
-    registerHooks({ resolve: (s, c, next) => (s === "electron" ? { url: "data:text/javascript,export const app = { isPackaged: ${packed} }", shortCircuit: true } : next(s, c)) });
+    registerHooks({ resolve: (s, c, next) => (s === "electron" ? { url: "data:text/javascript,export const app = { isPackaged: ${packed}, commandLine: { removeSwitch() {} } }", shortCircuit: true } : next(s, c)) });
     await import("./src/app/packaged.ts"); console.log(JSON.stringify(Object.keys(process.env).filter((k) => k.startsWith("HANGARDIVE_"))));`], { env: { PATH: process.env.PATH, ...Object.fromEntries([...used].map((k) => [k, "/x"])) }, encoding: "utf8" }));
   assert.deepEqual(run(true), ["HANGARDIVE_TEST_PAGE"]); assert.equal(run(false).length, used.size);
 });
@@ -150,6 +150,32 @@ test("the app for other people runs no code from NODE_OPTIONS and opens no inspe
   assert.deepEqual(open(app), ["NodeOptions", "NodeCliInspect"]); assert.deepEqual(run(asApp), { said: "here", hooked: true, inspector: true });
   close(app); sign(); assert.deepEqual(open(app), []); assert.equal(open(from).length, 2); assert.deepEqual(run(asApp), { said: "here", hooked: false, inspector: false });
   assert.deepEqual(run([main], { ELECTRON_RUN_AS_NODE: "1" }), { said: "here", hooked: false, inspector: false });
+});
+test("the app for other people opens no debugging port and no pipe, a test build keeps both", async () => {
+  const from = "node_modules/electron/dist/Electron.app"; if (!existsSync(from)) execFileSync(process.execPath, ["node_modules/electron/install.js"]);
+  // Packaged is what Electron says of a program that is not named Electron.
+  // The real path: a page's sandbox refuses an app it reaches through a link, such as /tmp.
+  const app = join(realpathSync(dir), "H.app"), code = join(app, "Contents/Resources/app"), exe = join(app, "Contents/MacOS/HangarDive"); execFileSync("cp", ["-Rc", from, app]); renameSync(join(app, "Contents/MacOS/Electron"), exe);
+  execFileSync("plutil", ["-replace", "CFBundleExecutable", "-string", "HangarDive", join(app, "Contents/Info.plist")]); mkdirSync(join(code, "src/app"), { recursive: true }); copyFileSync("src/app/packaged.ts", join(code, "src/app/packaged.ts")); writeFileSync(join(code, "package.json"), '{"type":"module","main":"main.mjs"}');
+  // "ready" after a page is there, and after each line on stdin another one: by then Chromium has had time for what came before.
+  writeFileSync(join(code, "main.mjs"), `import "./src/app/packaged.ts"; import { app, BrowserWindow } from "electron";
+    const page = async () => { const w = new BrowserWindow({ show: false }); await w.loadURL("data:text/html,x"); };
+    app.whenReady().then(async () => { await page(); console.log("ready", app.isPackaged); process.stdin.once("data", async () => { await page(); app.quit(); }); });`);
+  execFileSync("codesign", ["-f", "-s", "-", app], { stdio: "ignore" });
+  const run = async (arg: string, answers: boolean) => {
+    const c = spawn(exe, ["--use-mock-keychain", `--user-data-dir=${mkdtempSync(join(dir, "d-"))}`, arg], { env: { PATH: process.env.PATH, HOME: dir, TMPDIR: dir }, stdio: ["pipe", "pipe", "pipe", "pipe", "pipe"] });
+    let said = "", piped = ""; c.stdout!.on("data", (d) => { said += d; }); c.stderr!.on("data", (d) => { said += d; }); (c.stdio[4] as NodeJS.ReadableStream).on("data", (d) => { piped += d; }); (c.stdio[3] as NodeJS.WritableStream).on("error", () => {});
+    const gone = new Promise((r) => c.once("close", r)), until = async (f: () => unknown) => { for (const end = Date.now() + 30000; !f(); await new Promise((r) => setTimeout(r, 20))) if (Date.now() > end || c.exitCode !== null) assert.fail(`${arg}: ${said}`); };
+    try {
+      await until(() => said.includes("ready true")); (c.stdio[3] as NodeJS.WritableStream).write('{"id":1,"method":"Browser.getVersion"}\0'); if (answers) await until(() => (arg.includes("port") ? said.includes("DevTools listening") : piped.includes("product")));
+      c.stdin!.write("go\n"); await gone;
+    } finally { c.kill(); }
+    return { port: said.includes("DevTools listening"), pipe: piped.includes("product") };
+  };
+  for (const arg of ["--remote-debugging-port=0", "--remote-debugging-pipe"]) assert.deepEqual(await run(arg, false), { port: false, pipe: false }, arg);
+  // The tests drive a test build through these, so there they stay.
+  writeFileSync(join(code, "test-build"), ""); execFileSync("codesign", ["-f", "-s", "-", app], { stdio: "ignore" });
+  assert.equal((await run("--remote-debugging-port=0", true)).port, true); assert.equal((await run("--remote-debugging-pipe", true)).pipe, true);
 });
 test("a restart that throws at once leaves the version ready, and says so", async () => {
   const { u } = make(() => feed("0.2.0"), { updater: Object.assign(new EventEmitter(), { setFeedURL() {}, checkForUpdates() {}, quitAndInstall() { throw new Error("no app"); } }) as any }); let shown = 0; u.stuck = () => { shown++; };
