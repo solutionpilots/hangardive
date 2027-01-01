@@ -193,7 +193,7 @@ Why not a library: RoyalVNCKit did not build as a fixed version with the Swift p
 
 Why IronRDP: it is under MIT and Apache 2.0, written in a language without the usual memory errors, needs no library beside it, and its parts can be used one by one, so the helper decides itself what happens between the encryption and the sign-in. FreeRDP was the other choice. The price are about 240 small libraries. `Cargo.lock` holds the checksum of each, `scripts/rdp-licences.ts` stops at a licence it does not know, and Dependabot reports known weaknesses. A fix reaches people with a new version of HangarDive.
 
-**Speed**, measured on the same Mac with the server of the tests and with FreeRDP in a container, without models: about 30 ms from the start to the first picture, 35 to 65 ms for a new whole picture, 1 to 2 ms for an input, 12 to 60 ms until a typed letter is in a picture, which hangs on the rhythm of the server, and 0.3 to 0.6 ms for a picture that is there already. Nothing has been measured with a real Windows yet.
+**Speed**, measured on the same Mac with the server of the tests and with FreeRDP in a container, without models: 30 to 45 ms from the start to the first picture, 35 to 65 ms for a new whole picture, 1 to 2 ms for an input, 12 to 60 ms until a typed letter is in a picture, which hangs on the rhythm of the server, and 0.3 to 0.6 ms for a picture that is there already. Nothing has been measured with a real Windows yet.
 
 ## Signing in
 
