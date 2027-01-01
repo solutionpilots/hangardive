@@ -1,4 +1,4 @@
-// Workspaces in the real app window with the real VM: settings, the choice next to the job, and jobs from another program. Run: npm run test:app
+// Workspaces in the real app window: settings, the choice next to the job, and jobs from another program, with test/bin/run-vm in place of the VM. Run: npm run test:app
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -8,6 +8,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { after, before, test } from "node:test";
 import { _electron, type ElectronApplication, type Page } from "playwright-core";
+import { fakeVm } from "./fake-vm.ts";
 
 let app: ElectronApplication, win: Page, s: Page, server: Server;
 const shares = realpathSync(mkdtempSync(join(tmpdir(), "shares-"))), data = mkdtempSync(join(tmpdir(), "hangardive-")), log = join(data, "claude.log"), pictures = process.env.PICTURES; process.on("exit", () => { for (const d of [data, shares]) rmSync(d, { recursive: true, force: true }); });
@@ -36,7 +37,7 @@ before(async () => {
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
   // One older list of jobs that cannot be read: schedules start only once the person has seen that.
   writeFileSync(join(data, "jobs.unreadable-1"), "nonsense");
-  app = await _electron.launch({ args: [".", "--background", "--use-mock-keychain", `--user-data-dir=${data}`], colorScheme: null, env: { ...process.env, HANGARDIVE_TEST_PAGE: "1", HANGARDIVE_OP: resolve("test/bin/op"), HANGARDIVE_PROGRAMS: resolve("test/bin/programs"), PROGRAMS_LOG: log } as Record<string, string> });
+  app = await _electron.launch({ args: [".", "--background", "--use-mock-keychain", `--user-data-dir=${data}`], colorScheme: null, env: { ...process.env, ...fakeVm().env, HANGARDIVE_TEST_PAGE: "1", HANGARDIVE_OP: resolve("test/bin/op"), HANGARDIVE_PROGRAMS: resolve("test/bin/programs"), PROGRAMS_LOG: log } as Record<string, string> });
   app.context().setDefaultTimeout(20000); win = await app.firstWindow();
   await app.evaluate(({ BrowserWindow, dialog }) => {
     const g = globalThis as any, w = BrowserWindow.getAllWindows()[0] as any, cp = (process as any).getBuiltinModule("node:child_process"); w.isFocused = () => false; w.emit("blur");

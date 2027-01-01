@@ -1,4 +1,4 @@
-// The real app with the real VM. Needs scripts/build.sh and scripts/make-image.sh. Run: npm run test:app
+// The real app with jobs in the browser, the real guest program in a Chromium of this computer in place of the VM. Needs scripts/build.sh and CHROMIUM or `npx playwright-core install chromium`. Run: npm run test:app
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -9,13 +9,15 @@ import { tmpdir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { after, before, test } from "node:test";
 import { _electron, type ElectronApplication, type Page } from "playwright-core";
+import { fakeVm } from "./fake-vm.ts";
 
 let app: ElectronApplication, win: Page;
 const data = mkdtempSync(join(tmpdir(), "hangardive-")); process.on("exit", () => rmSync(data, { recursive: true, force: true }));   // not the settings of the person
 const pictures = process.env.PICTURES;                     // a folder, to look at the window afterwards
 const shot = async (name: string) => { if (pictures) await win.screenshot({ path: `${pictures}/${name}.png` }); };
 const start = (kind: string) => win.evaluate((k) => (window as any).hangardive.start(k), kind);
-const copies = () => readdirSync(".work").filter((f) => f.startsWith("job-"));
+const vm = fakeVm();
+const copies = () => readdirSync(vm.work).filter((f) => f.startsWith("job-"));
 const status = (t: RegExp) => win.waitForFunction((r) => new RegExp(r).test(document.getElementById("status")!.textContent!), t.source, { timeout: 40000 });
 
 /** The small window above other programs. It is there from the first question on; in the tests it is transparent. */
@@ -39,7 +41,7 @@ before(async () => {
   await launch();
 });
 async function launch() {
-  app = await _electron.launch({ args: [".", "--background", "--use-mock-keychain", `--user-data-dir=${data}`], colorScheme: null, env: { ...process.env, HANGARDIVE_TEST_PAGE: "1", HANGARDIVE_VOICE_FILE: spoken, HANGARDIVE_RECOGNIZER: resolve("test/bin/fake-parakeet"), HANGARDIVE_SPEECH_MODEL: join(data, "speech.json"), HANGARDIVE_FAKE_LOG: join(data, "recognised.log"), HANGARDIVE_TEST_FEED: feedAt(), HANGARDIVE_OP: resolve("test/bin/op"), OP_LOG: join(data, "op.log"), HANGARDIVE_PROGRAMS: resolve("test/bin/programs"), PROGRAMS_LOG: join(data, "claude.log") } as Record<string, string> });      // follows the system like the real app
+  app = await _electron.launch({ args: [".", "--background", "--use-mock-keychain", `--user-data-dir=${data}`], colorScheme: null, env: { ...process.env, ...vm.env, HANGARDIVE_TEST_PAGE: "1", HANGARDIVE_VOICE_FILE: spoken, HANGARDIVE_RECOGNIZER: resolve("test/bin/fake-parakeet"), HANGARDIVE_SPEECH_MODEL: join(data, "speech.json"), HANGARDIVE_FAKE_LOG: join(data, "recognised.log"), HANGARDIVE_TEST_FEED: feedAt(), HANGARDIVE_OP: resolve("test/bin/op"), OP_LOG: join(data, "op.log"), HANGARDIVE_PROGRAMS: resolve("test/bin/programs"), PROGRAMS_LOG: join(data, "claude.log") } as Record<string, string> });      // follows the system like the real app
   app.context().setDefaultTimeout(20000); win = await app.firstWindow();
   // Whether the window is in front must not depend on what else happens on this Mac.
   await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0] as any; w.isFocused = () => false; w.emit("blur"); });
