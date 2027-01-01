@@ -1534,7 +1534,7 @@ test("allowed for the rest of the job does not cover keys that may go somewhere 
 });
 test("the machine says the keyboard is in a field for a password: nothing is typed, also when everything is allowed", async () => {
   await Promise.all((["usual", "all", "ask"] as Mode[]).map(async (mode) => {
-    await Promise.all(["press space", "press shift+a", "press a", "press a+b", "press ctrl+v"].map(async (line) => { const u = setup([[line]], { mode, screen: FORM, controls: keysAt(FIELD("Code", 300, "password")) }); await u.until("waiting"); assert.equal(u.job.state.help, SIGN_IN, line); assert.equal(u.keys(), ""); u.job.stop(); await u.job.finished; }));
+    await Promise.all(["press space", "press shift+a", "press a", "press a+b", "press a+enter", "press ctrl+v"].map(async (line) => { const u = setup([[line]], { mode, screen: FORM, controls: keysAt(FIELD("Code", 300, "password")) }); await u.until("waiting"); assert.equal(u.job.state.help, SIGN_IN, line); assert.equal(u.keys(), ""); u.job.stop(); await u.job.finished; }));
     const heard: string[] = [], t = setup([['type "secret"']], { mode, judge: async (...a) => { heard.push(JSON.stringify(a)); return { level: "harmless", covered: true, why: "" }; }, screen: FORM, controls: keysAt(FIELD("Code", 300, "password")) }); await t.until("waiting");
     assert.equal(t.job.state.help, SIGN_IN, mode); assert.equal(t.job.state.ask, null); assert.equal(t.keys(), ""); assert.doesNotMatch(JSON.stringify(t.job.state.steps), /secret/); assert.deepEqual(heard, [], "the second model got the text"); t.job.stop(); await t.job.finished;
   }));
@@ -1602,6 +1602,11 @@ test("a field sends the keyboard on to a button by itself: the Enter after the t
   let on = false; const t = setup([['type "1234\\n"'], ['done "ok"']], { screen: FORM, judge: yes, onInput: () => { on = true; }, controls: (ask) => keysAt(on ? FIELD("Send", 300, "button") : FIELD("Name", 200), !on)(ask) });
   while (!t.answers.length) { if (t.job.state.ask) t.job.reply(t.job.state.ask.id, true, true); await Promise.race([once(t.job, "state"), t.job.finished]); }
   assert.equal(t.keys(), '"1234"'); assert.match(t.answers.join(), /^cut_short.*it is on “Send”/);
+});
+test("a field sends the keyboard on to the next field by itself: the Enter after the text stays here", async () => {
+  let on = false; const t = setup([["click 300 200", 'type "1234\\n"'], ['done "ok"']], { screen: FORM, onInput: (e) => { on ||= e[0].t === "text"; }, controls: (ask) => keysAt(on ? FIELD("City", 300) : FIELD("Name", 200), !on)(ask) });
+  while (t.answers.length < 2) { if (t.job.state.ask) t.job.reply(t.job.state.ask.id, true, true); await Promise.race([once(t.job, "state"), t.job.finished]); }
+  assert.equal(t.keys(), 'left@300,200 "1234"'); assert.match(t.answers[1], /^cut_short.*it is in “City”/);
 });
 test("a choice from the list under a field is no keyboard that went somewhere else", async () => {
   let down = false; const t = setup([["click 300 200", 'type "Ber"', "press down", "press enter"], ['done "ok"']], { screen: FORM, onInput: (e) => { down ||= e.some((x) => x.t === "key" && x.key === "down"); }, controls: (ask) => keysAt(down ? FIELD("Berlin", 290, "list item") : FIELD("Name", 200), !down)(ask) });
