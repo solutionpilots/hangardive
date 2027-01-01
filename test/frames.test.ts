@@ -71,7 +71,7 @@ async function talk(g: ReturnType<typeof guest>, port: number, send: Buffer<Arra
   const push = () => { while (nxt - 1001 < send.length && nxt - una < wnd) { const d = send.subarray(nxt - 1001, nxt - 1001 + Math.min(1460, wnd - (nxt - una))); out(nxt, ACK, d); nxt += d.length; } if (nxt - 1001 === send.length && !finSent && !o.hurry) { finSent = true; out(nxt++, ACK | FIN); } };
   const again = setInterval(() => { if (Date.now() - moved < 60) return; moved = Date.now(); if (!open) g.tcp(to, port, from, 1000, 0, SYN, 65535, undefined, Buffer.from([2, 4, 5, 180, 1, 3, 3, 0])); else if (nxt > una) { nxt = una; finSent = false; push(); } else out(nxt, ACK); }, 20);
   g.listen((p) => {
-    if (p.kind !== 6 || p.body.readUInt16BE(2) !== from || lose(n++)) return;
+    if (p.kind !== 6 || p.from !== to || p.body.readUInt16BE(0) !== port || p.body.readUInt16BE(2) !== from || lose(n++)) return;
     const seq = p.body.readUInt32BE(4), ack = p.body.readUInt32BE(8), flags = p.body[13], head = (p.body[12] >> 4) * 4, data = p.body.subarray(head);
     if (flags & RST) return done("reset");
     if (flags & SYN) { if (!open) { open = true; exp = (seq + 1) >>> 0; una = nxt = 1001; scale = p.body.includes(Buffer.from([3, 3, 3]), 20) ? 3 : 0; } wnd = 65535; out(nxt, ACK); return push(); }
@@ -206,11 +206,13 @@ test("a flood of questions leaves no memory behind and is slowed down", async ()
   let last = ""; for (let i = 0; last !== "93.184.215.15" && i < 10; i++) last = await g.ask("b.example").then((a) => a.ips[0], () => ""); assert.equal(last, "93.184.215.15"); g.end();
 });
 test("nonsense does no harm", async () => {
-  const port = await serve((c) => c.end("still here")), g = guest("only", ["127.0.0.1"]);
+  const port = await serve((c) => c.end("still here")), g = guest("only", [`127.0.0.1:${port}`]);
   for (let i = 0; i < 20000; i++) {
     const f = randomBytes(1 + Math.floor(Math.random() * 120)); if (f.length > 40) { MAC.copy(f, 6); f.writeUInt16BE(i % 9 ? 0x800 : 0x806, 12); f[14] = i % 5 ? 0x45 : f[14]; f[23] = [6, 17, 1, 2][i % 4]; if (i % 3) f.writeUInt16BE(f.length - 14, 16); if (i % 7) f.writeUInt16BE(0, 20); if (i % 2) ip4(HERE).copy(f, 30); if (i % 4 === 1 && i % 8 > 3) f.writeUInt16BE(i % 16 > 7 ? 67 : 53, 36); }
     g.raw(f);
   }
+  // One of them can have the very port that is used next. What it gets back is not for that connection.
+  g.tcp(HERE, 9, 40009, 77, 0, 16); g.tcp(HERE, port ^ 1, 40009, 78, 0, 2);
   assert.equal(String(await talk(g, port, Buffer.alloc(0), { from: 40009 })), "still here"); g.end();
 });
 test("without the app nothing opens any more", async () => {
