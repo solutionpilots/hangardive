@@ -31,6 +31,9 @@ for k in NSCameraUsageDescription NSBluetoothAlwaysUsageDescription NSBluetoothP
 set_ NSMicrophoneUsageDescription "HangarDive listens only while you speak a job or an instruction into the text field."
 # macOS asks the person once before the app may reach their internal network, and shows this sentence.
 /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string Machines and the browser reach your internal network only if you chose that for them in the settings. A connected computer is reached at the address you entered." "$C/Info.plist"
+# The same two in German, from the catalogue. macOS takes them on a Mac set to German.
+mkdir -p "$C/Resources/de.lproj"
+node -e 'import("./src/text/infoplist.ts").then((m) => process.stdout.write(m.infoPlist()))' > "$C/Resources/de.lproj/InfoPlist.strings"
 # An old version with a known fault, signed as it is, must not be passed off as an update.
 /usr/libexec/PlistBuddy -c "Add :ElectronSquirrelPreventDowngrades bool true" "$C/Info.plist"
 mkdir -p "$A/bin" "$A/scripts"

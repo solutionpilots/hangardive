@@ -5,6 +5,10 @@ import { join } from "node:path";
 import { test } from "node:test";
 import "../src/text/de.js";
 import "../src/text/en.js";
+import { helperTexts } from "../src/platform/machine-mac.ts";
+import { inCatalogue } from "../src/platform/remote-mac.ts";
+import { setLanguage, txShow } from "../src/text/index.ts";
+import { infoPlist, PERMISSIONS } from "../src/text/infoplist.ts";
 import { literals } from "./literals.ts";
 
 const EN = (globalThis as any).HD_EN as Record<string, string | { one: string; other: string }>;
@@ -14,7 +18,7 @@ const read = (f: string) => readFileSync(join(src, f), "utf8");
 const cook = (s: string) => s.replace(/\\n/g, "\n").replace(/\\(.)/g, "$1");
 
 /** Written into a page as it is in every language: names, examples of what to type, and keys of the keyboard. */
-const SAME = /^(HangarDive|Solution Pilots|© 2026 Solution Pilots|brew install 1password-cli|https:\/\/|shop\.example\.com.*|db\.example\.com.*|example\.com, shop\.example\.com|1Password)$/;
+const SAME = /^(HangarDive|Solution Pilots|© 2026 Solution Pilots|brew install 1password-cli|https:\/\/|shop\.example\.com.*|db\.example\.com.*|example\.com, shop\.example\.com|1Password|English|Deutsch)$/;      // a language is named in itself
 test("no text is written into a page", () => {
   const found: string[] = [];
   for (const f of files("app", /\.html$/)) {
@@ -138,4 +142,31 @@ test("no sentence for the person is put together without a key", () => {
     for (const l of literals(code)) if (TOLD.test(code.slice(code.lastIndexOf("\n", l.start) + 1, l.start)) && /^\p{Lu}\p{Ll}/u.test(l.text)) found.push(`${f}:${l.line}: ${l.text}`);
   }
   assert.deepEqual(found, []);
+});
+
+const swift = (dir: string) => readdirSync(join(src, "..", "Sources", dir)).filter((f) => f.endsWith(".swift")).map((f) => readFileSync(join(src, "..", "Sources", dir, f), "utf8")).join("\n");
+test("the window where a system is set up is handed every text it says", () => {
+  const asked = [...swift("hangardive-vm").matchAll(/\bsaid\("((?:[^"\\]|\\.)*)"\)/g)].map((m) => m[1]!);
+  setLanguage("de");
+  try { const given = helperTexts(); assert.ok(asked.length > 6); assert.deepEqual(asked.filter((s) => !given[s] || given[s] === s), []); } finally { setLanguage("en"); }
+  assert.doesNotMatch(swift("hangardive-vm"), /(messageText|informativeText) = "|addButton\(withTitle: "|addItem\(withTitle: "|NSMenu\(title: "(?!HangarDive")/);
+});
+test("why a computer could not be connected has its German", () => {
+  // The helper's English, with a number or a list put in where it puts one in.
+  const said = swift("remote").split("\n").flatMap((line, i, all) => (/Fail\("(unreachable|refused|password|security|this-mac|server|lost)"/.test(line) ? [...`${line}\n${/\? "[^"]*"$/.test(line) ? all[i + 1] : ""}`.matchAll(/"((?:[^"\\]|\\\([\w.()]+\)|\\.)*[ .](?:[^"\\]|\\\([\w.()]+\)|\\.)*\.)"/g)].map((m) => m[1]!) : []))
+    .map((s) => s.replace("\\(port)", "5900").replace("\\(Secret.names(kinds))", "Apple"));
+  setLanguage("de");
+  try { assert.ok(said.length > 15, `${said.length}`); assert.deepEqual(said.filter((s) => txShow(inCatalogue(s)) === s), []); } finally { setLanguage("en"); }
+});
+
+test("what macOS asks in the app's name has its German, and the English is the one the package has", () => {
+  const made = readFileSync(join(src, "..", "scripts", "make-app.sh"), "utf8"), german = infoPlist();
+  for (const [name, key] of Object.entries(PERMISSIONS)) { assert.ok(made.includes(EN[key] as string), key); assert.ok(german.includes(`${name} = ${JSON.stringify((globalThis as any).HD_DE[key])};\n`), name); }
+  assert.match(made, /de\.lproj\/InfoPlist\.strings/);
+});
+
+test("a window without a preload is told the language with its page, and again after a change", () => {
+  const main = readFileSync(join(src, "app", "main.ts"), "utf8"), about = main.slice(main.indexOf("function about()"), main.indexOf("const send = "));
+  assert.doesNotMatch(about, /preload: join/); assert.match(about, /loadFile\(join\(import\.meta\.dirname, "about\.html"\), \{ query: \{ version: app\.getVersion\(\), lang: language\(\) \} \}\)/);
+  assert.match(main, /onLanguage\(\(\) => \{ menus\(\); changed\(\); sayAbout\(\); \}\);/);
 });

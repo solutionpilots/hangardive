@@ -20,7 +20,7 @@ import { BOTH, Bridge, Denied, mayAdd, type Caller } from "./bridge.ts";
 import { Queue, wordsOf, type Waiting } from "./queue.ts";
 import type { Check } from "../mcp/tools.ts";
 import { granted, jobText, type Workspace } from "../core/workspaces.ts";
-import { accountOf, allOf, allowClient, allowIn, answerOffer, autoUpdate, choices, computerChannels, chooseRole, extra, isAllowed, keyless, known, lock, lookForModels, keepPage, keepsPage, machineChannels, mayAll, offer, openSettings, panelWanted, poses, priced, spaceNamed, spaceOf, target, spacesShown, settingsWindow, tellSettings, unasked, unlock, modelFor, rolesChosen, rolesForJob, settingsChannels, startSettings, updateChannels, addRefused, offers, voiceChannels, voiceDeps, voiceWhere } from "./settings.ts";
+import { accountOf, allOf, allowClient, allowIn, answerOffer, autoUpdate, choices, computerChannels, chooseRole, extra, isAllowed, keyless, known, lock, lookForModels, keepPage, keepsPage, machineChannels, onLanguage, mayAll, offer, openSettings, panelWanted, poses, priced, spaceNamed, spaceOf, target, spacesShown, settingsWindow, tellSettings, unasked, unlock, modelFor, rolesChosen, rolesForJob, settingsChannels, startSettings, updateChannels, addRefused, offers, voiceChannels, voiceDeps, voiceWhere } from "./settings.ts";
 import { refuseMedia, Voice } from "../core/voice.ts";
 import { macVoice, recogniser } from "../platform/voice-mac.ts";
 import { LOCAL_MODELS, localModels, SpeechStore } from "../core/speech-model.ts";
@@ -128,8 +128,10 @@ function about() {
   info.webContents.setWindowOpenHandler(({ url }) => { if (url === HOME) void shell.openExternal(HOME); return { action: "deny" }; });
   info.webContents.on("will-navigate", (e) => e.preventDefault());
   info.on("closed", () => { info = null; }); info.once("ready-to-show", () => info?.show());
-  void info.loadFile(join(import.meta.dirname, "about.html"), { query: { version: app.getVersion() } });
+  sayAbout();
 }
+/** The page has no preload: it is told the language with its address, and loaded again after a change. It holds no input. */
+function sayAbout() { void info?.loadFile(join(import.meta.dirname, "about.html"), { query: { version: app.getVersion(), lang: language() } }); }
 const send = (channel: string, data: unknown) => { if (win && !win.webContents.isDestroyed()) win.webContents.send(channel, data); };
 const busy = () => !!job && !ENDED.includes(job.state.status);
 
@@ -241,6 +243,21 @@ function owed<T>(write: () => Promise<T>): Promise<T> {
   return inLine(write).finally(() => { clearTimeout(late); if (!--behind && slow && job?.state.status !== "stopping") { slow = ""; tellKept(); } });
 }
 let unbegun: { job: Work; done: Promise<boolean> } | null = null;
+/** Electron names the entries of its own menus in English only, so for German they are named here. */
+const entry = (role: any, k: string) => ({ role, label: tx(k) });
+const editMenu = () => ({ label: tx("menu.edit"), submenu: [entry("undo", "menu.undo"), entry("redo", "menu.redo"), { type: "separator" as const }, entry("cut", "menu.cut"), entry("copy", "menu.copy"), entry("paste", "menu.paste"), entry("pasteAndMatchStyle", "menu.pasteMatch"), entry("delete", "menu.delete"), entry("selectAll", "menu.selectAll"),
+  { type: "separator" as const }, { label: tx("menu.speech"), submenu: [entry("startSpeaking", "menu.startSpeaking"), entry("stopSpeaking", "menu.stopSpeaking")] }] });
+const windowMenu = () => ({ role: "window" as const, label: tx("menu.window"), submenu: [entry("minimize", "menu.minimize"), entry("zoom", "menu.zoom"), { type: "separator" as const }, entry("front", "menu.front")] });
+function menus() {
+  const settings = { label: tx("main.settings"), accelerator: "CmdOrCtrl+,", click: openSettings };
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    process.platform === "darwin"
+      ? { role: "appMenu", label: "HangarDive", submenu: [{ label: tx("main.aboutApp"), click: about }, { label: tx("main.checkUpdates"), click: () => { openSettings("updates"); void updates.look(true); } }, { type: "separator" }, settings, { type: "separator" }, { role: "hide", label: tx("main.hideApp") }, { role: "hideOthers", label: tx("menu.hideOthers") }, { role: "unhide", label: tx("menu.showAll") }, { type: "separator" }, { role: "quit", label: tx("main.quit") }] }
+      : { label: tx("main.file"), submenu: [settings, { label: tx("main.aboutApp"), click: about }, { role: "quit" }] },
+    ...(language() === "de" ? [editMenu(), windowMenu()] : [{ role: "editMenu" as const }, { role: "windowMenu" as const }]),
+    { role: "help", label: tx("menu.help"), submenu: [{ label: tx("main.reportProblem"), click: () => openReport() }, { type: "separator" }, { label: tx("main.website"), click: () => void shell.openExternal(HOME) }] },
+  ]));
+}
 function changed() {
   expire();
   // A scheduled run that waits behind another job may start late.
@@ -964,14 +981,8 @@ else {
     updates.stuck = () => { closing = false; show(); };      // the windows are closed by then
     if (!process.env.HANGARDIVE_TEST_FEED) { setTimeout(() => updates.tick(), 15000); setInterval(() => updates.tick(), 600000); }
     if (app.isPackaged) { setTimeout(renew, 60000); setInterval(renew, 600000); }      // while developing, the image is the developer's
-    const settings = { label: tx("main.settings"), accelerator: "CmdOrCtrl+,", click: openSettings };
-    Menu.setApplicationMenu(Menu.buildFromTemplate([
-      process.platform === "darwin"
-        ? { role: "appMenu", label: "HangarDive", submenu: [{ label: tx("main.aboutApp"), click: about }, { label: tx("main.checkUpdates"), click: () => { openSettings("updates"); void updates.look(true); } }, { type: "separator" }, settings, { type: "separator" }, { role: "hide", label: tx("main.hideApp") }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" }, { role: "quit", label: tx("main.quit") }] }
-        : { label: tx("main.file"), submenu: [settings, { label: tx("main.aboutApp"), click: about }, { role: "quit" }] },
-      { role: "editMenu" }, { role: "windowMenu" },
-      { role: "help", submenu: [{ label: tx("main.reportProblem"), click: () => openReport() }, { type: "separator" }, { label: tx("main.website"), click: () => void shell.openExternal(HOME) }] },
-    ]));
+    menus();
+    onLanguage(() => { menus(); changed(); sayAbout(); });      // a window takes its title from its page
     handle("state", shown); handle("queue", queueShown); handle("unqueue", unqueue);
     handle("queue-move", (id: unknown, up: unknown) => { queue.move(id, up === true); requeued(); }); handle("queue-pause", (on: unknown) => { queue.paused = on === true; requeued(); });
     handle("queue-checked", (id: unknown) => looked(String(id))); handle("queue-keep", async (on: unknown) => { try { await keepPage(on); } finally { requeued(); } });

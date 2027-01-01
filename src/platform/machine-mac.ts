@@ -8,7 +8,7 @@ import { ANSWER, answered, type Machine, type MachineOptions, type Picture } fro
 import { answer, Gate } from "../core/reach.ts";
 import { inUse } from "./owner.ts";
 import type { Place } from "./place.ts";
-import { tr } from "../text/index.ts";
+import { tr, txShow } from "../text/index.ts";
 
 // A helper runs from a folder of its own, so its process names that folder.
 const running = new Set<string>();
@@ -27,6 +27,8 @@ export function sweepHelpers(): boolean {
   return left;
 }
 
+/** What the helper says itself, in the window where a system is set up: handed to it in the chosen language. */
+export const helperTexts = () => Object.fromEntries([tr("main.quit"), tr("helper.keyboard"), tr("helper.macLayout"), tr("helper.asTheyAre"), tr("helper.shutDownAsk"), tr("helper.unsaved"), tr("helper.turnOff"), tr("helper.keepRunning")].map((s) => [s, txShow(s)]));
 export function startMachine(place: Place, o: MachineOptions, limit = ANSWER): Machine {
   const args = ["--machine", "--disk", o.disk, "--cpus", String(o.cpus), "--memory-mb", String(o.memoryMb),
     "--width", String(o.width), "--height", String(o.height)];
@@ -53,7 +55,7 @@ export function startMachine(place: Place, o: MachineOptions, limit = ANSWER): M
   let bytes: Buffer = Buffer.alloc(0);
   let line: Duplex | undefined, timeout: NodeJS.Timeout | undefined;
 
-  const child = spawn(helper, args, { stdio: ["ignore", "ignore", "pipe", "pipe", net ? "pipe" : "ignore"] });
+  const child = spawn(helper, args, { stdio: ["ignore", "ignore", "pipe", "pipe", net ? "pipe" : "ignore"], ...(o.interactive ? { env: { ...process.env, HD_TEXTS: JSON.stringify(helperTexts()) } } : {}) });
   running.add(dir);
   // Before anything else that can fail: whoever starts a machine holds its disk until the helper has ended, so the end must be heard.
   child.on("error", (e) => { why = e.message; });

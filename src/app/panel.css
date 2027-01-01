@@ -14,7 +14,7 @@ dl { margin-top: 10px; max-height: 264px; overflow-y: auto; border-radius: 9px; 
 dl div { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 10px; padding: 6px 0; } dl div + div { border-top: 1px solid var(--line); }
 dt { color: var(--soft); overflow-wrap: anywhere; } dd { white-space: pre-wrap; overflow-wrap: anywhere; }
 #job { margin-top: 8px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-footer { display: flex; gap: 8px; margin-top: 12px; }
+footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 12px; }      /* a long button gets a line of its own */
 button { -webkit-app-region: no-drag; height: 30px; padding: 0 13px; border: 1px solid var(--line); border-radius: 9px; background: var(--card); color: inherit; font: 500 13px/1 inherit; font-family: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 button:active { filter: brightness(.92); } button:disabled { opacity: .45; }
 button.go { background: var(--go); border-color: var(--go); color: #fff; }

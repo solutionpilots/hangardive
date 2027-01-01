@@ -10,6 +10,7 @@ import { jobList } from "../src/app/history.ts";
 import { wordsOf } from "../src/app/queue.ts";
 import { priceOf, sendsCost, type Provider } from "../src/core/models.ts";
 import { scheduler, type Doors } from "../src/app/schedules.ts";
+import { render, setLanguage, txShow } from "../src/text/index.ts";
 import type { Workspace } from "../src/core/workspaces.ts";
 
 process.env.TZ = "Europe/Vienna";
@@ -358,4 +359,17 @@ test("that the person has looked is kept with the job, and wins over a schedule 
 
 test("with earlier jobs that could not be read, nothing starts until the person has seen that", () => {
   assert.match(notNow({ closing: false, updating: false, building: false, unclear: 0, waiting: 0, lost: true }), /could not be read.*Schedules/);
+});
+
+test("why a run was skipped is still said in the chosen language after a new start", async () => {
+  const p = place(); try {
+    const m = { k: "work.pausedWhy", a: { why: "a reason from an earlier start" } }, said = render("en", m);
+    const id = await p.open().save(invoice, "yes-1");
+    const stored = JSON.parse(await p.crypt.open(readFileSync(join(p.dir, "schedules"))));
+    writeFileSync(join(p.dir, "schedules"), await p.crypt.seal(JSON.stringify([{ ...stored[0], skipped: { at: at(1, 2), why: said }, texts: [[said, m]] }])));
+    const again = p.open(); assert.equal((await one(again)).skipped!.why, said);
+    setLanguage("de"); try { assert.equal(txShow(said), render("de", m)); assert.notEqual(txShow(said), said); } finally { setLanguage("en"); }
+    await again.save({ ...invoice, id }, "yes-2");
+    assert.deepEqual(JSON.parse(await p.crypt.open(readFileSync(join(p.dir, "schedules"))))[0].texts, [[said, m]]);
+  } finally { p.end(); }
 });

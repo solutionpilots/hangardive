@@ -17,7 +17,10 @@ export type Stored = { url: string; data: string };     // a key belongs to one 
  *  All of these are the workspace "Default", together with `base`. `spaces`: the further ones. `opened`: like `released`, for the workspaces that use a login without asking. `voice`: where recordings become text. `links`: programs connected with the button, each known by a secret of its own, of which only the hash is kept; a client with an `id` is one of them. */
 export type Base = Pick<Workspace, "instructions" | "stay" | "remember" | "hide" | "newSites" | "receivers" | "folders">;
 export type Link = { id: string; program: string; hash: string };
-export type More = { browser: Reach; logins: Login[]; words: string[]; clients: { name: string; id?: string; agreed: string; reach?: Reach; folders?: Folder[]; all?: boolean }[]; token: string; mode: Mode; released: { id: string; data: string }[]; updates: boolean; offer: boolean; panel: boolean; keep: boolean; base: Base; spaces: Workspace[]; links: Link[]; opened: { id: string; data: string }[]; calls: number; money: number | null; prices: Record<string, [number, number]>; voice: VoiceChoice };
+export type More = { browser: Reach; logins: Login[]; words: string[]; clients: { name: string; id?: string; agreed: string; reach?: Reach; folders?: Folder[]; all?: boolean }[]; token: string; mode: Mode; released: { id: string; data: string }[]; updates: boolean; offer: boolean; panel: boolean; keep: boolean; base: Base; spaces: Workspace[]; links: Link[]; opened: { id: string; data: string }[]; calls: number; money: number | null; prices: Record<string, [number, number]>; voice: VoiceChoice; language: Language };
+/** "auto": as on this Mac. */
+export type Language = "auto" | "en" | "de";
+export const readLanguage = (x: unknown): Language => (x === "en" || x === "de" ? x : "auto");
 export const readWords = (x: unknown) => [...new Set((Array.isArray(x) ? x : []).map((w) => String(w).normalize("NFKC").trim()).filter((w) => w && w.length <= 60))].slice(0, 100);
 /** A limit in USD as the person can set it, else null. */
 export const readMoney = (x: unknown): number | null => (typeof x === "number" && x >= 0.01 && x <= 10000 ? x : null);
@@ -26,7 +29,7 @@ export const priceKey = (provider: string, model: string) => `${provider}\n${mod
 export const readPrice = (x: unknown): [number, number] | null => (Array.isArray(x) && x.length === 2 && x.every((n) => typeof n === "number" && n >= 0 && n < 1e6) ? [x[0], x[1]] : null);
 /** A limit of model calls as the person can set it, else null. */
 export const readCalls = (x: unknown): number | null => (Number.isInteger(x) && (x as number) >= 1 && (x as number) <= 100000 ? (x as number) : null);
-export const FRESH: More = { browser: savedReach({ more: {} }), logins: [], words: [], clients: [], token: "", mode: "usual", released: [], updates: true, offer: true, panel: true, keep: false, base: { instructions: "", stay: false, remember: false, hide: true, newSites: false, receivers: [], folders: [] }, spaces: [], links: [], opened: [], calls: CALLS, money: null, prices: {}, voice: NO_VOICE };
+export const FRESH: More = { browser: savedReach({ more: {} }), logins: [], words: [], clients: [], token: "", mode: "usual", released: [], updates: true, offer: true, panel: true, keep: false, base: { instructions: "", stay: false, remember: false, hide: true, newSites: false, receivers: [], folders: [] }, spaces: [], links: [], opened: [], calls: CALLS, money: null, prices: {}, voice: NO_VOICE, language: "auto" };
 
 /** A file that was cut off, up to its last whole value. */
 function mend(text: string): any {
@@ -73,7 +76,7 @@ export function readSaved(text: string): { settings: Settings; keys: Record<stri
     opened: later(m.opened, tr("saved.released"), (r) => { text1(r?.id, r?.data); return { id: r.id, data: r.data }; }),
     calls: readCalls(m.calls) ?? CALLS, money: readMoney(m.money),
     prices: Object.fromEntries(each(m.prices === undefined ? undefined : Array.isArray(m.prices) ? null : Object.entries(m.prices ?? {}), tr("saved.prices"), ([k, v]) => { const at = readPrice(v); if (!at) throw new Error("not a price"); return [k as string, at] as const; })),
-    updates: m.updates !== false, offer: m.offer !== false, panel: m.panel !== false, keep: m.keep === true, voice: readVoice(m.voice),
+    updates: m.updates !== false, offer: m.offer !== false, panel: m.panel !== false, keep: m.keep === true, voice: readVoice(m.voice), language: readLanguage(m.language),
   };
   if (newer && m.spaces === undefined) lost.add(tr("saved.spaces"));
   if (m.calls !== undefined && readCalls(m.calls) === null) lost.add(tr("saved.calls"));

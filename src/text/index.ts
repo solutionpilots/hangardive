@@ -11,6 +11,8 @@ declare global { var HD_EN: Catalogue; var HD_DE: Catalogue; var HD_TEXT: { rend
 
 let lang: Lang = "en";
 export const setLanguage = (to: Lang) => { lang = to; };
+/** German for any German of the Mac, unless the person chose a language. */
+export const languageFor = (chosen: unknown, mac: string): Lang => (chosen === "de" || chosen === "en" ? chosen : /^de([-_]|$)/i.test(mac) ? "de" : "en");
 export const language = () => lang;
 export const render = (to: Lang, m: Msg) => HD_TEXT.render(to, m);
 export const fixed = (english: string) => HD_TEXT.fixed(english);
@@ -19,7 +21,7 @@ export const tx = (k: string, a?: Msg["a"]) => render(lang, { k, a });
 
 /** The sentences with something put into them that the app has written, to show them later. */
 const written = new Map<string, Msg>();
-const MOST = 5000;
+const MOST = 20000;      // more than the steps of all jobs the list keeps
 const keep = (english: string, m: Msg) => { written.delete(english); written.set(english, m); if (written.size > MOST) written.delete(written.keys().next().value!); };
 /** Only what the English sentence names: nothing else goes along where the text is kept. */
 const needed = (k: string, a: NonNullable<Msg["a"]>) => {
@@ -55,6 +57,11 @@ export function remembered(record: unknown): [string, Msg][] {
   };
   walk(record);
   return [...found];
+}
+/** The record as it is to be written: with what is needed to show its sentences. */
+export function withTexts<T extends object>(record: T): T & { texts?: [string, Msg][] } {
+  const texts = remembered(record);
+  return texts.length ? { ...record, texts } : record;
 }
 /** Back from a file: only a pair whose sentence is the one it gives. */
 export function restore(pairs: unknown): void {

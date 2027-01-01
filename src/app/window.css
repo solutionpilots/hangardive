@@ -99,6 +99,8 @@ main { flex: 1; min-height: 0; display: flex; }
 .card #notice { color: var(--red); }
 #unclear { border-color: var(--warn); } .card #unclear-step { color: var(--ink); font-size: 15px; font-weight: 600; user-select: text; } #unclear-step:empty { display: none; }
 .end { display: flex; align-items: center; gap: 8px; } .end p { flex: 1; font-size: 12px !important; } .end button { flex: 0 1 auto; max-width: 45%; }
+/* The note of a question takes a line of its own where beside the two buttons it would be a word wide. */
+#ask .end { flex-wrap: wrap; justify-content: flex-end; } #ask .end p { flex-basis: 12em; } #ask .end p:empty { display: none; }
 .end.wide { flex-wrap: wrap; justify-content: flex-end; } .end.wide p { flex: 1 0 100%; } .end.wide button { max-width: none; }
 dl { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); max-height: 34vh; overflow-y: auto; user-select: text; font-size: 13px; }
 dl:empty { display: none; }

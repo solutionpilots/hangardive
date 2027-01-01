@@ -15,7 +15,7 @@ import { fitModels, granted, loginsIn, MOST_SPACES, readInstructions, readName, 
 import { clearSignIns, forgetSignIns, hasSignIns, signIns } from "./sessions.ts";
 import type { Caller } from "./bridge.ts";
 import { allowAll, web } from "./mode.ts";
-import { FRESH, priceKey, readCalls, readMoney, readPrice, readSaved, readWords, type More, type Stored } from "./saved.ts";
+import { FRESH, priceKey, readCalls, readLanguage, readMoney, readPrice, readSaved, readWords, type More, type Stored } from "./saved.ts";
 import { changedList, forBrowser, lists, lookTarget, MOST, mustBePublic, readReach, readTarget, readTargets, ruleFor, savedReach, widens, type Find, type Reach } from "../core/reach.ts";
 import { OP, deleteKeychain, listOnePassword, openKeychain, openOnePassword, partOf, readOnePassword, saveKeychain, type Secret } from "../platform/logins-mac.ts";
 import { present } from "../platform/presence-mac.ts";
@@ -29,20 +29,33 @@ import { sizeOf, type SpeechStore } from "../core/speech-model.ts";
 import { pathToFileURL } from "node:url";
 import { connect, goesBy, nameOf, programs } from "../platform/programs-mac.ts";
 import { DEFAULTS, explain, findOut, isLocal, priceOf, sendsCost, listModels, readProvider, readSettings, readTyped, readUrl, sameServer, STYLES, suggest, tryModel, warnings, withNames, type Provider, type Role, type Settings } from "../core/models.ts";
-import { joined, part, tr, tx, txShow } from "../text/index.ts";
+import { joined, language, languageFor, part, setLanguage, tr, tx, txShow } from "../text/index.ts";
 
 let more: More = FRESH, place: Place;
 const page = join(import.meta.dirname, "settings.html");
 let settings: Settings = DEFAULTS, keys: Record<string, Stored> = {}, win: BrowserWindow | null = null, notice = "";
 const file = () => join(app.getPath("userData"), "settings.json"), copied = () => existsSync(`${file()}.broken`);
+/** The language of the Mac, for "As on this Mac". The app's own tests are in English unless they say otherwise. */
+const macs = () => (process.env.HANGARDIVE_TEST_PAGE ? process.env.HANGARDIVE_TEST_LANGUAGE ?? "en" : app.getPreferredSystemLanguages?.()[0] ?? "en");
+let spoke = () => {};
+/** `f` does what the windows cannot do for themselves: menus and titles. */
+export const onLanguage = (f: () => void) => { spoke = f; };
+/** Applies the choice. Windows that are open say their texts anew, and keep what is typed in them. */
+function useLanguage() {
+  const to = languageFor(more.language, macs()); if (to === language()) return;
+  setLanguage(to);
+  for (const w of BrowserWindow.getAllWindows?.() ?? []) w.webContents.send("text:language", to);
+  spoke();
+}
 /** Why sign-ins that nobody wants any more could not be deleted at the start. */
 let unclean = "";
 
 /** Reads the file. If something in it was damaged: a sentence for the person, once, as what is left is saved right away. The damaged file is kept beside it. Throws if the file is there and cannot be read just now; nothing is changed then. */
 export function loadSettings(): string {
   let text: string; unclean = "";
-  try { text = readFileSync(file(), "utf8"); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; unclean = clearSignIns([]); try { renameSync(`${file()}.broken`, `${file()}.broken.${Date.now()}`); } catch { /* there is none; otherwise it would keep the next start from deleting what is left */ } return ""; }
+  try { text = readFileSync(file(), "utf8"); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; unclean = clearSignIns([]); try { renameSync(`${file()}.broken`, `${file()}.broken.${Date.now()}`); } catch { /* there is none; otherwise it would keep the next start from deleting what is left */ } useLanguage(); return ""; }
   const got = readSaved(text); ({ settings, keys, more } = got);      // what was chosen stays chosen; a job says if a key is missing
+  useLanguage();
   if (!got.lost.length) {
     // What belonged to something damaged stays as long as the damaged file.
     if (!copied()) unclean = clearSignIns([...(more.base.stay ? [""] : []), ...more.spaces.filter((w) => w.stay).map((w) => w.id)]);
@@ -56,6 +69,7 @@ export function loadSettings(): string {
 }
 /** At the start, before anything else needs the settings. Null: the person quits. */
 export function startSettings(): string | null {
+  useLanguage();      // also for the question about a file that cannot be read
   const ask = (message: string, detail: string, ...more: string[]) => dialog.showMessageBoxSync({ type: "warning", message, detail, buttons: [tx("set.tryAgain"), tx("set.quit"), ...more], defaultId: 0, cancelId: 1 });
   for (;;) {
     let said = "", press: number;
@@ -75,7 +89,7 @@ function save(next: Settings, nextKeys: Record<string, Stored>, nextMore = more)
   writeFileSync(`${file()}.new`, JSON.stringify({ settings: next, keys: nextKeys, more: nextMore }, null, 1), { mode: 0o600 });
   renameSync(`${file()}.new`, file());
   for (const [id, was, now] of [["", more.base, nextMore.base] as const, ...more.spaces.map((w) => [w.id, w, nextMore.spaces.find((n) => n.id === w.id)] as const)]) for (const s of was.receivers) if (!now?.receivers.includes(s)) off.set(`${id} ${s}`, ++offs);
-  settings = next; keys = nextKeys; more = nextMore; notice = ""; changed();
+  settings = next; keys = nextKeys; more = nextMore; notice = ""; useLanguage(); changed();
   saved();
 }
 const hasKey = (p: Provider, by = keys) => !!by[p.id] && sameServer(by[p.id].url, p.url);
@@ -342,7 +356,7 @@ const LINKS: Record<string, string> = { computers: "https://github.com/solutionp
 export const ownPlaces = (place: Place) => [app.getPath("userData"), place.root, place.bin, place.work, app.isPackaged ? join(process.resourcesPath, "..", "..") : ""].filter(Boolean);
 /** With the name each one has for the agent. */
 export const foldersShown = (all: Folder[]) => all.map(({ is: _, ...f }, i) => ({ ...f, name: labels(all)[i]! }));
-const shown = () => ({ op: !!OP(), logins: more.logins.map((l) => ({ ...l, released: more.released.some((r) => r.id === l.id) })), mode: more.mode, panel: more.panel, words: more.words, calls: more.calls, money: more.money, prices: prices(), clients: more.clients.map((c) => ({ name: c.name, id: c.id ?? "", all: c.all === true })), base: { ...more.base, folders: foldersShown(more.base.folders), kept: hasSignIns("") }, spaces: more.spaces.map((w) => ({ ...w, kept: hasSignIns(w.id), folders: foldersShown(w.folders), others: more.links.map((l) => ({ id: l.id, name: nameOf(l.program), on: w.others.some((g) => g.id === l.id) })) })), token: !!more.token, mcp: mcp(), ...settings, styles: STYLES, warnings: warnings(settings), notice, keys: settings.providers.filter((p) => hasKey(p)).map((p) => p.id) });
+const shown = () => ({ language: more.language, op: !!OP(), logins: more.logins.map((l) => ({ ...l, released: more.released.some((r) => r.id === l.id) })), mode: more.mode, panel: more.panel, words: more.words, calls: more.calls, money: more.money, prices: prices(), clients: more.clients.map((c) => ({ name: c.name, id: c.id ?? "", all: c.all === true })), base: { ...more.base, folders: foldersShown(more.base.folders), kept: hasSignIns("") }, spaces: more.spaces.map((w) => ({ ...w, kept: hasSignIns(w.id), folders: foldersShown(w.folders), others: more.links.map((l) => ({ id: l.id, name: nameOf(l.program), on: w.others.some((g) => g.id === l.id) })) })), token: !!more.token, mcp: mcp(), ...settings, styles: STYLES, warnings: warnings(settings), notice, keys: settings.providers.filter((p) => hasKey(p)).map((p) => p.id) });
 
 /** Saves one provider. An empty key field keeps the saved key, as long as the address stays on the same server. */
 async function saveProvider(x: unknown, key: unknown) {
@@ -671,6 +685,7 @@ export function settingsChannels(where: Place, onChange: () => void) {
     save(settings, keys, { ...more, token: v ? (await safeStorage.encryptStringAsync(v)).toString("base64") : "" });
     return shown();
   }));
+  handle("language", inTurn((l) => { save(settings, keys, { ...more, language: readLanguage(l) }); return shown(); }));
   handle("panel", inTurn((on) => { save(settings, keys, { ...more, panel: on === true }); return shown(); }));
   handle("words", inTurn((w) => { save(settings, keys, { ...more, words: readWords(w) }); return shown(); }));
   handle("calls", inTurn((n) => { const calls = readCalls(n); if (calls === null) throw new Error(tr("set.wholeNumber")); save(settings, keys, { ...more, calls }); return shown(); }));

@@ -9,7 +9,7 @@ import { readLog, type Logged } from "../core/log.ts";
 import { readProof } from "../core/proof.ts";
 import type { Role } from "../core/models.ts";
 import { ENDED } from "../core/work.ts";
-import { part, tr } from "../text/index.ts";
+import { part, restore, tr, withTexts } from "../text/index.ts";
 
 /** Where a job of the person ran, by id, and with which models. `templated`: its words end with what a template added. */
 export type Origin = { place: string; acts: NonNullable<Role>; checks: NonNullable<Role>; templated: boolean };
@@ -47,6 +47,7 @@ function merge(all: Listed[], named: Set<string>, deleted: Set<string>): Listed[
 function read(j: any): Listed[] {
   const text = (v: unknown) => (typeof v === "string" ? v : ""), proof = (x: unknown) => { const p = readProof(x); return p ? { proof: p } : {}; }, kinds = ["step", "person", "answer"];
   if (!text(j?.id) || !ENDED.includes(j.status)) return [];
+  restore(j.texts);
   const whole = (n: unknown) => Number.isInteger(n) && (n as number) >= 0, tally = (x: any): Tally | null => (whole(x?.calls) && whole(x.tokens) && whole(x.unpriced) && whole(x.guessed) && typeof x.cost === "number" && x.cost >= 0 ? { calls: x.calls, tokens: x.tokens, cost: x.cost, unpriced: x.unpriced, guessed: x.guessed, ...(whole(x.most) && x.most ? { most: x.most } : {}) } : null);
   const spent = [tally(j.used?.acts), tally(j.used?.checks)], used = spent[0] && spent[1] ? { used: { acts: spent[0], checks: spent[1] } } : {};
   const steps = (Array.isArray(j.steps) ? j.steps : []).filter((s: any) => typeof s?.text === "string" && kinds.includes(s.kind)).slice(-300).map((s: any) => ({ text: s.text, kind: s.kind, ...(s.kind === "answer" ? proof(s.proof) : {}) }));
@@ -86,7 +87,7 @@ export function jobList(dir: string, crypt: Crypt, pause = 2000) {
   async function running(job: Listed, step = "") {
     const path = entry(job.id); if (!path) return;
     if (!(await crypt.ready())) throw new Error(tr("history.noKeychain"));
-    const nr = randomUUID(); await write(path, { jobs: [{ ...cut(job, step), cut: nr }], nr }); wrote.set(job.id, nr);
+    const nr = randomUUID(); await write(path, { jobs: [withTexts({ ...cut(job, step), cut: nr })], nr }); wrote.set(job.id, nr);
   }
   /** `deleted`: a job was taken out, so nothing half written with it may stay either. Its id, if that is known. */
   async function save(all: Listed[], deleted: boolean | string = false) {
@@ -104,7 +105,8 @@ export function jobList(dir: string, crypt: Crypt, pause = 2000) {
         const ended = all.flatMap((j) => { const nr = wrote.get(j.id); return nr && nr !== j.cut ? [nr] : []; });
         // The entry of a deleted job goes after the list is written. The list names it, so that it does not count if it is left over.
         const gone = typeof deleted === "string" ? wrote.get(deleted) : undefined, settled = [...new Set([...named, ...ended, ...(gone ? [gone] : [])])];
-        await write(file, back.length || settled.length ? { jobs: all, holds: back.map((f) => basename(f)), settled } : all);
+        const jobs = all.map(withTexts);
+        await write(file, back.length || settled.length ? { jobs, holds: back.map((f) => basename(f)), settled } : jobs);
         for (const nr of settled) named.add(nr);             // only now: a list that was not written has settled nothing
         for (const j of all) if (!unread.has(entry(j.id))) try { drop(j.id); } catch { /* the list names it, so it does not count */ }
       }

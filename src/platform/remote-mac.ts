@@ -8,6 +8,14 @@ import { tr } from "../text/index.ts";
 
 /** `local`: the person was told that this address is on this Mac, as with a tunnel. The helper refuses it if it leads somewhere else. */
 export type Address = { host: string; port: number; password: string; local?: boolean };
+/** The helper's sentences, which have their German in the catalogue. A new one in Swift needs one there, too; a test sees to it. */
+const SAYS = [tr("remote.notHere"), tr("ownMac.itself"), tr("remote.noName"), tr("remote.unreachable"), tr("remote.noReply"), tr("remote.hungUp"), tr("remote.lost"), tr("remote.screenSize"), tr("remote.outside"), tr("remote.badPicture"), tr("remote.unpack"), tr("remote.notVnc"), tr("remote.tooManyTries"), tr("remote.refused"), tr("remote.noPasswordSet"), tr("remote.refusedTries"), tr("remote.wrongPassword"), tr("remote.notGoingOn"), tr("remote.unknownData"), tr("remote.tooMuch"), tr("remote.unknownPicture"), tr("remote.noNewPicture"), tr("remote.noPicture")];
+/** Why the helper could not go on, in its own English. One with a number or a list in it is taken apart, so that it can be said in another language. */
+export function inCatalogue(said: string): string {
+  const port = /^Nothing answers on port (\d+) of this computer\./.exec(said)?.[1], offers = /It offers: (.*)\.$/.exec(said)?.[1];
+  if (port) return tr("remote.noAnswerPort", { port });
+  return offers ? tr("remote.noClassic", { offers }) : SAYS.find((s) => s === said) ?? said;
+}
 /** `code`: what went wrong, for the settings: "unreachable", "refused", "password", "security", "server", "this-mac", "lost". */
 export class NotConnected extends Error { code: string; constructor(why: string, code = "") { super(why); this.code = code; } }
 /** Begins with every connection. `check` looks for the code this Mac shows in a new picture, and says why this must not go on, or "". */
@@ -35,6 +43,7 @@ function connection(place: Place, to: Address, lost: (why: string) => void, limi
     if (packet[0] !== 74) throw new Error(tr("remote.unknown"));
     const msg = JSON.parse(packet.toString("utf8", 1));
     if (msg.event === "size") { width = msg.width; height = msg.height; }
+    if (typeof msg.why === "string") msg.why = inCatalogue(msg.why);
     if (msg.event === "dropped") { left = msg.held?.keys && msg.held.buttons ? msg.held : null; drop(msg.why); }
     if (msg.id === undefined) return;
     const p = pending.get(msg.id); pending.delete(msg.id);

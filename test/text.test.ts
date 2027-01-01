@@ -1,7 +1,7 @@
 // The catalogue of texts: English stays what the app works with, a person sees the chosen language.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { language, phrase, remembered, render, restore, setLanguage, tr, tx, txShow , joined } from "../src/text/index.ts";
+import { language, languageFor, phrase, remembered, render, restore, setLanguage, tr, tx, txShow , joined } from "../src/text/index.ts";
 
 // Entries of their own, so that the tests do not depend on what the app says.
 const EN = (globalThis as any).HD_EN, DE = (globalThis as any).HD_DE;
@@ -87,4 +87,10 @@ test("names in a list are quoted the way the language does it", () => {
   assert.equal(txShow("Ollama on this Mac"), "Ollama auf diesem Mac");
   assert.equal(txShow("System One (decision models)"), "System One (Entscheidungsmodelle)");
   english();
+});
+
+test("the language of the Mac counts, German for any German one, unless the person chose one", () => {
+  for (const mac of ["de", "de-DE", "de-AT", "de-CH", "DE-de", "de_DE"]) assert.equal(languageFor("auto", mac), "de", mac);
+  for (const mac of ["en-US", "en-DE", "fr-FR", "den-CA", ""]) assert.equal(languageFor("auto", mac), "en", mac);
+  assert.equal(languageFor("de", "en-US"), "de"); assert.equal(languageFor("en", "de-DE"), "en"); assert.equal(languageFor(undefined, "de-DE"), "de");
 });

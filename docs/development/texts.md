@@ -14,10 +14,20 @@ The app works with the English sentence. It compares it, logs it, saves it and h
 | `data-t="key"` | HTML | the same for the text of an element, `data-t-title` and its like for attributes |
 
 - A sentence with nothing put into it is found by its English. Two keys with the same English therefore need the same German.
-- A sentence with something put into it is remembered while the app runs. What is saved keeps the pair with it: `remembered(record)`, and `restore(pairs)` when it is read back.
+- A sentence with something put into it is remembered while the app runs. A job and a schedule keep how to say their sentences in the saved record (`withTexts`, `restore`). Records written before this stay English.
 - What a person or a page wrote goes in as a plain string and is never looked up. A sentence of the app that is part of another one goes in with `part(english)`.
 - A number with places is `{ dec: x }`, money `{ usd: x }`, gigabytes `{ gb: mb }`, a time `{ when: ms }`, a day `{ date: ms }`, the name of a language `{ language: id }`.
 - A text with a number has the forms `one` and `other`.
+
+## Which language
+
+The person chooses under Settings: **As on this Mac**, English or Deutsch. As on this Mac is German for any German of the Mac and English otherwise. A change reaches open windows at once: `txPage` writes the marked texts again, and `txChanged(f)` is for what a script wrote. What is typed stays. Menus are built again.
+
+## Outside the windows
+
+- The window where a system is set up is a program of its own. The app hands it its texts (`helperTexts`), and `said("…")` in Swift looks them up.
+- What `hangardive-remote` and `hangardive-voice` say goes through the catalogue in `src/platform`.
+- What macOS asks for in the app's name comes from `InfoPlist.strings`, which `scripts/make-app.sh` makes from the catalogue. It and the other dialogs of macOS follow the language of the Mac, not the choice in the app.
 
 ## A new text
 

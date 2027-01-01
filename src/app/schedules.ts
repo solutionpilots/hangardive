@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { dayOf, due, LATE, MOST_SCHEDULES, nextRun, readSchedule, textOf, type How, type Schedule } from "../core/schedule.ts";
 import { CUT, missing, sameResult } from "../core/templates.ts";
 import type { Crypt } from "./history.ts";
-import { tr } from "../text/index.ts";
+import { tr, restore, withTexts } from "../text/index.ts";
 
 const CUT_OFF = tr("schedule.needsCheck"), DID_NOT = tr("schedule.didNotFinish");
 /** What the app does for a schedule. `lineUp` puts a run among the waiting jobs and throws why it cannot; `check` says the same without doing it. `notNow`: why nothing starts at this moment. `alert`: the person should look. */
@@ -49,7 +49,7 @@ export function scheduler(dir: string, crypt: Crypt, doors: Doors, now: () => nu
 
   async function write(next: Schedule[], other: unknown[]) {
     if (!(await crypt.ready())) throw new Error(tr("schedule.notSaved"));
-    writeFileSync(`${file}.new`, await crypt.seal(JSON.stringify([...next, ...other])), { mode: 0o600 });
+    writeFileSync(`${file}.new`, await crypt.seal(JSON.stringify([...next.map(withTexts), ...other])), { mode: 0o600 });
     renameSync(`${file}.new`, file);
   }
   /** A file that cannot be read is left as it is, starts nothing and is tried again. `other`: entries that cannot be used, they stay in the file. */
@@ -58,7 +58,7 @@ export function scheduler(dir: string, crypt: Crypt, doors: Doors, now: () => nu
     if (!existsSync(file)) return (known = { good: [], other: [] });
     try {
       const good: Schedule[] = [], other: unknown[] = [];
-      for (const x of JSON.parse(await crypt.open(readFileSync(file))) as unknown[]) try { good.push(readSchedule(x)); } catch { other.push(x); }
+      for (const x of JSON.parse(await crypt.open(readFileSync(file))) as unknown[]) try { good.push(readSchedule(x)); restore((x as { texts?: unknown }).texts); } catch { other.push(x); }
       // What was waiting or running when the app ended is not started again. Of a run that had begun the person has to look, unless the list of jobs knows better.
       for (const s of good) {
         const run = s.run; if (!run) continue; delete s.run;

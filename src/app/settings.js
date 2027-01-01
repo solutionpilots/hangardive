@@ -72,7 +72,7 @@ function rest(s) {
   $("logins").replaceChildren(...(s.logins.length ? s.logins.map((l) => line(l.name, loginLine(l), tx("js.remove"), async () => { if (editing?.id === l.id) clear(); done(await window.settings.logout(l.id), ""); }, [either(tx("js.asksEachTime"), tx("js.signsInAlone"), l.released, tx("js.useOf", { name: l.name }), (on) => window.settings.release(l.id, on)), editButton(l)])) : [none(tx("js.noLogins"))]));
   $("clients").replaceChildren(...(s.clients.length ? s.clients.map((c) => line(c.name, tx("js.clientAllWhere"), tx("js.remove"), async () => { const r = await window.settings.client(c.name, c.id); if (r.ok) head(r.ok); }, either(tx("js.auto"), tx("js.everythingAllowed"), c.all, tx("js.questionsFrom", { name: c.name }), (on) => window.settings.clientAll(c.name, on, c.id)))) : [none(tx("js.noPrograms"))]));
   $("browser-mode").value = s.mode; $("browser-mode-about").textContent = tx(ABOUT[s.mode]);
-  $("panel").value = s.panel ? "panel" : "note"; $("panel-about").textContent = tx(s.panel ? "js.youAnswerSmall" : "js.nothingCovers");
+  $("language").value = s.language ?? "auto"; $("panel").value = s.panel ? "panel" : "note"; $("panel-about").textContent = tx(s.panel ? "js.youAnswerSmall" : "js.nothingCovers");
   if (document.activeElement !== $("words")) $("words").value = s.words.join(", ");
   if (document.activeElement !== $("calls")) $("calls").value = s.calls;
   if (document.activeElement !== $("money")) $("money").value = s.money ?? "";
@@ -155,6 +155,7 @@ $("k-save").onclick = async () => {
 };
 $("op-save").onclick = async () => { if (done(await window.settings.token($("op-token").value), tx("js.savedPeriod"))) $("op-token").value = ""; };
 $("browser-mode").onchange = async () => { const r = await window.settings.mode($("browser-mode").value); if (r.ok) head(r.ok); else rest(now); };
+$("language").onchange = async () => { const r = await window.settings.language($("language").value); if (r.ok) head(r.ok); else rest(now); };
 $("panel").onchange = async () => { const r = await window.settings.panel($("panel").value === "panel"); if (r.ok) head(r.ok); else rest(now); };
 $("words").onchange = async () => { const r = await window.settings.words($("words").value.split(",")); if (r.ok) head(r.ok); };
 $("money").onchange = async () => { const r = await window.settings.money($("money").value ? Number($("money").value) : null); if (r.ok) head(r.ok); else { $("notice").textContent = txShow(r.error); $("money").value = now.money ?? ""; } };
