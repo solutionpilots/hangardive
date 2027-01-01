@@ -230,22 +230,22 @@ test("the password is in no argument of the helper", async () => {
   const { c } = await meet({ password: "quite53c", with: "quite53c" }); await c.frame(); const mine = execFileSync("ps", ["-axww", "-o", "args"], { maxBuffer: 1 << 26 }).toString().split("\n").filter((l) => l.startsWith(bin)); assert.ok(mine.length); assert.ok(!mine.some((l) => l.includes("quite53c"))); c.end();
 });
 });
-// By itself: it looks for the only helper that runs.
-const helper = () => execFileSync("ps", ["-axww", "-o", "pid,ppid,args"]).toString().split("\n").map((l) => l.trim().split(/\s+/)).filter((l) => Number(l[1]) === process.pid && l[2].startsWith(bin)).map((l) => Number(l[0])).at(-1)!;
+// By themselves: they stop the helper that came since. Those of earlier tests may still run, and the highest number is not always the newest: they start again at the front.
+const helpers = () => execFileSync("ps", ["-axww", "-o", "pid,ppid,args"]).toString().split("\n").map((l) => l.trim().split(/\s+/)).filter((l) => Number(l[1]) === process.pid && l[2].startsWith(bin)).map((l) => Number(l[0]));
 test("a press without an answer is let go where it was, whatever should have come after it", async () => {
-  const { server, c } = await meet({ limit: 300 }), p = await c.frame(); await c.link.checked;
+  const had = helpers(), { server, c } = await meet({ limit: 300 }), p = await c.frame(); await c.link.checked;
   const going = c.input([{ t: "down", x: 50, y: 40, button: "left" }, { t: "pause", ms: 20000 }, { t: "wheel", x: 220, y: 140, dx: 0, dy: 1 }, { t: "up", x: 220, y: 140, button: "left" }], p); going.catch(() => {}); await until(() => server.heard.length === 1); server.heard.length = 0;
-  process.kill(helper(), "SIGSTOP"); await assert.rejects(c.frame());
+  const came = helpers().filter((h) => !had.includes(h)); assert.equal(came.length, 1); process.kill(came[0], "SIGSTOP"); await assert.rejects(c.frame());
   // The line breaks again before the next helper knows that its release has arrived: what is let go of once more is not pressed for that either.
   await c.link.again(); await until(() => server.heard.length > 0); assert.equal(server.heard.length, 1); const wheel = c.input([{ t: "down", x: 50, y: 40, button: "left" }, { t: "wheel", x: 50, y: 40, dx: 0, dy: 900 }], await c.frame()); wheel.catch(() => {}); await until(() => server.heard.length > 6); let lost = false; c.link.dropped(() => { lost = true; }); server.drop(); await until(() => lost); await assert.rejects(wheel); server.heard.length = 0;
   await c.link.again(); await until(() => server.heard.length > 0); assert.equal(server.heard.length, 1); assert.ok(server.heard.every((h) => "x" in h && h.x === 50 && h.y === 40 && !h.mask), JSON.stringify(server.heard)); c.end(); await c.gone;
 });
 test("a helper that no longer answers counts as a lost connection, and the next one works", async () => {
-  const { server, c } = await meet({ limit: 300 }), p = await c.frame(); await c.link.checked; const said: string[] = []; c.link.dropped((w) => said.push(w));
+  const had = helpers(), { server, c } = await meet({ limit: 300 }), p = await c.frame(); await c.link.checked; const said: string[] = []; c.link.dropped((w) => said.push(w));
   await c.input([{ t: "key", down: true, key: "shift" }, { t: "key", down: true, key: "x" }, { t: "key", down: true, key: "alt" }, { t: "down", x: 9, y: 8, button: "left" }], p);
   // What moves with the button down counts for the place. A batch that is refused lets go of nothing, and nobody knows how far one without an answer got.
   await c.input([{ t: "move", x: 130, y: 80 }], p); await assert.rejects(c.input([{ t: "key", down: false, key: "alt" }, { t: "text", text: "ü" }], p), /US keyboard/); const going = c.input([{ t: "pause", ms: 20000 }, { t: "move", x: 220, y: 140 }, { t: "key", down: false, key: "shift" }], p); going.catch(() => {}); await until(() => server.heard.length === 5); server.heard.length = 0;
-  process.kill(helper(), "SIGSTOP"); await assert.rejects(c.frame({ after: p.seq, waitMs: 100 })); assert.equal(said.length, 1); assert.match(said[0], /no answer/); await until(() => !server.open());
+  const came = helpers().filter((h) => !had.includes(h)); assert.equal(came.length, 1); process.kill(came[0], "SIGSTOP"); await assert.rejects(c.frame({ after: p.seq, waitMs: 100 })); assert.equal(said.length, 1); assert.match(said[0], /no answer/); await until(() => !server.open());
   await c.link.again(); assert.deepEqual([0xffe1, 0xffe9, 0x78, 0x58].map((key) => server.heard.some((h) => "key" in h && !h.down && h.key === key)), [true, true, true, true], "Shift, Alt and the key are let go, with either sign"); assert.deepEqual(server.heard.filter((h) => "mask" in h), [{ mask: 0, x: 130, y: 80 }]); assert.ok(!server.heard.some((h) => "key" in h && h.down));
   assert.ok((await c.frame()).seq > p.seq); c.end(); await c.gone;
 });
