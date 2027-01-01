@@ -12,7 +12,7 @@ let app = AXUIElementCreateApplication(pid)
 AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 5)      // no single question may hang
 
 func value(_ e: AXUIElement, _ name: String) -> AnyObject? { var v: CFTypeRef?; return AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success ? v : nil }
-var seen: [String] = [], buttons: [String: AXUIElement] = [:], looked = 0
+var seen: [String] = [], buttons: [String: AXUIElement] = [:], looked = 0, asked = false
 func read(_ e: AXUIElement, _ depth: Int) {
   looked += 1; if depth > 60 || looked > 20000 { return }
   let role = value(e, kAXRoleAttribute) as? String ?? ""
@@ -24,8 +24,8 @@ func read(_ e: AXUIElement, _ depth: Int) {
 
 let end = Date().addingTimeInterval(seconds)
 repeat {
-  // Chromium builds the tree of its pages only once somebody asks for it.
-  AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+  // Chromium builds the tree of its pages only once somebody asks for it, and 2 seconds later: asking again starts those anew, so once is all.
+  if !asked { asked = AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success }
   seen = []; buttons = [:]; looked = 0
   for window in value(app, kAXWindowsAttribute) as? [AXUIElement] ?? [] { read(window, 0) }
   if let button = buttons[want] {

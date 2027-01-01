@@ -60,13 +60,8 @@ export function certificate(dir: string, host: string) {
   ssl("x509", "-req", "-sha256", "-days", "2", "-in", at("csr"), "-CA", at("ca.pem"), "-CAkey", at("ca.key"), "-set_serial", "2", "-extfile", at("cnf"), "-extensions", "leaf", "-out", at("cert.pem"));
   return { ca: at("ca.pem"), key: readFileSync(at("key.pem")), cert: readFileSync(at("cert.pem")) };
 }
-/** Lets `ca` sign for any server on this Mac. The right to change that without a question at the screen is given back right after. */
-export function trust(ca: string, sudo: (args: string[], input?: string) => string) {
-  const right = "com.apple.trust-settings.admin", before = sudo(["security", "authorizationdb", "read", right]);
-  sudo(["security", "authorizationdb", "write", right, "allow"]);
-  try { sudo(["security", "add-trusted-cert", "-d", "-r", "trustRoot", "-k", "/Library/Keychains/System.keychain", ca]); }
-  finally { sudo(["security", "authorizationdb", "write", right], before); }
-}
+/** Lets `ca` sign for any server on this Mac. As root this needs no change to what the Mac lets whom do, which macOS 26 refuses anyway. */
+export function trust(ca: string, sudo: (args: string[]) => string) { sudo(["security", "add-trusted-cert", "-d", "-r", "trustRoot", "-k", "/Library/Keychains/System.keychain", ca]); }
 /** Only this Mac is answered: whoever connects from elsewhere is turned away before anything is said. macOS gives a port below 1024 to a program without root on all addresses only, not on 127.0.0.1 and ::1 alone. */
 export function onlyThisMac<T extends NetServer>(server: T) { return server.prependListener("connection", (s: Socket) => { if (!["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(s.remoteAddress ?? "")) s.destroy(); }); }
 /** For everything that is printed: no key and no name. */
@@ -212,9 +207,11 @@ export async function run({ old, next, seed, from, to, base }: Test, place: Plac
     await quit(exe);
     say(`all good: ${from} updated itself to ${to}`);
   } catch (e) {
-    const why = (e as Error).message, said = String((e as Error & { stderr?: unknown }).stderr ?? "").trim(), last = (text: string) => text.split("\n").slice(-200).join("\n");
-    say(`::error title=Update test::It failed at the step "${at}"`);
-    console.error(redact([`FAILED at the step "${at}": ${why}${said && !why.includes(said) ? `\n${said}` : ""}`, "--- the app", last(log.join("")), "--- asked for", asked.join("\n"), place.logs(id)].join("\n"), key));
+    const why = (e as Error).message, said = String((e as Error & { stderr?: unknown }).stderr ?? "").trim(), reason = said ? `${said}\n(${why.split("\n")[0]})` : why;      // what the program said, then which one it was
+    const last = (text: string) => text.split("\n").slice(-60).join("\n");
+    // The reason comes last, where one looks first, and once more as the note on the run.
+    say(["--- the app", last(log.join("")), "--- asked for", asked.join("\n"), place.logs(id), `FAILED at the step "${at}": ${reason}`].join("\n"));
+    say(`::error title=Update test::It failed at the step "${at}": ${reason.replace(/\s*\n\s*/g, " ").slice(0, 500)}`);
     process.exitCode = 1;
   } finally {
     if (id) await quit(exe).catch(() => {});      // only an app that was installed here
@@ -253,8 +250,8 @@ function runner(): Place {
       const r = spawnSync("spctl", ["-a", "-vv", app], { encoding: "utf8", timeout: 120000 });
       if (r.status !== 0 || !r.stderr.includes("source=Notarized Developer ID")) throw new Error(`spctl does not accept it: ${r.stderr.replace(/^origin=.*$/m, "").trim()}`);
     },
-    logs: (id) => [["ShipIt, which installs", spawnSync("tail", ["-n", "100", join(homedir(), "Library/Caches", `${id}.ShipIt`, "ShipIt_stderr.log")], { encoding: "utf8", timeout: 20000 })],
-      ["macOS", spawnSync("sh", ["-c", `log show --last 10m --style compact --predicate 'process == "HangarDive" OR process == "ShipIt"' | tail -n 100`], { encoding: "utf8", maxBuffer: 1e8, timeout: 120000 })]].map(([name, r]: any) => `--- ${name}\n${r.stdout ?? ""}`).join("\n"),
+    logs: (id) => [["ShipIt, which installs", spawnSync("tail", ["-n", "40", join(homedir(), "Library/Caches", `${id}.ShipIt`, "ShipIt_stderr.log")], { encoding: "utf8", timeout: 20000 })],
+      ["errors macOS noted", spawnSync("sh", ["-c", `log show --last 10m --style compact --predicate '(process == "HangarDive" OR process == "ShipIt") AND messageType == error' | tail -n 20 | cut -c1-200`], { encoding: "utf8", maxBuffer: 1e8, timeout: 120000 })]].map(([name, r]: any) => `--- ${name}\n${r.stdout ?? ""}`).join("\n"),
     done() { server?.closeAllConnections(); server?.close(); if (hosts) sudo(["tee", "/etc/hosts"], hosts); },      // the rest goes with the runner
   };
 }

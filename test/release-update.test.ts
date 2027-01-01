@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Updates } from "../src/app/updates.ts";
-import { answer, caller, certificate, checked, mcp, offer, onlyOnRunner, onlyThisMac, redact, trust } from "./release-update.ts";
+import { answer, caller, certificate, checked, mcp, offer, onlyOnRunner, onlyThisMac, redact, run, trust } from "./release-update.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "ru-")); after(() => rmSync(dir, { recursive: true, force: true }));
 const sum = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -34,13 +34,10 @@ test("it changes the system it runs on, so it runs in its own job on a Mac that 
   const r = spawnSync(process.execPath, ["test/release-update.ts", "/nonexistent", "/nonexistent", "0.4.0", "0.5.0"], { env: { PATH: process.env.PATH, GITHUB_ACTIONS: "true" }, encoding: "utf8", timeout: 60000 });
   assert.equal(r.status, 1); assert.match(r.stderr, /only on a GitHub runner.*RUNNER_ENVIRONMENT/); assert.equal(r.stdout, "");
 });
-test("the right to change what this Mac trusts is given back right after the certificate, also if that fails", () => {
-  for (const fails of [false, true]) {
-    const calls: [string, string?][] = [], sudo = (args: string[], input?: string) => { calls.push([args.join(" "), input]); if (fails && args.includes("add-trusted-cert")) throw new Error("no"); return args.includes("read") ? "<the rule before/>" : ""; };
-    if (fails) assert.throws(() => trust("/x/ca.pem", sudo), /no/); else trust("/x/ca.pem", sudo);
-    assert.deepEqual(calls.map(([c]) => c.split(" ").slice(0, 3).join(" ")), ["security authorizationdb read", "security authorizationdb write", "security add-trusted-cert -d", "security authorizationdb write"]);
-    assert.deepEqual(calls.at(-1), ["security authorizationdb write com.apple.trust-settings.admin", "<the rule before/>"]);
-  }
+test("the certificate is trusted by one command that leaves the rights of the Mac alone", () => {
+  // macOS 26 refuses to change the right com.apple.trust-settings.admin, and the command needs no change to it as root.
+  const calls: string[] = []; trust("/x/ca.pem", (args) => { calls.push(args.join(" ")); return ""; });
+  assert.deepEqual(calls, ["security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain /x/ca.pem"]);
 });
 test("what was downloaded has the checksum of SHA256SUMS", () => {
   const at = release(); checked(at, ["HangarDive.zip", "update.json"]);
@@ -101,6 +98,21 @@ test("its certificate is for this one name", async () => {
   const c = certificate(mkdtempSync(join(dir, "ca-")), "github.test"), server = onlyThisMac(createTls({ key: c.key, cert: c.cert }, (_, r) => r.end("ok"))), port = await listen(server);
   const ask = (name: string) => new Promise((ok) => { get({ host: "127.0.0.1", port, servername: name, ca: readFileSync(c.ca), agent: false, headers: { host: name } }, (r) => { r.resume(); ok(r.statusCode); }).on("error", (e: NodeJS.ErrnoException) => ok(e.code)); });
   try { assert.equal(await ask("github.test"), 200); assert.equal(await ask("other.test"), "ERR_TLS_CERT_ALTNAME_INVALID"); } finally { server.closeAllConnections(); server.close(); }
+});
+test("after a failure the reason is the last thing printed", async () => {
+  const lines: string[] = [], log = console.log, error = console.error, before = process.exitCode; console.log = console.error = (...a: unknown[]) => { lines.push(a.join(" ")); };
+  try { await run({ old: "/nonexistent", next: "/nonexistent", from: "0.4.0", to: "0.5.0", base: BASE }, { apps: "/nonexistent", userData: () => "", prepare() {}, press: async () => {}, serve: async () => {}, signed() {}, logs: () => "what the installer said", done() {} }); }
+  finally { console.log = log; console.error = error; process.exitCode = before; }
+  const said = lines.join("\n"); assert.match(said, /what the installer said/);
+  assert.match(said.split("\n").at(-1)!, /^::error title=Update test::It failed at the step "check the downloads": ENOENT.*SHA256SUMS/);
+});
+test("of a program that failed, what it said comes before its command line", async () => {
+  const lines: string[] = [], log = console.log, before = process.exitCode, at = release(); console.log = (...a: unknown[]) => { lines.push(a.join(" ")); };
+  // As a press fails: the message is the command with its long path, and only then what the program printed.
+  const failed = Object.assign(new Error("Command failed: /var/folders/x/press 1 Restart Now 600\nno button Restart Now.\n"), { stderr: "no button Restart Now.\n" });
+  try { await run({ old: at, next: at, from: "0.4.0", to: "0.5.0", base: BASE }, { apps: "/nonexistent", userData: () => "", prepare() { throw failed; }, press: async () => {}, serve: async () => {}, signed() {}, logs: () => "", done() {} }); }
+  finally { console.log = log; process.exitCode = before; }
+  assert.match(lines.at(-1)!, /^::error title=Update test::It failed at the step "prepare this Mac": no button Restart Now\. \(Command failed: .*press 1 Restart Now 600\)$/);
 });
 test("a log is printed without keys and without the home folder", () => {
   assert.equal(redact("k-123 at /Users/somebody/Library and authorization: Bearer abc.def", "k-123", "/Users/somebody"), "<key> at ~/Library and authorization: Bearer <key>");
