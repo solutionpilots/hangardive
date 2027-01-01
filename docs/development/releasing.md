@@ -3,12 +3,12 @@
 `main` takes changes only through pull requests, and the test has to pass. A release is made on GitHub:
 
 1. A pull request raises `version` in `package.json` and `package-lock.json`, gives the changelog a part `## VERSION (DATE)` and updates the Debian image of both machines, see below.
-2. After the merge, start **Actions, Release, Run workflow** on `main` and agree to the run. GitHub builds the app, signs it, has Apple notarise it, checks it and puts the four files into a draft release with the text from the changelog. Without the tick there is no draft, to try the workflow out. The files are signed and notarised all the same, and anybody signed in to GitHub can load them from the run for three days, and the app before signing for one.
+2. After the merge, start **Actions, Release, Run workflow** on `main` and agree to the run. GitHub builds the app, signs it, has Apple notarise it, checks it, [tries the update](#the-update-is-tried-before-there-is-a-draft) and puts the four files into a draft release with the text from the changelog. Without the tick there is no draft, to try the workflow out. The files are signed and notarised all the same, and anybody signed in to GitHub can load them from the run for three days, and the app before signing for one.
 3. Look at the draft, change the text if you like, and publish it. That makes the tag.
 
 `npm run test:vm` and `npm run test:app` need real virtual machines and run on a Mac before the merge, not on GitHub.
 
-The workflow, `.github/workflows/release.yml`, uses the environment `release`, which only `main` gets and only after a person agreed. Code from npm runs only in the job before, which has no secrets, and for the last check, after the keys are gone. The environment holds five:
+The workflow, `.github/workflows/release.yml`, uses the environment `release`, which only `main` gets and only after a person agreed. Code from npm runs only in the jobs before and after, which have no secrets, and for the last check, after the keys are gone. The environment holds five:
 
 | Secret | What it is |
 |---|---|
@@ -71,6 +71,14 @@ The app finds new versions by itself. Upload these four files to the release, wi
 TEST_BUILD=1 BUNDLE_ID=com.example.updatetest NOTARY=none FEED=http://127.0.0.1:47631/latest/update.json DOWNLOAD=http://127.0.0.1:47631/new TEAM=ABCDE12345 scripts/make-release.sh
 node test/update.mjs OLD/dist/test NEW/dist/test
 ```
+
+## The update is tried before there is a draft
+
+After signing, the job `update` takes the newest published `HangarDive.zip`, checks it against its `SHA256SUMS`, installs it on a fresh Mac and lets it update itself to the version just signed: the app finds it and downloads it, **Restart Now** installs it, and the app opens again. The new version then has to name its version, pass `codesign` and `spctl`, look for updates at the same address, and use a provider key that the old one saved. If a step fails, the log names it and shows what the app and the installer said, and there is no draft.
+
+The app is not changed for this and has no switch for it. It looks for updates on github.com, as that address is built into it. On that runner, `/etc/hosts` leads github.com to a server of the test, with a certificate that only this runner trusts. The download, its checksum, the check of the signature and the installation are the app’s and macOS’s own. The test clicks the app’s buttons through Chromium’s debugging port. `test/release-update.ts` changes the system it runs on, so it refuses to run outside GitHub Actions. The job has no secrets.
+
+To try two published versions without signing anything, start **Actions, Release, Run workflow** on any branch and fill in **from** and **to**, such as `0.4.0` and `0.5.0`. Only this job runs then.
 
 ## Without an Apple team
 
