@@ -21,10 +21,11 @@ jobs:
           node-version: 22
       - run: npm ci
       - run: node node_modules/electron/install.js
+      - run: npx playwright-core install chromium
       # Ends green whatever comes out: a red run sends a mail.
       - run: |
           { time scripts/build.sh; } || echo "::warning::build failed"
-          for f in machines-app computers-app; do
+          for f in machines-app computers-app app workspaces-app; do
             echo "=== $f"
             { time HANGARDIVE_TEST_WINDOWS=1 perl -e 'alarm shift; exec @ARGV' 900 npm run test:app -- test/$f.test.ts; } || echo "::warning::$f failed"
           done
