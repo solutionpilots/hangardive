@@ -3,15 +3,16 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createServer as createTls, get } from "node:https";
+import { createServer as createSocket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Updates } from "../src/app/updates.ts";
-import { answer, caller, certificate, checked, offer, onlyOnRunner, redact, trust } from "./release-update.ts";
+import { answer, caller, certificate, checked, mcp, offer, onlyOnRunner, onlyThisMac, redact, trust } from "./release-update.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "ru-")); after(() => rmSync(dir, { recursive: true, force: true }));
 const sum = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -60,7 +61,7 @@ test("only the exact addresses will do: another tag, folder, repository or host 
   for (const feed of [FEED.replace("/latest/download/", "/latest/downloads/"), FEED.replace("/o/r/", "/o/other/")]) assert.throws(() => offer(release(), feed, ASKED), /looks for updates at .*, not at/, feed);
 });
 test("the server answers the app as GitHub does, at those addresses only, and the app takes the file from it", async () => {
-  const at = release(), { routes } = offer(at, FEED, ASKED), asked: string[] = [], server = createServer(answer(routes, asked)), port = await listen(server);
+  const at = release(), { routes } = offer(at, FEED, ASKED), asked: string[] = [], server = onlyThisMac(createServer(answer(routes, asked))), port = await listen(server);
   const here = (url: string) => url.replace("https://github.test", `http://127.0.0.1:${port}`), updater = Object.assign(new EventEmitter(), { feed: "", setFeedURL(o: { url: string }) { this.feed = o.url; }, checkForUpdates() {}, quitAndInstall() {} });
   try {
     const u = new Updates({ version: "0.4.0", system: "15.2", feed: FEED, updater, dir: join(at, "update"), get: async (url) => (await fetch(here(url))).json(), load: (url, signal) => fetch(here(url), { signal }), wanted: () => true, tell: () => {}, far: () => {}, movable: () => false });
@@ -78,8 +79,26 @@ test("it knows which process asked, so that only the new one counts", async () =
     assert.deepEqual(asked, [pid]);
   } finally { server.closeAllConnections(); server.close(); }
 });
+test("nobody else on the network is answered", () => {
+  const server = onlyThisMac(createSocket()), answered = (remoteAddress?: string) => { let dropped = false; server.emit("connection", { remoteAddress, destroy() { dropped = true; } }); return !dropped; };
+  for (const from of ["127.0.0.1", "::1", "::ffff:127.0.0.1"]) assert.equal(answered(from), true, from);
+  for (const from of ["192.168.1.20", "::ffff:10.1.0.4", "fe80::1", "2001:db8::2", undefined]) assert.equal(answered(from), false, String(from));
+});
+test("over MCP only the app's own yes to check_job counts, not an error in its place", async () => {
+  const data = mkdtempSync(join(dir, "mcp-")); mkdirSync(join(data, "mcp"));
+  let says: object = {};
+  // Stands in for the app, behind the MCP server that the app brings.
+  const app = createSocket((s) => s.on("data", (d) => { const r = JSON.parse(String(d)); s.write(`${JSON.stringify({ id: r.id, ...(r.tool === "check_job" ? says : { error: "Choose both models first." }) })}\n`); }));
+  await new Promise<void>((ok) => app.listen(join(data, "mcp/app.sock"), ok));
+  const asked = () => mcp([process.execPath, "src/mcp/server.ts"], data);
+  try {
+    says = { ok: { can_start: false, reason: "needs_permission", why: "" } }; await asked();
+    for (const other of [{ error: "Choose both models first." }, { error: "There is no such tool." }, { ok: { can_start: false, reason: "no_model", why: "" } }, { ok: [] }]) { says = other; await assert.rejects(asked(), /over MCP: /, JSON.stringify(other)); }
+  } finally { app.close(); }
+  await assert.rejects(asked(), /over MCP: .*not running/);
+});
 test("its certificate is for this one name", async () => {
-  const c = certificate(mkdtempSync(join(dir, "ca-")), "github.test"), server = createTls({ key: c.key, cert: c.cert }, (_, r) => r.end("ok")), port = await listen(server);
+  const c = certificate(mkdtempSync(join(dir, "ca-")), "github.test"), server = onlyThisMac(createTls({ key: c.key, cert: c.cert }, (_, r) => r.end("ok"))), port = await listen(server);
   const ask = (name: string) => new Promise((ok) => { get({ host: "127.0.0.1", port, servername: name, ca: readFileSync(c.ca), agent: false, headers: { host: name } }, (r) => { r.resume(); ok(r.statusCode); }).on("error", (e: NodeJS.ErrnoException) => ok(e.code)); });
   try { assert.equal(await ask("github.test"), 200); assert.equal(await ask("other.test"), "ERR_TLS_CERT_ALTNAME_INVALID"); } finally { server.closeAllConnections(); server.close(); }
 });

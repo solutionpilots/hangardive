@@ -11,6 +11,7 @@ import { createServer as createTls } from "node:https";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import type { Server as NetServer, Socket } from "node:net";
 import { promisify } from "node:util";
 import { chromium, type Page } from "playwright-core";
 import { newer } from "../src/app/updates.ts";
@@ -66,6 +67,8 @@ export function trust(ca: string, sudo: (args: string[], input?: string) => stri
   try { sudo(["security", "add-trusted-cert", "-d", "-r", "trustRoot", "-k", "/Library/Keychains/System.keychain", ca]); }
   finally { sudo(["security", "authorizationdb", "write", right], before); }
 }
+/** Only this Mac is answered: whoever connects from elsewhere is turned away before anything is said. macOS gives a port below 1024 to a program without root on all addresses only, not on 127.0.0.1 and ::1 alone. */
+export function onlyThisMac<T extends NetServer>(server: T) { return server.prependListener("connection", (s: Socket) => { if (!["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(s.remoteAddress ?? "")) s.destroy(); }); }
 /** For everything that is printed: no key and no name. */
 export const redact = (text: string, key: string, home = homedir()) => (key ? text.replaceAll(key, "<key>") : text).replaceAll(home, "~").replace(/(Bearer )(?!<key>)[\w.~+/=-]+/g, "$1<key>");
 /** The program at the other end of a connection to this one. */
@@ -129,12 +132,14 @@ async function save(exe: string, log: string[], provider: object, key: string, u
   } finally { await within("the debugger to close", browser.close(), 30).catch(() => {}); }
   await quit(exe);
 }
-/** The MCP server that the app brings gets its answer from the app that runs. */
-async function mcp(app: string, data: string) {
-  const p = spawn(join(app, "Contents/Resources/app/scripts/hangardive-mcp"), { env: { HANGARDIVE_SOCKET: join(data, "mcp/app.sock"), PATH: "/usr/bin:/bin" }, stdio: ["pipe", "pipe", "ignore"] }); let out = "";
+/** The MCP server that the app brings gets its answer from the app that runs: to check_job, which asks the person nothing, that this program is not allowed yet. Anything else, also an error, fails. */
+export async function mcp([program, ...args]: string[], data: string) {
+  const p = spawn(program, args, { env: { HANGARDIVE_SOCKET: join(data, "mcp/app.sock"), PATH: "/usr/bin:/bin" }, stdio: ["pipe", "pipe", "ignore"] }); let out = "";
   p.stdout!.on("data", (d) => { out += d; });
-  try { p.stdin!.write('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_jobs"}}\n'); await until(() => out.includes("\n"), "an answer over MCP", 60); } finally { p.kill(); }
-  if (/is not running/.test(out)) throw new Error(`over MCP: ${out.trim()}`);
+  try { p.stdin!.write('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"check_job"}}\n'); await until(() => out.includes("\n"), "an answer over MCP", 60); } finally { p.kill(); }
+  const line = out.split("\n")[0], r = JSON.parse(line);
+  let reason; try { reason = JSON.parse(r.result.content[0].text).reason; } catch { /* no answer of the app */ }
+  if (r.id !== 1 || r.error || r.result?.isError || reason !== "needs_permission") throw new Error(`over MCP: ${line}`);
 }
 
 export type Test = { old: string; next: string; seed?: string; from: string; to: string; base: string };
@@ -195,7 +200,7 @@ export async function run({ old, next, seed, from, to, base }: Test, place: Plac
     const second = await until(() => running(exe).find((p) => p !== first && by.includes(p)), "a new process of the app that uses the saved key", 180);
 
     step(`ask ${to} over MCP`);
-    await mcp(app, data);
+    await mcp([join(app, "Contents/Resources/app/scripts/hangardive-mcp")], data);
 
     step("check what was installed");
     sh("codesign", ["--verify", "--deep", "--strict", app], undefined, 300);
@@ -235,8 +240,8 @@ function runner(): Place {
     async serve(feed, routes, asked) {
       if (feed.protocol !== "https:") throw new Error(`the app looks at ${feed.href}, which is not a https address`);
       const c = certificate(dir, feed.hostname); trust(c.ca, sudo);
-      server = createTls({ key: c.key, cert: c.cert }, answer(routes, asked));
-      await new Promise<void>((ok, no) => server!.once("error", no).listen(443, "::", ok));      // macOS lets anybody have this port, on all addresses
+      server = onlyThisMac(createTls({ key: c.key, cert: c.cert }, answer(routes, asked)));
+      await new Promise<void>((ok, no) => server!.once("error", no).listen(443, "::", ok));
       hosts = readFileSync("/etc/hosts", "utf8");
       sudo(["tee", "-a", "/etc/hosts"], `\n127.0.0.1 ${feed.hostname}\n::1 ${feed.hostname}\n`);
       sudo(["dscacheutil", "-flushcache"]); sudo(["killall", "-HUP", "mDNSResponder"]);
