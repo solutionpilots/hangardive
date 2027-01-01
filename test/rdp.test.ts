@@ -86,7 +86,10 @@ describe("Windows computers", { concurrency: 4, skip: elsewhere || noRust }, () 
       const what = kindOf(m); if (what === "data 40") busy = false; if (from === "client" && what === "data 35") { n++; if (busy) return null; }
       if (m[0] === 0 && from === "server" && n % 6 === 0 && n > done && n < 60) { done = n; busy = true; s.tell({ size: n % 12 ? [1024, 768] : [1280, 800] }); } return m;
     }); open.push(b.close);
-    const c = connect(b.port), looks = new Map<number, string>(), all: [number, string][] = []; await c.link.checked; for (let i = 0; i < 12; i++) { const p = await c.frame({ fresh: true } as object); all.push([p.width, p.jpeg.toString("latin1")]); }
+    const c = connect(b.port), looks = new Map<number, string>(), all: [number, string][] = []; await c.link.checked; 
+    // Meanwhile somebody else looks as well. No picture is older than the one before it.
+    let last = 0, over = false; const keep = (p: Awaited<ReturnType<typeof c.frame>>) => { assert.ok(p.seq >= last, `${p.seq} after ${last}`); last = p.seq; all.push([p.width, p.jpeg.toString("latin1")]); }, others = Promise.all([0, 1, 2].map(async () => { while (!over) { keep(await c.frame()); await new Promise((r) => setImmediate(r)); } }));
+    for (let i = 0; i < 12; i++) keep(await c.frame({ fresh: true } as object)); over = true; await others;
     assert.ok(n >= 48); assert.equal(new Set(all.map(([w]) => w)).size, 2); n = 60; for (const size of [[1280, 800], [1024, 768]]) { s.tell({ size }); let p = await c.frame(); while (p.width !== size[0]) p = await c.frame({ after: p.seq, waitMs: 500 }); looks.set(p.width, p.jpeg.toString("latin1")); }
     for (const [w, jpeg] of all) assert.ok(jpeg === looks.get(w), `a picture of ${w} is not what the screen shows`);
   });

@@ -96,7 +96,7 @@ pub struct Remote {
     out: Out,
     state: Mutex<State>,
     news: Condvar,
-    /// A new size waits until the message on its way is out, and no input meant for the old one follows it. The layout of the input on its way; None for letting go, which always may.
+    /// A new size waits until the message on its way is out, and nothing meant for the old one follows it, neither input nor a request for the screen. The layout of the input on its way; None for letting go, which always may.
     gate: Mutex<Option<u32>>,
     /// Something of the input on its way has gone out.
     sent: AtomicBool,
@@ -405,24 +405,28 @@ impl Remote {
         Err(if s.ending { Stop::Cancelled } else { lost().into() })
     }
 
-    /// Asks for the whole screen as it is now, and gives that picture. Twice, as the first answer may have been on its way already, and both for the same layout: if the screen is set up anew meanwhile, it begins again. None: not all of it has come.
-    fn renew(&self) -> Option<(Canvas, u32, bool)> {
+    /// Asks for the whole screen as it is now. Twice, as the first answer may have been on its way already, and both for the same layout, which it gives: if the screen is set up anew meanwhile, it begins again. None: not all of it has come.
+    fn renew(&self, end: Instant) -> Option<u32> {
         let _one = lock(&self.asking);
-        let end = Instant::now() + Duration::from_secs(10);
         let (mut times, mut on) = (0, None);
         loop {
             let mut s = self.state();
             while !s.lost && !s.ending && s.layout.is_none() && Instant::now() < end { s = self.wait(s, end); }
+            if s.lost || s.ending || s.layout.is_none() || Instant::now() >= end { s.got = s.asked; return None; } // nobody waits for it any more
             if s.layout != on { (times, on) = (0, s.layout); }
-            if times == 2 { return Some((s.shown.clone(), s.seq, s.able.unicode)); }
-            s.asked += 1;
-            let (need, redraw) = (s.asked, s.able.redraw.clone());
+            if times == 2 { return on; }
             drop(s);
-            let sent = on.is_some() && !redraw.is_empty() && redraw.iter().all(|m| self.out.write(m).is_ok());
+            {
+                // No new layout begins before the request is out, and none for the old one goes out after that.
+                let _gate = lock(&self.gate);
+                let (redraw, now) = { let mut s = self.state(); s.asked += 1; (s.able.redraw.clone(), s.layout) };
+                if now != on { continue; }
+                if redraw.is_empty() || redraw.iter().any(|m| self.out.write(m).is_err()) { let mut s = self.state(); s.got = s.asked; return None; }
+            }
             s = self.state();
-            while sent && !s.lost && !s.ending && s.layout == on && s.got < need && Instant::now() < end { s = self.wait(s, end); }
-            if !sent || s.lost || s.ending || Instant::now() >= end { s.got = s.asked; return None; } // nobody waits for it any more
-            times += 1;
+            let need = s.asked;
+            while !s.lost && !s.ending && s.layout == on && s.got < need && Instant::now() < end { s = self.wait(s, end); }
+            if s.layout == on && s.got >= need { times += 1; }
         }
     }
 
@@ -434,27 +438,34 @@ impl Remote {
 
     fn frame(&self, r: &Request) {
         let came = Instant::now();
-        let fresh = if r.fresh == Some(true) { self.renew() } else { None };
-        // An older picture would prove nothing, so there is none at all.
-        if r.fresh == Some(true) && fresh.is_none() {
-            return no(r.id, &if self.state().lost { lost() } else { fail("server", "The computer does not send a new picture, so HangarDive cannot check that it is not this Mac.") }, false);
-        }
-        let end = Instant::now() + Duration::from_millis(r.wait_ms.unwrap_or(0).clamp(0, 60_000) as u64);
-        let mut s = self.state();
-        self.confirm(&mut s);
-        while !s.lost && !s.ending && r.after == Some(s.seq) && Instant::now() < end { s = self.wait(s, end); }
-        self.confirm(&mut s);
-        if s.lost { drop(s); return no(r.id, &lost(), false); }
-        let old = came.saturating_duration_since(s.known).as_micros().div_ceil(1000) as u32;
-        let seq = s.seq;
-        drop(s);
-        let mut d = lock(&self.drawing);
-        // Several may wait for the same picture. An older one is not drawn again after a newer one. Who needs a new one gets exactly that.
-        if fresh.is_some() || d.0.as_ref().is_none_or(|j| seq.wrapping_sub(j.seq) as i32 > 0) {
-            let (shown, seq, text) = fresh.unwrap_or_else(|| { let s = self.state(); (s.shown.clone(), s.seq, s.able.unicode) });
-            let Some(data) = jpeg(&shown) else { return no(r.id, &fail("server", "The picture of the computer cannot be shown."), false) };
-            d.0 = Some(Drawn { seq, data, look: (shown.width, shown.height, text) });
-        }
+        let (fresh, until) = (r.fresh == Some(true), came + Duration::from_secs(10));
+        let (mut d, old) = loop {
+            let on = if fresh { self.renew(until) } else { None };
+            // An older picture would prove nothing, so there is none at all.
+            if fresh && on.is_none() {
+                return no(r.id, &if self.state().lost { lost() } else { fail("server", "The computer does not send a new picture, so HangarDive cannot check that it is not this Mac.") }, false);
+            }
+            let end = Instant::now() + Duration::from_millis(r.wait_ms.unwrap_or(0).clamp(0, 60_000) as u64);
+            let mut s = self.state();
+            self.confirm(&mut s);
+            while !s.lost && !s.ending && r.after == Some(s.seq) && Instant::now() < end { s = self.wait(s, end); }
+            self.confirm(&mut s);
+            if s.lost { drop(s); return no(r.id, &lost(), false); }
+            let old = came.saturating_duration_since(s.known).as_micros().div_ceil(1000) as u32;
+            let seq = s.seq;
+            drop(s);
+            let mut d = lock(&self.drawing);
+            // Several may wait for the same picture. An older one is not drawn again after a newer one. Who needs a new one gets the latest of the same layout, or asks again.
+            let s = self.state();
+            if fresh && s.layout != on { continue; }
+            if d.0.as_ref().is_none_or(|j| (if fresh { s.seq } else { seq }).wrapping_sub(j.seq) as i32 > 0) {
+                let (shown, seq, text) = (s.shown.clone(), s.seq, s.able.unicode);
+                drop(s);
+                let Some(data) = jpeg(&shown) else { return no(r.id, &fail("server", "The picture of the computer cannot be shown."), false) };
+                d.0 = Some(Drawn { seq, data, look: (shown.width, shown.height, text) });
+            }
+            break (d, old);
+        };
         let (Some(j), told) = &mut *d else { return };
         if *told != j.look { *told = j.look; say(&json!({ "event": "size", "width": j.look.0, "height": j.look.1, "text": j.look.2 })); }
         send(b'P', &[&r.id.to_be_bytes()[..], &j.seq.to_be_bytes(), &old.to_be_bytes(), &j.data].concat());
