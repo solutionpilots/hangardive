@@ -36,5 +36,6 @@
   globalThis.tx ??= (k, a) => render("en", { k, a });
   globalThis.txShow ??= (english) => english;
   globalThis.txLang ??= () => "en";
-  globalThis.txNum ??= (x, places) => x.toFixed(places);
+  globalThis.txName ??= (name) => name;
+globalThis.txNum ??= (x, places) => x.toFixed(places);
 })();

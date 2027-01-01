@@ -142,7 +142,7 @@ export class Job extends Work {
     this.guest = new Guest(this.vm.line, this.vm.line, 40000, blank);
     if (extra.files) this.downloads = new Downloads(extra.files, (id, at) => this.guest.fetch(id, at), (f) => this.filed(f), extra, this.halted.signal);
     if (extra.receivers) this.state.newSites = true;
-    const attached = extra.attached; if (attached?.list.length) { this.state.attached = attached.list.map(({ id, name, size }) => ({ id, name, size })); this.guest.fileFields = true; this.jot("instruction", `Attached: ${attached.list.map((f) => `“${f.name}”`).join(", ")}`); }
+    const attached = extra.attached; if (attached?.list.length) { this.state.attached = attached.list.map(({ id, name, size }) => ({ id, name, size })); this.guest.fileFields = true; this.jot("instruction", tr("job.attachedFiles", { names: { join: attached.list.map((f) => ({ k: "text.quoted", a: { t: f.name } })), by: ", " } })); }
     if (extra.shelves?.names().length) this.guest.fileFields = true;
     void this.guest.lost.then((e) => { this.ended.abort(); if (/did not answer/.test(e.message)) this.emit("frozen"); });
     this.finished = attached ? this.main().finally(() => attached.drop()) : this.main();      // however it ends, its copies go

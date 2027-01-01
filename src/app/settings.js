@@ -43,7 +43,7 @@ async function voice(r) {
   }
   if (kind !== "provider") return;
   const known = v.providers.some((p) => p.id === v.to);
-  fill("voice-to", [...v.providers.map((p) => option(p.id, p.name)), ...(known ? [] : [option(v.to, tx(v.to ? "js.notAvailableAny" : "js.noneWithKey"))])], v.to);
+  fill("voice-to", [...v.providers.map((p) => option(p.id, txName(p.name))), ...(known ? [] : [option(v.to, tx(v.to ? "js.notAvailableAny" : "js.noneWithKey"))])], v.to);
   if (!known) return fill("voice-model", [], "");
   const got = await window.settings.voiceModels(v.to); if (turn !== voiced) return;
   const names = got.ok ?? [], list = v.model && !names.includes(v.model) ? [v.model, ...names] : names;
@@ -90,7 +90,7 @@ function price(m) {
   const known = tx(m.else === "sends" ? "js.providerSays" : m.else ? "js.priceKnown" : "js.noPriceKnown");
   const field = (i, what) => { const f = document.createElement("input"); f.type = "number"; f.min = "0"; f.step = "any"; f.className = "price"; f.setAttribute("aria-label", tx(i ? "js.outPrice" : "js.inPrice", { model: m.model })); f.placeholder = Array.isArray(m.else) ? m.else[i] : tx(what); f.value = m.own?.[i] ?? ""; return f; };
   const into = field(0, "js.in"), out = field(1, "js.out"), row = document.createElement("div"), title = document.createElement("span"), small = document.createElement("small");
-  row.className = "row"; title.textContent = m.model; small.textContent = m.own ? tx("js.yourPrice", { name: m.name }) : tx("js.namedPrice", { name: m.name, known }); title.append(small); row.append(title, into, out);
+  row.className = "row"; title.textContent = m.model; small.textContent = m.own ? tx("js.yourPrice", { name: txName(m.name) }) : tx("js.namedPrice", { name: txName(m.name), known }); title.append(small); row.append(title, into, out);
   into.onchange = out.onchange = async () => {
     if (!into.value !== !out.value) return;                  // the other one is still to come
     const r = await window.settings.price(m.provider, m.model, into.value ? [Number(into.value), Number(out.value)] : null);
@@ -195,7 +195,7 @@ function card(p) {
   };
   /** Names are only typed in where the provider has no list. */
   f.count = () => { const o = mine(), k = known(), listed = !!k?.listed, n = o?.models.length ?? 0, open = f.querySelector(".count button");
-    f.querySelector("summary b").textContent = o?.name || tx("js.newProvider");
+    f.querySelector("summary b").textContent = txName(o?.name || tx("js.newProvider"));
     const state = o && tx(now.keys.includes(p.id) ? "js.keyIsSaved" : local(o.url) ? "js.addressHere" : "js.noKeyYet");
     f.querySelector("summary small").textContent = !o ? tx("js.notSavedYet") : n && (now.keys.includes(p.id) || local(o.url)) ? tx("js.modelCount", { state, n }) : state; f.querySelector(".names").hidden = listed; f.querySelector(".count").hidden = !listed;
     open.textContent = listed ? tx("js.available", { n: k.models.length.toLocaleString(txLocale()) }) : ""; if (!listed) list.hidden = true; open.setAttribute("aria-expanded", String(!list.hidden)); if (!list.hidden) draw(); };

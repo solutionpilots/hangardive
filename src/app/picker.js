@@ -27,7 +27,7 @@ function picker(button, choose) {
         o.onclick = () => { box.hidePopover(); button.focus(); choose({ provider: g.id, model: m }); };
         return o;
       });
-      return [text("h3", g.name), ...rows];
+      return [text("h3", txName(g.name)), ...rows];
     }));
     if (all > n) list.append(text("p", tx("pick.more", { n: (all - n).toLocaleString(txLocale()) })));
     if (!n) list.append(text("p", tx(groups.length ? "pick.none" : "pick.addProvider")));
@@ -52,7 +52,7 @@ function picker(button, choose) {
     chosen = role;
     groups = providers.map((p) => ({ ...p, decides: p.decides ?? [], models: deciding ? [...(p.decides ?? []), ...p.models.filter((m) => !p.decides?.includes(m))] : p.models.filter((m) => !p.decides?.includes(m)) })).filter((p) => p.models.length);
     button.querySelector("b").textContent = role ? nice(role.model) : tx("pick.choose");
-    button.title = role ? tx("pick.title", { model: role.model, provider: providers.find((p) => p.id === role.provider)?.name ?? tx("pick.notAvailable") }) : "";
+    button.title = role ? tx("pick.title", { model: role.model, provider: txName(providers.find((p) => p.id === role.provider)?.name ?? tx("pick.notAvailable")) }) : "";
     if (box.matches(":popover-open")) draw();
   };
 }

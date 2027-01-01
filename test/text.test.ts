@@ -78,3 +78,13 @@ test("a number with places and the name of a language are written in the chosen 
   assert.equal(render("de", m), `Fertig nach 2,0 s, gesprochen auf ${new Intl.DisplayNames(["de"], { type: "language" }).of("de-DE")}`);
   assert.equal(render("de", { k: "image.minutes", a: { n: 3 } }), "noch etwa 3 Minuten");
 });
+
+test("names in a list are quoted the way the language does it", () => {
+  const said = tr("job.attachedFiles", { names: { join: ["a.pdf", "b.pdf"].map((t) => ({ k: "text.quoted", a: { t } })), by: ", " } });
+  assert.equal(said, "Attached: “a.pdf”, “b.pdf”");
+  german();
+  assert.equal(txShow(said), "Angehängt: „a.pdf“, „b.pdf“");
+  assert.equal(txShow("Ollama on this Mac"), "Ollama auf diesem Mac");
+  assert.equal(txShow("System One (decision models)"), "System One (Entscheidungsmodelle)");
+  english();
+});

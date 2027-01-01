@@ -7,7 +7,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { crc32, deflateSync } from "node:zlib";
 import { joined, part, tr } from "../text/index.ts";
 
-export const STYLES = { anthropic: "Anthropic Messages", responses: "OpenAI Responses", chat: "OpenAI Chat Completions", systemone: "System One (decision models)", ollama: "Ollama on this Mac" } as const;
+export const STYLES = { anthropic: "Anthropic Messages", responses: "OpenAI Responses", chat: "OpenAI Chat Completions", systemone: tr("model.systemOne"), ollama: tr("model.ollamaHere") };
 export type Style = keyof typeof STYLES;
 /** `decides`: those of the models that only answer typed questions with probabilities, such as Jev and Laya. They can check, but not act. With the style "systemone" that is all of them.
  *  `cloud`: those that Ollama on this Mac only passes on, and to which server, see `passedTo`.

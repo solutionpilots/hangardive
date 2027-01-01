@@ -127,7 +127,7 @@ async function findOllama() {
   if (!OLLAMA || !isLocal(OLLAMA)) return;
   const port = new URL(OLLAMA).port, there = () => settings.providers.find((p) => isLocal(p.url) && new URL(p.url).port === port);
   if (!there()) {
-    const p: Provider = { id: "ollama", name: "Ollama on this Mac", style: "ollama", url: `${OLLAMA}/v1`, models: [] };
+    const p: Provider = { id: "ollama", name: tr("model.ollamaHere"), style: "ollama", url: `${OLLAMA}/v1`, models: [] };
     const got = await listModels(p, "", 1500).catch(() => null);
     if (!got?.models.length) return;
     await inTurn(() => { if (!there() && !settings.providers.some((o) => o.id === p.id)) save(readSettings({ ...settings, providers: [...settings.providers, { ...p, ...got, listed: true }] }), keys); })();

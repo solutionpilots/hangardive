@@ -8,6 +8,7 @@ import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } f
 import { desktopState, imageState } from "../platform/image-mac.ts";
 import type { Place } from "../platform/place.ts";
 import { makeReport, type Report } from "../core/report.ts";
+import { tx } from "../text/index.ts";
 
 const page = join(import.meta.dirname, "report.html"), WEEK = 7 * 24 * 3600000;
 let win: BrowserWindow | null = null, now: Report | null = null, gather: () => Promise<Report>, shown = "";
@@ -50,7 +51,7 @@ export function startReport(place: Place, last: () => Promise<string> | string, 
 export function openReport(problem = "") {
   if (win) { win.show(); win.focus(); if (problem && problem !== shown) { shown = problem; now = null; win.webContents.reload(); } return; }
   shown = problem;
-  win = new BrowserWindow({ width: 620, height: 560, minWidth: 460, minHeight: 400, minimizable: false, fullscreenable: false, show: false, title: "Report a Problem", webPreferences: { preload: join(import.meta.dirname, "report-preload.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  win = new BrowserWindow({ width: 620, height: 560, minWidth: 460, minHeight: 400, minimizable: false, fullscreenable: false, show: false, title: tx("report.reportAProblem"), webPreferences: { preload: join(import.meta.dirname, "report-preload.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false } });
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" })); win.webContents.on("will-navigate", (e) => e.preventDefault());
   win.on("closed", () => { win = null; now = null; }); win.once("ready-to-show", () => win?.show());
   void win.loadFile(page);

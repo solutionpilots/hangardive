@@ -110,7 +110,7 @@ export const readQuery = (x: any): Query => ({ job: typeof x?.job === "string" ?
 /** The newest lines first, and how many more there are. A job that is there after all, as the app ended before the list was written without it, is not called gone. Keys and tokens are replaced as in what is kept. */
 export function look(jobs: Listed[], file: ReturnType<ActivityFile["view"]>, q: Query, now = Date.now()): { rows: Row[]; more: number } {
   const all = [...jobs.filter((j) => !q.job || j.id === q.job).flatMap(rowsOf), ...(q.job ? [] : others({ ...file, lines: file.lines.filter((l) => l.kind !== "gone" || !jobs.some((j) => j.id === l.id)) }, now))].sort((a, b) => a.at - b.at).reverse();
-  const some = all.filter((r) => (!q.what || r.what === q.what || q.what === "approval" && !!r.by && r.what !== "instruction") && (!q.find || [r.text, txShow(r.text), r.by ?? "", r.title].some((t) => t.toLowerCase().includes(q.find))));
+  const some = all.filter((r) => (!q.what || r.what === q.what || q.what === "approval" && !!r.by && r.what !== "instruction") && (!q.find || [r.text, txShow(r.text), r.by ?? "", txShow(r.by ?? ""), r.title].some((t) => t.toLowerCase().includes(q.find))));
   return { rows: masked(some.slice(0, q.most)), more: Math.max(0, some.length - q.most) };
 }
 

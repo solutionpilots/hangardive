@@ -116,3 +116,26 @@ test("one English sentence has one German one: it is found by the sentence", () 
   }
   assert.deepEqual(wrong, []);
 });
+
+/** What a dialog, a menu or a window of the app itself says. */
+const NAMES = /^(HangarDive|1Password|Claude|darwin)$/;
+const SAID = /\b(label|buttonLabel|title|message|detail|body)\s*:\s*([\w.]+ ===? [\w!]+ \? )?$|\bbuttons:\s*\[[^\]]*$|\.setTitle\($|\.setToolTip\($/;
+test("no text of a dialog or a menu is written into the app", () => {
+  const found: string[] = [];
+  for (const f of files("app", /\.ts$/)) {
+    const code = read(f);
+    for (const l of literals(code)) if (SAID.test(code.slice(code.lastIndexOf("\n", l.start) + 1, l.start)) && /\p{L}{2}/u.test(l.text.replace(/\$\{[^}]*\}/g, "")) && !NAMES.test(l.text) && !KEY.test(l.text)) found.push(`${f}:${l.line}: ${l.text}`);
+  }
+  assert.deepEqual(found, []);
+});
+
+/** What the core writes for the person into the log or the state has a key, so that it can be said in German. */
+const TOLD = /\b(jot\("\w+",[^;]*|notice:\s*|help:\s*)$/;
+test("no sentence for the person is put together without a key", () => {
+  const found: string[] = [];
+  for (const f of files("core", /\.ts$/)) {
+    const code = read(f);
+    for (const l of literals(code)) if (TOLD.test(code.slice(code.lastIndexOf("\n", l.start) + 1, l.start)) && /^\p{Lu}\p{Ll}/u.test(l.text)) found.push(`${f}:${l.line}: ${l.text}`);
+  }
+  assert.deepEqual(found, []);
+});

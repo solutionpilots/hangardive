@@ -333,7 +333,7 @@ export abstract class Work extends EventEmitter {
     if (!this.waits) this.newTurn(how === "takeover" ? TAKEN : tr("work.paused"));
     this.handedBack = new Promise((r) => (this.back = r));
     this.quiet();
-    this.missed = 0; this.jot("control", how === "takeover" ? tr("work.tookOver") : `Paused: ${why}`);
+    this.missed = 0; this.jot("control", how === "takeover" ? tr("work.tookOver") : tr("work.pausedWhy", { why: part(why) }));
     this.set({ ...this.turned(), status: how, ask: null, help: "", notice: why, ...(how === "paused" ? { pause: ++this.pauses } : {}) });
     this.taken();
     const answer = this.answer; this.answer = null; answer?.(false);
@@ -500,7 +500,7 @@ export abstract class Work extends EventEmitter {
     // An open question and a step still being planned belong to the old job. The agent looks again.
     this.newTurn(this.state.status === "takeover" ? TAKEN : tr("work.newInstruction"));
     const answer = this.answer; this.answer = null;
-    const so = this.turned(); this.jot("instruction", t, from && `From “${from}”`);
+    const so = this.turned(); this.jot("instruction", t, from && tr("work.from", { from }));
     this.set({ ...so, steps: [...(so.steps ?? this.state.steps), { text: this.veil.over(t), kind: "person" as const }].slice(-300), added: [...this.state.added, t], ask: null, help: "", ...(["waiting", "open"].includes(this.state.status) ? { status: "running" as const } : {}) });
     answer?.(false); this.taken();
     return true;

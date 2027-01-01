@@ -135,7 +135,7 @@ export class DesktopJob extends Work {
     const notice = tr("desktop.keepsRunning", { why: along(why) });
     if (this.back) {
       if (this.waits) this.newTurn(tr("work.paused"));    // a step that waits at a limit was planned for the screen of before
-      this.typed = []; this.held = null; this.letGo(); this.jot("control", `Paused: ${notice}`); return this.set({ status: "paused", ask: null, help: "", notice, pause: ++this.pauses });
+      this.typed = []; this.held = null; this.letGo(); this.jot("control", tr("work.pausedWhy", { why: along(notice) })); return this.set({ status: "paused", ask: null, help: "", notice, pause: ++this.pauses });
     }
     if (this.wanted === "takeover") this.wanted = null;    // there is nothing to take over any more
     this.pause(notice);

@@ -5,7 +5,7 @@ let when, clock;
 const clocks = () => { when = new Intl.DateTimeFormat(txLocale(), { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" }); clock = new Intl.DateTimeFormat(txLocale(), { hour: "2-digit", minute: "2-digit" }); };
 clocks();
 function row(r, one) {
-  const li = document.createElement("li"), t = document.createElement("time"), p = document.createElement("p"), more = [r.by, !one && r.title && tx("act.jobOf", { job: r.title.slice(0, 80) })].filter(Boolean).join(" · ");
+  const li = document.createElement("li"), t = document.createElement("time"), p = document.createElement("p"), more = [txShow(r.by), !one && r.title && tx("act.jobOf", { job: r.title.slice(0, 80) })].filter(Boolean).join(" · ");
   if (r.at) { t.dateTime = new Date(r.at).toISOString(); t.textContent = when.format(r.at); t.title = new Date(r.at).toLocaleString(txLocale()); } else t.textContent = tx("act.noTime");
   if (r.until) t.textContent += ` – ${clock.format(r.until)}`;
   p.textContent = txShow(r.text); li.className = r.what; li.append(t, p); if (more) { const s = document.createElement("small"); s.textContent = more; li.append(s); } return li;

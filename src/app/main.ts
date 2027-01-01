@@ -422,7 +422,7 @@ async function saveFiles(id: unknown, one: unknown): Promise<string> {
   try {
     const odd = all.filter((f) => risky(safeName(f.name)));        // by the name the file gets
     if (odd.length && (await dialog.showMessageBox(win, { type: "warning", message: odd.length === 1 ? tx("main.isProgram", { name: odd[0]!.name }) : tx("main.arePrograms", { n: odd.length }), detail: tx("main.siteChose"), buttons: [tx("main.cancel"), tx("main.saveAnyway")], defaultId: 0, cancelId: 0 })).response !== 1) return "";
-    const to = await dialog.showOpenDialog(win, { buttonLabel: tx("main.saveHere"), message: all.length === 1 ? `Save “${all[0]!.name}” to` : tx("main.saveFilesTo", { n: all.length }), properties: ["openDirectory", "createDirectory"] }), folder = to.filePaths[0];
+    const to = await dialog.showOpenDialog(win, { buttonLabel: tx("main.saveHere"), message: all.length === 1 ? tx("main.saveOneTo", { name: all[0]!.name }) : tx("main.saveFilesTo", { n: all.length }), properties: ["openDirectory", "createDirectory"] }), folder = to.filePaths[0];
     if (to.canceled || !folder) return "";
     const told: string[] = []; let n = 0;
     for (const f of all) try {
@@ -970,7 +970,7 @@ else {
         ? { role: "appMenu", label: "HangarDive", submenu: [{ label: tx("main.aboutApp"), click: about }, { label: tx("main.checkUpdates"), click: () => { openSettings("updates"); void updates.look(true); } }, { type: "separator" }, settings, { type: "separator" }, { role: "hide", label: tx("main.hideApp") }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" }, { role: "quit", label: tx("main.quit") }] }
         : { label: tx("main.file"), submenu: [settings, { label: tx("main.aboutApp"), click: about }, { role: "quit" }] },
       { role: "editMenu" }, { role: "windowMenu" },
-      { role: "help", submenu: [{ label: "Report a Problem…", click: () => openReport() }, { type: "separator" }, { label: tx("main.website"), click: () => void shell.openExternal(HOME) }] },
+      { role: "help", submenu: [{ label: tx("main.reportProblem"), click: () => openReport() }, { type: "separator" }, { label: tx("main.website"), click: () => void shell.openExternal(HOME) }] },
     ]));
     handle("state", shown); handle("queue", queueShown); handle("unqueue", unqueue);
     handle("queue-move", (id: unknown, up: unknown) => { queue.move(id, up === true); requeued(); }); handle("queue-pause", (on: unknown) => { queue.paused = on === true; requeued(); });
@@ -1093,7 +1093,7 @@ else {
     changed();
     show();
     // Started in the background, the window opens later: the person reads it then.
-    const tell = () => void dialog.showMessageBox(win!, { type: "warning", message: tx("main.settingsDamaged"), detail: txShow(damaged), buttons: ["OK"] });
+    const tell = () => void dialog.showMessageBox(win!, { type: "warning", message: tx("main.settingsDamaged"), detail: txShow(damaged), buttons: [tx("win.ok")] });
     if (damaged) { if (win!.isVisible()) tell(); else win!.once("show", tell); }
   });
 }

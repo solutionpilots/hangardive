@@ -2151,4 +2151,11 @@ globalThis.HD_EN = {
   "loop.oneAtATime": "One job at a time.",
   "loop.noFurther": "The agent does not get any further.",
   "loop.turns": "The agent is not finished after {n} looks at the screen.",
+  "work.pausedWhy": "Paused: {why}",
+  "work.from": "From “{from}”",
+  "job.attachedFiles": "Attached: {names}",
+  "main.saveOneTo": "Save “{name}” to",
+  "main.reportProblem": "Report a Problem…",
+  "model.ollamaHere": "Ollama on this Mac",
+  "model.systemOne": "System One (decision models)",
 };

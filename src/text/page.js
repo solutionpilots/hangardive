@@ -17,6 +17,8 @@
   globalThis.txLocale = () => (lang === "de" ? "de-DE" : "en-GB");
   /** A number with so many places after the point. */
   globalThis.txNum = (x, places) => { const s = x.toFixed(places); return lang === "de" ? s.replace(".", ",") : s; };
+  /** A provider is named by the person; only the name the app itself gave one is said in the language. */
+  globalThis.txName = (name) => (name === "Ollama on this Mac" ? tx("model.ollamaHere") : name);
   globalThis.txPage = (root = document) => {
     for (const e of root.querySelectorAll("[data-t]")) e.textContent = tx(e.dataset.t, e.dataset.tA && JSON.parse(e.dataset.tA));
     for (const name of ["title", "aria-label", "placeholder", "alt", "label", "data-short"]) for (const e of root.querySelectorAll(`[data-t-${name}]`)) e.setAttribute(name, tx(e.getAttribute(`data-t-${name}`)));
