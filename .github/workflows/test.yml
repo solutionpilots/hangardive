@@ -29,7 +29,7 @@ jobs:
       # npm does not bring Electron itself, and one test needs it.
       - run: node node_modules/electron/install.js
       - run: npx playwright-core install chromium
-      # Only the last part runs the RDP tests. Compiling Rust beside the other tests slows those down until their time limits run out.
+      # Only the last part runs the RDP tests. With Rust compiling beside them the browser tests are much slower, and some have time limits.
       - if: matrix.part == '4/4'
         working-directory: rdp
         run: |
