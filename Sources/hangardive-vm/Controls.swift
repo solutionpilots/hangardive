@@ -9,7 +9,8 @@ final class Controls: NSObject, VZVirtioSocketListenerDelegate {
     private let tell: (Data) -> Void
     private let lock = NSLock()
     private var guest: Int32 = -1
-    private var open = 0                                   // questions without an answer. What nobody asked for is dropped
+    private var open: Set<UInt32> = []                     // questions without an answer. What nobody asked for is dropped
+    private static let stray = 100                         // and after so many lines of that, so is the one who sends them
     init(_ tell: @escaping (Data) -> Void) { self.tell = tell }
 
     func listener(_ l: VZVirtioSocketListener, shouldAcceptNewConnection c: VZVirtioSocketConnection,
@@ -19,7 +20,7 @@ final class Controls: NSObject, VZVirtioSocketListenerDelegate {
         let fd = dup(c.fileDescriptor)
         guard fd >= 0 else { return false }
         c.close()
-        guest = fd; open = 0
+        guest = fd; open = []
         Thread.detachNewThread { [self] in read(fd) }
         return true
     }
@@ -30,12 +31,13 @@ final class Controls: NSObject, VZVirtioSocketListenerDelegate {
         guard guest >= 0, what.utf8.count < 100, !what.contains(where: \.isNewline) else { return false }
         let line = Array("\(id) \(what)\n".utf8)
         guard send(guest, line, line.count, MSG_DONTWAIT) == line.count else { shutdown(guest, SHUT_RDWR); return false }
-        open += 1
+        if open.count > 50 { open = [] }                    // nobody waits that long
+        open.insert(id)
         return true
     }
 
     private func read(_ fd: Int32) {
-        var part = [UInt8](repeating: 0, count: 65536), line = Data()
+        var part = [UInt8](repeating: 0, count: 65536), line = Data(), stray = 0
         loop: while true {
             let n = Darwin.read(fd, &part, part.count)
             if n < 0 && errno == EINTR { continue }
@@ -43,9 +45,12 @@ final class Controls: NSObject, VZVirtioSocketListenerDelegate {
             var rest = part[..<n]
             while let end = rest.firstIndex(of: 10) {
                 line.append(contentsOf: rest[..<end]); rest = rest[(end + 1)...]
+                if line.count > Self.most { break loop }
                 let whole = line; line = Data()
-                lock.lock(); let wanted = open > 0; if wanted { open -= 1 }; lock.unlock()
-                if wanted { DispatchQueue.main.async { self.tell(whole) } }
+                let id = UInt32(String(decoding: whole.prefix(11).prefix { $0 != 32 }, as: UTF8.self))
+                lock.lock(); let wanted = id.map { open.remove($0) != nil } ?? false; lock.unlock()
+                if wanted { stray = 0; DispatchQueue.main.async { self.tell(whole) } } else { stray += 1 }
+                if stray > Self.stray { break loop }
             }
             line.append(contentsOf: rest)
             if line.count > Self.most { break loop }

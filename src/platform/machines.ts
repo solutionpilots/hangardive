@@ -666,7 +666,7 @@ export class Machines {
 /** A machine whose disk is still being copied. It can be ended before that is done: `stop` ends the copying, and nothing of it stays. */
 export function later(made: Promise<Machine>, stop: () => void): Machine {
   return {
-    frame: async (o) => (await made).frame(o), input: async (e, size) => (await made).input(e, size), release: async () => (await made).release(), show: async (on) => (await made).show(on), shutdown: async () => (await made).shutdown(), controls: async (what, ms) => await (await made).controls?.(what, ms) ?? null,
+    frame: async (o) => (await made).frame(o), input: async (e, size) => (await made).input(e, size), release: async () => (await made).release(), show: async (on) => (await made).show(on), shutdown: async () => (await made).shutdown(), controls: async (what, ms) => (await made).controls?.(what, ms),
     end: () => { stop(); void made.then((m) => m.end(), () => {}); },
     gone: made.then((m) => m.gone, (e) => String(e.message)),
   };

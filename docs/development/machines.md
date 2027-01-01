@@ -56,7 +56,7 @@ Importing copies (`cp -c`) and never changes the file the person chose. Today: r
 
 ## Controls
 
-A program on Linux can say which buttons and fields it shows, over the accessibility interface AT-SPI. In the ready desktop `guest/controls.py` asks for that: kind, name, place and state of what shows in the window with the keyboard, and which control has the keyboard. It never asks for the text in a field. It begins with the desktop, needs nothing but Python, and ends if the machine has no virtio socket.
+A program on Linux can say which buttons and fields it shows, over the accessibility interface AT-SPI. In the ready desktop `guest/controls.py` asks for that: kind, name, place and state of what shows in the window with the keyboard, and which control has the keyboard. It never asks for the text in a field, and not for the name of a field for a password or of a paragraph, where a program could put that text. It begins with the desktop, needs nothing but Python, and ends if the machine has no virtio socket.
 
 The socket is only there if `controls` is on for the machine (`--controls`). Without it the programs in the machine are not asked to keep this information either. The reader connects to port 5003 of the host, and the first one to connect counts. A question is a line, `7 look` or `7 keyboard 320 200`, and so is the answer, `7 {"focus":…}`.
 
@@ -65,9 +65,9 @@ The socket is only there if `controls` is on for the machine (`--controls`). Wit
 
 LibreOffice says places about 25 pixels too high after its window opened or changed its size. The reader corrects that from the place of the window and the place inside it.
 
-**The answer is not believed.** Any program in the machine can connect or lie. So `src/core/controls.ts` reads it strictly, and what it says can add a question but never take one away. See [Architecture](architecture.md#jobs-on-a-machine).
+**The answer is not believed.** Any program in the machine can connect or lie. The helper passes on only a line with the number of an open question, and closes the connection after a line of more than 256 KB or 100 lines that nobody asked for. `src/core/controls.ts` reads the rest strictly, and what it says can add a question but never take one away. See [Architecture](architecture.md#jobs-on-a-machine).
 
-A machine without the reader, or one that answers too late, works as before: the app goes on without an answer, notes that once in Activity, and after three late answers in a row asks no more in this job. `test/test_controls.py` tests the reader with a made-up bus.
+A machine without the reader, or one that answers too late, works as before: the app goes on without an answer, at most 100 ms after the picture is read, notes that once in Activity, and after three late answers in a row asks no more in this job. `test/test_controls.py` tests the reader with a made-up bus.
 
 ## The helper
 

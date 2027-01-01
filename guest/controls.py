@@ -22,6 +22,7 @@ KINDS = {"push button": "button", "button": "button", "toggle button": "toggle b
          "combo box": "combo box", "entry": "entry", "text": "entry", "password text": "password", "spin button": "entry", "slider": "slider", "page tab": "tab", "link": "link",
          "menu": "menu", "menu item": "menu item", "check menu item": "menu item", "radio menu item": "menu item", "list item": "list item", "tree item": "list item", "icon": "icon"}
 MENUS = {"menu", "menu item", "check menu item", "radio menu item"}
+UNNAMED = {"paragraph", "password text"}        # what is written in it could be given as its name
 PAPER = {"document text", "document spreadsheet", "document presentation", "table", "tree table"}
 
 
@@ -314,8 +315,7 @@ class Screen:
         use = [x for x in found if x.role in KINDS]
         top = next((x for x in tops if "active" in x.states), None)
         self.places(use + ([focus] if focus and focus not in use else []))
-        # Not the text in a paragraph: some programs give it as the name.
-        self.named([x for x in {*use, focus, top} if x and x.role != "paragraph"])
+        self.named([x for x in {*use, focus, top} if x and x.role not in UNNAMED])
         self.last = focus
         shown = [x for x in use if x.box and x.box[2] > 1 and x.box[3] > 1]
         return {"window": top.name[:200] if top else "", "focus": self.tell(focus) if focus else None, "controls": [self.tell(x) for x in shown], "more": late or self.more}
@@ -341,7 +341,7 @@ class Screen:
         self.places([*fields, *([] if focus in fields else [focus])])
         here = [x for x in fields if x.box and len(x.box) == 4 and far(x.box, at) <= 0]
         field = here[-1] if here else None
-        self.named([x for x in {focus, field} if x and x.role != "paragraph"])
+        self.named([x for x in {focus, field} if x and x.role not in UNNAMED])
         return {"focus": self.tell(focus), "at": self.tell(field) if field else None, "same": bool(field) and self.together(focus, field)}
 
     @staticmethod

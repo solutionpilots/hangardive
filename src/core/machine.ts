@@ -27,7 +27,7 @@ export interface Machine {
   input(events: HostInput[], size?: ScreenSize): Promise<void>;
   release(): Promise<void>;
   show(on: boolean): Promise<void>;
-  controls?(ask: string, ms: number): Promise<string | null>;      // what the machine says about its controls, see core/controls.ts. Null: nobody there says anything, or not in time
+  controls?(ask: string, ms: number): Promise<string | null | undefined>;      // what the machine says about its controls, see core/controls.ts. Null: nobody there says anything, or not in time. Undefined: this machine is not asked
   shutdown(): Promise<void>;       // clean; needed for "keep" and "Set up"
   end(): void;                     // at once
   readonly gone: Promise<string>;  // why it ended

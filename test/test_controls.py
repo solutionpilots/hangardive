@@ -70,11 +70,11 @@ class Reader(unittest.TestCase):
             ["button", "Send", 10, 10, 50, 20, []], ["check box", "All", 10, 40, 50, 20, ["checked", "disabled"]], ["entry", "City", 10, 70, 90, 20, []]]})
 
     def test_no_text_of_a_field_is_asked_for(self):
-        bus = Bus(app=[window(("password text", "Password", ON + " focused editable", (1, 1, 50, 20), []), ("document text", "Letter", ON + " editable", (0, 30, 800, 500), [("paragraph", "what was written", ON + " editable", (0, 30, 800, 20), [])]))])
+        bus = Bus(app=[window(("password text", "what was written", ON + " focused editable", (1, 1, 50, 20), []), ("document text", "Letter", ON + " editable", (0, 30, 800, 500), [("paragraph", "what was written", ON + " editable", (0, 30, 800, 20), [])]))])
         self.assertNotIn("what was written", json.dumps([ask(bus), ask(bus, "2 keyboard 20 40")]))
         self.assertEqual({x[2] for x in bus.asked} - {"GetState", "GetChildren", "GetRoleName", "GetExtents", "Get"}, set())
         self.assertEqual({x[4] for x in bus.asked if x[2] == "Get"}, {"Name", "ChildCount"})
-        self.assertNotIn("Name", [x[4] for x in bus.asked if x[2] == "Get" and x[1].endswith("/0/1/0")])
+        self.assertEqual([x for x in bus.asked if x[2] == "Get" and x[4] == "Name" and x[1].endswith(("/0/0", "/0/1/0"))], [])
 
     def test_only_the_window_with_the_keyboard(self):
         field = lambda name: ("entry", name, ON + " focused editable", (0, 0, 50, 20), [])

@@ -545,7 +545,7 @@ test("whether a machine says which controls it shows: on for a new ready desktop
   assert.deepEqual([own.controls, m.controls], [false, true]);
   let got: any; const asked = async (id: string) => { const x = (await store.lease(id)).start((o) => { got = o; return Object.assign(start(o), o.controls ? { controls: async (what: string) => `said ${what}` } : {}); }); const r = x.controls ? await x.controls("look", 5) : "not asked"; x.end(); await x.gone; return [got.controls, r]; };
   assert.deepEqual(await asked(m.id), [true, "said look"]); assert.deepEqual(await asked(own.id), [undefined, "not asked"]);
-  const made = Promise.withResolvers<Machine>(), early = later(made.promise, () => {}); made.resolve({ ...start(got), controls: async (what: string) => `said ${what}` }); assert.equal(await early.controls!("look", 5), "said look");
+  const made = Promise.withResolvers<Machine>(), early = later(made.promise, () => {}); made.resolve({ ...start(got), controls: async (what: string) => `said ${what}` }); assert.equal(await early.controls!("look", 5), "said look"); assert.equal(await later(Promise.resolve(start(got)), () => {}).controls!("look", 5), undefined);
   // While the person sets it up, nothing is asked of it.
   const set = await store.setUp(m.id, false, (o) => { got = o; return start(o); }); assert.equal(got.controls, undefined); last().finish("shutdown"); await set.done;
   assert.equal(store.update(m.id, { controls: false }).controls, false); assert.equal(store.update(m.id, { name: "Other" }).controls, false); assert.equal(store.update(m.id, { controls: "yes" as any }).controls, false);
