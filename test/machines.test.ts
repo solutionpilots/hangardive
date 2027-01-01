@@ -903,10 +903,11 @@ test("a desktop whose packages could not be brought up to date is not reported a
   // What cloud-init does with runcmd: one script, which goes on after a step that fails.
   const steps = cloud.split("\nruncmd:\n")[1].split("\npower_state:")[0].replace(/^  - \|\n/gm, "").replace(/^  - "(.*)"$/gm, "$1").replace(/^  (- )?/gm, "");
   const NONE = "0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.";
-  const ready = (apt: string, left = NONE, code = 0) => {
+  const ready = (apt: string, left = NONE, code = 0, reader = 0) => {
     const vm = temp("g-"), bin = temp("b-");
     for (const d of ["dev", "etc/cloud", "run", "home/user/Desktop", "home/user/Shared"]) mkdirSync(join(vm, d), { recursive: true });
     for (const name of ["dpkg", "install", "sed", "sudo", "systemctl"]) script(join(bin, name), "exit 0");
+    script(join(bin, "python3"), `exit ${reader}`);
     script(join(bin, "grep"), 'case "$*" in *upgraded*) exec /usr/bin/grep "$@";; esac');
     script(join(bin, "apt-get"), `case " $* " in *" -s "*) echo "${left}"; exit ${code};; esac; ${apt}`);
     spawnSync("/bin/sh", ["-c", steps.replace(/\/(dev|etc|run|home)\//g, `${vm}/$1/`)], { env: { PATH: `${bin}:/usr/bin:/bin` } });
@@ -919,6 +920,7 @@ test("a desktop whose packages could not be brought up to date is not reported a
   assert.equal(ready('case " $* " in *" --no-remove "*) exit 100;; esac'), false, "a program would have to go");
   assert.equal(ready("exit 0", "0 upgraded, 0 newly installed, 0 to remove and 1 not upgraded."), false, "one is held back");
   assert.equal(ready("exit 0", NONE, 100), false, "what is left could not be found out");
+  assert.equal(ready("exit 0", NONE, 0, 1), false, "the reader for the controls is not whole");
 });
 
 test("the ready desktop has a version of its own, and an older one is seen", async () => {
