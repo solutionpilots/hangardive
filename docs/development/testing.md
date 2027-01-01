@@ -16,7 +16,7 @@ TEST_BUILD=1 scripts/make-app.sh /tmp/hd && node test/packed.mjs /tmp/hd/HangarD
 
 A **test build** can be driven from outside with `--inspect` and Chromium’s debugging port and pipe, which the tests need. The app for other people takes none of these, see [Release](releasing.md). A test build has a bundle ID of its own, so it is not taken for HangarDive, and `make-dmg.sh` refuses to pack one.
 
-`npm test` also runs on GitHub for every pull request, see `.github/workflows/test.yml`. There the slow tests are split among four computers, with `PART=1/4` to `PART=4/4` (`test/part.ts`). The tests with a virtual machine do not run there, as those computers cannot start one.
+`npm test` also runs on GitHub for every pull request, see `.github/workflows/test.yml`. There the slow tests are split among three computers, with `PART=1/3` to `PART=3/3` (`test/part.ts`), and the app tests run on two more, with `PART=1/2` and `PART=2/2` (`scripts/test-app.sh`). The tests with a virtual machine do not run there, as those computers cannot start one.
 
 The **app tests** (`test:app`) open windows and start programs by the hundreds, for many minutes. That does not belong on a Mac somebody works at, so they run on GitHub for every pull request, and `npm run test:app` refuses to start anywhere else. On a Mac nobody works at, run `scripts/build.sh` first and then `HANGARDIVE_TEST_WINDOWS=1 npm run test:app`, with the files you want after `--` if not all of them. Screenshots go to the folder in `PICTURES`.
 
