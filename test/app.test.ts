@@ -198,11 +198,11 @@ test("updates: told in the window, never in the middle of a job, and by choice",
   await s.close();
 });
 const openSettings = async () => {
-  const opened = app.waitForEvent("window"); let there = false; void opened.then(() => { there = true; }, () => {});
-  // A window closed just now is known to the app until it is gone entirely, and the menu item then finds it and opens none. So it is chosen until one opens.
-  for (let n = 0; n < 100 && !there; n++) {
-    await app.evaluate(({ Menu }) => { Menu.getApplicationMenu()!.items[0].submenu!.items.find((i) => i.label === "Settings…")!.click(); }).catch((e) => { if (!/Object has been destroyed/.test(e.message)) throw e; });
-    await Promise.race([opened, new Promise((ok) => setTimeout(ok, 200))]);
+  const opened = app.waitForEvent("window");
+  // A window closed just now can still be the app's for a moment, gone but not yet forgotten. The menu item then fails and is chosen again.
+  for (let n = 0; ; n++) {
+    try { await app.evaluate(({ Menu }) => { Menu.getApplicationMenu()!.items[0].submenu!.items.find((i) => i.label === "Settings…")!.click(); }); break; }
+    catch (e) { if (n >= 50 || !/Object has been destroyed/.test((e as Error).message)) throw e; await new Promise((ok) => setTimeout(ok, 100)); }
   }
   const s = await opened; await s.waitForSelector("form").catch(async (e) => { throw new Error(`${s.url()} ${(await s.textContent("body").catch(String))?.slice(0, 300)} ${e.message}`); }); return s;
 };
