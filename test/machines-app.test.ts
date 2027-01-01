@@ -543,7 +543,11 @@ test("the queue: order, pause, an unclear outcome, the page of an answer, other 
   console.log("STEP 36");
   await give("seven", "eight"); await dialogs({ hold: "Quit anyway" }); await app.evaluate(({ app }) => app.quit()); await until(async () => (await asked()).length === 1);
   console.log("STEP 37");
-  const gone = new Promise((ok) => app.process().once("exit", ok)); await app.evaluate(({ app, powerMonitor }) => { powerMonitor.emit("shutdown" as any); setTimeout(() => app.quit(), 50); }).catch(() => {}); console.log("STEP wait-for-exit"); await gone; console.log("STEP exited"); await launch(); console.log("STEP launched");
+  const gone = new Promise((ok) => app.process().once("exit", ok));
+  await app.evaluate(({ app }) => { const g = globalThis as any, t = Date.now(); g.seen = []; for (const n of ["browser-window-focus", "before-quit", "will-quit", "window-all-closed"]) app.on(n as any, (e: any) => g.seen.push([n, Date.now() - t, !!e?.defaultPrevented])); });
+  await app.evaluate(({ app, powerMonitor }) => { powerMonitor.emit("shutdown" as any); setTimeout(() => app.quit(), 50); }).catch(() => {}); console.log("STEP wait-for-exit");
+  if (!(await Promise.race([gone.then(() => true), new Promise((ok) => setTimeout(ok, 15000, false))]))) { console.log("HUNG", JSON.stringify(await app.evaluate(({ BrowserWindow }) => ({ seen: (globalThis as any).seen, boxes: (globalThis as any).boxes, windows: BrowserWindow.getAllWindows().map((w) => [w.webContents.getURL().split("/").pop(), w.isVisible()]) })))); app.process().kill("SIGKILL"); }
+  await gone; console.log("STEP exited"); await launch(); console.log("STEP launched");
 });
 
 test("quitting while something is copied or saved stops it, waits and leaves nothing half made", async () => {
