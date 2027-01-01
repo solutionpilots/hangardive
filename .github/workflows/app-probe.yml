@@ -1,0 +1,32 @@
+name: App probe
+# Temporary. Removed before the pull request is ready. It ends green whatever comes out: a red run sends a mail.
+on:
+  push:
+    branches: [maximilianredt/app-tests-on-github]
+permissions:
+  contents: read
+concurrency:
+  group: app-probe
+  cancel-in-progress: true
+jobs:
+  probe:
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      HANGARDIVE_TEST_WINDOWS: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: node node_modules/electron/install.js
+      - run: npx playwright-core install chromium
+      - run: scripts/build.sh
+      - run: |
+          for m in interrupt turn person; do
+            echo "=== $m"
+            perl -e 'alarm shift; exec @ARGV' 600 sh scripts/test.sh "node test/probe.ts $m" || echo "::warning::$m did not finish"
+          done
