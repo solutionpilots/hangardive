@@ -21,6 +21,7 @@ gone() {
   trap '' INT TERM
   [ -z "$D" ] || kill $D 2>/dev/null
   # Once, right after the guest program: as long as any process of the group is there, its number is given to nobody else.
+  # With none left, that it is given out again within this moment is too far-fetched for test code.
   kill -9 -- -$P 2>/dev/null; n=0
   while kill -0 -- -$P 2>/dev/null; do
     n=$((n+1)); [ $n -lt 200 ] || { echo "the processes of the test browser (group $P) did not end within 10 s, its profile stays: $J" | tee -a "$HD_WORK/left-behind" >&2; return; }; sleep 0.05
