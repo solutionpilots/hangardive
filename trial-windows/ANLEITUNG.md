@@ -19,9 +19,9 @@ Vor dem Entpacken: Rechtsklick auf die ZIP-Datei, Eigenschaften, Haken bei **Zul
 | `1-pruefen.cmd` | Als Admin | Sieht sich den PC an. |
 | `2-windows-funktion.cmd` | Als Admin | Schaltet „Plattform für virtuelle Computer“ ein, fragt nach Neustart. |
 | `3-platte.cmd` | Als Admin | Lädt Debian (307 MB), baut die Platte (etwa 8 GB). Einige Minuten. |
-| `4-versuch.cmd` | Als Admin | Ein Start, 20 Starts, zwei VMs gleichzeitig, Programm abbrechen. |
+| `4-versuch.cmd` | Als Admin | Ein Start, 20 Starts, zwei VMs gleichzeitig, Programm abbrechen. Bis 15 Minuten. |
 | `5-helfer.cmd` | Als Admin | Legt das Konto `hdtest` an (Kennwort selbst wählen), installiert den Dienst. |
-| `6-ohne-rechte.cmd` | Im Konto `hdtest`, Doppelklick | Dasselbe ohne Rechte, über den Dienst. Danach `hdtest` **abmelden**. |
+| `6-ohne-rechte.cmd` | Im Konto `hdtest`, Doppelklick | Dasselbe ohne Rechte, über den Dienst. Bis 20 Minuten. Danach `hdtest` **abmelden**. |
 | `7-helfer-abbruch.cmd` | Als Admin | Bricht den Dienst ab, während eine VM läuft. |
 | `9-zurueck.cmd` | Als Admin | Nimmt alles zurück, mit Rückfragen. |
 
