@@ -263,6 +263,11 @@ namespace HdTrial
 
         public static string Number(long? n) { return n == null ? "-" : n.Value.ToString(); }
 
+        // Memory in MB. The compute service answers nought for what it does not measure on a VM.
+        public static string Mb(long bytes) { return bytes <= 0 ? "-" : (bytes / 1048576).ToString(); }
+
+        public static string Firmware(string virtualization, string hypervisor) { return hypervisor == "True" ? "-" : Word(virtualization); }
+
         // From "dism /English /online /get-featureinfo".
         public static string FeatureState(string dism)
         {

@@ -6,7 +6,7 @@ foreach ($pair in @{ "ergebnis-admin.txt" = "$env:ProgramFiles\hdtrial\ergebnis.
     "ergebnis-hdtest.txt" = "C:\Users\hdtest\hdtrial-ergebnis\ergebnis.txt"; "roh-hdtest.txt" = "C:\Users\hdtest\hdtrial-ergebnis\roh.txt" }.GetEnumerator()) {
   Copy-Item $pair.Value "$kept\$($pair.Key)" -ErrorAction SilentlyContinue
 }
-$summary = @("## Windows trial on $env:ImageOS (Windows Server, administrator): not Windows 11 Home")
+$summary = @("## Windows trial, part $env:TRIAL_PART, on $env:ImageOS (Windows Server, administrator): not Windows 11 Home")
 foreach ($name in "runner.txt", "ergebnis-admin.txt", "ergebnis-hdtest.txt") {
   if (-not (Test-Path "$kept\$name")) { continue }
   $summary += "### $name"

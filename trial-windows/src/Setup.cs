@@ -121,8 +121,9 @@ namespace HdTrial
             var m = new Native.MemoryStatus { Length = 64 };
             Native.GlobalMemoryStatusEx(ref m);
             var drive = new DriveInfo(Path.GetPathRoot(Place.Home));
+            var hypervisor = Wmi("Win32_ComputerSystem", "HypervisorPresent");
             Report.Line("pc speicher_mb=" + m.TotalPhys / 1048576 + " platz_frei_gb=" + drive.AvailableFreeSpace / (1L << 30)
-                + " virtualisierung_in_firmware=" + Logic.Word(Wmi("Win32_Processor", "VirtualizationFirmwareEnabled")) + " hypervisor_laeuft=" + Logic.Word(Wmi("Win32_ComputerSystem", "HypervisorPresent")));
+                + " virtualisierung_in_firmware=" + Logic.Firmware(Wmi("Win32_Processor", "VirtualizationFirmwareEnabled"), hypervisor) + " hypervisor_laeuft=" + Logic.Word(hypervisor));
             Report.Line("vm-dienst vmcompute=" + (ServiceThere("vmcompute") ? 1 : 0) + " volles_hyper_v_dienst=" + (ServiceThere("vmms") ? 1 : 0)
                 + " wsl_installiert=" + (ServiceThere("WslService") || File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WSL", "wsl.exe")) ? 1 : 0)
                 + " smart_app_control=" + Logic.Word(Registry64(@"SYSTEM\CurrentControlSet\Control\CI\Policy", "VerifiedAndReputablePolicyState")));

@@ -273,6 +273,11 @@ namespace HdTrial
                 Eq("-", Logic.Word(bad), "not a word: " + bad);
             Eq("-", Logic.Number(null), "a number that is missing is not nought");
             Eq("0", Logic.Number(0L), "nought is nought");
+            Eq("-", Logic.Mb(-1), "no memory figure");
+            Eq("-", Logic.Mb(0), "the compute service answers nought for what it does not measure on a VM");
+            Eq("3", Logic.Mb(3 << 20), "bytes as MB");
+            Eq("-", Logic.Firmware("False", "True"), "with a hypervisor running Windows does not tell what the firmware allows");
+            Eq("False", Logic.Firmware("False", "False"), "without one it does");
 
             Eq("enabled", Logic.FeatureState("Feature Name : VirtualMachinePlatform\r\nState : Enabled\r\n"), "on");
             Eq("disabled", Logic.FeatureState("State : Disabled\r\n"), "off");

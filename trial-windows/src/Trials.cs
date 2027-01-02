@@ -34,8 +34,6 @@ namespace HdTrial
             return (long)(m.AvailPhys / 1048576);
         }
 
-        static string Mb(long bytes) { return bytes < 0 ? "-" : (bytes / 1048576).ToString(); }
-
         // Everything one VM tells: used by all questions.
         static Outcome Judge(Dictionary<int, Message> got, Channels channels, VmState state)
         {
@@ -54,8 +52,8 @@ namespace HdTrial
                     + " hv_sock_geladen=" + (h.Modules.Split(',').Contains("hv_sock") ? 1 : 0) + " gast_speicher_mb=" + h.TotalKb / 1024 + " gast_frei_mb=" + h.AvailableKb / 1024);
             }
             t.Append(" hcs_zugewiesen_seiten=" + (state.AssignedPages < 0 ? "-" : state.AssignedPages.ToString())
-                + " hcs_zugewiesen_mb=" + Mb(state.AssignedPages < 0 ? -1 : state.AssignedPages * 4096) + " hcs_working_set_mb=" + Mb(state.WorkingSetBytes)
-                + " hcs_commit_mb=" + Mb(state.CommitBytes) + " kopie_mb=" + Mb(state.CopyBytes) + " konsole_verbunden=" + (state.Connected ? 1 : 0) + " vertauscht=" + channels.Mixed);
+                + " hcs_zugewiesen_mb=" + Logic.Mb(state.AssignedPages < 0 ? -1 : state.AssignedPages * 4096) + " hcs_working_set_mb=" + Logic.Mb(state.WorkingSetBytes)
+                + " hcs_commit_mb=" + Logic.Mb(state.CommitBytes) + " kopie_mb=" + Logic.Mb(state.CopyBytes) + " konsole_verbunden=" + (state.Connected ? 1 : 0) + " vertauscht=" + channels.Mixed);
             o.Text = t.ToString();
             return o;
         }

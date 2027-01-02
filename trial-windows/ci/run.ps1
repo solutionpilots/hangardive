@@ -1,6 +1,9 @@
 # Runs the trial as a person would, with the same .cmd files, and answers their questions. GitHub's runner is a
 # Windows Server on which we are an administrator: not Windows 11 Home. Ends with 0 whatever it finds.
+# Both series of twenty starts do not fit into one job, so TRIAL_PART says which: "admin" (step 4) or "ordinary"
+# (steps 5 to 7).
 $ErrorActionPreference = 'Continue'
+$part = $env:TRIAL_PART
 $source = (Resolve-Path "$PSScriptRoot\..").Path
 $home_ = "$env:ProgramFiles\hdtrial"
 $kept = "$env:RUNNER_TEMP\hdtrial"
@@ -57,8 +60,10 @@ Step "2-windows-funktion.cmd" @("ja", "nein")
 Step "3-platte.cmd" @("ja", "ja")
 
 if (Test-Path "$home_\disk\mode") {
-  Step "4-versuch.cmd" @("ja")
+  if ($part -eq "admin") { Step "4-versuch.cmd" @("ja") }
+}
 
+if ((Test-Path "$home_\disk\mode") -and $part -eq "ordinary") {
   $password = "Aa1!" + [guid]::NewGuid().ToString("N").Substring(0, 20)
   Write-Host "::add-mask::$password"
   Step "5-helfer.cmd" @("ja", $password, $password, "ja")
@@ -72,10 +77,10 @@ if (Test-Path "$home_\disk\mode") {
         $p = Start-Process cmd.exe -ArgumentList "/d", "/c", $command -WorkingDirectory $home_ -Credential $as -LoadUserProfile -PassThru `
           -RedirectStandardInput "$kept\in.txt" -RedirectStandardOutput "$kept\out.txt" -RedirectStandardError "$kept\err.txt"
         $null = $p.Handle
-        if (-not $p.WaitForExit($minutes * 60000)) { Note "hdtest: nach $minutes Minuten nicht fertig"; $p.Kill() }
+        if (-not $p.WaitForExit($minutes * 60000)) { Note "hdtest: nach $minutes Minuten nicht fertig"; & taskkill.exe /t /f /pid $p.Id | Out-Null }
         Note "hdtest: $command exit=$($p.ExitCode)"
       } catch { Note "hdtest: Start ging nicht: $($_.Exception.Message)" }
-      Get-Content "$kept\out.txt", "$kept\err.txt" -ErrorAction SilentlyContinue | Write-Host
+      Get-Content "$kept\out.txt", "$kept\err.txt" -Encoding UTF8 -ErrorAction SilentlyContinue | Write-Host
     }
 
     Open-Log "what hdtest may do in the trial's folder"
@@ -84,7 +89,7 @@ if (Test-Path "$home_\disk\mode") {
     Close-Log
 
     Open-Log "6-ohne-rechte.cmd as hdtest"
-    As-Hdtest ".\6-ohne-rechte.cmd" "ja" 8
+    As-Hdtest ".\6-ohne-rechte.cmd" "ja" 18
     Keep
     Close-Log
   }

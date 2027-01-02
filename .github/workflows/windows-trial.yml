@@ -11,18 +11,25 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 30
     continue-on-error: true
+    # Two series of twenty starts do not fit into one job: one as administrator, one as an ordinary account.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [admin, ordinary]
+    env:
+      TRIAL_PART: ${{ matrix.part }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: trial
-        timeout-minutes: 24
+        timeout-minutes: 26
         continue-on-error: true
         shell: powershell
         run: .\trial-windows\ci\run.ps1
       - name: findings
         if: always()
-        timeout-minutes: 3
+        timeout-minutes: 2
         continue-on-error: true
         shell: powershell
         run: .\trial-windows\ci\report.ps1
