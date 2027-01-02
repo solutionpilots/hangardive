@@ -1,0 +1,44 @@
+name: App probe
+# Temporary. Removed before the pull request is ready. It ends green whatever comes out: a red run sends a mail.
+on:
+  push:
+    branches: [maximilianredt/app-tests-on-github]
+permissions:
+  contents: read
+concurrency:
+  group: app-probe
+  cancel-in-progress: true
+jobs:
+  probe:
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      HANGARDIVE_TEST_WINDOWS: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: node node_modules/electron/install.js
+      - run: npx playwright-core install chromium
+      - run: scripts/build.sh
+      - run: |
+          for load in "" load; do
+            perl -e 'alarm shift; exec @ARGV' 420 node test/probe-left.ts 100 $load || echo "::warning::probe-left did not finish"
+          done
+      - run: |
+          git apply .github/probe/trace.patch
+          end=$((SECONDS + 2100))
+          for r in $(seq 1 14); do
+            [ $SECONDS -lt $end ] || break
+            export HD_TRACE="$RUNNER_TEMP/trace-$r.txt"
+            perl -e 'alarm shift; exec @ARGV' 480 sh scripts/test.sh "node --test --test-concurrency=1 --test-force-exit test/app.test.ts" > "$RUNNER_TEMP/out-$r.txt" 2>&1 || true
+            echo "=== round $r: $(grep -E '^# (pass|fail) ' "$RUNNER_TEMP/out-$r.txt" | tr '\n' ' ') starts $(grep -c ' start ' "$HD_TRACE") outlived $(grep -c 'naming it: [1-9]' "$HD_TRACE") failed-deletes $(grep -c 'DELETE FAILED' "$HD_TRACE")"
+            if grep -q 'DELETE FAILED\|TEST ENDED.*copies .' "$HD_TRACE" || grep -q '^not ok' "$RUNNER_TEMP/out-$r.txt"; then
+              echo "--- trace"; cat "$HD_TRACE" | cut -c1-220
+              echo "--- first failure"; grep -m1 -A14 '^not ok' "$RUNNER_TEMP/out-$r.txt" || true
+            fi
+          done
