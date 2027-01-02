@@ -7,13 +7,19 @@ on:
         description: Put the files into a draft release
         type: boolean
         default: true
+      from:
+        description: "Only try an update, nothing is built or signed: from this published version, such as 0.4.0"
+        type: string
+      to:
+        description: "... to this published version, such as 0.5.0"
+        type: string
 permissions: {}
 concurrency:
   group: release
 jobs:
   # Code from npm runs here, so there are no secrets.
   build:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && !inputs.from && !inputs.to
     runs-on: macos-26
     timeout-minutes: 30
     permissions:
@@ -95,9 +101,67 @@ jobs:
           xcrun stapler validate dist/HangarDive.dmg
           npm ci --ignore-scripts
           node test/packed.mjs dist/release/HangarDive.app
-  draft:
-    if: inputs.draft
+  # On a fresh Mac the newest published version updates itself to the one just signed, so that a broken update makes no draft. No secrets. See test/release-update.ts
+  update:
     needs: sign
+    # Also alone and from any branch, to try two published versions.
+    if: ${{ !cancelled() && (needs.sign.result == 'success' || inputs.from || inputs.to) }}
+    runs-on: macos-26
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - if: needs.sign.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: new
+      - name: The published versions
+        id: published
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          FROM: ${{ inputs.from }}
+          TO: ${{ inputs.to }}
+          DRAFT: ${{ inputs.draft && !inputs.from && !inputs.to }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          get() { tag=$1 dir=$2; shift 2; gh release download "$tag" --dir "$dir" --pattern HangarDive.zip --pattern SHA256SUMS "$@"; }
+          number='^[0-9]+\.[0-9]+\.[0-9]+$'
+          if [ -n "$FROM$TO" ]; then
+            [[ $FROM =~ $number && $TO =~ $number ]] || fail "give both from and to, each like 1.2.3"
+            get "v$TO" new --pattern update.json
+          else
+            TO=$(jq -r .version package.json)
+            # The one that the address in the app leads to. Nothing found or an unclear answer makes no draft.
+            latest=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name) || latest=
+            FROM=${latest#v}
+            if [[ $latest != v* || ! $FROM =~ $number || $FROM = "$TO" ]]; then
+              [ "$DRAFT" != true ] || fail "no draft without a tried update: this is $TO, and the latest published release is '${latest//[^A-Za-z0-9.]/ }'"
+              echo "::notice::There is no published version to update from, or this one is it. Nothing was tried."; exit 0
+            fi
+          fi
+          get "v$FROM" old
+          # Versions up to 0.6.0 can be told to save something. A later one gets what 0.6.0 saved, see test/release-update.ts
+          [ "$(printf '%s\n' 0.6.0 "$FROM" | sort -V | tail -n 1)" = 0.6.0 ] || get v0.6.0 seed
+          printf 'from=%s\nto=%s\n' "$FROM" "$TO" >> "$GITHUB_OUTPUT"
+      - if: steps.published.outputs.from
+        run: npm ci --ignore-scripts
+      - name: The old version updates itself
+        if: steps.published.outputs.from
+        env:
+          FROM: ${{ steps.published.outputs.from }}
+          TO: ${{ steps.published.outputs.to }}
+        run: node test/release-update.ts old new "$FROM" "$TO" $([ ! -d seed ] || echo seed)
+  draft:
+    if: inputs.draft && !inputs.from && !inputs.to
+    needs: update
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -223,3 +223,18 @@ test("what takes space: each thing apart, with what can be removed, and a shared
   assert.deepEqual(spaceUsed(temp(), join(temp(), "none"), [], { swept: { stuck: [], unclear: [] }, busy: false }), []);
   assert.equal(taken(join(work, "not there")), 0);
 });
+
+test("a machine that is ended twice leaves no copy, also if it does not listen", async () => {
+  const bin = temp(), work = temp();
+  for (const f of ["base.raw", "base.raw.efi", "version"]) writeFileSync(join(work, f), "x");
+  // Plays the machine: goes on until it is killed by force.
+  writeFileSync(join(bin, "hangardive-vm"), "#!/bin/sh\ntrap '' TERM\necho $$ > \"$4/up\"\nwhile :; do sleep 0.2; done\n"); chmodSync(join(bin, "hangardive-vm"), 0o755);
+  const p = spawn("scripts/run-vm.sh", ["0", "--channel"], { env: { ...process.env, HD_BIN: bin, HD_WORK: work }, stdio: "ignore" });
+  await until("the machine", () => existsSync(join(work, "up")) && readFileSync(join(work, "up"), "utf8").trim());
+  const machine = Number(readFileSync(join(work, "up"), "utf8"));
+  // The app ends it at a Stop and again when the job is over, each time with a signal five seconds later.
+  p.kill("SIGTERM"); await new Promise((r) => setTimeout(r, 500)); p.kill("SIGTERM");
+  await until("the script ended", () => p.exitCode !== null || p.signalCode);
+  assert.throws(() => process.kill(machine, 0), { code: "ESRCH" }, "the machine still runs");
+  assert.deepEqual(readdirSync(work).filter((n) => n.startsWith("job-")), []);
+});

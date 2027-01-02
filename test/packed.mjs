@@ -10,7 +10,7 @@ import { spawn } from "node:child_process";
 import { _electron } from "playwright-core";
 import { open } from "../scripts/fuses.ts";
 const at = resolve(process.argv[2], "Contents"), data = mkdtempSync(join(tmpdir(), "hd-packed-")), t = Date.now(), say = (x) => console.log(`${Math.round((Date.now() - t) / 1000)} s  ${x}`);
-const HOOKS = ["TEST_MACHINE", "TEST_DESKTOP", "TEST_FEED", "TEST_PANEL", "OP", "OLLAMA", "PROGRAMS", "LINGER"].map((n) => `HANGARDIVE_${n}`);
+const HOOKS = ["TEST_VM", "TEST_MACHINE", "TEST_DESKTOP", "TEST_FEED", "TEST_PANEL", "OP", "OLLAMA", "PROGRAMS", "LINGER"].map((n) => `HANGARDIVE_${n}`);
 const executablePath = join(at, "MacOS/HangarDive"), args = ["--background", "--use-mock-keychain", `--user-data-dir=${data}`], env = { HOME: process.env.HOME, PATH: "/usr/bin:/bin", TMPDIR: process.env.TMPDIR, HANGARDIVE_TEST_PAGE: "1", ...Object.fromEntries(HOOKS.map((h) => [h, "/nonexistent"])) };
 let app, p;
 /** The MCP server with the app's own Node, and no other program in the way. */

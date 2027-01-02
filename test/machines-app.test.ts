@@ -8,8 +8,9 @@ import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { after, before, test } from "node:test";
+import { after, afterEach, before, test } from "node:test";
 import { _electron, type ElectronApplication, type Page } from "playwright-core";
+import { tidy } from "./tidy.ts";
 
 let app: ElectronApplication, win: Page, settings: Page;
 const folder = (name: string) => realpathSync(mkdtempSync(join(tmpdir(), name)));     // as the app names them
@@ -91,6 +92,7 @@ before(async () => {
   await launch();
 });
 after(async () => { await app.close(); for (const d of [data, work, files]) rmSync(d, { recursive: true, force: true }); });
+afterEach((t: any) => tidy(app, win, t, [settings]));      // a test that fails on the way must not take the next ones with it
 
 test("start page: Browser is chosen, the ready Linux desktop is one click away and works without settings", async () => {
   assert.equal(await win.textContent("#machine b"), "Browser");
@@ -147,9 +149,9 @@ test("options: each is saved at once, the folder only through the dialog of the 
   await c.locator("[name=name]").fill("Office"); await c.locator("[name=name]").press("Enter"); await card("Office").waitFor();
   const o = card("Office");
   await o.locator("[name=after]").selectOption("keep"); await o.locator("[name=network]").selectOption("all");
-  await o.locator("[name=memoryMb]").selectOption("8192"); await o.locator("[name=cpus]").selectOption("1"); await o.locator("[name=screen]").selectOption("1920x1080");
+  await o.locator("[name=memoryMb]").selectOption("2048"); await o.locator("[name=cpus]").selectOption("1"); await o.locator("[name=screen]").selectOption("1920x1080");
   await until(() => spec("Office")?.width === 1920);
-  assert.deepEqual([spec("Office").after, spec("Office").network, spec("Office").memoryMb, spec("Office").cpus, spec("Office").height], ["keep", "all", 8192, 1, 1080]);
+  assert.deepEqual([spec("Office").after, spec("Office").network, spec("Office").memoryMb, spec("Office").cpus, spec("Office").height], ["keep", "all", 2048, 1, 1080]);
   assert.match((await o.locator("small.network").textContent())!, /internet and your internal network, not your Mac itself/);
   await dialogs({ pick: shared }); await o.locator("[name=share]").click(); await until(() => spec("Office").folders.length);
   assert.equal(spec("Office").folders[0].use, "write"); assert.match((await o.locator(".folders li small").textContent())!, /empty folder in its place/);
@@ -195,7 +197,7 @@ test("set up: its own window, network only if switched on, and afterwards what i
   await o.locator("[name=during]").selectOption("internet"); await dialogs(); await starts(o.locator("[name=setup]")); assert.match((await details())[0], /but not your internal network/);
   await says("Office", /Being set up/);
   const run = (await fake())!;
-  assert.deepEqual([run.o.interactive, run.o.show, run.o.net, run.o.memoryMb, run.o.cdrom.endsWith("install.iso"), run.o.title], [true, true, { mode: "internet", only: [{ to: "*.example.com", ports: "", inside: true }] }, 8192, true, "Office"]);
+  assert.deepEqual([run.o.interactive, run.o.show, run.o.net, run.o.memoryMb, run.o.cdrom.endsWith("install.iso"), run.o.title], [true, true, { mode: "internet", only: [{ to: "*.example.com", ports: "", inside: true }] }, 2048, true, "Office"]);
   assert.equal(await o.locator("[name=after]").isDisabled(), true); assert.equal(await o.locator("[name=setup]").textContent(), "Show Window");
   await shot(settings, "machines-setup");
   await o.locator("[name=setup]").click(); await until(async () => (await fake())!.asked.includes("show true"));
@@ -513,7 +515,11 @@ test("the queue: order, pause, an unclear outcome, the page of an answer, other 
   for (const n of [1, 0]) { await win.locator("#checks-first button").click(); await until(async () => (await queue()).unclear.length === n); } assert.equal((await a.call("check_job", office)).can_start, true); a.s.destroy(); b.s.destroy();
   // A logout is not held up by a question, also not by one that is open already.
   await give("seven", "eight"); await dialogs({ hold: "Quit anyway" }); await app.evaluate(({ app }) => app.quit()); await until(async () => (await asked()).length === 1);
-  const gone = new Promise((ok) => app.process().once("exit", ok)); await app.evaluate(({ app, powerMonitor }) => { powerMonitor.emit("shutdown" as any); setTimeout(() => app.quit(), 50); }).catch(() => {}); await gone; await launch();
+  const gone = new Promise((ok) => app.process().once("exit", () => ok(true)));
+  // Told and asked to quit in one step: a window that got the focus in between would call the logout off.
+  await app.evaluate(({ app, powerMonitor }) => { setTimeout(() => { powerMonitor.emit("shutdown" as any); app.quit(); }, 50); }).catch(() => {});
+  if (!(await Promise.race([gone, new Promise((ok) => setTimeout(ok, 15000, false))]))) { app.process().kill("SIGKILL"); assert.fail("the open question held up the logout"); }
+  await launch();
 });
 
 test("quitting while something is copied or saved stops it, waits and leaves nothing half made", async () => {

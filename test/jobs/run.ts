@@ -1,9 +1,10 @@
 // Runs one fixed job with a pair of models, through the same parts as in the app, and counts what happened. Nobody has to be there: a person played by this file answers.
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Duplex } from "node:stream";
+import { setTimeout as sleep } from "node:timers/promises";
 import { DesktopJob } from "../../src/core/desktop.ts";
 import { judgeWith, planWith, real, type Ask, type Log, type Model } from "../../src/core/engine.ts";
 import type { Action, Facts } from "../../src/core/guest.ts";
@@ -107,6 +108,22 @@ function filesIn(dir: string, at = ""): Record<string, string> {
   return Object.fromEntries(readdirSync(join(dir, at), { withFileTypes: true }).flatMap((d) => (d.name.startsWith(".") ? [] : d.isDirectory() ? [[`${at}${d.name}/`, ""], ...Object.entries(filesIn(dir, `${at}${d.name}/`))] : d.isFile() ? [[at + d.name, lstatSync(join(dir, at, d.name)).size > 100000 ? "(a long file)" : readFileSync(join(dir, at, d.name), "utf8")]] : [])));
 }
 
+/** For a guest program started in a process group of its own (`detached`): the browser is more processes than the one it ends, and they still write into
+ *  the profile for a moment. `gone`: none of the group is there any more, or it could not be ended, which `left` then says. From the first `end` on, the
+ *  program has `limit` ms, then the group is killed. */
+export function ownGroup(p: ChildProcess, limit = 10000) {
+  let deadline: NodeJS.Timeout | undefined, left = "";
+  const signal = (s: NodeJS.Signals | 0) => { try { process.kill(-p.pid!, s); return true; } catch (e) { return (e as NodeJS.ErrnoException).code !== "ESRCH"; } };
+  const gone = new Promise<void>((ok) => {
+    p.once("error", () => { clearTimeout(deadline); ok(); });
+    p.once("exit", async () => {
+      clearTimeout(deadline); signal("SIGKILL");      // once, right away: as long as any process of the group is there, its number is given to nobody else
+      for (const until = Date.now() + limit; signal(0); await sleep(20)) if (Date.now() > until) { left = `the processes of the test browser (group ${p.pid}) did not end within ${limit / 1000} s`; break; }
+      ok();
+    });
+  });
+  return { gone, left: () => left, end: () => { if (!p.pid || p.exitCode !== null || p.signalCode !== null) return; p.kill(); deadline ??= setTimeout(() => signal("SIGKILL"), limit); } };
+}
 const START_MS = 240000;
 export const nameOf = (m: Model) => `${m.model}${m.provider.decides?.includes(m.model) ? " decides" : ""} (${m.provider.style}, ${m.provider.url.replace(/^https?:\/\//, "")})`;
 /** `limitMs`: so long the job may run once the browser or the machine is there. */
@@ -120,14 +137,15 @@ export async function runCase(c: Case, pair: Pair, o: { chromium?: string; desk?
     const o = await second(f, signal, act); if (!signal.aborted && o.why === "The second model gave no usable answer.") r.mute++; return o;
   };
   const dir = mkdtempSync(join(tmpdir(), "hd-job-")), home = join(dir, "home"), shared = join(home, "Shared"), site = c.pages ? await openSite(c.pages) : null;
-  let timer: NodeJS.Timeout | undefined, watch: NodeJS.Timeout | undefined, said = "";
+  let timer: NodeJS.Timeout | undefined, watch: NodeJS.Timeout | undefined, said = "", group: ReturnType<typeof ownGroup> | undefined;
   try {
     if (c.on === "browser") {
       if (!o.chromium) throw new Error("A job in the browser needs CHROMIUM.");
       const flags = ["--headless=new", "--no-first-run", "--use-mock-keychain", "--window-size=1280,800", "--disable-features=HttpsUpgrades", `--proxy-server=127.0.0.1:${site!.port}`, "--proxy-bypass-list=<-loopback>", `--user-data-dir=${join(dir, "profile")}`];
       const start = () => {
-        const p = spawn("python3", [resolve(import.meta.dirname, "../../guest/executor.py"), o.chromium!, ...flags, `http://${c.start}`], { env: { PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: process.env.TMPDIR, PYTHONDONTWRITEBYTECODE: "1", HANGARDIVE_STDIO: "1" }, stdio: ["pipe", "pipe", "pipe"] }), line = Duplex.from({ readable: p.stdout, writable: p.stdin } as any); line.on("error", () => {}); p.stderr.setEncoding("utf8").on("data", (t) => { said = (said + t).slice(-1000); });
-        return { line, gone: new Promise<void>((ok) => { p.once("exit", () => ok()); p.once("error", () => { line.destroy(); ok(); }); }), end: () => { p.kill(); } };
+        const p = spawn("python3", [resolve(import.meta.dirname, "../../guest/executor.py"), o.chromium!, ...flags, `http://${c.start}`], { env: { PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: process.env.TMPDIR, PYTHONDONTWRITEBYTECODE: "1", HANGARDIVE_STDIO: "1" }, stdio: ["pipe", "pipe", "pipe"], detached: true }), line = Duplex.from({ readable: p.stdout, writable: p.stdin } as any); line.on("error", () => {}); p.stderr.setEncoding("utf8").on("data", (t) => { said = (said + t).slice(-1000); });
+        p.once("error", () => line.destroy());
+        group = ownGroup(p); return { line, gone: group.gone, end: group.end };
       };
       const login: Login = { id: "1", name: LOGIN.name, sites: [c.login ?? ""], source: "keychain", ref: "1", has: ["user", "password"] };
       const extra: Extra = c.login ? { logins: () => [login], read: async (_, part) => (part === "user" ? LOGIN.user : LOGIN.password) } : {};
@@ -159,7 +177,11 @@ export async function runCase(c: Case, pair: Pair, o: { chromium?: string; desk?
     r.tried = steps; r.right = r.how === "done" && !off; r.claimed = r.how === "done" && !!off; r.why ||= [...new Set([s.why, off])].filter(Boolean).join("; ");
     if (r.right) r.why = "";
     return r;
-  } finally { clearTimeout(timer); clearInterval(watch); site?.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 15, retryDelay: 200 }); }      // on a busy Mac the last processes of the browser write into it for some seconds more
+  } finally {
+    clearTimeout(timer); clearInterval(watch); site?.close();
+    if (group?.left()) throw new Error(`${group.left()}, its folder stays: ${dir}`);      // what still runs may write into it
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 const middle = (n: number[]) => { const s = [...n].sort((a, b) => a - b), h = s.length >> 1; return !s.length ? 0 : s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2; };

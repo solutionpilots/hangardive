@@ -10,7 +10,8 @@ if [ "$S" != 0 ]; then set -- --seconds "$S" "$@"; else case " $* " in *" --chan
 J=$(mktemp -d "$W/job-XXXXXX")
 trap 'rm -rf "$J"' EXIT
 # One that no longer listens is ended by force, otherwise its job would never end.
-trap 'kill $P 2>/dev/null; { sleep 3; kill -9 $P 2>/dev/null; } & K=$!; wait $P || true; kill $K 2>/dev/null; exit 130' INT TERM
+# A second signal meanwhile is ignored: it would end this before the copy is deleted.
+trap 'kill $P 2>/dev/null; { sleep 3; kill -9 $P 2>/dev/null; } & K=$!; trap "" INT TERM; wait $P || true; kill $K 2>/dev/null; exit 130' INT TERM
 # Who uses this copy, so that the app can delete it if this is killed, see src/platform/copies.ts. The note is open before it says anything, and as long
 # as this or anything it started runs, also the VM: that is what the app looks for before it deletes.
 exec 9> "$J/owner"

@@ -71,7 +71,11 @@ $("t-use").onsubmit = async (e) => {
   e.preventDefault(); if (!shownAs || sending) return;
   hush();                                                        // and the new job may come to the front
   sending = "job"; $("t-start").disabled = true;                // the new job comes to the front, as one written by hand does
-  try { await window.hangardive.templateStart(using, values(), shownAs, replaces); dialog.close(); }
+  try {
+    const queued = await window.hangardive.templateStart(using, values(), shownAs, replaces); dialog.close();
+    // The answer can be here before the news of the new job. That is then fetched now, while a new job still comes to the front with words in the field.
+    if (!queued) { const now = await window.hangardive.state().catch(() => null); if (now && now.id !== cur?.id) state(now); }
+  }
   catch (x) { await preview(); problem(x); }
   finally { sending = ""; }
 };

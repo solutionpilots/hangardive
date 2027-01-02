@@ -1,0 +1,5 @@
+#!/usr/bin/env node
+// Stands in for what hangardive-voice asks Apple's recognition: one question, one line of JSON, the same on every computer. Recording stays with the real program.
+const [what, language] = process.argv.slice(2);
+const answer = { status: { os: true, language, installed: true }, languages: { languages: ["de_DE", "en_US"] }, transcribe: { text: `words from Apple's stand-in in ${language}` } }[what];
+process.stdin.resume().on("end", () => console.log(JSON.stringify(answer ?? { ok: true })));
