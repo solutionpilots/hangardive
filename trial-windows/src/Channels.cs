@@ -41,7 +41,7 @@ namespace HdTrial
             catch (SocketException e)
             {
                 Dispose();
-                throw new TrialException("listen", unchecked((int)(0x80070000 | (uint)e.ErrorCode)), "Hyper-V socket");
+                throw new TrialException("listen", Logic.HResult(e.ErrorCode), "Hyper-V socket");
             }
         }
 

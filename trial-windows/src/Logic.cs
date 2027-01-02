@@ -155,6 +155,20 @@ namespace HdTrial
         }
 
         // The last 512 bytes that turn a raw disk into a fixed VHD, which Windows reads and converts.
+        // A Windows error number as HRESULT. The virtual disk functions also answer with codes that are HRESULTs already.
+        public static int HResult(int error) { return error <= 0 ? error : unchecked((int)0x80070000) | (error & 0xFFFF); }
+
+        // Writes the raw image into a new file with the footer behind it. Every byte, the empty ones too: tar unpacks the
+        // image with holes, and Windows converts no sparse file.
+        public static void WriteVhd(Stream raw, Stream vhd, Guid id)
+        {
+            var buffer = new byte[1 << 20];
+            long size = 0;
+            for (int n; (n = raw.Read(buffer, 0, buffer.Length)) > 0; size += n) vhd.Write(buffer, 0, n);
+            var footer = VhdFooter(size, id);
+            vhd.Write(footer, 0, footer.Length);
+        }
+
         public static byte[] VhdFooter(long size, Guid id)
         {
             if (size <= 0 || size % 512 != 0) throw new ArgumentException("not a whole number of sectors");

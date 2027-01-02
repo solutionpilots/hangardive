@@ -210,13 +210,11 @@ namespace HdTrial
 
         static void Footer(string raw, string vhd)
         {
-            using (var s = new FileStream(raw, FileMode.Append))
-            {
-                var footer = Logic.VhdFooter(s.Length, Guid.NewGuid());
-                s.Write(footer, 0, footer.Length);
-            }
-            File.Delete(vhd);
-            File.Move(raw, vhd);
+            Report.Line("platte entpackt_mit_luecken=" + ((File.GetAttributes(raw) & FileAttributes.SparseFile) != 0 ? 1 : 0));
+            using (var from = File.OpenRead(raw))
+            using (var to = File.Create(vhd))
+                Logic.WriteVhd(from, to, Guid.NewGuid());
+            File.Delete(raw);
         }
 
         // One try to set the VM up in one of the two start modes. "ok" if both channels were confirmed and it shut down by itself.

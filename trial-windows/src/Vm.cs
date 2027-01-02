@@ -103,7 +103,7 @@ namespace HdTrial
             if (sourceVhd != null) p.SourceType = new Native.StorageType { DeviceId = Native.Vhd, VendorId = Native.Microsoft };
             IntPtr handle;
             int error = Native.CreateVirtualDisk(ref type, path, 0, IntPtr.Zero, 0, 0, ref p, IntPtr.Zero, out handle);
-            if (error != 0) throw new TrialException(parent == null ? "convert-disk" : "copy-disk", unchecked((int)(0x80070000 | (uint)error)), "CreateVirtualDisk");
+            if (error != 0) throw new TrialException(parent == null ? "convert-disk" : "copy-disk", Logic.HResult(error), "CreateVirtualDisk");
             Native.CloseHandle(handle);
         }
     }

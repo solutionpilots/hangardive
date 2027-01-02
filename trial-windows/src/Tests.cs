@@ -118,6 +118,14 @@ namespace HdTrial
 
         static void Disks()
         {
+            var image = new byte[3 << 20];
+            image[0] = 7;
+            var written = new System.IO.MemoryStream();
+            Logic.WriteVhd(new System.IO.MemoryStream(image), written, new Guid("3f2504e0-4f89-11d3-9a0c-0305e82c3301"));
+            var vhd = written.ToArray();
+            Eq(image.Length + 512, vhd.Length, "every byte is written, the empty ones too, and the footer after them");
+            Eq((byte)7, vhd[0], "the first byte");
+            Eq("conectix", Encoding.ASCII.GetString(vhd, image.Length, 8), "the footer");
             var f = Logic.VhdFooter(3L << 30, new Guid("3f2504e0-4f89-11d3-9a0c-0305e82c3301"));
             Eq(512, f.Length, "footer length");
             Eq("conectix", Encoding.ASCII.GetString(f, 0, 8), "cookie");
@@ -181,6 +189,9 @@ namespace HdTrial
         static void Classification()
         {
             Func<int, string, string> c = (hr, console) => Logic.Classify(hr, console);
+            Eq(unchecked((int)0x80070005), Logic.HResult(5), "a Win32 error as HRESULT");
+            Eq(unchecked((int)0xC03A001A), Logic.HResult(unchecked((int)0xC03A001A)), "a disk error is one already");
+            Eq(0, Logic.HResult(0), "no error");
             Eq("rights", c(unchecked((int)0x80070005), ""), "access denied");
             Eq("rights", c(unchecked((int)0x8037011B), ""), "HCS access denied");
             Eq("rights", c(unchecked((int)0x8007271D), ""), "socket access denied");
