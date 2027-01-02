@@ -44,3 +44,15 @@ test("a fixed job has ended everything of its browser before it deletes the prof
   assert.equal(alive(b.writer().pid), false, "a process of the browser is still there");
   assert.equal(existsSync(dirname(b.writer().profile)), false, "the folder of the job is still there");
 });
+
+test("the stand-in for the VM deletes its copy also when it is signalled again while it ends", async (t) => {
+  // In place of python3 and the guest program: slow to end, as it is while a browser is still being started.
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "slow-"))), was = process.env.PATH; t.after(() => { process.env.PATH = was; rmSync(dir, { recursive: true, force: true }); });
+  writeFileSync(join(dir, "python3"), `#!/bin/sh\ntrap 'sleep 2; exit 0' TERM\n: >'${dir}/started'\nsleep 20 & wait\n`); chmodSync(join(dir, "python3"), 0o755);
+  process.env.PATH = `${dir}:${was}`;
+  const vm = startVm({ root: resolve("."), work: dir, bin: "" }, undefined, 0, resolve("test/bin/run-vm"));
+  for (let n = 0; !existsSync(join(dir, "started")); n++) { assert.ok(n < 500, "the stand-in did not start"); await new Promise((ok) => setTimeout(ok, 20)); }
+  // The app ends a VM twice when a job is stopped, and each time sends SIGTERM if the VM is still there 5 s later.
+  vm.end(); await new Promise((ok) => setTimeout(ok, 500)); vm.end(); await vm.gone;
+  assert.deepEqual(readdirSync(dir).filter((f) => f.startsWith("job-")), []);
+});

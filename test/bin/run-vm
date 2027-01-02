@@ -15,5 +15,7 @@ gone() {
   rm -rf "$J"
 }
 trap gone EXIT
-trap 'kill $P 2>/dev/null; wait $P; exit 130' INT TERM
-wait $P
+# A job that is stopped ends its VM more than once, and each time sends a signal later. The trap never leaves the script, so that a further signal
+# cannot cut the deletion short.
+trap 'kill $P 2>/dev/null' INT TERM
+while kill -0 $P 2>/dev/null; do wait $P; done

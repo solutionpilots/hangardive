@@ -4,6 +4,7 @@ import type { ElectronApplication, Page } from "playwright-core";
 
 /** `keep`: windows that the tests of the file share. The window and the panel always stay. */
 export async function tidy(app: ElectronApplication, win: Page, after: string, keep: (Page | undefined)[] = []) {
+  if (!app.windows().length) return;      // the test closed the app, or the app is gone, which the test itself then shows
   const did: string[] = [];
   const step = async (what: string, run: () => Promise<string[]>) => { try { did.push(...await run()); } catch (e) { did.push(`could not ${what}: ${(e as Error).message.split("\n")[0]}`); } };
   await step("end the jobs", () => win.evaluate(async () => {
