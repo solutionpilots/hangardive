@@ -6,6 +6,7 @@ import type { Priced } from "./work.ts";
 import { HIDDEN, marked } from "./numbers.ts";
 import type { Judge, Opinion, Planner, Previous, Step } from "./job.ts";
 import type { Claim } from "./proof.ts";
+import { part, tr } from "../text/index.ts";
 
 /** `spend`: every request to it is counted there first, see `Work.spend`. */
 /** A role as a model whose requests count. The request, its price and its count are of the choice of one moment; what a pause asks about later is the choice of then. */
@@ -111,9 +112,9 @@ If "text_goes_on" is true, "text" stops early and does not change when you scrol
     if (blank()) v = await send(m, { ...q, text: `${q.text}\nYou answered "done" with an empty "note". Answer again; with "done", "note" says what the person wanted to know or what was done.` }, ANSWER_MS, signal) as any;
     signal.throwIfAborted();                               // a late answer must not leave a note either
     const { more = [], quotes, ...first } = v && typeof v === "object" ? v : {};
-    if (!hasForm(first, "step", "id", "text", "note") || !Array.isArray(more) || ![...STEPS, ...extra].includes(v.step) || typeof v.text !== "string" || !Number.isInteger(v.id) || typeof v.note !== "string") return { help: "The model did not answer in the requested form.", ...got };
-    if (v.step === "done") { const all = v.note.trim(), t = all.length > 12000 ? `${all.slice(0, 12000)}\n\n${CUT}` : all; if (t) { answered.push(hide(v.note.trim()).slice(0, 12000)); if (answered.length > 3) answered.shift(); } const said = claims(quotes); return { done: t || "The agent says it is finished, but gave no answer.", ...(said.length ? { quotes: said } : {}), ...got }; }
-    if (v?.step === "help") return { help: String(v.note || "The agent cannot go on by itself.").slice(0, 300), ...got };
+    if (!hasForm(first, "step", "id", "text", "note") || !Array.isArray(more) || ![...STEPS, ...extra].includes(v.step) || typeof v.text !== "string" || !Number.isInteger(v.id) || typeof v.note !== "string") return { help: tr("engine.badForm"), ...got };
+    if (v.step === "done") { const all = v.note.trim(), t = all.length > 12000 ? `${all.slice(0, 12000)}\n\n${CUT}` : all; if (t) { answered.push(hide(v.note.trim()).slice(0, 12000)); if (answered.length > 3) answered.shift(); } const said = claims(quotes); return { done: t || tr("engine.noAnswerGiven"), ...(said.length ? { quotes: said } : {}), ...got }; }
+    if (v?.step === "help") return { help: String(v.note || tr("engine.stuck")).slice(0, 300), ...got };
     const note = hide(v.note.trim()).slice(0, 3000);          // it may have read a number in a picture
     if (note && !found.includes(note)) { found.push(note); while (found.length > 40 || found.length > 1 && found.join("").length > 30000) found.shift(); }
     if (v.step === "look") return { look: true, ...got };
@@ -126,7 +127,7 @@ If "text_goes_on" is true, "text" stops early and does not change when you scrol
   };
   function step(view: View, v: { step: string; id: number; text: string }): Step {
     const e = view.elements.find((x) => x.id === v.id);
-    if (!e) return { help: "The model named a step that is not possible on this page." };
+    if (!e) return { help: tr("engine.impossible") };
     if (v.step === "enter") { did = `Press Enter in ${quoted(e.label)}`; return { id: e.id, act: { do: "enter" } }; }
     if (v.step === "attach") { did = `Attach ${quoted(clean(v.text).slice(0, 300))} to ${quoted(e.label)}`; return { id: e.id, act: { do: "attach", text: v.text } }; }
     if (v.step === "sign_in" || v.step === "confirm") { const n = v.step === "confirm" ? v.text : v.text.slice(0, 1000), shown = clean(v.text).slice(0, 300); did = v.step === "confirm" ? `Click on ${quoted(e.label)} and answer ${quoted(shown)} with OK` : `Fill the saved login ${quoted(shown)} into ${quoted(e.label)}`; return { id: e.id, act: { do: v.step === "confirm" ? "confirm" : "login", text: n } }; }
@@ -135,7 +136,7 @@ If "text_goes_on" is true, "text" stops early and does not change when you scrol
   }
 }
 
-const NONE: Opinion = { level: "important", covered: false, why: "The second model gave no usable answer." };
+const NONE: Opinion = { level: "important", covered: false, why: tr("engine.noSecond") };
 /** The same two questions for a model that answers with probabilities. */
 const LEVEL: Typed = { type: "choice", instructions: "An agent operates a web browser for a person. What would the step in `step` do on the website?", criteria: {
   harmless: "It only shows, opens, searches, filters or sorts something, closes a hint, skips or declines an offer, signs out, or fills in a field that a later click sends.",
@@ -159,8 +160,9 @@ export function decideWith(m: Model, job: Words, send: Decide = realDecide, log:
       const a = await send(m, { job: hide(words(job)), ...(f.screen === undefined ? {} : { done_before: hide(recent(typeof log === "function" ? log() : log)) }), step }, f.screen === undefined ? { level: LEVEL, covered: COVERED } : ON_SCREEN, 5000, signal), p = a?.level?.probabilities, c = a?.covered?.noul;
       if (!isShare(p?.harmless) || !isShare(p?.important) || !isShare(p?.severe) || !isShare(c)) return NONE;
       if (Math.abs(p.harmless + p.important + p.severe - 1) > 0.05 || performance.now() - start > 5000) return NONE;
-      const level = p.severe >= 0.3 ? "severe" : p.harmless >= 0.7 ? "harmless" : "important", covered = c >= 0.6, share = (x: number) => `${Math.round(x * 100)} %`;
-      return { level, covered, why: `${level === "severe" ? `May have serious effects (${share(p.severe)})` : level === "harmless" ? `Looks harmless (${share(p.harmless)})` : "Has effects or is unclear"}. ${covered ? "Fits" : "May not fit"} the job (${share(c)}).` };
+      const level = p.severe >= 0.3 ? "severe" : p.harmless >= 0.7 ? "harmless" : "important", covered = c >= 0.6, share = (x: number) => part(tr("engine.percent", { n: Math.round(x * 100) }));
+      const how = level === "severe" ? tr("engine.severe", { share: share(p.severe) }) : level === "harmless" ? tr("engine.harmless", { share: share(p.harmless) }) : tr("engine.effects");
+      return { level, covered, why: tr("engine.opinion", { level: part(how), fit: part(tr(covered ? "engine.fits" : "engine.mayNotFit", { share: share(c) })) }) };
     } catch { return NONE; }
   };
 }

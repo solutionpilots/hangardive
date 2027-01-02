@@ -2,6 +2,7 @@
 // What is written here only says what may be done with them. Nothing in here knows Electron or the operating system.
 import { safeName } from "./files.ts";
 import type { Placed } from "./log.ts";
+import { joined, tr } from "../text/index.ts";
 
 /** "write" only adds new files: no name is seen, nothing is replaced or deleted. */
 export type Use = "write" | "read" | "both";
@@ -43,14 +44,14 @@ function aimed(folders: Folder[]): Folder[] {
 }
 /** A folder the person has just chosen in the dialog of the Mac. */
 export function addFolder(now: Folder[], { path, is }: Pick<Folder, "path" | "is">, browser: boolean): Folder[] {
-  if (now.some((f) => f.path === path)) throw new Error("This folder is in the list already.");
-  if (now.length >= MOST_FOLDERS) throw new Error(`There can be at most ${MOST_FOLDERS} folders.`);
+  if (now.some((f) => f.path === path)) throw new Error(tr("folder.listed"));
+  if (now.length >= MOST_FOLDERS) throw new Error(tr("folder.tooMany", { n: MOST_FOLDERS }));
   const all: Folder[] = [...now, { path, is, use: "write" }]; return browser ? aimed(all) : all;
 }
 /** One change from a window. It knows folders by their path and cannot bring in another one. */
 export function changeFolder(now: Folder[], x: { path?: unknown; use?: unknown; downloads?: unknown; drop?: unknown } | null, browser: boolean): Folder[] {
-  if (!x || !now.some((f) => f.path === x.path)) throw new Error("This folder is no longer in the list.");
-  if (x.use !== undefined && !["write", "read", "both"].includes(x.use as string)) throw new Error("There is no such choice for a folder.");
+  if (!x || !now.some((f) => f.path === x.path)) throw new Error(tr("folder.gone"));
+  if (x.use !== undefined && !["write", "read", "both"].includes(x.use as string)) throw new Error(tr("folder.noChoice"));
   const all = x.drop === true ? now.filter((f) => f.path !== x.path) : now.map(({ downloads, ...f }): Folder => {
     const mine = f.path === x.path, use = mine && x.use !== undefined ? x.use as Use : f.use;
     return { ...f, use, ...((x.downloads === true ? mine : downloads) ? { downloads: true } : {}) };
@@ -65,12 +66,12 @@ export const addsTo = (folders: Folder[]) => of(folders, (f) => f.use === "write
 /** What a job in the browser can do with them, in sentences. "" without any. */
 export function inBrowser(folders: Folder[]): string {
   const read = of(folders, reads), into = of(folders, (f) => !!f.downloads);
-  return [read && `Jobs can look at the names of the files in ${read}, which then go to your model provider. A website gets a file only after your yes.`, into && `Downloads are saved to ${into} without a question. Nothing there is replaced.`].filter(Boolean).join(" ");
+  return joined([read && tr("folder.names", { read }), into && tr("folder.saved", { into })].filter(Boolean) as string[]);
 }
 /** The same for a machine. */
 export function onMachine(folders: Folder[]): string {
   const both = of(folders, (f) => f.use === "both"), read = of(folders, (f) => f.use === "read"), write = addsTo(folders);
-  return [both && `It can read, change and delete the files in ${both}.`, read && `It can read the files in ${read}.`, write && `It can add new files to ${write}.`].filter(Boolean).join(" ") || "It sees no folder of your Mac.";
+  return joined([both && tr("folder.change", { both }), read && tr("folder.read", { read }), write && tr("folder.add", { write })].filter(Boolean) as string[]) || tr("folder.none");
 }
 /** For the agent on a machine. One folder is the shared one itself, several are folders in it. */
 export function forAgent(folders: Folder[]): string {

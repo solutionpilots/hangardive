@@ -53,6 +53,10 @@ private enum Wire {
     }
 }
 
+/// What the app hands over for the person's language. Without it the helper speaks English.
+private let words = ProcessInfo.processInfo.environment["HD_TEXTS"].flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: String] } ?? [:]
+private func said(_ english: String) -> String { words[english] ?? english }
+
 @MainActor
 final class Desktop: NSObject, NSWindowDelegate, @preconcurrency VZGraphicsDisplayObserver {
     /// What is on the disk matters beyond this run, in Set Up and for a machine that keeps its changes. It is shut down properly, also when the app is gone.
@@ -116,13 +120,13 @@ final class Desktop: NSObject, NSWindowDelegate, @preconcurrency VZGraphicsDispl
         let bar = NSMenu()
         let app = NSMenuItem()
         app.submenu = NSMenu(title: "HangarDive")
-        app.submenu?.addItem(withTitle: "Quit HangarDive", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        app.submenu?.addItem(withTitle: said("Quit HangarDive"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         bar.addItem(app)
         let keyboard = NSMenuItem()
-        let menu = NSMenu(title: "Keyboard")
+        let menu = NSMenu(title: said("Keyboard"))
         keyboard.submenu = menu
         bar.addItem(keyboard)
-        for title in ["My Mac’s Layout (US Guest)", "Keys as They Are"] {
+        for title in [said("My Mac’s Layout (US Guest)"), said("Keys as They Are")] {
             let item = menu.addItem(withTitle: title, action: #selector(layout(_:)), keyEquivalent: "")
             item.target = self
         }
@@ -205,10 +209,10 @@ final class Desktop: NSObject, NSWindowDelegate, @preconcurrency VZGraphicsDispl
         closing = nil
         asking = true
         let alert = NSAlert()
-        alert.messageText = "Shut down now?"
-        alert.informativeText = "What is not saved is lost."
-        alert.addButton(withTitle: "Turn Off")
-        alert.addButton(withTitle: "Keep Running").keyEquivalent = "\u{1b}"
+        alert.messageText = said("Shut down now?")
+        alert.informativeText = said("What is not saved is lost.")
+        alert.addButton(withTitle: said("Turn Off"))
+        alert.addButton(withTitle: said("Keep Running")).keyEquivalent = "\u{1b}"
         alert.beginSheetModal(for: window) { answer in
             self.asking = false
             guard !self.terminating, answer == .alertFirstButtonReturn else { return }

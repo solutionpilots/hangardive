@@ -1,6 +1,7 @@
 // Files of a job: what the browser in the VM downloaded, on its way to the person.
 // The VM is not trusted: a name is only ever a name, a size only a claim. Nothing in here knows Electron or the operating system.
 import { randomUUID } from "node:crypto";
+import { tr } from "../text/index.ts";
 
 /** A file of a job, as the person sees it. `until`: the app holds it up to then. `why`: it never arrived, and this is why. `folder`: the app saved it there by itself, `as`: under this other name. `stays`: why it could not. */
 export type JobFile = { id: string; name: string; size: number; site: string; until?: number; why?: string; saved?: boolean; risky?: boolean; folder?: string; as?: string; stays?: string };
@@ -16,9 +17,9 @@ export const PART = 256 * 1024;
 const LISTED = MOST_INTO;
 /** More than the VM ever sends in a name or an address. */
 const NAME = 1000, ADDRESS = 2000;
-export const full = (least: number) => `your Mac would have less than ${least / 1e9} GB free`, FULL = full(5e9);
+export const full = (least: number) => tr("file.full", { n: least / 1e9 }), FULL = full(5e9);
 const isFull = (e: Error) => /^your Mac would have less than/.test(e.message);
-const HERE = "it could not be stored on this Mac", NOT_THERE = "it could not be fetched from the VM", CHANGED = "the VM changed what it said about it", SLOW = "it came in too slowly", LONG = "the downloads took too long";
+const HERE = tr("file.notStored"), NOT_THERE = tr("file.notFetched"), CHANGED = tr("file.vmChanged"), SLOW = tr("file.tooSlow"), LONG = tr("file.tooLong");
 /** Everything that is fetched before one answer shares this time. */
 const DOWNLOAD_MS = 10 * 60000;
 /** Each file gets this much, and then has to come from the VM at least this fast. */
@@ -49,7 +50,7 @@ export const risky = (name: string) => RISKY.test(name);
 /** Anything that is not in exactly the expected form, or more of anything than the VM ever sends, is an error and not an empty list: the connection counts as broken. */
 export function readDownloads(x: unknown): Download[] {
   const num = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
-  const long = () => new Error("the VM sent more than it may"), bad = () => new Error("the VM sent what cannot be read");
+  const long = () => new Error(tr("file.vmTooMuch")), bad = () => new Error(tr("file.vmUnreadable"));
   if (!Array.isArray(x)) throw bad();
   if (x.length > LISTED) throw long();
   return x.map((d: any) => {
@@ -119,7 +120,7 @@ export class Downloads {
         if (this.known.size >= LISTED) { this.beyond.add(d.id); continue; }
         const name = safeName(d.name);
         this.known.set(d.id, (k = { d, mark: d.got, moved: Date.now(), settled: false, file: { id: randomUUID(), name, size: 0, site: host(d.url) || host(page), ...(risky(name) ? { risky: true } : {}) } }));
-        if (over) { this.miss(k, `a job fetches at most ${this.most} files`); k.settled = true; }
+        if (over) { this.miss(k, tr("file.mostFiles", { n: this.most })); k.settled = true; }
       } else if (k.settled) continue;
       // What was announced under an id stays: the name, the address and, once it is complete, the size.
       else if (d.name !== k.d.name || d.url !== k.d.url || (k.d.state === "done" && d.size !== k.d.size)) { this.miss(k, CHANGED); k.settled = true; continue; }
@@ -128,14 +129,14 @@ export class Downloads {
     }
     for (const k of this.known.values()) {
       if (k.settled) continue;
-      if (k.d.state === "failed") { this.miss(k, "the download failed"); k.settled = true; }
+      if (k.d.state === "failed") { this.miss(k, tr("file.downloadFailed")); k.settled = true; }
       else if (k.d.state === "done") await this.fetch(k);
     }
   }
   /** Whether a download is still coming in. One that stands still or crawls is not waited for. */
   running() { return [...this.known.values()].some((k) => !k.settled && k.d.state === "running" && Date.now() - k.moved < this.stallMs); }
   /** What has not arrived by now is listed as missing. It still arrives if it gets done while the job goes on. */
-  missing() { for (const k of this.known.values()) if (!k.settled) this.miss(k, k.d.state === "running" ? "the download did not finish" : "the job ended before it arrived"); }
+  missing() { for (const k of this.known.values()) if (!k.settled) this.miss(k, k.d.state === "running" ? tr("file.unfinished") : tr("file.jobEnded")); }
   /** For the models and for noticing that something happened: each download by name, website and how far it is. */
   told(): string[] { return [...this.known.values()].map((k) => `${k.file.name}${k.file.site ? ` from ${k.file.site}` : ""} (${k.file.why ? `missing: ${k.file.why}` : k.settled ? "complete" : "not complete yet"})`); }
 
@@ -145,7 +146,7 @@ export class Downloads {
   }
   private async fetch(k: Known) {
     const { id, size, got } = k.d, fail = (why: string) => { k.settled = true; this.miss(k, why); };
-    if (got !== size) return fail("it did not arrive whole");
+    if (got !== size) return fail(tr("file.notWhole"));
     const no = await this.within(() => this.keep.room(size).catch(() => HERE));
     if (no === undefined) return fail(LONG);
     if (no) return fail(no);

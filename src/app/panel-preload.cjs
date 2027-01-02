@@ -6,3 +6,4 @@ contextBridge.exposeInMainWorld("panel", {
   onAsk: (f) => ipcRenderer.on("panel:ask", (_, r) => f(r)),
   onPicture: (f) => ipcRenderer.on("panel:picture", (_, s) => f(s)),
 });
+contextBridge.exposeInMainWorld("texts", { language: () => ipcRenderer.sendSync("text:language"), phrase: (s) => ipcRenderer.sendSync("text:phrase", s), onLanguage: (f) => ipcRenderer.on("text:language", (_, l) => f(l)) });

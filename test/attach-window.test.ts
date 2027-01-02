@@ -13,6 +13,7 @@ async function open(): Promise<Page> {
   const win = await browser.newPage();
   await win.addInitScript(() => {
     const quiet = () => {}, w = window as any; w.said = []; w.next = 0; w.unqueued = []; w.names = {};
+    w.texts = { language: () => "en", phrase: () => null, onLanguage: (f: unknown) => { w.speak = f; } };
     // The app lists a file at once and says later what became of it.
     const some = (names: string[]) => ({ files: names.map((name) => { const id = `f${++w.next}`; w.names[id] = name; return { id, name }; }), no: [] as string[] });
     w.hangardive = new Proxy({
@@ -55,6 +56,17 @@ test("the + stands beside the recording button, shows the files and the limits b
     await win.click("#attach"); await win.waitForSelector("#held li"); await said(win);
     await win.fill("#what", "Upload it"); await win.click("#go"); await win.waitForFunction(() => !document.querySelector("#held li"));
     assert.deepEqual(await said(win), [["job", "Upload it", "", ["f2"]]]);
+  } finally { await win.close(); }
+});
+
+test("another language while a job is written: the words and the files stay", async () => {
+  const win = await open();
+  try {
+    await win.click("#attach"); await win.waitForSelector("#held li"); await win.fill("#what", "Upload the invoice");
+    await win.evaluate(() => (window as any).speak("de"));
+    assert.equal(await win.inputValue("#what"), "Upload the invoice"); assert.deepEqual(await chips(win), ["invoice.pdf"]);
+    assert.match((await win.textContent("#held-note"))!, /^Bis zu 10 Dateien, zusammen 100 MB\./); assert.match((await win.getAttribute("#go", "title") ?? await win.textContent("#go"))!, /Starten/);
+    await win.evaluate(() => (window as any).speak("en")); assert.match((await win.textContent("#held-note"))!, /^Up to 10 files/); assert.equal(await win.inputValue("#what"), "Upload the invoice");
   } finally { await win.close(); }
 });
 

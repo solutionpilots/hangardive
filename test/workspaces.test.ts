@@ -12,6 +12,8 @@ import { createInterface } from "node:readline";
 import { Duplex } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
+import { language, setLanguage } from "../src/text/index.ts";
+import { leftEnglish } from "./english.ts";
 import { readSaved } from "../src/app/saved.ts";
 import { readCookies, type Facts, type View } from "../src/core/guest.ts";
 import { Job, type Kept, type Planner } from "../src/core/job.ts";
@@ -161,7 +163,7 @@ function playElectron() {
     app: only({ getPath: () => files, getVersion: () => "0", isPackaged: false, requestSingleInstanceLock: () => true, whenReady: async () => {}, on: (n: string, f: any) => events.set(n, f) }), events, shell: {}, ipcMain: { handle: (n: string, f: any) => handlers.set(n, f) },
     safeStorage: { isAsyncEncryptionAvailable: async () => true, encryptStringAsync: async (s: string) => Buffer.from(s), decryptStringAsync: async (b: Buffer) => ({ result: b.toString() }) },
     dialog: { showMessageBox: (...a: any[]) => new Promise((ok) => dialogs.push({ ...a.at(-1), press: (response) => ok({ response }) })), showMessageBoxSync: (q: any) => blocked(q) },
-    BrowserWindow: class { webContents = { setWindowOpenHandler: quiet, on: quiet, once: quiet, send: quiet, isDestroyed: () => false }; on = quiet; once = quiet; loadFile = quiet; show = quiet; focus = quiet; showInactive = quiet; isFocused = () => false; isVisible = () => true; isMinimized = () => false; constructor() { g.electron.window = this; } } };
+    BrowserWindow: class { static getAllWindows() { return [g.electron.window]; } webContents = { setWindowOpenHandler: quiet, on: quiet, once: quiet, send: quiet, isDestroyed: () => false }; on = quiet; once = quiet; loadFile = quiet; show = quiet; focus = quiet; showInactive = quiet; isFocused = () => false; isVisible = () => true; isMinimized = () => false; constructor() { g.electron.window = this; } } };
   const code = `const e = globalThis.electron; ${Object.keys(g.electron).filter((n) => !["handlers", "events", "window"].includes(n)).map((n) => `export const ${n} = e.${n};`).join(" ")}`;
   // The app itself finds the played sensor, too, never the real one.
   const where = `export const placeFor = (root) => ({ root, bin: ${JSON.stringify(files)}, work: ${JSON.stringify(files)} }), scriptEnv = () => ({});`;
@@ -286,6 +288,14 @@ test("models that changed while the last job makes room: the next one does not s
     const share = async (press: number) => { const n = dialogs.length, on = settings("settings:machine-share", "m"); await until(() => dialogs.length > n); assert.match(dialogs[n].message, /other programs still hand over jobs/); assert.ok(dialogs[n].detail.includes(basename(dir))); dialogs[n].press(press); await soon(on); return [spec().folders.length, spec().others]; };
     assert.deepEqual(await share(2), [0, true]); assert.deepEqual(await share(0), [1, false]); await set({ folder: { path: dir, drop: true } }); await set({ others: true }); assert.deepEqual(await share(1), [1, true]);
     const n = dialogs.length; await soon(set({ folder: { path: dir, drop: true } })); assert.equal(dialogs.length, n, "less asks nothing"); assert.deepEqual(spec().folders, []);
+    // In German: the question about the other programs, and the warning before "Everything allowed", which name what a folder lets them do.
+    const german = async (call: () => Promise<unknown>, press: number) => { const at = dialogs.length, done = call(); await until(() => dialogs.length > at); const q = dialogs[at]! as any; q.press(press); await soon(done); return [q.message, q.detail, ...q.buttons] as string[]; };
+    setLanguage("de");
+    try {
+      assert.deepEqual(leftEnglish(...await german(() => settings("settings:machine-share", "m"), 1)), []);      // shared, and for the programs too
+      assert.deepEqual(leftEnglish(...await german(() => settings("settings:machine-update", "m", { mode: "all" }), 1)), []);
+      await set({ folder: { path: dir, drop: true } });
+    } finally { setLanguage("en"); }
   });
   await job("First"); assert.equal(jobs().length, 1);
   const second = job("Second").then(() => "started", (e: Error) => e.message); await until(() => jobs()[0].stopping); await settings("settings:remove", "other"); jobs()[0].leave(); assert.match(await second, /Choose both models/); assert.equal(jobs().length, 1);
@@ -490,6 +500,7 @@ test("the settings window shows what changed elsewhere: a connected program, kep
     await page.addInitScript((w) => {
       const role = { provider: "local", model: "one" }, s = (window as any).state = { op: false, logins: [], mode: "usual", panel: true, words: [], prices: [], clients: [], base: { instructions: "", stay: false, remember: false, newSites: false, receivers: [], kept: false }, spaces: [{ ...w, logins: {}, kept: false, others: [] as object[], models: { acts: role, checks: role } }], token: false, mcp: "", providers: [{ id: "local", name: "Local", style: "chat", url: "http://127.0.0.1:9/v1", models: ["one", "two"] }], acts: role, checks: role, styles: { chat: "Chat" }, warnings: [], notice: "", keys: [] };
       const ok = async () => ({ ok: structuredClone(s) }), list = (state: string) => ({ ok: [{ id: "claude", name: "Claude Code", state }] }), quiet = () => {};
+      (window as any).texts = { language: () => "en", phrase: () => null, onLanguage: (f: unknown) => { (window as any).speak = f; } };
       (window as any).settings = new Proxy({ programs: async () => list("none"), connect: async (_: string, on: boolean) => { s.spaces[0].others = on ? [{ id: "l", name: "Claude Code", on: false }] : []; return list(on ? "connected" : "none"); },
         role: async () => { s.providers[0].models = ["one"]; return { error: "This model is not available any more." }; }, updates: async () => ({ ok: { phase: "off", text: "", current: "0", auto: true } }), machines: () => new Promise(quiet), onUpdates: quiet, onMachines: quiet, onTab: quiet } as any, { get: (t, k) => t[k] ?? ok });
     }, whole);
@@ -504,7 +515,30 @@ test("the settings window shows what changed elsewhere: a connected program, kep
     const own = card.locator(".acts"), id = `#${await own.getAttribute("id")}-list`; assert.equal(await choose(own, id, "#space-notice"), 1);
     await page.evaluate(() => { (window as any).state.providers[0].models = ["one", "two"]; }); await tab("programs"); await tab("spaces"); await tab("models"); assert.equal(await choose(page.locator("#acts"), "#acts-list", "#notice"), 1);
     await page.evaluate(() => { (window as any).state.spaces[0].models.acts = null; }); await tab("spaces"); await card.getByText("Choose its models again").waitFor(); assert.match((await card.locator(".models-about").textContent())!, /No job starts here/);
+    // Another language: the page says it anew, and what stands in a field that is not yet saved stays.
+    await tab("signin"); await page.click("#from-key"); await page.fill("#k-name", "Portal"); await page.fill("#k-password", "half typed");
+    // Of one price only the input is typed, of a saved one the output is taken out: neither is saved yet.
+    await page.evaluate(() => { (window as any).state.prices = [{ provider: "local", model: "one", name: "Local", else: null, own: null }, { provider: "local", model: "two", name: "Local", else: null, own: [1, 2] }]; document.getElementById("words")!.dispatchEvent(new Event("change")); }); await tab("models");
+    const prices = () => page.$$eval("#prices input", (all) => all.map((f) => (f as HTMLInputElement).value));
+    await page.locator("#prices input").first().waitFor(); await page.locator("#prices input").nth(0).fill("5"); await page.locator("#prices input").nth(3).fill("");
+    await page.focus("#language");                                   // the list is where the language is chosen
+    await page.evaluate(() => (window as any).speak("de"));
+    assert.deepEqual(await prices(), ["5", "", "1", ""]); assert.match((await page.locator("#prices input").first().getAttribute("aria-label"))!, /^Eingabepreis von one$/);
+    assert.equal((await page.textContent("[data-tab=models]"))!.trim(), "Modelle"); assert.equal(await page.inputValue("#k-name"), "Portal"); assert.equal(await page.inputValue("#k-password"), "half typed");
+    assert.equal(await page.inputValue("#language"), "auto");
   } finally { await browser.close(); }
+});
+test("the language is stored and told to the windows that are open, and follows the Mac where it is left to it", async () => {
+  plant(); let s = await launch(); s.loadSettings(); assert.equal(language(), "en"); s.open();
+  const told: string[] = []; g.electron.window.webContents.send = (channel: string, to: string) => { if (channel === "text:language") told.push(to); };
+  try {
+    assert.equal((await s.call("language", "de")).language, "de"); assert.equal(language(), "de"); assert.equal(onDisk().language, "de");
+    await s.call("language", "de"); await s.call("words", ["pay"]); assert.deepEqual(told, ["de"], "only when it is another one");
+    process.env.HANGARDIVE_TEST_LANGUAGE = "de"; await s.call("language", "en"); assert.equal(language(), "en"); await s.call("language", "auto"); assert.equal(language(), "de");
+    s = await launch(); delete process.env.HANGARDIVE_TEST_LANGUAGE; s.loadSettings(); assert.equal(language(), "en"); s.open();
+    await s.call("language", "fr"); assert.equal(onDisk().language, "auto");
+    plant({ language: "de" }); s = await launch(); assert.equal(s.loadSettings(), ""); assert.equal(language(), "de");
+  } finally { delete process.env.HANGARDIVE_TEST_LANGUAGE; setLanguage("en"); }
 });
 process.on("exit", () => rmSync(files, { recursive: true, force: true }));
 
@@ -546,4 +580,20 @@ test("what a schedule is confirmed with covers what is in a released login, not 
   const held = async (data: string) => { plant({ logins: [login], released: [{ id: "1", data }] }); const s = await launch(); t.after(s.lock); s.loadSettings(); return s.unasked("").logins[0]!; };
   const before = await held("b25l"), after = await held("dHdv");
   assert.deepEqual([after.id, after.name, after.sites], [before.id, before.name, before.sites]); assert.ok(before.version); assert.notEqual(after.version, before.version);
+});
+test("in German, the questions of the settings hold no English sentence, also the ones put together of several", async () => {
+  const web = { mode: "internet" as const, only: [] }, folder = realpathSync(mkdtempSync(join(tmpdir(), "in-"))), other = realpathSync(mkdtempSync(join(tmpdir(), "in-"))); process.on("exit", () => { for (const d of [folder, other]) rmSync(d, { recursive: true, force: true }); });
+  plant({ clients: [{ name: "Tester", agreed: "x", reach: web }] }); const s = await launch(); s.loadSettings(); s.open(); g.electron.dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [chosen] }); let chosen = folder;
+  await s.call("space-share", "a"); chosen = other; await s.call("space-share", "a"); await s.call("space-update", "a", { folder: { path: folder, use: "both", downloads: true } });
+  const answered = async (call: Promise<unknown>, press = 1) => { const n = dialogs.length; await until(() => dialogs.length > n); const q = dialogs[n]!; q.press(press); await soon(call).catch(() => {}); return [q.message, q.detail, ...(q as any).buttons] as string[]; };
+  try {
+    await s.call("language", "de");
+    const all = await answered(s.call("space-update", "a", { mode: "all" }));
+    assert.deepEqual(leftEnglish(...all), []); assert.match(all[1]!, /„|“/); assert.match(all[0]!, /in „Accounting“/);
+    await s.call("space-update", "a", { network: "only", targets: [] }); const add = await answered(s.addRefused(s.spaceOf("a")!, "shop.example.com:443", g.electron.window, (async () => ["93.184.215.14"]) as any));
+    assert.deepEqual(leftEnglish(...add), []);
+    // The reason that the dialog of the Mac shows with Touch ID.
+    await s.call("space-update", "a", { stay: false }); touch(false); const before = existsSync(at("asked")) ? readFileSync(at("asked"), "utf8").length : 0; await s.call("space-update", "a", { stay: true }).catch(() => {});
+    const reason = readFileSync(at("asked"), "utf8").slice(before).trim(); assert.ok(reason); assert.deepEqual(leftEnglish(reason), []);
+  } finally { await s.call("language", "en"); touch(null); }
 });

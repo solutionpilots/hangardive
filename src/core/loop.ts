@@ -6,6 +6,7 @@ import type { Picture } from "./machine.ts";
 import { ModelError, PATIENCE, pauseFor, write, type Patience } from "./models.ts";
 import { phrases, type Phrase, type Seen } from "./screen.ts";
 import { setTimeout as sleep } from "node:timers/promises";
+import { tr } from "../text/index.ts";
 
 /** `asked`: it needs the person. `unanswered`: the model could not be asked. `halted`: we stopped it. */
 export type End = { how: "done" | "asked" | "unanswered" | "failed" | "halted"; text: string };
@@ -120,7 +121,7 @@ class Loop implements Brain {
   halt() { this.stopped?.abort(); }
   end() { this.halt(); }
   async run(job: string, past: string[] = []): Promise<End> {
-    if (this.stopped) throw new Error("One job at a time.");
+    if (this.stopped) throw new Error(tr("loop.oneAtATime"));
     const stop = this.stopped = new AbortController(), halted = new Promise<End>((r) => stop.signal.addEventListener("abort", () => r({ how: "halted", text: "" }), { once: true }));
     try { return await Promise.race([halted, this.work(job, [...past], stop.signal).catch((e): End => ({ how: e instanceof ModelError ? "unanswered" : "failed", text: (e as Error).message }))]); }
     finally { stop.abort(); this.stopped = null; }
@@ -177,9 +178,9 @@ class Loop implements Brain {
       }
       idle = acted || why ? 0 : idle + 1;
       const now = why ? bad : lines.filter((l) => !/^\s*(expect|gone|note|look|done)/i.test(l) && LINE.test(l)).join("\n"); same = now ? tried.filter((t) => t === now).length : 0; before = now; tried.push(now); if (tried.length > 11) tried.shift();
-      if (!wrote || same >= SAME || idle > IDLE) return { how: "asked", text: "The agent does not get any further." };
+      if (!wrote || same >= SAME || idle > IDLE) return { how: "asked", text: tr("loop.noFurther") };
       const answer = await this.hands("look"); if (answer) return { how: "failed", text: answer };
     }
-    return { how: "asked", text: `The agent is not finished after ${TURNS} looks at the screen.` };
+    return { how: "asked", text: tr("loop.turns", { n: TURNS }) };
   }
 }

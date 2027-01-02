@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
 import { chmod, copyFile, lstat, opendir, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { tr } from "../text/index.ts";
 
 const value = () => `0081;${Math.floor(Date.now() / 1000).toString(16)};HangarDive;`;
 export const quarantine = (path: string): Promise<void> => run("/usr/bin/xattr", ["-w", "com.apple.quarantine", value(), path]);
@@ -21,6 +22,6 @@ export async function quarantineAll(folder: string): Promise<void> {
 function run(program: string, args: string[]): Promise<void> {
   return new Promise((ok, no) => {
     const p = spawn(program, args, { stdio: "ignore" });
-    p.on("error", no); p.on("exit", (code) => (code === 0 ? ok() : no(new Error("the file could not be marked"))));
+    p.on("error", no); p.on("exit", (code) => (code === 0 ? ok() : no(new Error(tr("mac.notMarked")))));
   });
 }

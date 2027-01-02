@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **German**: the app is also in German. It follows the language of your Mac, and under Settings you can choose **As on this Mac**, **English** or **Deutsch**. A change takes effect at once, a running job goes on and what you have typed stays.
 - A job you start from a template comes to the front also when there is text in the job field. Before, the window could stay on the page for a new job while the job already asked for your approval
 - Before a new version is released, the one that is out now updates itself to it on a fresh Mac, and only a version that arrives that way is released
 - The app ignores the two debugging switches with which another program could start it to read and click in its windows

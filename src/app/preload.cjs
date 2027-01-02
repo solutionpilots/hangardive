@@ -60,3 +60,4 @@ contextBridge.exposeInMainWorld("hangardive", {
   onState: (f) => ipcRenderer.on("state", (_, s) => f(s)),
   onScreen: (f) => ipcRenderer.on("screen", (_, s) => f(s)),
 });
+contextBridge.exposeInMainWorld("texts", { language: () => ipcRenderer.sendSync("text:language"), phrase: (s) => ipcRenderer.sendSync("text:phrase", s), onLanguage: (f) => ipcRenderer.on("text:language", (_, l) => f(l)) });

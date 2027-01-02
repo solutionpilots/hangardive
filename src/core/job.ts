@@ -12,6 +12,7 @@ import { lasting, receivers, written } from "./receivers.ts";
 import { presses, TAKEN, Work } from "./work.ts";
 import { clear, marked, numbersIn } from "./numbers.ts";
 import { CONTINUE, ModelError, pauseFor, type Patience } from "./models.ts";
+import { joined, part as along, tr } from "../text/index.ts";
 
 /** A running VM. `gone` resolves when it has ended and its disk copy is deleted. */
 export type Vm = { line: Duplex; gone: Promise<void>; end: () => void };
@@ -70,22 +71,22 @@ type SignIn = { login: Login; site: string; until: number; used: Set<Part>; form
 /** The page a sign-in form belongs to; the guest puts it before the colon. */
 const doc = (form: string) => form.split(":")[0];
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const SIGNING = "It belongs to the sign-in that was allowed";
+const SIGNING = tr("job.signing");
 
 const short = (t: string, n = 80) => (t.length > n ? `${t.slice(0, clear(t, n - 1))}…` : t);
 /** `f`: what else the step set off, so that a step never reads more harmless than it was. Nothing of it is cut: the word that counts can stand at the end. */
 function told(act: Action, label: string, f: Parameters<typeof presses>[1] = {}): string {
-  const more = presses(act, f); if (more) return told(act, label) + more;
-  const name = label ? `“${short(label)}”` : "a button without a name";
+  const more = presses(act, f); if (more) return joined([told(act, label), more], "");
+  const name = along(label ? tr("text.quoted", { t: short(label) }) : tr("job.noName"));
   switch (act.do) {
-    case "open": try { const u = new URL(act.text); return `Opened ${short(u.host + (u.pathname === "/" ? "" : u.pathname))}`; } catch { return "Opened a page"; }
-    case "login": return `Filled in ${name} from the saved login`;
-    case "type": return `Typed “${short(act.text, 60)}” into ${name}`;
-    case "choose": return `Chose “${short(act.text, 60)}” in ${name}`;
-    case "enter": return `Pressed Enter in ${name}`;
-    case "confirm": return `Clicked ${name} and answered with OK`;
-    case "attach": return `Attached “${short(act.text, 60)}” to ${label ? `“${short(label)}”` : "a file field"}`;
-    default: return `Clicked ${name}`;
+    case "open": try { const u = new URL(act.text); return tr("job.openedSite", { site: short(u.host + (u.pathname === "/" ? "" : u.pathname)) }); } catch { return tr("job.opened"); }
+    case "login": return tr("job.login", { name });
+    case "type": return tr("job.type", { text: short(act.text, 60), name });
+    case "choose": return tr("job.choose", { text: short(act.text, 60), name });
+    case "enter": return tr("job.enter", { name });
+    case "confirm": return tr("job.confirm", { name });
+    case "attach": return tr("job.attach", { text: short(act.text, 60), name: along(label ? tr("text.quoted", { t: short(label) }) : tr("job.fileField")) });
+    default: return tr("job.click", { name });
   }
 }
 
@@ -98,16 +99,16 @@ function withoutPaths(t: string): string {
   }
   return out + t.slice(at);
 }
-const fileMoved = (what: string) => `After a file was put into a field, ${what}. The field was emptied as far as it still could be. The website may have read the file already. Look at the page, then press Continue.`;
+const fileMoved = (what: string) => tr("job.fileMoved", { what: along(what) });
 /** Names as the VM lists them in JSON. */
 const list = (json = "[]"): string[] => { try { const all = JSON.parse(json); return Array.isArray(all) ? all.filter((n) => typeof n === "string") : []; } catch { return []; } };
 /** The website of a step, for the person who checks it. */
-const on = (page: string) => { try { const { host } = new URL(page); return host ? ` on ${host}` : ""; } catch { return ""; } };
+const on = (page: string) => { try { const { host } = new URL(page); return host ? tr("job.onHost", { host }) : ""; } catch { return ""; } };
 
 const KEEP_MS = 10000;
-const NO_NUMBER = "the app hides bank and card numbers from you, so you cannot enter one that is not in the job. If the job needs the number itself, answer help";
-const NO_PICTURE = "there are no pictures of a page with bank or card numbers, or with a field that could show one, because the app hides them from you";
-const NO_ENTRY = "the app hides a bank or card number in this text, and it does not stand for exactly one entry or question that is there now. Look at the page again. If several look the same and one of them is needed, answer help";
+const NO_NUMBER = tr("job.noNumber");
+const NO_PICTURE = tr("job.noPicture");
+const NO_ENTRY = tr("job.noEntry");
 /** The whole address, also what stands after ? and #. */
 const address = (at: { page: string; query?: string }) => at.page + (at.query ?? "");
 export class Job extends Work {
@@ -141,7 +142,7 @@ export class Job extends Work {
     this.guest = new Guest(this.vm.line, this.vm.line, 40000, blank);
     if (extra.files) this.downloads = new Downloads(extra.files, (id, at) => this.guest.fetch(id, at), (f) => this.filed(f), extra, this.halted.signal);
     if (extra.receivers) this.state.newSites = true;
-    const attached = extra.attached; if (attached?.list.length) { this.state.attached = attached.list.map(({ id, name, size }) => ({ id, name, size })); this.guest.fileFields = true; this.jot("instruction", `Attached: ${attached.list.map((f) => `“${f.name}”`).join(", ")}`); }
+    const attached = extra.attached; if (attached?.list.length) { this.state.attached = attached.list.map(({ id, name, size }) => ({ id, name, size })); this.guest.fileFields = true; this.jot("instruction", tr("job.attachedFiles", { names: { join: attached.list.map((f) => ({ k: "text.quoted", a: { t: f.name } })), by: ", " } })); }
     if (extra.shelves?.names().length) this.guest.fileFields = true;
     void this.guest.lost.then((e) => { this.ended.abort(); if (/did not answer/.test(e.message)) this.emit("frozen"); });
     this.finished = attached ? this.main().finally(() => attached.drop()) : this.main();      // however it ends, its copies go
@@ -161,7 +162,7 @@ export class Job extends Work {
     for (let n = 0; ; n++) {
       if (this.over) return;
       try { const v = await this.guest.view(); if (v.elements.length || v.text) return await this.bring(); } catch (e) { if (n > 50) throw e; }
-      if (n > 100) throw new Error("the browser in the VM did not start");
+      if (n > 100) throw new Error(tr("job.browserNotStarted"));
       await wait(200);
     }
   }
@@ -170,44 +171,44 @@ export class Job extends Work {
   /** Off for the rest of a job that did not get the kept ones: it would write its own, emptier list over them. */
   private keeps = true;
   /** The Keychain may not answer. Neither Stop nor the job waits for that. */
-  private soon<T>(p: Promise<T>): Promise<T> { let t: ReturnType<typeof setTimeout>; return this.orLost(Promise.race([p, new Promise<never>((_, no) => { t = setTimeout(() => no(new Error("no answer")), KEEP_MS); })])).finally(() => clearTimeout(t)); }
+  private soon<T>(p: Promise<T>): Promise<T> { let t: ReturnType<typeof setTimeout>; return this.orLost(Promise.race([p, new Promise<never>((_, no) => { t = setTimeout(() => no(new Error(tr("job.noAnswer"))), KEEP_MS); })])).finally(() => clearTimeout(t)); }
   private async bring() {
     if (!this.extra.kept) return;
-    try { const c = await this.soon(this.extra.kept.load()); if (!c || this.over) return; const { all, refused } = await this.guest.bring(c); if (all && refused >= all) throw new Error("the browser took none of them"); this.note(`Signed in as after the last job here${refused ? `, without ${refused} of ${all} cookies, which the browser refused` : ""}`); }
-    catch { this.keeps = false; if (!this.over) this.note("The kept sign-ins could not be used"); }
+    try { const c = await this.soon(this.extra.kept.load()); if (!c || this.over) return; const { all, refused } = await this.guest.bring(c); if (all && refused >= all) throw new Error(tr("job.tookNone")); this.note(refused ? tr("job.signedInBut", { refused, all }) : tr("job.signedIn")); }
+    catch { this.keeps = false; if (!this.over) this.note(tr("job.signInsUnused")); }
   }
   /** Now and then, and with every answer: a job that is stopped loses only what came after the last time. */
   private async keep() {
     this.saved = Date.now(); if (!this.extra.kept || !this.keeps || this.over) return;
     try { const c = await this.orLost(this.guest.cookies()); await this.soon(this.extra.kept.save(c)); }
-    catch { if (!this.over) { this.keeps = false; this.note("Sign-ins of this job could not be kept"); } }
+    catch { if (!this.over) { this.keeps = false; this.note(tr("job.signInsLost")); } }
   }
 
   private downloads: Downloads | null = null;
   private filed(f: JobFile) {
     // Name and website come from the page. What a saved login filled in is hidden in both, and the warning goes by the name the file gets.
-    const all = this.state.files ?? [], at = all.findIndex((x) => x.id === f.id), name = this.forPerson(f.name), site = this.forPerson(f.site), from = site ? ` from ${site}` : "";
+    const all = this.state.files ?? [], at = all.findIndex((x) => x.id === f.id), name = this.forPerson(f.name), site = this.forPerson(f.site);
     const { risky: _, ...rest } = f, file = { ...rest, name, site, ...(risky(safeName(name)) ? { risky: true } : {}) };
     this.set({ files: at < 0 ? [...all, file] : all.with(at, file) });
-    this.note(f.why ? `Could not fetch “${name}”: ${f.why}` : `Downloaded “${name}”${from}`);
+    this.note(f.why ? tr("job.notFetched", { name, why: along(f.why) }) : tr(site ? "job.downloadedFrom" : "job.downloaded", { name, site }));
     if (!f.why && this.extra.into) { const p = this.place(file, this.extra.into).finally(() => this.placing.delete(p)); this.placing.add(p); }
   }
   private placing = new Set<Promise<void>>();
   /** On into the folder that the person set up for downloads. What cannot go there stays with the answer, as without one. */
   private async place(f: JobFile, into: Into) {
     const hides = this.veil.over(f.name) !== f.name;       // it may arrive after the job has ended and nothing is hidden any more
-    try { const as = await into.put({ id: f.id, name: f.name, size: f.size }, () => { if (this.over) throw new Error("The job had ended."); }), to = { folder: into.name, ...(as === f.name || hides ? {} : { as }) }; if (into.done) into.done(f.id, to); else this.savedFile(f.id, to); }
+    try { const as = await into.put({ id: f.id, name: f.name, size: f.size }, () => { if (this.over) throw new Error(tr("job.ended")); }), to = { folder: into.name, ...(as === f.name || hides ? {} : { as }) }; if (into.done) into.done(f.id, to); else this.savedFile(f.id, to); }
     catch (e) {
       const stays = (e as Error).message; this.set({ files: this.state.files?.map((x) => (x.id === f.id ? { ...x, stays } : x)) });
-      this.note(`“${f.name}” was not saved to your folder “${into.name}”: ${stays} It is kept with the answer`);
+      this.note(tr("job.notSaved", { name: f.name, folder: into.name, why: along(stays) }));
     }
   }
   private beyond = 0;
-  private tooMany(more = 0) { more += this.downloads!.unlisted; if (more > this.beyond) { this.beyond = more; this.note(`${more} more downloads were not fetched: a job fetches at most ${this.downloads!.most} files`); } }
+  private tooMany(more = 0) { more += this.downloads!.unlisted; if (more > this.beyond) { this.beyond = more; this.note(tr("job.moreDownloads", { n: more, most: this.downloads!.most })); } }
   private unsure(is: boolean) {
     if (!!this.state.filesUnsure === is) return;
     this.set({ filesUnsure: is });
-    if (is) this.note("The browser could not say what was downloaded: files may be missing");
+    if (is) this.note(tr("job.downloadsUnknown"));
   }
   /** Before the job says that it is done: what is still being downloaded gets time to arrive, for as long as it moves and the time for this answer lasts. A new instruction or a takeover does not wait. */
   private async awaitDownloads(takes: number) {
@@ -221,7 +222,7 @@ export class Job extends Work {
         if (!got) break;
         await d.take(got.downloads, this.state.page); this.tooMany(got.more);
         if (!d.running() || d.left() <= 0) break;
-        if (!told) { told = true; this.note("Waiting for a download to finish"); }
+        if (!told) { told = true; this.note(tr("job.waitingDownload")); }
         await d.within(() => wait(this.everyMs));
       }
       if (this.placing.size && takes === this.takes) await d.within(() => Promise.all(this.placing));
@@ -288,39 +289,39 @@ export class Job extends Work {
       if ("done" in next) { await this.awaitDownloads(takes); if (this.over) return last; if (takes !== this.takes) continue; this.downloads?.answered(); this.set({ answer: next.done, proof: this.forPerson(this.pages.proof(next.quotes)) }); await this.keep(); if (takes !== this.takes || this.over) { if (!this.over) this.set(this.turned()); continue; } if (await this.stay()) continue; return last; }
       if ("wait" in next || "help" in next) {
         // Between two pages of a sign-in there is often one that only says "Connecting". Nobody is needed for that, and a call for help that came too early goes away once the page has moved on.
-        const help = "help" in next ? next.help : waits++ < WAITS ? "" : "The page does not get ready.";
+        const help = "help" in next ? next.help : waits++ < WAITS ? "" : tr("job.notReady");
         if (help) waits = 0;
-        if (await (help ? this.helpUnless(help, view, moved < MOVED, this.lacks(view)) : this.pageMoves(view, takes))) { if (help) moved++; last = { result: "changed", why: "the page has changed by itself", before: null }; }
-        else if (this.added) { this.added = false; last = { result: "changed", why: "the person has just saved a login for this website: fill it in with sign_in", before: null }; }
-        else if (!help && takes === this.takes) last = { result: "changed", why: "the page is still the same after waiting", before: null };
+        if (await (help ? this.helpUnless(help, view, moved < MOVED, this.lacks(view)) : this.pageMoves(view, takes))) { if (help) moved++; last = { result: "changed", why: tr("job.changedItself"), before: null }; }
+        else if (this.added) { this.added = false; last = { result: "changed", why: tr("job.justSaved"), before: null }; }
+        else if (!help && takes === this.takes) last = { result: "changed", why: tr("job.sameAfter"), before: null };
         continue;
       }
       waits = 0;
       if ("look" in next) {
         // A picture could show what the text no longer does.
-        if (this.veil.on) last = { result: "changed", why: "there are no pictures after a saved login was used" };
-        else if (++looks > 3) { looks = 0; await this.askForHelp("The agent looked at the page several times and does not know how to go on."); }
+        if (this.veil.on) last = { result: "changed", why: tr("job.noPicturesLogin") };
+        else if (++looks > 3) { looks = 0; await this.askForHelp(tr("job.lookedOften")); }
         else if (this.shows(view)) last = { result: "changed", why: NO_PICTURE };
         else { try { picture = (await this.guest.screen()).jpeg; last = null; } catch (e) { last = { result: "changed", why: (e as Error).message }; } }
         continue;
       }
       if ("files" in next) {
-        if (++looks > 5) { looks = 0; await this.askForHelp("The agent looked at your folders several times and does not find the file it needs."); continue; }
+        if (++looks > 5) { looks = 0; await this.askForHelp(tr("job.foldersOften")); continue; }
         const shelves = this.extra.shelves, names = shelves?.names() ?? [];
         // A disk in the network may not answer. Neither Stop nor the job waits for that.
-        try { if (!names.length) throw new Error("no folder of the person is open for this job"); this.listing = await this.soon(shelves!.list(next.files)); last = { result: "done" }; this.note(`Looked at the names of the files in ${names.map((n) => `“${n}”`).join(", ")}`); }
-        catch (e) { if (this.over) return last; last = { result: "changed", why: `the folders could not be read: ${(e as Error).message}` }; }
+        try { if (!names.length) throw new Error(tr("job.noFolder")); this.listing = await this.soon(shelves!.list(next.files)); last = { result: "done" }; this.note(tr("job.lookedNames", { names: { join: names.map((t) => along(tr("text.quoted", { t }))), by: ", " } })); }
+        catch (e) { if (this.over) return last; last = { result: "changed", why: tr("job.foldersUnread", { why: along((e as Error).message) }) }; }
         continue;
       }
       looks = 0;
       if ("scroll" in next) {
         if (!scrolls) this.scrolled = false;
         last = await this.scrollOn(view, next, takes); this.pages.moved(); // what a list loads now is older than the step before
-        if (++scrolls >= SCROLLS && takes === this.takes && !this.over) { scrolls = 0; await this.askForHelp(`The agent scrolled ${SCROLLS} times without doing anything else.`); }
+        if (++scrolls >= SCROLLS && takes === this.takes && !this.over) { scrolls = 0; await this.askForHelp(tr("job.scrolledOften", { n: SCROLLS })); }
         continue;
       }
       scrolls = 0;
-      const meant = this.meant(next.act ?? { do: "click" }, next.id, view, names.map((l) => l.name)); if (!meant) { last = { result: "changed", why: NO_ENTRY }; if (++misses >= 5) { misses = 0; await this.askForHelp("The agent does not find the right entry or question of the page, because its bank or card number is hidden from it."); } continue; }
+      const meant = this.meant(next.act ?? { do: "click" }, next.id, view, names.map((l) => l.name)); if (!meant) { last = { result: "changed", why: NO_ENTRY }; if (++misses >= 5) { misses = 0; await this.askForHelp(tr("job.numberHidden")); } continue; }
       // The folder is part of what the agent calls a file, but nothing the VM has to know.
       this.shelf = meant.do === "attach" && !this.state.attached?.some((f) => f.name === meant.text) && this.listedRefs.has(meant.text) ? meant.text : "";
       if (this.shelf && "text" in meant) meant.text = this.shelf.slice(this.shelf.indexOf("/") + 1);
@@ -328,21 +329,21 @@ export class Job extends Work {
       const shown = JSON.stringify([view.doc, view.page, view.query, view.text, view.frames, view.elements.map((e) => [e.label, e.value, e.checked]), files?.length]);      // a download changes nothing on a page, but it is something new
       if (shown !== seen) { seen = shown; tried.clear(); }
       const again = JSON.stringify([act, next.id, this.shelf]), times = tried.get(again) ?? 0;
-      if (times >= SAME) { tried.clear(); await this.askForHelp(`The agent tried the same step ${SAME} times, and nothing on the page changed.`); continue; }
+      if (times >= SAME) { tried.clear(); await this.askForHelp(tr("job.sameStep", { n: SAME })); continue; }
       this.target = { doc: view.doc, id: next.id };
       this.effect = null; this.handing = null; this.presses = {}; this.by = ""; this.links = view.elements; this.guest.sites = !!this.extra.receivers && this.state.mode !== "all";
       last = await this.guest.act(view.doc, next.id, act, (f) => { this.presses = { choice: f.choice, also: f.also ?? [] }; return this.decide(f, act, takes); }, () => !this.recalled && takes === this.takes && (!this.shelf || !!this.extra.shelves?.open(this.shelf)) && this.relies.every((s) => this.known(s)) && (!this.leaning || this.valid(this.leaning)), (f) => (act.do === "attach" ? this.carry() : this.fill(f, act)), this.leaves);
       const handing = this.handing as Job["handing"];      // a step with a file: from here on the note says which website got it
-      const did = told(this.forPerson(act), this.forPerson(view.elements.find((e) => e.id === next.id)?.label ?? ""), this.forPerson(this.presses)) + (act.do === "attach" && handing ? on(this.veil.over(handing.site)) : ""), effect = this.effect as { sites: string[] | null } | null;
+      const did = joined([told(this.forPerson(act), this.forPerson(view.elements.find((e) => e.id === next.id)?.label ?? ""), this.forPerson(this.presses)), act.do === "attach" && handing ? on(this.veil.over(handing.site)) : ""].filter(Boolean), ""), effect = this.effect as { sites: string[] | null } | null;
       // A page that did not open may have got the request all the same: that is a step nobody is certain of, not one that did not happen.
-      const lost = last.result === "changed" && !!last.unsure && !!effect, but = lost ? ", but the page did not open" : last.why ? `, but ${this.forPerson(last.why)}` : "";
+      const lost = last.result === "changed" && !!last.unsure && !!effect, but = lost ? tr("job.butNoPage") : last.why ? tr("job.but", { why: along(this.forPerson(last.why)) }) : "";
       const where = act.do === "open" || act.do === "attach" && handing ? "" : on(this.veil.over(view.page));      // a step with a file has named its website already
-      const what = act.do === "login" ? "login" : "step", full = did + (act.do === "login" ? ` “${this.forPerson(act.text)}”` : "") + where + but;      // for the log
-      if (last.result === "done" || lost) { this.settle(lost ? did + but : ""); this.note(did + but, { what, text: full, by: this.by + (this.by && this.relies.length ? `. May receive text: ${this.relies.join(", ")}` : "") }); }
-      else if (last.result === "changed") { this.jot(what, `Not carried out: ${full}`); if (effect) await this.keepStep(""); }
+      const what = act.do === "login" ? "login" : "step", full = joined([did, act.do === "login" ? tr("job.loginName", { name: this.forPerson(act.text) }) : "", where, but].filter(Boolean), "");      // for the log
+      if (last.result === "done" || lost) { const said = joined([did, but].filter(Boolean), ""); this.settle(lost ? said : ""); this.note(said, { what, text: full, by: joined([this.by, this.by && this.relies.length ? tr("job.mayReceive", { sites: this.relies.join(", ") }) : ""].filter(Boolean), "") }); }
+      else if (last.result === "changed") { this.jot(what, tr("job.notCarried", { step: along(full) })); if (effect) await this.keepStep(""); }
       if (last.result === "done") { tried.set(again, times + 1); if (act.do === "type") this.pages.wrote(this.forPerson(act.text)); }              // one that did not happen counts as a miss below
       if (last.moved && !this.over) this.pause(fileMoved(last.moved));
-      if (last.result === "done" || last.unsure) { if (effect) this.pages.did(withoutPaths(act.do === "open" ? `Opened ${safeAddress(this.forPerson(act.text)) || "a page"}${but}` : did + but), last.result === "done" && !last.why, effect.sites); else this.pages.moved(); }
+      if (last.result === "done" || last.unsure) { if (effect) this.pages.did(withoutPaths(joined([act.do === "open" ? safeAddress(this.forPerson(act.text)) ? tr("job.openedSite", { site: safeAddress(this.forPerson(act.text)) }) : tr("job.opened") : did, but].filter(Boolean), "")), last.result === "done" && !last.why, effect.sites); else this.pages.moved(); }
       const s = this.signIn;
       if (s && last.result === "done") {
         if (this.leaning !== s) { if (!this.within && (s.sent || !this.beside)) this.endSignIn(); }              // the agent went on to something else
@@ -353,13 +354,13 @@ export class Job extends Work {
       this.target = null;
       if (this.wanted && last.result !== "unknown") this.hold(this.wanted, this.wantedWhy);
       if (last.result === "refused" && takes !== this.takes) {
-        last = { result: "changed", why: "the question was withdrawn" };
+        last = { result: "changed", why: tr("job.withdrawn") };
         continue;
       }
       if (last.result === "unknown") return { ...last, step: did + where };      // never tried again
       if (last.result === "refused") return last;
       misses = last.result === "changed" ? misses + 1 : 0;
-      if (misses >= 5 && takes === this.takes) await this.askForHelp("The step did not work five times in a row, because the page keeps changing or cannot be read.");
+      if (misses >= 5 && takes === this.takes) await this.askForHelp(tr("job.fiveTimes"));
     }
     return last;
   }
@@ -383,8 +384,8 @@ export class Job extends Work {
     let last: Outcome = { result: "done" };
     for (let n = 0; n < SCROLLS && still(); n++) {
       const now = await this.guest.scroll(was.doc, scroll === "down", still, id);
-      if (now.result !== "done" && !n) { this.jot("step", `Tried to scroll the page${now.why ? `: ${this.forPerson(now.why)}` : ""}`); return now; }
-      if (!this.scrolled) { this.scrolled = true; this.note("Scrolled through the page"); }
+      if (now.result !== "done" && !n) { this.jot("step", now.why ? tr("job.triedScrollWhy", { why: along(this.forPerson(now.why)) }) : tr("job.triedScroll")); return now; }
+      if (!this.scrolled) { this.scrolled = true; this.note(tr("job.scrolled")); }
       last = now;
       // Many lists load more only now. At the end, too.
       for (let t = 0; t < 4 && still(); t++) {
@@ -445,7 +446,7 @@ export class Job extends Work {
   /** Saves what the person entered for exactly the website they were shown, and goes on. */
   async addLogin(site: string, x: NewLogin) {
     const { help } = this.state, open = () => !this.over && !!help && this.state.help === help && this.state.login === site;
-    const gone = "The page has changed meanwhile. Nothing was saved.", { doc, page } = this.offeredAt, takes = this.takes; if (!this.extra.add || !open()) throw new Error(gone);
+    const gone = tr("job.pageChanged"), { doc, page } = this.offeredAt, takes = this.takes; if (!this.extra.add || !open()) throw new Error(gone);
     const v = await this.guest.view().catch(() => null); if (!open() || v?.doc !== doc || address(v) !== page || siteOf(v.page) !== site) throw new Error(gone);
     const until = Date.now() + LOGIN_MS, id = await this.extra.add.save(site, x, () => open() && takes === this.takes);
     if (!open()) return;                                   // saved, and there for the next step
@@ -464,10 +465,10 @@ export class Job extends Work {
   private async hand(facts: Facts, act: Action & { do: "attach" }, takes: number, verdict: Verdict): Promise<boolean | string> {
     const own = this.shelf ? undefined : this.state.attached?.find((f) => f.name === act.text), shelves = this.extra.shelves; let shelf: Shelf | null = null;
     // Looked at now, as the person is asked about the file as it is.
-    if (!own) { if (!shelves || !this.shelf) return `there is no attached file with this name${shelves ? ", and none in a folder whose names you have seen" : ""}`; try { shelf = await this.soon(shelves.look(this.shelf)); } catch (e) { return (e as Error).message; } if (this.over || takes !== this.takes) return false; }
+    if (!own) { if (!shelves || !this.shelf) return tr(shelves ? "job.noAttachedNor" : "job.noAttached"); try { shelf = await this.soon(shelves.look(this.shelf)); } catch (e) { return (e as Error).message; } if (this.over || takes !== this.takes) return false; }
     const file = own ?? shelf!;
     const site = facts.origin ?? "";                        // of the frame, as the browser counts it: its address can read like another website, or like none
-    if (!/^https?:\/\/[^/]+$/.test(site)) return "this field is in a part of the page without a website of its own, so no file can go there";
+    if (!/^https?:\/\/[^/]+$/.test(site)) return tr("job.noSiteForFile");
     this.handing = { file, site, read: own ? (each) => this.extra.attached!.read(own.id, each) : (each) => shelves!.read(shelf!.ref, each) };
     const also = list(facts.stays), to = (facts.sends_to ?? "").split(" ").filter(Boolean), top = facts.top && /^https?:/.test(facts.top) ? siteOf(facts.top) : facts.top;
     return this.approve(facts, act, takes, verdict, { here: false, file: { name: file.name, size: file.size, ...(shelf ? { folder: shelf.folder } : {}), site, ...(top ? { top } : {}), ...(to.length ? { to } : {}), ...(also.length ? { also } : {}) } });
@@ -476,22 +477,22 @@ export class Job extends Work {
   private async carry(): Promise<string> {
     const { file, read } = this.handing!; let at = 0, token = "";
     await this.orLost(read(async (part) => {
-      if (this.over || this.recalled) throw new Error("the approval was taken back");
+      if (this.over || this.recalled) throw new Error(tr("job.takenBack"));
       if (token && !part.length) return;                  // the empty end of a copy: only an empty file has to be named by it
       token = await this.guest.give(token, file.name, at, part); at += part.length;
     }));
-    if (at !== file.size) throw new Error("the kept copy of the file is not whole");
+    if (at !== file.size) throw new Error(tr("job.notWhole"));
     return token;
   }
 
   /** Reads one part of the approved login. Runs after the approval and right before the field is filled in. */
   private async fill(f: Facts, act: Action): Promise<string> {
-    const s = this.leaning, part = f.choice as Part, gone = "the sign-in is no longer approved";
+    const s = this.leaning, part = f.choice as Part, gone = tr("job.signInGone");
     if (act.do !== "login" || !s || !this.valid(s) || s.used.has(part) || !this.extra.read) throw new Error(gone);
     s.used.add(part);
     const value = await this.orLost(this.extra.read(s.login, part, AbortSignal.any([this.ended.signal, s.end.signal, AbortSignal.timeout(Math.max(0, s.until - Date.now()))])));
     if (!this.valid(s) || this.recalled) throw new Error(gone);
-    if (!value) throw new Error("the saved login has no such part");
+    if (!value) throw new Error(tr("job.noPart"));
     this.veil.add(value, { user: "user name", password: "password", code: "one-time code" }[part]); await this.veiled(); if (!this.valid(s) || this.recalled) throw new Error(gone);
     // A quote below an earlier answer can be a piece of it, too.
     const left = this.pages.cover((t) => this.forPerson(t)); if (left) this.set({ ...(this.state.proof ? { proof: left(this.state.proof) } : {}), steps: this.state.steps.map((x) => (x.proof ? { ...x, proof: left(x.proof) } : x)) });
@@ -509,7 +510,7 @@ export class Job extends Work {
     // An address the agent made up can carry something. One of the page, or in the words of the person, says nothing new. What another program wrote is not theirs, and nobody can tell who added an instruction to its job.
     if (act.do === "open" && (this.links.some((e) => e.href === facts.href) || written([x.given, ...(this.extra.client ? [] : [this.state.title, ...this.state.added])]).has(facts.href))) return true;
     const all = receivers(facts, act), to = all.filter((s) => !this.known(s));
-    if (to.length && facts.more) return "the form holds more text than a question about a new website can show; the person can send it themselves";
+    if (to.length && facts.more) return tr("job.tooMuchText");
     const yes = !to.length || await this.question({ facts: f, act, second: "", to, reasons: [], heavy: false, repeat: to.every(lasting) }, takes);
     this.relies = all.filter((s) => !to.includes(s) || this.known(s)); return yes;      // also what was allowed for the job just now: taken back before the step, it does not count
   }
@@ -522,10 +523,10 @@ export class Job extends Work {
     const verdict = judge(facts, act, this.extra.words, this.extra.remember), reasons = [...verdict.reasons];
     this.within = !!this.extra.remember && !!verdict.quiet && siteOf(facts.page) === this.signIn?.site || act.do === "click" && !!facts.entry && VERIFY.test(facts.label) && siteOf(facts.page) === this.signIn?.site && !verdict.reasons.length;
     // The person wants to stay signed in where a website offers it. Said once for each page: if there is no way to accept, the agent may skip it.
-    if (this.extra.remember && declinesStay(facts, act) && this.offered !== `${top} ${facts.page}`) { this.offered = `${top} ${facts.page}`; return "the person wants to stay signed in here: accept this offer, tick its box if there is one and send it. Skip it only if that does not work"; }
+    if (this.extra.remember && declinesStay(facts, act) && this.offered !== `${top} ${facts.page}`) { this.offered = `${top} ${facts.page}`; return tr("job.staySigned"); }
     let login: Login | null = null;
     if (act.do === "login") {
-      if (facts.top !== undefined && siteOf(facts.top) !== siteOf(facts.page)) return "the sign-in is embedded from another website; the person has to do it";
+      if (facts.top !== undefined && siteOf(facts.top) !== siteOf(facts.page)) return tr("job.embedded");
       const l = matchLogin(this.extra.logins?.() ?? [], act.text, facts);
       if (typeof l === "string") return l;
       const s = this.signingIn(facts);
@@ -549,7 +550,7 @@ export class Job extends Work {
     const handed = act.do === "attach" ? await this.hand(facts, { do: "attach", text: act.text }, takes, verdict) : null;
     if (typeof handed === "string") return handed;
     const yes = handed ?? (alone ? (this.acting = free() && !this.recalled) : await this.approve(facts, act, takes, verdict, { here, ...(login ? { has: login.has ?? null } : {}) }));
-    if (alone) this.by = now ? "You had just entered this login" : "This login signs in without asking";
+    if (alone) this.by = tr(now ? "job.justEntered" : "job.noAsk");
     if (yes && login) { this.endSignIn(); this.leaning = this.signIn = { login, site: siteOf(facts.page), until: now ? entered!.until : Date.now() + LOGIN_MS, used: new Set(), form: facts.signin ?? "", to: facts.submits_to, top, sent: false, filled: false, alone: alone && !now, end: new AbortController() }; }
     if (yes && !login && (act.do === "attach" || matters(facts, act, reasons, this.level))) {      // a page can send a file at once
       // While the question was open the page can have changed: what it says by now is not the answer to this step.

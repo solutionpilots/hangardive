@@ -3,15 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'">
-<title>Report a Problem</title>
+<title data-t="report.reportAProblem"></title>
 <link rel="stylesheet" href="report.css">
 </head>
 <body>
-<p>This is what goes into the report. HangarDive sends nothing by itself. It leaves out what the agent did, the pages it saw and your logins, and takes out names, addresses and keys as far as it recognizes them. Please look it over.</p>
-<pre id="text" tabindex="0" aria-label="The report"></pre>
-<p id="hint"><b>Open on GitHub</b> hands this text to GitHub and fills in the form with it. It becomes public once you submit the form there, and you can change it before. You need an account.<span id="more" hidden> The saved file has more of the log than you see here, so look into it before you give it to anybody. You can drag it into the first field of the form.</span></p>
+<p data-t="report.thisIsWhatGoesInto"></p>
+<pre id="text" tabindex="0" data-t-aria-label="report.theReport"></pre>
+<p id="hint"><b data-t="report.openOnGithub"></b> <span data-t="report.handsThisTextToGithub"></span><span id="more" hidden data-t="report.theSavedFileHasMore"></span></p>
 <p id="result" role="status"></p>
-<footer><button id="save">Save Report…</button><button id="open" class="go">Open on GitHub</button></footer>
+<footer><button id="save" data-t="report.saveReport"></button><button id="open" class="go" data-t="report.openOnGithub"></button></footer>
+<script src="../text/en.js"></script>
+<script src="../text/de.js"></script>
+<script src="../text/text.js"></script>
+<script src="../text/page.js"></script>
 <script src="report.js"></script>
 </body>
 </html>

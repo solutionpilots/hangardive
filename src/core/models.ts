@@ -5,8 +5,9 @@ import OpenAI from "openai";
 import { randomInt } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { crc32, deflateSync } from "node:zlib";
+import { joined, part, tr } from "../text/index.ts";
 
-export const STYLES = { anthropic: "Anthropic Messages", responses: "OpenAI Responses", chat: "OpenAI Chat Completions", systemone: "System One (decision models)", ollama: "Ollama on this Mac" } as const;
+export const STYLES = { anthropic: "Anthropic Messages", responses: "OpenAI Responses", chat: "OpenAI Chat Completions", systemone: tr("model.systemOne"), ollama: tr("model.ollamaHere") };
 export type Style = keyof typeof STYLES;
 /** `decides`: those of the models that only answer typed questions with probabilities, such as Jev and Laya. They can check, but not act. With the style "systemone" that is all of them.
  *  `cloud`: those that Ollama on this Mac only passes on, and to which server, see `passedTo`.
@@ -92,13 +93,14 @@ export function priceOf(p: Provider, model: string, own?: [number, number]): { i
   return at ? { input: at[0], output: at[1], ...(at.length === 4 ? { read: at[2], write: at[3] } : hosted(p.url, /^api\.anthropic\.com$/) ? { read: at[0] / 10, write: at[0] * 1.25 } : {}) } : null;
 }
 /** Who a model belongs to, for the person. */
-export const reaches = ({ provider: p, model }: At) => { const to = passedTo(p, model); return !to ? p.name : to === MAKER ? "Ollama’s cloud" : `${to} through Ollama`; };
+export const reaches = ({ provider: p, model }: At) => { const to = passedTo(p, model); return !to ? p.name : to === MAKER ? tr("model.ollamaCloud") : tr("model.throughOllama", { server: to }); };
 /** Who will receive what the agent sees, as far as the app can know. */
 export function sees(acts: At, checks: At): string {
-  const both = [acts, checks], far = both.filter((m) => passedTo(m.provider, m.model) || !isLocal(m.provider.url)), blind = "HangarDive cannot see whether it passes anything on.";
-  if (!far.length) return `Both models are reached at an address on this Mac. ${blind}`;
+  const both = [acts, checks], far = both.filter((m) => passedTo(m.provider, m.model) || !isLocal(m.provider.url)), blind = tr("model.blind");
+  if (!far.length) return tr("model.bothHere", { blind: part(blind) });
   const names = new Set(far.map((m) => (passedTo(m.provider, m.model) ? reaches(m) : `${reaches(m)} (${new URL(m.provider.url).host})`)));
-  return `What the agent sees goes to ${[...names].join(" and ")}.${far.length < 2 ? ` The other model is reached at an address on this Mac. ${blind}` : ""}`;
+  const goes = tr("model.goesTo", { names: { join: [...names].map(part), by: part(tr("text.and")) } });
+  return joined([goes, ...(far.length < 2 ? [tr("model.otherHere", { blind: part(blind) })] : [])]);
 }
 /** Would this model bring in a receiver that the running ones do not have? Ollama's cloud is another one than Ollama here, at the same address. */
 export const isNew = (m: At, running: At[]) => { const to = passedTo(m.provider, m.model); return !running.some((o) => o.provider.url === m.provider.url && (!to || passedTo(o.provider, o.model) === to)); };
@@ -112,26 +114,26 @@ const MOST = 10000;
 /** Throws with a sentence for the person if an address must not get keys or page content. */
 export function readUrl(text: unknown): string {
   let u: URL;
-  try { u = new URL(String(text).trim()); } catch { throw new Error("The address is not a valid URL."); }
-  if (u.username || u.password || u.search || u.hash) throw new Error("The address must not contain a password, ? or #.");
-  if (u.protocol !== "https:" && !(u.protocol === "http:" && isLocal(u.href))) throw new Error("The address must start with https://. Plain http:// works for this Mac only.");
+  try { u = new URL(String(text).trim()); } catch { throw new Error(tr("model.badUrl")); }
+  if (u.username || u.password || u.search || u.hash) throw new Error(tr("model.urlSecret"));
+  if (u.protocol !== "https:" && !(u.protocol === "http:" && isLocal(u.href))) throw new Error(tr("model.https"));
   return u.href.replace(/\/+$/, "");
 }
 const text = (x: unknown, what: string, most = 200) => {
   const t = typeof x === "string" ? x.trim() : "";
-  if (!t || t.length > most) throw new Error(`${what} is missing or too long.`);
+  if (!t || t.length > most) throw new Error(tr("model.missing", { what: part(what) }));
   return t;
 };
 export function readProvider(x: any): Provider {
-  if (!Object.hasOwn(STYLES, x?.style)) throw new Error("Unknown API style.");
-  if (!Array.isArray(x.models) || x.models.length > MOST) throw new Error("The list of models is not valid.");
-  if (x.style === "ollama" && !isLocal(readUrl(x.url))) throw new Error("This API style works for this Mac only. Choose OpenAI Chat Completions for a server elsewhere.");
-  const models = [...new Set<string>(x.models.map((m: unknown) => text(m, "A model name")))];
+  if (!Object.hasOwn(STYLES, x?.style)) throw new Error(tr("model.unknownStyle"));
+  if (!Array.isArray(x.models) || x.models.length > MOST) throw new Error(tr("model.badList"));
+  if (x.style === "ollama" && !isLocal(readUrl(x.url))) throw new Error(tr("model.localStyle"));
+  const models = [...new Set<string>(x.models.map((m: unknown) => text(m, tr("model.modelName"))))];
   const decides = x.style === "systemone" ? models : Array.isArray(x.decides) ? models.filter((m) => x.decides.includes(m)) : [];
   const cloud = Object.entries(x.cloud && typeof x.cloud === "object" ? x.cloud : {}).filter(([m, to]) => models.includes(m) && typeof to === "string" && /^[\w.:[\]-]{1,253}$/.test(to));
   const listed = new Set(models), amount = (n: unknown) => typeof n === "number" && n >= 0 && n < 1e9;
   const prices = Object.entries(x.prices && typeof x.prices === "object" ? x.prices : {}).filter(([m, v]) => listed.has(m) && Array.isArray(v) && (v.length === 2 || v.length === 4) && v.every(amount));
-  return { id: text(x.id, "The id", 60), name: text(x.name, "The name", 60), style: x.style, url: readUrl(x.url), models, ...(prices.length ? { prices: Object.fromEntries(prices) as Provider["prices"] } : {}), ...(decides.length ? { decides } : {}), ...(cloud.length ? { cloud: Object.fromEntries(cloud) as Record<string, string> } : {}), ...(x.listed === true ? { listed: true } : {}) };
+  return { id: text(x.id, tr("model.theId"), 60), name: text(x.name, tr("model.theName"), 60), style: x.style, url: readUrl(x.url), models, ...(prices.length ? { prices: Object.fromEntries(prices) as Provider["prices"] } : {}), ...(decides.length ? { decides } : {}), ...(cloud.length ? { cloud: Object.fromEntries(cloud) as Record<string, string> } : {}), ...(x.listed === true ? { listed: true } : {}) };
 }
 /** The same for what a person typed or pasted, where the address may have an ending too many. */
 export function readTyped(x: any): Provider { const p = readProvider(x); return { ...p, url: readUrl(p.url.replace(ENDS[p.style], "")) }; }
@@ -139,9 +141,9 @@ export function readTyped(x: any): Provider { const p = readProvider(x); return 
 export const withNames = (models: string[], names: string[]) => { const first = new Set(models.slice(0, MOST - names.length)); if (models.length + names.length <= MOST) return [...new Set([...models, ...names])]; return [...first, ...names.filter((m) => !first.has(m))]; };
 /** Checks settings from the file or the window. A role whose provider or model is gone becomes empty, never another one. */
 export function readSettings(x: any): Settings {
-  if (!Array.isArray(x?.providers) || x.providers.length > 30) throw new Error("The settings are not valid.");
+  if (!Array.isArray(x?.providers) || x.providers.length > 30) throw new Error(tr("model.badSettings"));
   const providers: Provider[] = x.providers.map(readProvider);
-  if (new Set(providers.map((p) => p.id)).size !== providers.length) throw new Error("Two providers have the same id.");
+  if (new Set(providers.map((p) => p.id)).size !== providers.length) throw new Error(tr("model.sameId"));
   const role = (r: any): Role => (providers.find((p) => p.id === r?.provider)?.models.includes(r.model) ? { provider: r.provider, model: r.model } : null);
   const acts = role(x.acts);
   return { providers, acts: acts && decidesOnly(providers, acts) ? null : acts, checks: role(x.checks) };
@@ -179,7 +181,7 @@ export async function listModels(p: Provider, key: string, timeout = 10000): Pro
   // OpenRouter says what each model gives, also through a gateway that passes the list on.
   const open = /openrouter/i.test(p.url) && p.style !== "systemone";
   const sent = await get(p.style === "anthropic" ? `${p.url}/v1/models?limit=1000` : `${p.url}/models${open ? "?output_modalities=all" : ""}`), data = sent?.data ?? (p.style === "systemone" ? sent?.models : undefined);
-  if (!Array.isArray(data)) throw new Error("The provider sent no list of models.");
+  if (!Array.isArray(data)) throw new Error(tr("model.noList"));
   if (p.style === "systemone") { const decides = names(data.map((m) => (typeof m === "string" ? { id: m } : m))); return { models: decides, decides }; }
   if (data.some((m) => Array.isArray(m?.architecture?.output_modalities))) {
     const gives = (m: any, what: string) => m?.architecture?.output_modalities?.includes(what);
@@ -209,7 +211,7 @@ async function decisionOf(p: Provider, key: string, model: string, state: unknow
   used.read(body?.usage); used.add(JSON.stringify(body?.answers ?? ""));
   // Through a gateway the same model may come with or without its maker in front. A name such as "jev-latest" stands for whatever is newest.
   const by = String(body?.model ?? ""), bare = (m: string) => m.split("/").pop()!, both = model.includes("/") && by.includes("/");
-  if (!by || !(/-latest$/.test(model) || (both ? sameModel(model, by) : sameModel(bare(model), bare(by))))) throw new Error("Another model answered.");
+  if (!by || !(/-latest$/.test(model) || (both ? sameModel(model, by) : sameModel(bare(model), bare(by))))) throw new Error(tr("model.another"));
   return body.answers;
 }
 export const isShare = (x: unknown): x is number => typeof x === "number" && x >= 0 && x <= 1;
@@ -218,11 +220,11 @@ const family = (model: string) => model.split("/").pop()!.toLowerCase().match(/^
 /** What the person should know about the two roles. */
 export function warnings(s: Settings): string[] {
   const out: string[] = [];
-  if (!s.acts) out.push("Choose a model that acts.");
-  if (!s.checks) out.push("Choose a model that checks.");
+  if (!s.acts) out.push(tr("model.chooseActs"));
+  if (!s.checks) out.push(tr("model.chooseChecks"));
   if (s.acts && s.checks) {
-    if (s.acts.model === s.checks.model) out.push("The same model acts and checks. Both may make the same mistake.");
-    else if (family(s.acts.model) === family(s.checks.model)) out.push("Both models are of the same family. Both may make the same mistake.");
+    if (s.acts.model === s.checks.model) out.push(tr("model.sameModel"));
+    else if (family(s.acts.model) === family(s.checks.model)) out.push(tr("model.sameFamily"));
   }
   return out;
 }
@@ -239,17 +241,17 @@ const EFFORT = /^claude-(sonnet|opus|fable)-5/;
 /** The answer failed on its way. At once: the connection may stay open. */
 function refused(e: OpenAI.Responses.ResponseStreamEvent, headers: Headers) {
   const why = e.type === "error" ? e : e.type === "response.failed" ? e.response.error ?? { code: null, message: "" } : null;
-  if (why) throw Object.assign(new Error(why.message || "The model failed."), { code: why.code ?? "failed", headers });
+  if (why) throw Object.assign(new Error(why.message || tr("model.failed")), { code: why.code ?? "failed", headers });
 }
 /** Asks one model and returns its JSON. The caller checks the content: a schema is a request to the model, not a guarantee. */
 export async function ask(p: Provider, key: string, model: string, q: Question, timeout = 60000, signal?: AbortSignal, spend?: Spend): Promise<Answer> {
-  if (p.style === "systemone") throw new Error("A decision model can only check.");
+  if (p.style === "systemone") throw new Error(tr("model.onlyChecks"));
   const used = meter(spend, q.system.length + q.text.length, !!q.image);
   try { return await answerOf(p, key, model, q, timeout, used, signal); } catch (e) { used.failed(e); throw e; } finally { used.done(); }
 }
 async function answerOf(p: Provider, key: string, model: string, q: Question, timeout: number, used: ReturnType<typeof meter>, signal?: AbortSignal): Promise<Answer> {
   const start = performance.now(); let first = 0, out = "", by = "";
-  const add = (t: string) => { first ||= performance.now(); out += t; used.add(t); if (out.length > 200000) throw new Error("The answer is too long."); };
+  const add = (t: string) => { first ||= performance.now(); out += t; used.add(t); if (out.length > 200000) throw new Error(tr("model.tooLong")); };
   // The SDKs also read keys, headers and a log level from the environment. Only the settings count here.
   for (const k of Object.keys(process.env)) if (/^(ANTHROPIC|OPENAI)_/.test(k)) delete process.env[k];
   // A redirect could carry the key elsewhere.
@@ -264,7 +266,7 @@ async function answerOf(p: Provider, key: string, model: string, q: Question, ti
     }, { signal: over });
     stream.on("text", add);
     const done = await stream.finalMessage(); by = done.model; used.read(done.usage);
-    if (done.stop_reason !== "end_turn") throw new Error(`The model stopped early (${done.stop_reason}).`);
+    if (done.stop_reason !== "end_turn") throw new Error(tr("model.stoppedEarly", { why: done.stop_reason }));
   } else if (p.style === "ollama") {
     // Its own interface, because only there the size of the memory can be set: through the other one a model of 3 GB took 42 GB.
     // A text that is too long is refused, not cut: a judge must not miss the end of it.
@@ -274,11 +276,11 @@ async function answerOf(p: Provider, key: string, model: string, q: Question, ti
     if (!r.ok) throw Object.assign(new Error(String((await r.json().catch(() => null) as any)?.error ?? r.statusText)), { status: r.status, headers: r.headers });
     let rest = "", end = ""; const words = new TextDecoder();
     const line = (t: string) => { if (!t.trim() || end) return; const e = JSON.parse(t); if (e.error) throw new Error(String(e.error)); by = e.model ?? by; if (e.message?.content) add(e.message.content); if (e.done) { end = e.done_reason ?? "unknown"; used.read(e); } };
-    for await (const part of r.body!) { const lines = (rest + words.decode(part, { stream: true })).split("\n"); rest = lines.pop()!; if (rest.length > 200000) throw new Error("The answer is too long."); lines.forEach(line); if (/\s{200}$/.test(out)) throw new Error("The model got stuck."); }
+    for await (const part of r.body!) { const lines = (rest + words.decode(part, { stream: true })).split("\n"); rest = lines.pop()!; if (rest.length > 200000) throw new Error(tr("model.tooLong")); lines.forEach(line); if (/\s{200}$/.test(out)) throw new Error(tr("model.stuck")); }
     line(rest);
-    if (!end) throw broken("The model stopped early (no reason given).");
-    if (!sameModel(model, by)) throw new Error("Another model answered.");
-    if (end !== "stop") throw new Error(`The model stopped early (${end}).`);
+    if (!end) throw broken(tr("model.stoppedNoReason"));
+    if (!sameModel(model, by)) throw new Error(tr("model.another"));
+    if (end !== "stop") throw new Error(tr("model.stoppedEarly", { why: end }));
   } else {
     const client = new OpenAI({ ...common, apiKey: key || "none", organization: null, project: null });
     const image = q.image && `data:${q.image.type};base64,${q.image.base64}`;
@@ -293,8 +295,8 @@ async function answerOf(p: Provider, key: string, model: string, q: Question, ti
         if (e.type === "response.completed" || e.type === "response.incomplete" || e.type === "response.failed") { status = e.response.status ?? e.type; by = e.response.model; used.read(e.response.usage); }
         refused(e, headers);
       }
-      if (!status) throw broken("The model stopped early (ended without a result).");
-      if (status !== "completed") throw new Error(`The model stopped early (${status}).`);
+      if (!status) throw broken(tr("model.stoppedNoResult"));
+      if (status !== "completed") throw new Error(tr("model.stoppedEarly", { why: status }));
     } else {
       // Small local models sometimes write blanks without end after the last field. Nothing has happened yet, so ask once more.
       // Saying the form in words as well prevents most of it.
@@ -309,18 +311,18 @@ async function answerOf(p: Provider, key: string, model: string, q: Question, ti
       const stream = await withUsage(p.url, (more) => client.chat.completions.create({ ...request, ...more }, { signal: over }), used);
       for await (const e of stream) { used.read(e.usage); by = e.model || by; const c = e.choices[0]; if (c?.delta?.content) add(c.delta.content); end = c?.finish_reason ?? end; if (/\s{200}$/.test(out)) { stuck = true; break; } }
       if (!stuck) break;
-      if (again) throw new Error("The model got stuck.");
+      if (again) throw new Error(tr("model.stuck"));
       }
       over.throwIfAborted();                               // this SDK ends quietly when the time is up
-      if (!end) throw broken("The model stopped early (no reason given).");
-      if (end !== "stop") throw new Error(`The model stopped early (${end}).`);
+      if (!end) throw broken(tr("model.stoppedNoReason"));
+      if (end !== "stop") throw new Error(tr("model.stoppedEarly", { why: end }));
     }
   }
   // The stream may end just when the time is up. Late is late.
   over.throwIfAborted();
   if (performance.now() - start > timeout) throw new Error("No answer in time.");
   let value: unknown;
-  try { value = JSON.parse(out); } catch { throw new Error("The model did not answer in the requested form."); }
+  try { value = JSON.parse(out); } catch { throw new Error(tr("model.badForm2")); }
   return { value, model: String(by || model), firstMs: Math.round((first || performance.now()) - start), ms: Math.round(performance.now() - start) };
 }
 
@@ -377,7 +379,7 @@ export async function write({ provider: p, key, model, spend }: { provider: Prov
       }
     }
     over.throwIfAborted();
-    if (!complete) throw reason ? Object.assign(new Error(`The model stopped early (${reason}).`), { early: /^(max_tokens|max_output_tokens|length|incomplete)$/.test(reason) }) : broken("The model stopped early.");
+    if (!complete) throw reason ? Object.assign(new Error(tr("model.stoppedEarly", { why: reason })), { early: /^(max_tokens|max_output_tokens|length|incomplete)$/.test(reason) }) : broken(tr("model.stoppedPlain"));
   } catch (e) { used.failed(e); if (signal.aborted) return; throw modelError(p.name, e, key); }
   finally { used.done(); }
 }
@@ -400,22 +402,22 @@ export async function tryModel(p: Provider, key: string, model: string, timeout 
   try {
     if (p.decides?.includes(model)) {
       const start = performance.now(), a = await decide(p, key, model, `The door is ${colour}.`, { colour: { type: "choice", instructions: "Which colour is the door?", criteria: { red: "The door is red.", green: "The door is green.", blue: "The door is blue." } } }, timeout, signal);
-      return a?.colour?.choice === colour ? { ok: true, pictures: false, text: `Works. A decision model: it can check, but not act. ${((performance.now() - start) / 1000).toFixed(1)} s.` } : { ok: false, pictures: false, text: "The model gave a wrong answer to a simple question. It should not check." };
+      return a?.colour?.choice === colour ? { ok: true, pictures: false, text: tr("model.decides", { seconds: { dec: (performance.now() - start) / 1000 } }) } : { ok: false, pictures: false, text: tr("model.wrong") };
     }
     const a = await ask(p, key, model, {
       system: "You check whether a connection works.", text: `Which colour fills the picture? Also repeat the number ${number}.`, name: "connection_test",
       image: { type: "image/png", base64: picture(COLOURS[colour]) },
       schema: { type: "object", properties: { colour: { type: "string", enum: names }, number: { type: "integer" } }, required: ["colour", "number"], additionalProperties: false },
     }, timeout, signal);
-    const v = a.value as any, time = `First words after ${(a.firstMs / 1000).toFixed(1)} s, done after ${(a.ms / 1000).toFixed(1)} s.`
-      + (sameModel(model, a.model) ? "" : ` The provider answered with another model: ${(key ? a.model.replaceAll(key, "[key]") : a.model).slice(0, 80)}.`);
-    if (!hasForm(v, "colour", "number") || v.number !== number || !names.includes(v.colour)) return { ok: false, pictures: false, text: "The model answered, but not in the requested form. It cannot be used here." };
-    if (v.colour !== colour) return { ok: true, pictures: false, text: `Works, but the model did not recognize the picture. ${time}` };
-    return { ok: true, pictures: true, text: `Works, with pictures. ${time}` };
+    const v = a.value as any, time = joined([tr("model.times", { first: { dec: a.firstMs / 1000 }, all: { dec: a.ms / 1000 } }),
+      ...(sameModel(model, a.model) ? [] : [tr("model.anotherModel", { model: (key ? a.model.replaceAll(key, "[key]") : a.model).slice(0, 80) })])]);
+    if (!hasForm(v, "colour", "number") || v.number !== number || !names.includes(v.colour)) return { ok: false, pictures: false, text: tr("model.badForm") };
+    if (v.colour !== colour) return { ok: true, pictures: false, text: tr("model.noPictureSeen", { time: part(time) }) };
+    return { ok: true, pictures: true, text: tr("model.works", { time: part(time) }) };
   } catch (e) {
     const asked = p.decides?.includes(model) ? "/systemone" : { anthropic: "/v1/messages", responses: "/responses", chat: "/chat/completions", systemone: "/systemone", ollama: "" }[p.style];
-    const more = (e as any)?.status !== 404 || !asked ? "" : ` Asked: ${p.url}${asked}.${asked !== "/systemone" && /jev|laya|system-?one/i.test(model) ? " For a decision model such as Jev, choose the API style System One." : ""}`;
-    return { ok: false, pictures: false, text: explain(e, key) + (key ? more.replaceAll(key, "[key]") : more).slice(0, 500) };
+    const more = (e as any)?.status !== 404 || !asked ? [] : [tr("model.askedUrl", { url: `${p.url}${asked}` }), ...(asked !== "/systemone" && /jev|laya|system-?one/i.test(model) ? [tr("model.chooseSystemOne")] : [])];
+    return { ok: false, pictures: false, text: joined([explain(e, key), ...more.map((t) => (key ? t.replaceAll(key, "[key]") : t).slice(0, 500))].filter(Boolean)) };
   }
 }
 export type Found = { provider: Provider; model: string } & Tried;
@@ -435,7 +437,7 @@ export async function findOut(x: { id: string; name: string; url: string; style:
   // Small models answer fast and cost little. One that only decides says nothing about the other styles.
   const talks = pool.filter((m) => !decides.has(m)), small = talks.filter((m) => /haiku|mini|nano|luna|flash|small|lite/i.test(m)).sort((a, b) => a.length - b.length);
   const tests = names.length ? names.slice(0, 1) : [...new Set([small[0], talks[0], talks.at(-1), pool[0]])].filter((m): m is string => !!m).slice(0, 3);
-  if (!tests.length) return { ok: false, text: refused ? explain(refused.e, key) : lists.some((l) => l.e?.status || l.got) ? "The server sent no list of models. Enter the name of one model and test again." : explain(lists[0].e, key) };
+  if (!tests.length) return { ok: false, text: refused ? explain(refused.e, key) : lists.some((l) => l.e?.status || l.got) ? tr("model.noNames") : explain(lists[0].e, key) };
   const got = (p: Provider) => listed.find((l) => l.p.url === p.url && (l.p.style === p.style || l.p.style === "chat" && p.style === "responses"))?.got;
   // A server with one list for both kinds of model does not say which of them decide. Only the one that was asked is known to.
   const both = (url: string) => x.style !== "systemone" && listed.find((l) => l.p.url === url && l.p.style === "chat")?.got;
@@ -455,7 +457,7 @@ export async function findOut(x: { id: string; name: string; url: string; style:
   }
   // The way that got furthest says most about what is wrong. "Not found" says least.
   const why = failed.find((r) => !/\(404\)|\(405\)|No connection|error: /.test(r.text)) ?? failed.find((r) => !/\(404\)|\(405\)/.test(r.text)) ?? failed[0];
-  return { ok: false, text: `Nothing worked, tried with ${tests.join(", ")}. ${STYLES[why.provider.style]}: ${why.text}`.slice(0, 600) };
+  return { ok: false, text: tr("model.nothingWorked", { tests: tests.join(", "), style: part(STYLES[why.provider.style]), why: part(why.text) }).slice(0, 600) };
 }
 /** A model could not be asked, or gave no whole answer. `again`: waiting may help with it. `after`: so long, in ms, the provider asks to wait. `early`: only the answer got too long. */
 export class ModelError extends Error {
@@ -488,7 +490,7 @@ function asked(e: any): number {
 }
 export function modelError(name: string, e: any, key: string): ModelError {
   const why = explain(e, key);                             // may be the words of the provider, and more sentences follow
-  return new ModelError(`${name}: ${why}${/[.!?…]$/.test(why) ? "" : "."}`, passing(e), asked(e), !!e?.early);
+  return new ModelError(tr(/[.!?…]$/.test(why) ? "model.named" : "model.namedStop", { name: part(name), why: part(why) }), passing(e), asked(e), !!e?.early);
 }
 
 /** The pauses before a call that failed for a short while is tried again, and how long after the first failure the last try may begin, in ms. */
@@ -498,11 +500,11 @@ export type Patience = typeof PATIENCE;
 export function pauseFor(e: unknown, n: number, since: number, { pauses, most }: Patience = PATIENCE): number {
   if (!(e instanceof ModelError) || !e.again || n >= pauses.length) throw e;
   const ms = Math.max(pauses[n], e.after);
-  if (Date.now() - since + ms > most) throw e.after > most ? new ModelError(`${e.message} It asks to wait ${Math.ceil(e.after / 60000)} minutes.`) : e;
+  if (Date.now() - since + ms > most) throw e.after > most ? new ModelError(tr("model.waits", { why: part(e.message), n: Math.ceil(e.after / 60000) })) : e;
   return ms;
 }
 /** What a paused job says after the reason. */
-export const CONTINUE = "Continue tries again. You can choose another model first.";
+export const CONTINUE = tr("model.continue");
 
 /** The key as an answer may repeat it: JSON writes a sign with a backslash or as its number, and JSON inside JSON adds more of them. */
 const hidden = (key: string) => new RegExp(key.split("").map((c) => {
@@ -512,11 +514,11 @@ const hidden = (key: string) => new RegExp(key.split("").map((c) => {
 /** One sentence for the person. Never contains the key, also when a server repeats it. */
 export function explain(e: unknown, key: string): string {
   const { message = String(e), name } = e as { message?: string; name?: string }, status = statusOf(e);
-  let t = status === 401 || status === 403 ? `The provider refused the key (${status}).`
-    : status === 404 ? "The provider does not know this address or model (404)."
-    : status === 429 ? "The provider says: too many requests, or no credit left (429)."
-    : status ? `The provider answered with an error: ${message}`
-    : theirs(e) ? message : /abort|time/i.test(`${name} ${message}`) ? "No answer in time." : /connection|fetch|^terminated$/i.test(message) ? "No connection to this address." : message;
+  let t = status === 401 || status === 403 ? tr("model.refusedKey", { status })
+    : status === 404 ? tr("model.unknownAddress")
+    : status === 429 ? tr("model.tooMany")
+    : status ? tr("model.providerError", { message })
+    : theirs(e) ? message : /abort|time/i.test(`${name} ${message}`) ? tr("model.noAnswer") : /connection|fetch|^terminated$/i.test(message) ? tr("model.noConnection") : message;
   if (key) t = t.replace(hidden(key), "[key]");
   return t.slice(0, 300);
 }

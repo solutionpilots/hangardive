@@ -2,25 +2,26 @@
 // Only what the app can see counts: where a field is, where its form sends, and the address that is opened. Where scripts or redirects send it nobody can tell from outside.
 import type { Action, Facts } from "./guest.ts";
 import { readSite } from "./logins.ts";
+import { tr } from "../text/index.ts";
 
 export const MOST_RECEIVERS = 200;
 /** A website as the person types it: https, a name and perhaps a port. Each subdomain is one of its own. */
 export function readReceiver(x: unknown): string {
   const typed = typeof x === "string" ? x.trim().slice(0, 300) : ""; let site = "";
   try { site = readSite(typed); } catch { /* said below */ }
-  if (!site.startsWith("https://") || /[*]/.test(site)) throw new Error(`“${typed}” cannot be used. Enter websites such as example.com, each subdomain by itself. Only https:// works.`);
+  if (!site.startsWith("https://") || /[*]/.test(site)) throw new Error(tr("receivers.cannotUse", { typed }));
   return site;
 }
 export const readReceivers = (x: unknown): string[] => {
   const all = [...new Set((Array.isArray(x) ? x : []).filter((s) => String(s).trim()).map(readReceiver))];
-  if (all.length > MOST_RECEIVERS) throw new Error(`There can be at most ${MOST_RECEIVERS} websites.`);
+  if (all.length > MOST_RECEIVERS) throw new Error(tr("receivers.tooMany", { n: MOST_RECEIVERS }));
   return all;
 };
 /** Whether it can be allowed for longer than one step: without https, or without a name, nobody knows who it is the next time. */
 export const lasting = (site: string) => { try { return readReceiver(site) === site; } catch { return false; } };
 
 /** The website of an address, or the address itself if it leads to none, such as "mailto:". That one is never known. */
-const site = (address: string) => { try { const u = new URL(address); if (/^https?:$/.test(u.protocol)) return u.origin; } catch { /* no address */ } return address || "an unknown address"; };
+const site = (address: string) => { try { const u = new URL(address); if (/^https?:$/.test(u.protocol)) return u.origin; } catch { /* no address */ } return address || tr("login.unknownAddress"); };
 /** Who gets text by this step. Empty: nobody. */
 export function receivers(f: Facts, act: Action): string[] {
   if (act.do === "open") return [site(f.href)];

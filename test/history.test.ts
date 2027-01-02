@@ -5,6 +5,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { jobList, type Crypt } from "../src/app/history.ts";
+import { render, setLanguage, tr, txShow } from "../src/text/index.ts";
 
 const job = (id: string): any => ({ id, title: `Job ${id}`, status: "done", steps: [{ text: "x", kind: "step" }], answer: "a" });
 function place() {
@@ -328,5 +329,20 @@ test("what a job used is kept while it runs and after, and no pause or limit com
       const [j] = (await p.start().load()).jobs;
       assert.deepEqual([j.status, j.used, j.notice, j.pause, again || p.files().join()], ["failed", used, "", undefined, again || "jobs"]);
     }
+  } finally { p.end(); }
+});
+
+test("the sentences of a job are still said in the chosen language after a new start", async () => {
+  const p = place(); try {
+    const why = tr("work.pausedWhy", { why: "the page of the first start" });
+    await p.start().save([{ ...job("a"), steps: [{ text: why, kind: "step" }] }]);
+    const stored = JSON.parse(readFileSync(join(p.dir, "jobs"), "utf8").slice("sealed".length));
+    assert.deepEqual(stored[0].texts, [[why, { k: "work.pausedWhy", a: { why: "the page of the first start" } }]]);
+    assert.equal(stored[0].steps[0].text, why, "what is kept stays English");
+    // A file that another run of the app wrote: this one has never said the sentence.
+    const m = { k: "work.pausedWhy", a: { why: "a page this run never saw" } }, said = render("en", m);
+    writeFileSync(join(p.dir, "jobs"), "sealed" + JSON.stringify([{ ...job("b"), why: said, texts: [[said, m]] }]));
+    const l = await p.start().load(); assert.equal(l.jobs[0]!.why, said); assert.equal((l.jobs[0] as any).texts, undefined);
+    setLanguage("de"); try { assert.equal(txShow(said), render("de", m)); assert.notEqual(txShow(said), said); } finally { setLanguage("en"); }
   } finally { p.end(); }
 });

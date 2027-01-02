@@ -13,17 +13,18 @@ import { quarantineAll } from "../platform/quarantine.ts";
 import type { Machine } from "../core/machine.ts";
 import type { Mode } from "../core/reach.ts";
 import type { Place } from "../platform/place.ts";
+import { joined, part, tr, tx, txShow } from "../text/index.ts";
 
 const NAME = "Linux desktop";
-const day = (at: number) => new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" }).format(at);
+const day = (at: number) => tr("text.when", { at: { when: at } });
 /** The network while a machine is set up, in the question before it opens. */
-const REACHES: Record<string, string> = { off: "It has no network meanwhile.", only: "Meanwhile it reaches only the targets listed for it.", internet: "Meanwhile it reaches the internet, but not your internal network.", all: "Meanwhile it reaches the internet and your internal network." };
-const many = (n: number, what: string) => (n ? [`${n} ${what}${n > 1 ? "s" : ""}`] : []);
+const REACHES: Record<string, string> = { off: "machine.noNetwork", only: "machine.onlyNetwork", internet: "machine.internet", all: "machine.allNetwork" };
 function loses({ setups, jobs, last, unsure, blank }: Lost) {
-  const what = [...many(setups, "Set Up"), ...many(jobs, "job")].join(" and ");
-  const lost = unsure ? `Work done on it since then may be lost${what ? `: ${what}, and perhaps more` : ""}.`
-    : what ? `Everything changed on it since then is lost: ${what}, the last on ${day(last)}.` : "Nothing done on it would be lost.";
-  return `${lost}${blank ? " No system was installed yet at that time." : ""} How it is now is kept as a restore point, so you can go back to it.`;
+  const many = [...(setups ? [tr("machine.setups", { n: setups })] : []), ...(jobs ? [tr("machine.jobs", { n: jobs })] : [])];
+  const what = many.length > 1 ? tr("machine.and", { a: part(many[0]!), b: part(many[1]!) }) : many[0];
+  const lost = unsure ? what ? tr("machine.mayBeLostSome", { what: part(what) }) : tr("machine.mayBeLost")
+    : what ? tr("machine.allLost", { what: part(what), date: { when: last } }) : tr("machine.nothingLost");
+  return joined([lost, ...(blank ? [tr("machine.notInstalled")] : []), tr("machine.kept")]);
 }
 
 /** Opens in the Mac's program for logs. If there is none, the Finder shows the file. */
@@ -44,22 +45,22 @@ export function machineDesk(place: Place, userData: string, o: { driver: () => P
   });
   const used = () => {
     try { return spaceUsed(place.work, store.folder, store.list(), { swept, busy: !!working }); }
-    catch { throw new Error("HangarDive cannot read what takes space right now."); }       // the reason would name a path
+    catch { throw new Error(tr("machine.cannotReadSpace")); }       // the reason would name a path
   };
   const ask = (q: MessageBoxOptions) => { const w = o.window(); return w ? dialog.showMessageBox(w, q) : dialog.showMessageBox(q); };
   const choose = async (q: OpenDialogOptions) => { const w = o.window(), r = await (w ? dialog.showOpenDialog(w, q) : dialog.showOpenDialog(q)); return r.canceled ? "" : r.filePaths[0] ?? ""; };
 
   /** One long thing at a time, with a sentence about it in both windows. */
   async function long(what: string, f: () => Promise<unknown>) {
-    if (working) throw new Error("Wait until the other step is done.");
+    if (working) throw new Error(tr("machine.wait"));
     working = what; problem = log = ""; o.changed();
     try { await store.track(async (signal) => { signal.addEventListener("abort", stopBuilding); await f(); }); } catch (e) { problem = (e as Error).message; throw e; } finally { working = ""; far = null; o.changed(); }
   }
   const add = (name: string, source: Source) => store.create(store.freeName(name.slice(0, 50).trim() || "Machine"), source);
   /** A new machine from the ready desktop, which is built first if there is none or a newer one. */
-  const desktop = () => long("Preparing the Linux desktop", async () => {
-    if (desktopState(place) !== "ready") await buildDesktop(place, (now) => { const next = `${now.step}. This takes some minutes, you can keep using your Mac`, other = next !== working; far = now; working = next; if (other) o.changed(); else o.progress?.(now); }).catch((e) => { log = desktopLog(place); throw e; });
-    far = null; working = "Preparing the Linux desktop"; o.changed();
+  const desktop = () => long(tr("machine.preparing"), async () => {
+    if (desktopState(place) !== "ready") await buildDesktop(place, (now) => { const next = tr("machine.preparingStep", { step: part(now.step) }), other = next !== working; far = now; working = next; if (other) o.changed(); else o.progress?.(now); }).catch((e) => { log = desktopLog(place); throw e; });
+    far = null; working = tr("machine.preparing"); o.changed();
     await add(NAME, { ready: desktopImage(place) });
   });
 
@@ -69,32 +70,32 @@ export function machineDesk(place: Place, userData: string, o: { driver: () => P
     // Programs were let in when the machine saw less of the Mac. The person says whether this is for them, too.
     const more = old.others && next.others && opens(old.folders, folders) ? `others ${JSON.stringify([old.name, folders])}` : "";
     if (more) asks.push([more, async () => {
-      const r = await ask({ type: "question", message: `May other programs still hand over jobs for “${old.name}”?`, detail: `Then this counts for their jobs, too: ${onMachine(folders)}`, buttons: ["Only My Own Jobs", "Other Programs, Too", "Cancel"], defaultId: 0, cancelId: 2 });
+      const r = await ask({ type: "question", message: tx("machine.othersAsk", { name: old.name }), detail: tx("machine.othersCounts", { folders: part(onMachine(folders)) }), buttons: [tx("machine.onlyMine"), tx("machine.othersToo"), tx("machine.cancel")], defaultId: 0, cancelId: 2 });
       return r.response === 2 ? null : r.response === 1 ? "yes" : "no";
     }]);
-    if (next.mode === "all" && (old.mode !== "all" || wider(old, next))) asks.push([JSON.stringify([old.name, next.network, next.targets, next.folders, next.after]), () => allowAll(place, o.window(), `on “${old.name}”`, reach(next))]);
+    if (next.mode === "all" && (old.mode !== "all" || wider(old, next))) asks.push([JSON.stringify([old.name, next.network, next.targets, next.folders, next.after]), () => allowAll(place, o.window(), tr("machine.onNamed", { name: old.name }), reach(next))]);
     return { asks, save: (got) => { store.update(id, { ...x, ...(more && got.get(more) === "no" ? { others: false } : {}) }); } };
   });
   async function setUp(id: string, net: string) {
-    if (!Object.hasOwn(REACHES, net)) throw new Error("There is no such choice for the network.");
+    if (!Object.hasOwn(REACHES, net)) throw new Error(tr("machine.noChoice"));
     const m = store.get(id), start = await o.driver();
-    const r = await ask({ type: "question", message: `Set up “${m.name}”?`, buttons: ["Set Up", "Cancel"], defaultId: 0, cancelId: 1,
-      detail: `It opens in a window of its own and takes your mouse and keyboard. ${m.installing ? "It starts from the installation disk: install the system there." : "What you change there is the new state for every job."} ${REACHES[net]} Shut the system down when you are done.` });
+    const r = await ask({ type: "question", message: tx("machine.setUpAsk", { name: m.name }), buttons: [tx("machine.setUp"), tx("machine.cancel")], defaultId: 0, cancelId: 1,
+      detail: txShow(joined([tr("machine.opens"), tr(m.installing ? "machine.fromDisk" : "machine.newState"), tr(REACHES[net]!), tr("machine.shutDown")])) });
     if (r.response !== 0) return;
     const now = await store.setUp(id, net as Mode, start);
     open.set(id, now); o.changed();
-    void now.done.finally(() => { if (open.get(id) === now) open.delete(id); o.changed(); }).then(async ({ clean, why, point, told }) => { if (closing) return; if (told.length) { problem = `${told.join(". ")}.`; log = ""; o.changed(); } await after(id, clean, why, point); }).catch((e) => { problem = (e as Error).message; log = ""; o.changed(); });
+    void now.done.finally(() => { if (open.get(id) === now) open.delete(id); o.changed(); }).then(async ({ clean, why, point, told }) => { if (closing) return; if (told.length) { problem = tr("text.fullStop", { told: { join: told.map(part), by: ". " } }); log = ""; o.changed(); } await after(id, clean, why, point); }).catch((e) => { problem = (e as Error).message; log = ""; o.changed(); });
   }
   /** What is left to say or ask after "Set up". `point`: how it was before, null if nothing was touched. */
   async function after(id: string, clean: boolean, why: string, point: number | null) {
     const m = store.get(id);
-    if (!clean && point === null) await ask({ type: "warning", message: `Nothing was changed on “${m.name}”`, detail: `It did not run: ${why}.` });
+    if (!clean && point === null) await ask({ type: "warning", message: tx("machine.nothingChanged", { name: m.name }), detail: tx("machine.didNotRun", { why: part(why) }) });
     else if (!clean) {
       const loss = loses(store.lost(id, point!));
-      const r = await ask({ type: "warning", message: `“${m.name}” was not shut down cleanly`, detail: `${why}. You can go back to how it was on ${day(point!)}, before you set it up. ${loss}`, buttons: ["Go Back", "Keep as It Is"], defaultId: 1, cancelId: 1 });
+      const r = await ask({ type: "warning", message: tx("machine.unclean", { name: m.name }), detail: tx("machine.goBackTo", { why: part(why), date: { when: point! }, loss: part(loss) }), buttons: [tx("machine.goBack"), tx("machine.keep")], defaultId: 1, cancelId: 1 });
       if (r.response === 0) await goBack(id, point!, loss);
     } else if (m.installing) {
-      const r = await ask({ type: "question", message: `Is the system on “${m.name}” installed?`, detail: "Then the installation disk is taken out.", buttons: ["Take It Out", "Not Yet"], defaultId: 0, cancelId: 1 });
+      const r = await ask({ type: "question", message: tx("machine.installedAsk", { name: m.name }), detail: tx("machine.diskOut"), buttons: [tx("machine.takeOut"), tx("machine.notYet")], defaultId: 0, cancelId: 1 });
       if (r.response === 0) store.eject(id);
     }
   }
@@ -103,11 +104,11 @@ export function machineDesk(place: Place, userData: string, o: { driver: () => P
     for (;;) {
       const m = store.get(id), loss = loses(store.lost(id, point));
       if (loss === told) break;
-      const r = await ask({ type: "warning", message: `Go back to ${day(point)}?`, detail: `“${m.name}”: ${loss}`, buttons: ["Go Back", "Cancel"], defaultId: 1, cancelId: 1 });
+      const r = await ask({ type: "warning", message: tx("machine.goBackAsk", { date: { when: point } }), detail: tx("machine.named", { name: m.name, loss: part(loss) }), buttons: [tx("machine.goBack"), tx("machine.cancel")], defaultId: 1, cancelId: 1 });
       if (r.response !== 0) return;
       told = loss;
     }
-    await long("Going back", () => store.restore(id, point));
+    await long(tr("machine.goingBack"), () => store.restore(id, point));
   }
 
   return {
@@ -122,8 +123,8 @@ export function machineDesk(place: Place, userData: string, o: { driver: () => P
     add: async (kind: unknown) => {
       if (kind === "ready") return desktop();
       const iso = kind === "iso";
-      const file = await choose(iso ? { title: "Choose an installation ISO for ARM64", properties: ["openFile"], filters: [{ name: "Installation ISO", extensions: ["iso"] }] } : { title: "Choose a raw or qcow2 disk image", properties: ["openFile"] });
-      if (file) await long("Copying", () => add(basename(file, extname(file)), iso ? { iso: file } : { image: file }));
+      const file = await choose(iso ? { title: tx("machine.chooseIso"), properties: ["openFile"], filters: [{ name: tx("machine.iso"), extensions: ["iso"] }] } : { title: tx("machine.chooseDisk"), properties: ["openFile"] });
+      if (file) await long(tr("machine.copying"), () => add(basename(file, extname(file)), iso ? { iso: file } : { image: file }));
     },
     update: async (id: unknown, changes: any) => {
       // A folder to share is only ever chosen in the dialog of the Mac. The window can remove it or change what may be done with it.
@@ -131,30 +132,30 @@ export function machineDesk(place: Place, userData: string, o: { driver: () => P
       await change(String(id), x);
     },
     share: async (id: unknown) => {
-      const path = await choose({ buttonLabel: "Share", message: "Choose a folder for this machine. It can only add new files there until you choose otherwise.", properties: ["openDirectory", "createDirectory"] });
+      const path = await choose({ buttonLabel: tx("machine.share"), message: tx("machine.shareMessage"), properties: ["openDirectory", "createDirectory"] });
       if (path) await change(String(id), { share: path });
     },
     restore: (id: unknown, at: unknown) => goBack(String(id), Number(at)),
     eject: async (id: unknown) => {
       const m = store.get(String(id));
-      const r = await ask({ type: "warning", message: `Take the installation disk out of “${m.name}”?`, detail: "Do this only once the system is installed. Jobs then start from the machine’s own disk.", buttons: ["Take It Out", "Cancel"], defaultId: 1, cancelId: 1 });
+      const r = await ask({ type: "warning", message: tx("machine.ejectAsk", { name: m.name }), detail: tx("machine.ejectMore"), buttons: [tx("machine.takeOut"), tx("machine.cancel")], defaultId: 1, cancelId: 1 });
       if (r.response === 0) store.eject(m.id);
     },
     attach: async (id: unknown) => {
-      const m = store.get(String(id)), file = await choose({ title: "Choose an installation ISO for ARM64", properties: ["openFile"], filters: [{ name: "Installation ISO", extensions: ["iso"] }] });
-      if (file) await long("Copying", () => store.attach(m.id, file));
+      const m = store.get(String(id)), file = await choose({ title: tx("machine.chooseIso"), properties: ["openFile"], filters: [{ name: tx("machine.iso"), extensions: ["iso"] }] });
+      if (file) await long(tr("machine.copying"), () => store.attach(m.id, file));
     },
     /** Shows the folder of a machine that cannot be read, what lies unused in a machine's folder, or new files that did not get to a folder of the person. */
     reveal: async (id: unknown) => {
       const left = store.left().find((s) => s.id === id)?.path, path = store.damaged().find((p) => basename(p) === id) ?? store.spare().find((s) => s.id === id)?.path ?? left;
       // Not everything in there has been looked at. Before the person can open it, it all counts as downloaded.
-      if (left) await quarantineAll(left).catch(() => { throw new Error("These files could not be marked as downloaded, so HangarDive does not show them. Choose the folder again, or try again later."); });
+      if (left) await quarantineAll(left).catch(() => { throw new Error(tr("machine.unmarked")); });
       if (path) shell.showItemInFolder(path);
     },
     log: () => openLog(log),
     remove: async (id: unknown) => {
       const m = store.get(String(id));
-      const r = await ask({ type: "question", message: `Move “${m.name}” to the Trash?`, detail: "Its disk and restore points go with it. The space is free once you empty the Trash.", buttons: ["Move to Trash", "Cancel"], defaultId: 1, cancelId: 1 });
+      const r = await ask({ type: "question", message: tx("machine.trashAsk", { name: m.name }), detail: tx("machine.trashMore"), buttons: [tx("machine.trash"), tx("machine.cancel")], defaultId: 1, cancelId: 1 });
       if (r.response === 0) await store.remove(m.id);
     },
     /** What Quit has to wait for: open windows, and whatever is being copied, saved or prepared. */

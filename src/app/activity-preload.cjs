@@ -1,2 +1,3 @@
 const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("activity", { first: () => ipcRenderer.invoke("activity:first"), get: (query) => ipcRenderer.invoke("activity:get", query), save: (job) => ipcRenderer.invoke("activity:save", job), onChanged: (f) => ipcRenderer.on("activity:changed", (_, now) => f(now === true)), onJob: (f) => ipcRenderer.on("activity:job", (_, id) => f(id)) });
+contextBridge.exposeInMainWorld("texts", { language: () => ipcRenderer.sendSync("text:language"), phrase: (s) => ipcRenderer.sendSync("text:phrase", s), onLanguage: (f) => ipcRenderer.on("text:language", (_, l) => f(l)) });

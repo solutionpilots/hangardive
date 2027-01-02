@@ -4,6 +4,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
+import { tr } from "../text/index.ts";
 
 export type Program = { id: string; name: string; state: "missing" | "none" | "connected" | "plain" | "other" };
 /** `key`: what the entry holds, by which the app knows this program again. */
@@ -46,20 +47,20 @@ export const goesBy = (id: string, name: string) => Object.hasOwn(KNOWN, id) && 
 export const programs = async (command: string, ours: (id: string, key: string) => boolean): Promise<Program[]> => (await Promise.all(Object.keys(KNOWN).map((id) => look(id, command)))).map(({ id, name, state, key }) => ({ id, name, state: state === "connected" && !ours(id, key ?? "") ? "plain" : state }));
 /** `key`: goes into the entry of the program, a new one with each press of the button. */
 export async function connect(id: string, command: string, on: boolean, key = ""): Promise<void> {
-  if (!Object.hasOwn(KNOWN, id)) throw new Error("There is no such program.");
-  const k = KNOWN[id], now = await look(id, command); if (!now.file) throw new Error(`${k.name} was not found on this Mac.`);
+  if (!Object.hasOwn(KNOWN, id)) throw new Error(tr("programs.none"));
+  const k = KNOWN[id], now = await look(id, command); if (!now.file) throw new Error(tr("programs.notFound", { name: k.name }));
   // From the disk image, or where macOS runs a freshly loaded app, the path is gone after the next start.
-  if (on && /^\/Volumes\/|\/AppTranslocation\//.test(command)) throw new Error("Move HangarDive to the Applications folder first, then open it from there.");
+  if (on && /^\/Volumes\/|\/AppTranslocation\//.test(command)) throw new Error(tr("programs.move"));
   if (on ? now.state === "connected" && now.key === (key || undefined) : now.state === "none") return;
   const ours = !!now.at?.endsWith("/scripts/hangardive-mcp"), last = (r: { out: string }) => r.out.trim().split("\n").at(-1)!.slice(0, 200);
   if (on && now.state !== "none") {
     // Somebody's own entry of the same name is not ours to replace. One of another copy goes only once writing is known to work.
-    if (now.state === "other" && !ours) throw new Error(`${k.name} has an entry “hangardive” of its own. Remove that first.`);
+    if (now.state === "other" && !ours) throw new Error(tr("programs.ownEntry", { name: k.name }));
     const name = `hangardive-${randomBytes(6).toString("hex")}`, probe = await run(now.file, k.add(command, name, key)); if (probe.ok) await run(now.file, k.remove(name));
-    if (!probe.ok) throw new Error(`${k.name} did not accept the change: ${last(probe)}`);
+    if (!probe.ok) throw new Error(tr("programs.refusedWhy", { name: k.name, why: last(probe) }));
   }
   if (now.state !== "none") await run(now.file, k.remove());
   const r = on ? await run(now.file, k.add(command, undefined, key)) : null; if (r && !r.ok && now.at) await run(now.file, k.add(now.at, undefined, now.key));      // back to what it was
   const then = (await look(id, command)).state;
-  if (then !== (on ? "connected" : "none")) throw new Error(`${k.name} did not accept the change${r && !r.ok ? `: ${last(r)}` : "."}`);
+  if (then !== (on ? "connected" : "none")) throw new Error(r && !r.ok ? tr("programs.refusedWhy", { name: k.name, why: last(r) }) : tr("programs.refused", { name: k.name }));
 }

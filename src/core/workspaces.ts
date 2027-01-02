@@ -6,6 +6,7 @@ import { decidesOnly, type Provider, type Role } from "./models.ts";
 import { readReach, widens, type Reach } from "./reach.ts";
 import { readReceiver } from "./receivers.ts";
 import type { Mode } from "./rules.ts";
+import { tr } from "../text/index.ts";
 
 /** How a job may use a login: after asking the person, or without them, unless the job asks about everything. A login that is not listed is switched off. */
 export type Use = "ask" | "alone";
@@ -13,24 +14,24 @@ export type Use = "ask" | "alone";
 export type Grant = { id: string; agreed: string; reach: Reach; folders?: Folder[] };
 /** `instructions`: what every job here is told first. It gives no rights. `stay`: sign-ins are kept for the next job. `remember`: the agent accepts when a website offers to stay signed in. `hide`: the models get no bank and card numbers that stand in the text of a page. `newSites`: jobs ask before text goes to a website that is not in `receivers`. `folders`: those of the Mac that jobs may use. `models`: other ones than the general choice; one that is missing has to be chosen before a job starts here. */
 export type Workspace = { id: string; name: string; browser: Reach; mode: Mode; words: string[]; instructions: string; logins: Record<string, Use>; stay: boolean; remember: boolean; hide: boolean; newSites: boolean; receivers: string[]; folders: Folder[]; models: { acts: Role; checks: Role } | null; others: Grant[] };
-export const MOST_SPACES = 50, LONGEST = 2000, FOLDERS = "folders that jobs may use";
+export const MOST_SPACES = 50, LONGEST = 2000, FOLDERS = tr("workspace.folders");
 
 export const readName = (x: unknown): string => {
   const t = typeof x === "string" ? x.normalize("NFKC").trim() : "";
-  if (!t || t.length > 60 || /[\p{Cc}\p{Cf}]/u.test(t)) throw new Error("Enter a name with at most 60 characters.");
+  if (!t || t.length > 60 || /[\p{Cc}\p{Cf}]/u.test(t)) throw new Error(tr("workspace.name"));
   // These name the place itself, for the person and for other programs.
-  if (/^(browser|default)$/i.test(t)) throw new Error("This name is taken. Choose another one.");
+  if (/^(browser|default)$/i.test(t)) throw new Error(tr("workspace.taken"));
   return t;
 };
 export const readInstructions = (x: unknown): string => {
   const t = (typeof x === "string" ? x : "").replace(/[^\P{Cc}\n\t]|\p{Cf}/gu, "").trim();
-  if (t.length > LONGEST) throw new Error(`The instructions can have at most ${LONGEST.toLocaleString("en")} characters.`);
+  if (t.length > LONGEST) throw new Error(tr("workspace.instructions", { n: { count: LONGEST } }));
   return t;
 };
 const role = (r: any): Role => (typeof r?.provider === "string" && typeof r.model === "string" ? { provider: r.provider, model: r.model } : null);
 /** The question before text goes to a new website, from the file. Damage switches it on and makes the list shorter. Files from before it was there have neither, and one without the other is damage. */
 export function readNewSites(x: any, lose: (what: string) => void): Pick<Workspace, "newSites" | "receivers"> {
-  const none = x?.newSites === undefined && x?.receivers === undefined, said = (v: unknown, good: boolean) => { if (!none && !good) lose("which websites may receive text"); };
+  const none = x?.newSites === undefined && x?.receivers === undefined, said = (v: unknown, good: boolean) => { if (!none && !good) lose(tr("workspace.receivers")); };
   said(x?.newSites, typeof x?.newSites === "boolean"); said(x?.receivers, Array.isArray(x?.receivers));
   return { newSites: !none && (x.newSites !== false || x.receivers === undefined), receivers: [...new Set<string>((Array.isArray(x?.receivers) ? x.receivers : []).flatMap((s: unknown) => { try { return [readReceiver(s)]; } catch { said(s ?? null, false); return []; } }))] };
 }
@@ -45,8 +46,8 @@ export function readWorkspace(x: any, lose: (what: string) => void = () => {}): 
     models: x.models === null ? null : { acts: role(x.models?.acts), checks: role(x.models?.checks) },
     others: (Array.isArray(x.others) ? x.others : []).filter((g: any) => typeof g?.id === "string" && typeof g.agreed === "string").map((g: any) => ({ id: g.id, agreed: g.agreed, reach: readReach(g.reach), ...(g.folders === undefined ? {} : { folders: readFolders(g.folders, () => {}) }) })),
   };
-  if (w.models && [[x.models?.acts, w.models.acts], [x.models?.checks, w.models.checks]].some(([was, is]) => was !== null && !is)) lose("the models of a workspace");
-  if (typeof x.stay !== "boolean") lose("whether sign-ins are kept");
+  if (w.models && [[x.models?.acts, w.models.acts], [x.models?.checks, w.models.checks]].some(([was, is]) => was !== null && !is)) lose(tr("workspace.models"));
+  if (typeof x.stay !== "boolean") lose(tr("workspace.signIns"));
   return w;
 }
 /** A model that is gone or cannot do its part becomes empty, never another one. */

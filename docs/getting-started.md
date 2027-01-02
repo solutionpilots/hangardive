@@ -22,6 +22,8 @@ npm install
 scripts/make-app.sh          # builds /Applications/HangarDive.app
 ```
 
+The app is in English and German. It follows the language of your Mac, German for any German one and English otherwise. To choose yourself, open **Settings** and use **Language** at the bottom of the list on the left.
+
 ## 2. Set up the browser machine
 
 Open HangarDive and press **Set Up**. It downloads Debian and Chromium, about 350 MB, and builds the machine for the browser. That takes a minute or two.

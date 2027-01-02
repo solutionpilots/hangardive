@@ -3,6 +3,7 @@
 import type { Attached } from "../core/files.ts";
 import { jobFor, type From } from "../core/templates.ts";
 import type { Caller } from "./bridge.ts";
+import { tr } from "../text/index.ts";
 
 /** They start one after the other, in this order. `problem`: this one could not start and lets the others pass. `to`: the address of a connected computer, as it was when the person wrote the job. */
 export type Waiting = { id: string; what: string; agreed: string; machine?: string; to?: string; space: string; on: string; problem: string; tpl?: From; files?: Attached[] };
@@ -25,7 +26,7 @@ export class Queue {
   private met = new Set<string>(); private numbered = 0;
 
   add(w: Omit<Waiting, "id" | "problem">) {
-    if (this.list.length >= MOST) throw new Error(`There are ${MOST} jobs waiting already.`);
+    if (this.list.length >= MOST) throw new Error(tr("queue.full", { n: MOST }));
     this.list = [...this.list, { ...w, id: `next ${++this.numbered}`, problem: "" }];
   }
   /** Takes a job out, also one that is just about to start: it then does not. */

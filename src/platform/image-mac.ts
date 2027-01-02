@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statfsSync, s
 import { join } from "node:path";
 import { alive, inUse } from "./owner.ts";
 import { scriptEnv, type Place } from "./place.ts";
+import { part, tr } from "../text/index.ts";
 
 const FILES = ["user-data", "report.py", "executor.py", "net.py", "fixture.html", "start.html"];
 /** The same sum as in scripts/make-image.sh. */
@@ -39,24 +40,25 @@ export async function renewImage(p: Place): Promise<void> {
 export type Progress = { step: string; part: number | null; more: string };
 export type Tell = (now: Progress) => void;
 /** What the script prints, and the step for the person. */
-const IMAGE: Record<string, string> = { "Downloading Debian": "Step 1 of 3: Downloading Debian", "Checking the download": "Step 2 of 3: Checking and unpacking", "Preparing the disk": "Step 2 of 3: Checking and unpacking", "Installing the browser": "Step 3 of 3: Installing the browser",
-  "Preparing the disk again": "The first try did not work. Second try, step 2 of 3: Unpacking", "Installing the browser again": "Second try, step 3 of 3: Installing the browser" };
-const DESKTOP: Record<string, string> = { "Downloading Debian": "Step 1 of 4: Downloading Debian", "Checking the download": "Step 2 of 4: Checking and unpacking", "Preparing the disk": "Step 2 of 4: Checking and unpacking", "Installing Xfce and applications": "Step 3 of 4: Installing the desktop and its programs", "Saving the desktop": "Step 4 of 4: Saving the desktop",
-  "Preparing the disk again": "The first try did not work. Second try, step 2 of 4: Unpacking", "Installing Xfce and applications again": "Second try, step 3 of 4: Installing the desktop and its programs" };
+const step = (n: number, all: number, what: string, again = "") => tr(again ? "image.second" : "image.step", { step: String(n), all: String(all), what: part(tr(what)) });
+const IMAGE: Record<string, string> = { "Downloading Debian": step(1, 3, "image.download"), "Checking the download": step(2, 3, "image.unpack"), "Preparing the disk": step(2, 3, "image.unpack"), "Installing the browser": step(3, 3, "image.browser"),
+  "Preparing the disk again": step(2, 3, "image.unpackAgain", "again"), "Installing the browser again": step(3, 3, "image.browser", "again") };
+const DESKTOP: Record<string, string> = { "Downloading Debian": step(1, 4, "image.download"), "Checking the download": step(2, 4, "image.unpack"), "Preparing the disk": step(2, 4, "image.unpack"), "Installing Xfce and applications": step(3, 4, "image.desktop"), "Saving the desktop": step(4, 4, "image.saving"),
+  "Preparing the disk again": step(2, 4, "image.unpackAgain", "again"), "Installing Xfce and applications again": step(3, 4, "image.desktop", "again") };
 /** The last percentage curl printed. */
 export function loaded(out: string): number | null { const all = [...out.matchAll(/(\d{1,3}(?:\.\d)?)%/g)], n = Number(all.at(-1)?.[1]); return all.length && n <= 100 ? n / 100 : null; }
 /** How far the package manager in the VM is, from its log. Each package is loaded, unpacked and set up. A first small round only brings the system up to date. */
 export function installed(log: string): { part: number; more: string } | null {
-  if (/^(HANGARDIVE-PROVISIONED-OK|DESKTOP-READY)/m.test(log)) return { part: 1, more: "Installed, the virtual machine is shutting down" };
+  if (/^(HANGARDIVE-PROVISIONED-OK|DESKTOP-READY)/m.test(log)) return { part: 1, more: tr("image.finished") };
   const rounds = [...log.matchAll(/^(\d+) upgraded, (\d+) newly installed/gm)], last = rounds.at(-1); if (!last) return null;
   const all = Number(last[1]) + Number(last[2]), rest = log.slice(last.index), count = (r: RegExp) => Math.min(all, rest.match(r)?.length ?? 0); if (all < 20) return null;
   const got = count(/^Get:\d+ /gm), out = count(/^Unpacking /gm), set = count(/^Setting up /gm);
-  return { part: (got + out + set) / (3 * all), more: set ? `${set} of ${all} packages set up` : out ? `${out} of ${all} packages unpacked` : `${got} of ${all} packages loaded` };
+  return { part: (got + out + set) / (3 * all), more: set ? tr("image.setUpPackages", { done: set, all }) : out ? tr("image.unpacked", { done: out, all }) : tr("image.loaded", { done: got, all }) };
 }
 /** From how fast it went so far. Nothing while that says little. */
 export function left(part: number, ms: number): string {
   if (ms < 5000 || part < 0.02 || part >= 1) return "";
-  const min = Math.ceil(ms / part * (1 - part) / 60000); return min <= 1 ? "less than a minute left" : `about ${min} minutes left`;
+  const min = Math.ceil(ms / part * (1 - part) / 60000); return min <= 1 ? tr("image.underMinute") : tr("image.minutes", { n: min });
 }
 /** What is being built right now. The browser's machine and the desktop do not wait for each other. */
 const building = new Map<string, ChildProcess>();
@@ -72,7 +74,7 @@ const failedLog = (p: Place, name: string) => { const log = join(p.work, name); 
 export function buildImage(p: Place, tell: Tell): Promise<void> {
   begin(p, "scripts/make-image.sh", "setup-failed.log");
   // Measured: up to 2.7 GB at the first setup, 2.1 GB afterwards. A later one keeps the old image until the new one works.
-  return build(p, "scripts/make-image.sh", 8e9, "The VM needs 8 GB of free space while it is set up, and about 3 GB afterwards.", tell, IMAGE, () => join(p.work, "setup/console.log")).finally(() => finishImage(p));
+  return build(p, "scripts/make-image.sh", 8e9, tr("image.vmSpace"), tell, IMAGE, () => join(p.work, "setup/console.log")).finally(() => finishImage(p));
 }
 /** What the VM wrote during the last setup of the browser, if that failed, else "". */
 export const setupLog = (p: Place) => failedLog(p, "setup-failed.log");
@@ -106,11 +108,11 @@ export function sweepBuilds(p: Place): boolean {
 export function buildDesktop(p: Place, tell: Tell): Promise<void> {
   begin(p, "scripts/make-desktop.sh", "desktop-failed.log");
   const newest = () => readdirSync(p.work).filter((n) => /^tmp-desktop\.\w{6}$/.test(n)).map((n) => join(p.work, n, "console.log")).sort((a, b) => at(b) - at(a))[0] ?? "";
-  return build(p, "scripts/make-desktop.sh", 12e9, "The Linux desktop needs 12 GB of free space while it is built.", tell, DESKTOP, newest);
+  return build(p, "scripts/make-desktop.sh", 12e9, tr("image.desktopSpace"), tell, DESKTOP, newest);
 }
 function build(p: Place, script: string, room: number, tooFull: string, tell: Tell, steps: Record<string, string>, log: () => string): Promise<void> {
-  if (building.has(script)) return Promise.reject(new Error("The VM is already being set up."));
-  if (!existsSync(join(p.root, script))) return Promise.reject(new Error("This version cannot build it yet."));
+  if (building.has(script)) return Promise.reject(new Error(tr("image.already")));
+  if (!existsSync(join(p.root, script))) return Promise.reject(new Error(tr("image.cannot")));
   mkdirSync(p.work, { recursive: true });
   const disk = statfsSync(p.work);
   if (disk.bavail * disk.bsize < room) return Promise.reject(new Error(tooFull));
@@ -119,7 +121,7 @@ function build(p: Place, script: string, room: number, tooFull: string, tell: Te
     let part: number | null = null, more = "";
     if (step.startsWith("Downloading")) { part = loaded(out); if (part !== null) more = [`${Math.floor(part * 100)} %`, left(part, Date.now() - since)].filter(Boolean).join(", "); }
     // Only the log of this build: one from a try before is older.
-    else if (step.startsWith("Installing")) try { const file = log(); if (file && at(file) >= began) { const i = installed(readFileSync(file, "utf8")); if (i) ({ part, more } = i); else more = "Starting the virtual machine and looking for updates"; } } catch { /* not there yet */ }
+    else if (step.startsWith("Installing")) try { const file = log(); if (file && at(file) >= began) { const i = installed(readFileSync(file, "utf8")); if (i) ({ part, more } = i); else more = tr("image.starting"); } } catch { /* not there yet */ }
     const now = { step: steps[step], part, more }, text = JSON.stringify(now); if (text !== shown) { shown = text; tell(now); }
   };
   look();
@@ -136,8 +138,8 @@ function build(p: Place, script: string, room: number, tooFull: string, tell: Te
       clearInterval(timer);
       building.delete(script);
       if (code === 0) resolve();
-      else if (code === null || code === 130) reject(new Error("The setup was stopped."));
-      else reject(new Error(`The setup failed: ${out.split(/[\r\n]+/).map((l) => l.trim()).filter((l) => l && !/^[#=O\- ]*(\d{1,3}\.\d%)?$/.test(l)).at(-1)?.slice(0, 200) || "no reason given"}`));
+      else if (code === null || code === 130) reject(new Error(tr("image.stopped")));
+      else reject(new Error(tr("image.failed", { why: out.split(/[\r\n]+/).map((l) => l.trim()).filter((l) => l && !/^[#=O\- ]*(\d{1,3}\.\d%)?$/.test(l)).at(-1)?.slice(0, 200) || part(tr("image.noReason")) })));
     });
   });
 }

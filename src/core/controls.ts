@@ -1,6 +1,7 @@
 // What a machine says about the controls on its screen. guest/controls.py asks the programs there, if the person wants that.
 // It comes from inside the machine, so it can be wrong or made up. The acting model gets it beside the picture, as information. To the person it can only add a question: nothing here takes one away, and the model that checks steps never sees it.
 import { phrases, plain, type Box, type Seen, type Step } from "./screen.ts";
+import { part, tr } from "../text/index.ts";
 
 export type Control = Box & { kind: string; name: string; states: string[] };
 /** `focus`: where the keyboard goes. `more`: these are not all. */
@@ -44,7 +45,7 @@ export function tellControls(c: Controls | null, seen: Seen): string {
 }
 
 const PRESSES = /^(toggle |radio )?button$|^check box$|^switch$|^link$/;
-const called = (c: Control) => (c.name ? `“${c.name}” (${c.kind})` : `${/^[aeiou]/.test(c.kind) ? "an" : "a"} ${c.kind} without a name`);
+const called = (c: Control) => (c.name ? tr("controls.named", { name: c.name, kind: c.kind }) : tr(/^[aeiou]/.test(c.kind) ? "controls.an" : "controls.a", { kind: c.kind }));
 const far = (b: Box, [x, y]: [number, number]) => Math.max(b.x - x, x - b.x - b.w, b.y - y, y - b.y - b.h, 0);
 /** The text that a step sends to whatever has the keyboard: "" for Enter, a space and a paste, null if it is no such step. */
 export function keyed({ act, keys = "", events }: Step): string | null {
@@ -59,7 +60,7 @@ export function elsewhere(k: Keyboard | null, clicked: [number, number] | undefi
   const f = k?.focus; if (!k || !f) return "";
   // A place that is off by a line, as LibreOffice sometimes says, is no other field.
   // Down and Enter in the list that hangs from a field choose from it.
-  if (clicked && k.at && !k.same && far(f, clicked) > 40 && !(!text.trim() && /item$/.test(f.kind))) return `The keyboard may be somewhere else: the agent clicked into ${called(k.at)}, and the machine says it is in ${called(f)}`;
-  if (PRESSES.test(f.kind) && (text.trim() || typed)) return `The keyboard may be somewhere else: the agent ${text.trim() ? "types" : "has typed"} text, and the machine says it is on ${called(f)}`;
+  if (clicked && k.at && !k.same && far(f, clicked) > 40 && !(!text.trim() && /item$/.test(f.kind))) return tr("controls.clickedInto", { there: part(called(k.at)), here: part(called(f)) });
+  if (PRESSES.test(f.kind) && (text.trim() || typed)) return tr(text.trim() ? "controls.types" : "controls.typed", { here: part(called(f)) });
   return "";
 }

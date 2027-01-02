@@ -8,6 +8,7 @@ import { ANSWER, answered, type Machine, type MachineOptions, type Picture } fro
 import { answer, Gate } from "../core/reach.ts";
 import { inUse } from "./owner.ts";
 import type { Place } from "./place.ts";
+import { tr, txShow } from "../text/index.ts";
 
 // A helper runs from a folder of its own, so its process names that folder.
 const running = new Set<string>();
@@ -26,6 +27,8 @@ export function sweepHelpers(): boolean {
   return left;
 }
 
+/** What the helper says itself, in the window where a system is set up: handed to it in the chosen language. */
+export const helperTexts = () => Object.fromEntries([tr("main.quit"), tr("helper.keyboard"), tr("helper.macLayout"), tr("helper.asTheyAre"), tr("helper.shutDownAsk"), tr("helper.unsaved"), tr("helper.turnOff"), tr("helper.keepRunning")].map((s) => [s, txShow(s)]));
 export function startMachine(place: Place, o: MachineOptions, limit = ANSWER): Machine {
   const args = ["--machine", "--disk", o.disk, "--cpus", String(o.cpus), "--memory-mb", String(o.memoryMb),
     "--width", String(o.width), "--height", String(o.height)];
@@ -52,14 +55,14 @@ export function startMachine(place: Place, o: MachineOptions, limit = ANSWER): M
   let bytes: Buffer = Buffer.alloc(0);
   let line: Duplex | undefined, timeout: NodeJS.Timeout | undefined;
 
-  const child = spawn(helper, args, { stdio: ["ignore", "ignore", "pipe", "pipe", net ? "pipe" : "ignore"] });
+  const child = spawn(helper, args, { stdio: ["ignore", "ignore", "pipe", "pipe", net ? "pipe" : "ignore"], ...(o.interactive ? { env: { ...process.env, HD_TEXTS: JSON.stringify(helperTexts()) } } : {}) });
   running.add(dir);
   // Before anything else that can fail: whoever starts a machine holds its disk until the helper has ended, so the end must be heard.
   child.on("error", (e) => { why = e.message; });
   child.once("close", () => {
     clearTimeout(timeout); running.delete(dir);
     try { rmSync(dir, { recursive: true, force: true }); } catch { /* the sweep tries again */ }
-    why ||= stderr.trim().split("\n").at(-1) || "The VM stopped.";
+    why ||= stderr.trim().split("\n").at(-1) || tr("vm.stopped");
     started.resolve();
     for (const request of pending.values()) request.reject(new Error(why));
     pending.clear();
@@ -82,7 +85,7 @@ export function startMachine(place: Place, o: MachineOptions, limit = ANSWER): M
       return;
     }
     if (packet[0] === 67) { const line = packet.toString("utf8", 1), n = /^\d{1,10} /.exec(line)?.[0]; if (n) said.get(Number(n))?.(line.slice(n.length)); return; }
-    if (packet[0] !== 74) throw new Error("Unknown message from the VM.");
+    if (packet[0] !== 74) throw new Error(tr("vm.unknown"));
     const msg = JSON.parse(packet.toString("utf8", 1));
     if (msg.event === "started") { clearTimeout(timeout); started.resolve(); }
     if (msg.event === "ended") why = msg.why;
@@ -107,7 +110,7 @@ export function startMachine(place: Place, o: MachineOptions, limit = ANSWER): M
         bytes = bytes.length ? Buffer.concat([bytes, chunk]) : chunk;
         while (bytes.length >= 4) {
           const length = bytes.readUInt32BE(0);
-          if (!length || length > 64 * 1024 * 1024) throw new Error("Invalid message size from the VM.");
+          if (!length || length > 64 * 1024 * 1024) throw new Error(tr("vm.badSize"));
           if (bytes.length < 4 + length) return;
           receive(bytes.subarray(4, 4 + length));
           bytes = bytes.subarray(4 + length);
@@ -117,14 +120,14 @@ export function startMachine(place: Place, o: MachineOptions, limit = ANSWER): M
     line.on("error", end);
     child.stderr!.on("data", (chunk: Buffer) => { stderr = (stderr + chunk).slice(-2000); });
     timeout = setTimeout(() => {
-      why = "The VM did not start within 30 seconds.";
+      why = tr("vm.noStart");
       end();
     }, 30000);
   } catch (e) { why = (e as Error).message; child.kill("SIGKILL"); }     // it ends, and `gone` says so
 
   function packed(request: object): Buffer {
     const body = Buffer.from(JSON.stringify(request));
-    if (body.length + 1 > 1024 * 1024) throw new Error("Request too large.");
+    if (body.length + 1 > 1024 * 1024) throw new Error(tr("vm.tooLarge"));
     const packet = Buffer.allocUnsafe(body.length + 5);
     packet.writeUInt32BE(body.length + 1);
     packet[4] = 74;
@@ -133,13 +136,13 @@ export function startMachine(place: Place, o: MachineOptions, limit = ANSWER): M
   }
   async function ask(command: string, data: object = {}) {
     await started.promise;
-    if (why || !line || line.destroyed) throw new Error(why || "The VM stopped.");
+    if (why || !line || line.destroyed) throw new Error(why || tr("vm.stopped"));
     const n = ++id;
     const packet = packed({ id: n, do: command, ...data });
     const result = Promise.withResolvers<Picture | undefined>();
     pending.set(n, result);
     line!.write(packet);
-    return command === "frame" ? answered(result.promise, "The machine sent no picture for half a minute.", limit + ((data as { waitMs?: number }).waitMs ?? 0)).finally(() => pending.delete(n)) : result.promise;
+    return command === "frame" ? answered(result.promise, tr("vm.noPicture"), limit + ((data as { waitMs?: number }).waitMs ?? 0)).finally(() => pending.delete(n)) : result.promise;
   }
 
   return {
@@ -159,7 +162,7 @@ export function startMachine(place: Place, o: MachineOptions, limit = ANSWER): M
       if (why === "shutdown") return;
       let timer: NodeJS.Timeout;
       const deadline = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("The VM did not shut down within 60 seconds.")), 60000);
+        timer = setTimeout(() => reject(new Error(tr("vm.noShutdown"))), 60000);
       });
       try {
         await Promise.race([ask("shutdown"), deadline]);

@@ -5,11 +5,12 @@ import { chmod, link, open, rename, rm, type FileHandle } from "node:fs/promises
 import { basename, dirname, join } from "node:path";
 import { full, safeName, type Keep } from "../core/files.ts";
 import type { Crypt } from "./history.ts";
+import { tr } from "../text/index.ts";
 
 const DAYS = 30;
 /** So much of the disk stays free: for files that nobody asked for, and for those that go on into a folder the person set up for them. */
 const FREE = 5e9, LEAST = 1e9;
-const GONE = "This file is no longer kept.", DAMAGED = "The kept copy of this file is damaged.", UNMARKED = "The file could not be marked as downloaded, so it was not saved. Choose another folder.";
+const GONE = tr("file.noLonger"), DAMAGED = tr("file.damaged"), UNMARKED = tr("file.unmarked");
 const held = (id: string) => /^[\w-]+$/.test(id);
 /** The ids the app gives its files. Only what has such a name in its folder is the app's to remove by itself. */
 const OWN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -26,7 +27,7 @@ export function fileStore(dir: string, crypt: Crypt, mark: (path: string) => Pro
   const ended = new Set<string>(), saving = new Map<string, Promise<unknown>>();        // deleted files, and files that are being saved
   const fresh = new Set<string>();                        // written since the start and in no list of jobs yet
   let writing = 0;                                        // bytes on their way to the disk, of all writers together
-  const path = (id: string) => { if (!held(id)) throw new Error("this is not a file of a job"); return join(dir, id); };
+  const path = (id: string) => { if (!held(id)) throw new Error(tr("file.notOfJob")); return join(dir, id); };
   const make = () => mkdirSync(dir, { recursive: true, mode: 0o700 });
   const age = (p: string) => Date.now() - statSync(p).mtimeMs;
   const place = (n: number, last: boolean) => Buffer.from(`${n}:${last ? 1 : 0}`);
@@ -41,7 +42,7 @@ export function fileStore(dir: string, crypt: Crypt, mark: (path: string) => Pro
   const forget = (at: string) => note((n) => { n.half = n.half.filter((h) => h.path !== at); });
 
   const room = async (size: number, least = FREE) => {
-    if (!(await crypt.ready())) return "the Keychain is not available";
+    if (!(await crypt.ready())) return tr("file.noKeychain");
     make();
     return free() - size < least ? full(least) : "";
   };
@@ -109,7 +110,7 @@ export function fileStore(dir: string, crypt: Crypt, mark: (path: string) => Pro
       await chmod(to, 0o644).catch(() => {});
       return as;
     }
-    throw new Error("There are too many files of this name in the folder.");
+    throw new Error(tr("file.tooManyNamed"));
   }
   /** A new file in a folder of the person: it has its name only once it is whole and marked. `fill` writes what is in it, `still` throws if it must not get there any more. */
   async function adding(folder: string, name: string, fill: (out: FileHandle) => Promise<unknown>, still: () => unknown): Promise<string> {

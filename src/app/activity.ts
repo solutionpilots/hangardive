@@ -4,6 +4,7 @@ import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSyn
 import { basename, join } from "node:path";
 import type { Entry, Kind } from "../core/log.ts";
 import { masked, type Crypt, type Listed } from "./history.ts";
+import { joined, part, tr, txShow } from "../text/index.ts";
 
 /** "denied": the person has not allowed it. "failed": it did not work for another reason, such as another job that runs. */
 export type How = "done" | "denied" | "failed";
@@ -40,12 +41,12 @@ export function activityFile(dir: string, crypt: Crypt, tell: () => void = () =>
     if (!dirty) return; dirty = false; writing = true;
     try {
       if (block) putAside(); trim();
-      if (!(await crypt.ready())) throw new Error("the Keychain is not available.");
+      if (!(await crypt.ready())) throw new Error(tr("activity.keychain"));
       const sealed = await crypt.seal(JSON.stringify(masked({ lines, lost, lostAt, took: back.map((p) => basename(p)) })));
       writeFileSync(`${file}.new`, sealed, { mode: 0o600 }); renameSync(`${file}.new`, file);      // in one step: a failure leaves the old file whole
       while (back.length) { rmSync(back[0]!, { force: true }); back.shift(); }
       trouble = "";
-    } catch (e) { dirty = true; trouble = (e as Error).message || "it is not known why."; } finally { writing = false; }
+    } catch (e) { dirty = true; trouble = (e as Error).message || tr("activity.unknownWhy"); } finally { writing = false; }
   }
   const inLine = <T>(f: () => Promise<T>) => { const p = chain.then(f); chain = p.catch(() => {}); return p; };
   /** What waits is written now. */
@@ -87,17 +88,21 @@ export type Row = { at: number; until?: number; what: Kind | "program" | "gone" 
 /** The lines of one job, the oldest first. Of a job from before there was a log only its words are left: its lines have the time of the job, and say so. */
 export function rowsOf(j: Listed): Row[] {
   const own = (e: Pick<Entry, "at" | "text"> & { what: Row["what"]; by?: string }): Row => ({ ...e, job: j.id, title: j.title }), start = j.times?.started ?? 0;
-  if (j.log) return [...(j.lost ? [own({ at: j.log[0]?.at ?? start, what: "gap", text: `${j.lost} earlier ${j.lost === 1 ? "line is" : "lines are"} missing: this job had more than the app keeps` })] : []), ...j.log.map(own)];
-  return [own({ at: start, what: "gap", text: "This job is from a version without a log. There are no times for its steps, and approvals, sites and logins are missing" }), own({ at: start, what: "instruction", text: j.title }),
+  if (j.log) return [...(j.lost ? [own({ at: j.log[0]?.at ?? start, what: "gap", text: tr("activity.lost", { n: j.lost }) })] : []), ...j.log.map(own)];
+  return [own({ at: start, what: "gap", text: tr("activity.noLog") }), own({ at: start, what: "instruction", text: j.title }),
     ...j.steps.map((s) => own({ at: start, what: s.kind === "person" ? "instruction" : s.kind, text: s.text })), ...(j.answer ? [own({ at: j.times?.answered ?? start, what: "answer", text: j.answer })] : [])];
 }
-const HOW: Record<How, string> = { done: "carried out", denied: "not allowed", failed: "not carried out, for another reason" };
+const HOW: Record<How, string> = { done: "activity.done", denied: "activity.denied", failed: "activity.failed" };
+function callSaid(l: Call) {
+  const call = tr(l.connected ? "activity.callConnected" : "activity.callNamed", { program: l.program, tool: l.tool, how: part(tr(HOW[l.how])) });
+  return l.n ? tr("activity.times", { call: part(call), n: l.n }) : call;
+}
 function others({ lines, lost, lostAt, unread, trouble }: ReturnType<ActivityFile["view"]>, now: number): Row[] {
   const own = (at: number, what: Row["what"], text: string, until?: number): Row => ({ at, what, job: "", title: "", text, ...(until ? { until } : {}) });
-  return [...(lost ? [own(lostAt, "gap", `${lost} earlier ${lost === 1 ? "line" : "lines"} about other programs and deleted jobs are missing: there were more than the app keeps`)] : []),
-    ...lines.map((l) => (l.kind === "gone" ? own(l.at, "gone", `${l.why === "deleted" ? "A job was deleted, with its log" : "A job and its log are gone, as only the last 30 jobs are kept"}. ${l.by ? `“${l.by}”` : l.scheduled ? "A schedule" : "You"} had started it`)
-      : own(l.at, "program", `“${l.program}”, ${l.connected ? "a connected program" : "which only gives itself this name"}: ${l.tool} ${HOW[l.how]}${l.n ? `, ${l.n} times` : ""}`, l.until))),
-    ...(unread ? [own(now, "gap", "Some earlier lines about other programs could not be read. HangarDive tries again at the next start")] : []), ...(trouble ? [own(now, "gap", `The newest lines about other programs are only in memory for now, as they could not be saved: ${trouble}`)] : [])];
+  return [...(lost ? [own(lostAt, "gap", tr("activity.lostOthers", { n: lost }))] : []),
+    ...lines.map((l) => (l.kind === "gone" ? own(l.at, "gone", joined([tr(l.why === "deleted" ? "activity.goneDeleted" : "activity.goneLimit"), l.by ? tr("activity.startedBy", { by: l.by }) : tr(l.scheduled ? "activity.startedSchedule" : "activity.startedYou")]))
+      : own(l.at, "program", callSaid(l), l.until))),
+    ...(unread ? [own(now, "gap", tr("activity.unread"))] : []), ...(trouble ? [own(now, "gap", tr("activity.unsaved", { why: part(trouble) }))] : [])];
 }
 /** `job`: only this one, "" for everything. `what`: "" for every kind. */
 export type Query = { job: string; what: string; find: string; most: number };
@@ -105,7 +110,7 @@ export const readQuery = (x: any): Query => ({ job: typeof x?.job === "string" ?
 /** The newest lines first, and how many more there are. A job that is there after all, as the app ended before the list was written without it, is not called gone. Keys and tokens are replaced as in what is kept. */
 export function look(jobs: Listed[], file: ReturnType<ActivityFile["view"]>, q: Query, now = Date.now()): { rows: Row[]; more: number } {
   const all = [...jobs.filter((j) => !q.job || j.id === q.job).flatMap(rowsOf), ...(q.job ? [] : others({ ...file, lines: file.lines.filter((l) => l.kind !== "gone" || !jobs.some((j) => j.id === l.id)) }, now))].sort((a, b) => a.at - b.at).reverse();
-  const some = all.filter((r) => (!q.what || r.what === q.what || q.what === "approval" && !!r.by && r.what !== "instruction") && (!q.find || [r.text, r.by ?? "", r.title].some((t) => t.toLowerCase().includes(q.find))));
+  const some = all.filter((r) => (!q.what || r.what === q.what || q.what === "approval" && !!r.by && r.what !== "instruction") && (!q.find || [r.text, txShow(r.text), r.by ?? "", txShow(r.by ?? ""), r.title].some((t) => t.toLowerCase().includes(q.find))));
   return { rows: masked(some.slice(0, q.most)), more: Math.max(0, some.length - q.most) };
 }
 

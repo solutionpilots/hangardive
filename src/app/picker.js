@@ -6,7 +6,7 @@ const ROWS = 200;
 function picker(button, choose) {
   const box = document.createElement("div"), search = document.createElement("input"), list = document.createElement("div");
   box.className = "picker"; box.popover = "auto"; list.role = "listbox"; list.id = `${button.id}-list`;
-  search.type = "text"; search.placeholder = "Search models"; search.spellcheck = false; search.setAttribute("aria-label", "Search models");
+  search.type = "text"; search.dataset.tPlaceholder = search.dataset.tAriaLabel = "pick.search"; search.spellcheck = false; search.placeholder = tx("pick.search"); search.setAttribute("aria-label", tx("pick.search"));
   search.role = "combobox"; search.setAttribute("aria-controls", list.id); search.setAttribute("aria-expanded", "true");
   box.append(search, list); document.body.append(box);
   button.setAttribute("aria-haspopup", "listbox");
@@ -23,14 +23,14 @@ function picker(button, choose) {
       const rows = [...own, ...first].map((m) => {
         const o = text("div", ""), mine = chosen?.provider === g.id && chosen.model === m;
         o.role = "option"; o.id = `${list.id}-${n++}`; o.setAttribute("aria-selected", String(mine));
-        o.append(text("span", nice(m))); o.title = m; if (g.decides.includes(m)) o.append(text("small", "Decision model"));
+        o.append(text("span", nice(m))); o.title = m; if (g.decides.includes(m)) o.append(text("small", tx("pick.decision")));
         o.onclick = () => { box.hidePopover(); button.focus(); choose({ provider: g.id, model: m }); };
         return o;
       });
-      return [text("h3", g.name), ...rows];
+      return [text("h3", txName(g.name)), ...rows];
     }));
-    if (all > n) list.append(text("p", `${(all - n).toLocaleString("en")} more. Type to find them.`));
-    if (!n) list.append(text("p", groups.length ? "No model found." : "Add a provider in the settings first."));
+    if (all > n) list.append(text("p", tx("pick.more", { n: (all - n).toLocaleString(txLocale()) })));
+    if (!n) list.append(text("p", tx(groups.length ? "pick.none" : "pick.addProvider")));
     mark(words.length ? 0 : Math.max(0, items().findIndex((o) => o.ariaSelected === "true")));
   }
   search.oninput = draw;
@@ -51,8 +51,8 @@ function picker(button, choose) {
   return (providers, role, deciding) => {
     chosen = role;
     groups = providers.map((p) => ({ ...p, decides: p.decides ?? [], models: deciding ? [...(p.decides ?? []), ...p.models.filter((m) => !p.decides?.includes(m))] : p.models.filter((m) => !p.decides?.includes(m)) })).filter((p) => p.models.length);
-    button.querySelector("b").textContent = role ? nice(role.model) : "Choose a model";
-    button.title = role ? `${role.model} (${providers.find((p) => p.id === role.provider)?.name ?? "not available"})` : "";
+    button.querySelector("b").textContent = role ? nice(role.model) : tx("pick.choose");
+    button.title = role ? tx("pick.title", { model: role.model, provider: txName(providers.find((p) => p.id === role.provider)?.name ?? tx("pick.notAvailable")) }) : "";
     if (box.matches(":popover-open")) draw();
   };
 }
