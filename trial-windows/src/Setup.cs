@@ -109,9 +109,12 @@ namespace HdTrial
         static string FeatureNow(string name)
         {
             string output;
-            Run("dism.exe", "/English /online /get-featureinfo /featurename:" + name, out output);
-            return Logic.FeatureState(output);
+            int code = Run("dism.exe", "/English /online /get-featureinfo /featurename:" + name, out output);
+            return code == 0 ? Logic.FeatureState(output) : "unknown";
         }
+
+        // Which start of Windows this is: it changes with a restart.
+        static string Boot() { return Logic.Word(Wmi("Win32_OperatingSystem", "LastBootUpTime")); }
 
         public static void Check()
         {
@@ -153,8 +156,8 @@ namespace HdTrial
                 Report.Line("FEHLER anfang windows-funktion=" + state);
                 return false;
             }
-            Place.Note("trial " + Guid.NewGuid().ToString("N"));
-            Place.Note("feature-before " + state);
+            // In one write: a journal without the first state of the feature is none.
+            Place.Note("trial " + Guid.NewGuid().ToString("N") + "\nfeature-before " + state);
             Place.Make();
             Report.Line("angefangen windows-funktion=" + state);
             return true;
@@ -169,16 +172,27 @@ namespace HdTrial
             if (state != "disabled") { Report.Line("FEHLER windows-funktion zustand=" + state); return false; }
             if (!Ask("Die Windows-Funktion \"Plattform für virtuelle Computer\" jetzt einschalten?")) return false;
             Place.Note("feature-enable");
-            int code = Run("dism.exe", "/online /enable-feature /featurename:" + Feature + " /norestart");      // 3010: done, restart needed
+            int code = Run("dism.exe", "/online /enable-feature /featurename:" + Feature + " /norestart");
             var after = FeatureNow(Feature);
+            var switched = Logic.Switched(code, after, true);
             Report.Line("windows-funktion einschalten code=" + code + " danach=" + after);
-            if (!Logic.SwitchedOn(code, after))
+            if (switched == "failed")
             {
                 Place.Note("feature-failed");                       // not the trial's to switch off again
                 return false;
             }
+            if (switched == "open") { Unsettled(); return false; }
             AskRestart();
             return true;
+        }
+
+        // DISM and the state do not agree: neither success nor failure is written down. The state after a restart tells.
+        static void Unsettled()
+        {
+            Place.Note("feature-open " + Boot());
+            Report.Line("windows-funktion offen=1");
+            Console.WriteLine("Ob die Änderung gilt, zeigt sich erst nach einem Neustart. Danach denselben Schritt noch einmal.");
+            AskRestart();
         }
 
         // Without force: an app with unsaved work holds the restart up.
@@ -260,7 +274,7 @@ namespace HdTrial
                         while (!(state = host.Look(vm.Id)).Exited && heard && down.Elapsed.TotalSeconds < 300) Thread.Sleep(200);
                         console = state.Console;
                         bool whole = state.Exited && Logic.Graceful(state.Exit);      // shut down by itself, so the disk is whole
-                        var category = !alone ? "network-card-present" : channels.Mixed > 0 ? "mixed-channels" : !heard ? Logic.Classify(0, console) : whole ? "ok" : "no-clean-shutdown";
+                        var category = !alone ? "network-card-present" : channels.Mixed > 0 ? "mixed-channels" : !heard ? Logic.Unconfirmed(0, state.Exited, console) : whole ? "ok" : "no-clean-shutdown";
                         host.Stop(vm.Id);
                         Report.Line("versuch=erster-start modus=" + mode + " ok=" + (category == "ok" ? 1 : 0) + " ursache=" + category + " dauer_s=" + (long)clock.Elapsed.TotalSeconds
                             + " konsole_verbunden=" + (state.Connected ? 1 : 0) + " beendet=" + (state.Exited ? 1 : 0) + " art=" + Logic.Word(Logic.JsonString(state.Exit, "ExitType")));
@@ -480,7 +494,7 @@ namespace HdTrial
         static bool UndoFeature(Journal j)
         {
             var state = FeatureNow(Feature);
-            var what = Logic.FeatureUndo(j, state);
+            var what = Logic.FeatureUndo(j, state, Boot());
             Report.Line("zurueck windows-funktion zustand=" + state + " schritt=" + what);
             if (what == "leave" || what == "done") return true;
             if (what == "restart") { AskRestart(); return false; }  // after it, 9 once more
@@ -490,11 +504,13 @@ namespace HdTrial
                 Console.WriteLine("Sie bleibt an. Von Hand: Start, \"Windows-Features aktivieren oder deaktivieren\", Haken bei \"Plattform für virtuelle Computer\" entfernen.");
                 return false;
             }
-            Report.Line("windows-funktion ausschalten code=" + Run("dism.exe", "/online /disable-feature /featurename:" + Feature + " /norestart"));
+            int code = Run("dism.exe", "/online /disable-feature /featurename:" + Feature + " /norestart");
             state = FeatureNow(Feature);
-            if (state == "disabled") return true;
-            if (state == "disable-pending") AskRestart();
-            return false;
+            Report.Line("windows-funktion ausschalten code=" + code + " danach=" + state);
+            var switched = Logic.Switched(code, state, false);
+            if (switched == "open") Unsettled();
+            else if (state == "disable-pending") AskRestart();       // after it, 9 once more
+            return switched == "done" && state == "disabled";
         }
 
         static void Step(List<string> open, string name, Func<bool> done)

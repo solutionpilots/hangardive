@@ -16,7 +16,7 @@ Vor dem Entpacken: Rechtsklick auf die ZIP-Datei, Eigenschaften, Haken bei **Zul
 
 | Datei (als Admin) | Was passiert | Bei Fehler oder Abbruch |
 |---|---|---|
-| `0-einrichten.cmd` | Richtet ein. | Bild schicken. Blieb der Ordner stehen (Fenster vorzeitig zu): von Hand löschen. |
+| `0-einrichten.cmd` | Richtet ein. | Bild schicken. „Den Ordner gibt es schon“: siehe „Wenn etwas nicht geht“. |
 | `1-pruefen.cmd` | Sieht sich den PC an. | Bild schicken. |
 | `2-windows-funktion.cmd` | Schaltet „Plattform für virtuelle Computer“ ein, dann Neustart. | Noch einmal 2. Bleibt es dabei: 9. |
 | `3-platte.cmd` | Lädt Debian (307 MB), baut die Platte (etwa 8 GB). Kann Windows das Paket nicht entpacken, fragt es, ob es stattdessen 3 GB laden soll. | Noch einmal 3. Bleibt es dabei: 9. |
@@ -28,18 +28,19 @@ Vor dem Entpacken: Rechtsklick auf die ZIP-Datei, Eigenschaften, Haken bei **Zul
 
 - **Neustart steht aus** (nach 2, oder ein Schritt sagt es): neu starten (Start, Ein/Aus, Neu starten), dann den Schritt wiederholen.
 - Nach 5 nicht neu starten. Falls doch: vor 6 noch einmal 5.
-- Abgebrochen (Fenster zu, Strom weg) und nicht weitermachen: direkt zu 9, auch ohne Ergebnis.
+- Abgebrochen (Fenster zu, Strom weg) und nicht weitermachen: weiter bei „Erst sichern, dann aufräumen“, auch ohne Ergebnis.
 
 ## Wenn etwas nicht geht
 
+- „Den Ordner gibt es schon“: War er schon vor dem Versuch da, **bleibt er unberührt**: nichts darin starten oder löschen, Bild schicken. Nur wenn `0-einrichten.cmd` ihn selbst angelegt hat (dort mit „ja“ geantwortet, Fenster vorzeitig zu), darf er von Hand gelöscht werden.
 - Blockiert Windows das gebaute Programm („intelligente App-Steuerung“): **nicht abschalten**, nur melden. Abgeschaltet lässt sie sich je nach Windows-Stand erst nach Neuinstallation wieder einschalten.
 - Laufen keine VMs, kann „Virtualisierung“ im BIOS aus sein. Das zeigt Schritt 1.
 
 ## Erst sichern, dann aufräumen
 
-1. Beide Ergebnisdateien **außerhalb des Versuchsordners** speichern (Desktop oder USB-Stick), denn 9 löscht sie:
+1. Die Ergebnisdateien, **die es gibt**, außerhalb des Versuchsordners speichern (Desktop oder USB-Stick), denn 9 löscht sie. Nach einem Abbruch fehlt vielleicht eine.
    `C:\Program Files\hdtrial\ergebnis.txt` und `C:\Users\hdtest\hdtrial-ergebnis\ergebnis.txt` (im Explorer öffnen, **Fortsetzen**).
-2. `hdtest` **abmelden** (nicht nur den Benutzer wechseln).
+2. `hdtest` **abmelden** (nicht nur den Benutzer wechseln), auch nach einem Abbruch in Schritt 5 oder 6.
 3. `9-zurueck.cmd` als Admin.
 
 - „Noch nicht alles zurückgenommen“: die Zeilen darüber lesen, abmelden oder neu starten, 9 noch einmal.

@@ -54,15 +54,13 @@ namespace HdTrial
         public static string Run(string step, Func<IntPtr, int> call, int seconds)
         {
             var operation = Native.HcsCreateOperation(IntPtr.Zero, IntPtr.Zero);
-            var clock = Stopwatch.StartNew();
             try
             {
                 int hr = call(operation);
                 var document = IntPtr.Zero;
                 if (hr >= 0) hr = Native.HcsWaitForOperationResult(operation, (uint)seconds * 1000, out document);
                 var text = Take(document);
-                // Waited for the whole time: Windows did not say that it failed.
-                if (hr < 0) throw new TrialException(clock.Elapsed.TotalSeconds >= seconds ? step + "-timeout" : step, hr, text);
+                if (hr < 0) throw new TrialException(Logic.WaitStep(step, hr), hr, text);
                 return text;
             }
             finally { Native.HcsCloseOperation(operation); }

@@ -167,6 +167,13 @@ if ($journal -match "^account$") {
   Step "9-zurueck.cmd" @("ja", "nein", $(if ($feature) { "ja" } else { "" }), "nein")
   Note "nach 9 mit Nein zum Konto: $(Left)"
 }
+# A report that a program holds open: the folder keeps what another run needs. The program can still write to it.
+if ($part -eq "admin") {
+  $held = [IO.File]::Open("$home_\ergebnis.txt", "Open", "Read", "ReadWrite")
+  Step "9-zurueck.cmd" @("ja")
+  $held.Close()
+  Note "9 mit offenem Bericht: programm=$([int](Test-Path "$home_\bin\hdtrial.exe")) aufzeichnung=$([int](Test-Path "$home_\zustand.txt")) skript=$([int](Test-Path "$home_\9-zurueck.cmd"))"
+}
 $answers = @("ja")
 if ($journal -match "^account$") { $answers += "ja" }
 if ($feature) { $answers += "ja", "nein" }

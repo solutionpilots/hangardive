@@ -34,7 +34,7 @@ namespace HdTrial
             var all = got.Values.ToList();
             bool alone = all.All(m => Logic.OnlyLoopback(m.Hello));
             o.Ok = got.Count == Logic.Ports.Length && channels.Mixed == 0 && alone;
-            if (!o.Ok) o.Category = channels.Mixed > 0 ? "mixed-channels" : !alone ? "network-card-present" : Logic.Classify(0, state.Console);
+            if (!o.Ok) o.Category = channels.Mixed > 0 ? "mixed-channels" : !alone ? "network-card-present" : Logic.Unconfirmed(0, state.Exited, state.Console);
             var t = new StringBuilder();
             foreach (var port in Logic.Ports) t.Append(" kanal" + port + "_ms=" + (got.ContainsKey(port) ? got[port].Ms.ToString() : "-"));
             if (all.Count > 0)

@@ -12,6 +12,7 @@ namespace HdTrial
         const string N = "0123456789abcdef0123456789abcdef";
         const string Line = "HELLO 5001 0123456789abcdef0123456789abcdef lo 3000000 2800000 4200 hv_sock,vsock";   // as in test/hello.txt
         const string Sid = "S-1-5-21-1111111111-2222222222-3333333333-1001";
+        const string Head = "trial " + N + "\nfeature-before disabled\n";
         static int failed, passed;
 
         static void Eq(object want, object got, string what)
@@ -35,7 +36,7 @@ namespace HdTrial
         public static int Run()
         {
             failed = passed = 0;
-            Channels(); Conversations(); Templates(); Requests(); Disks(); Partitions(); Classification(); Journals(); JournalFile(); Accounts(); Answers(); Limits(); Removal(); Results(); Layouts();
+            Channels(); Conversations(); Templates(); Requests(); Disks(); Partitions(); Classification(); Journals(); JournalFile(); Accounts(); Switches(); Waiting(); Answers(); Limits(); Removal(); Results(); Layouts();
             Console.WriteLine(passed + " Prüfungen bestanden, " + failed + " fehlgeschlagen");
             return failed == 0 ? 0 : 1;
         }
@@ -201,7 +202,9 @@ namespace HdTrial
             Eq("configuration", c(unchecked((int)0x80070057), ""), "invalid argument");
             Eq("unknown", c(unchecked((int)0x80004005), ""), "a code that says nothing");
             Eq("unknown", c(0, ""), "nothing on the serial port proves nothing");
-            Eq("boot", c(0, "BdsDxe: failed to load Boot0001"), "the firmware says it could not");
+            Eq("boot", c(0, "BdsDxe: No bootable option or device was found."), "the firmware found nothing to start");
+            // Third check: one entry that failed says nothing, the firmware tries the next.
+            Eq("unknown", c(0, "BdsDxe: failed to load Boot0001"), "one boot entry failed");
             Eq("unknown", c(0, "BdsDxe: loading Boot0001"), "the firmware was still at it");
             const string up = "[    0.000000] Linux version 6.12\n";
             Eq("driver-storage", c(0, up + "ALERT!  PARTUUID=1 does not exist.  Dropping to a shell!\n(initramfs) "), "root disk not found");
@@ -234,24 +237,26 @@ namespace HdTrial
             Eq(true, j.FeatureEnable && j.Account && j.Service, "what was meant to be made");
             Eq(1, j.Vms.Count, "the VM");
             // Finding 1 and 2: a journal that is not whole allows no change at all.
-            Throws(() => Journal.Read("trial " + N + "\naccount\nvm 3f2504e0"), "a line that was cut off");
-            Throws(() => Journal.Read("trial " + N + "\nacc"), "an entry that was cut off");
-            Throws(() => Journal.Read("trial " + N + "\nsomething\n"), "a line that is no entry");
-            Throws(() => Journal.Read("trial " + N + "\nvm 3f25\n"), "a VM without its id");
+            Throws(() => Journal.Read(Head + "account\nvm 3f2504e0"), "a line that was cut off");
+            Throws(() => Journal.Read(Head + "acc"), "an entry that was cut off");
+            Throws(() => Journal.Read(Head + "something\n"), "a line that is no entry");
+            Throws(() => Journal.Read(Head + "vm 3f25\n"), "a VM without its id");
             Throws(() => Journal.Read("account\ntrial " + N + "\n"), "the trial comes first");
+            // Third check: without the first state of the feature the journal is not whole.
+            Throws(() => Journal.Read("trial " + N + "\naccount\n"), "the first state of the feature is missing");
             // Finding 2: the first state of the feature stays, and a switch-on that failed is not the trial's.
             Eq("enabled", Journal.Read("trial " + N + "\nfeature-before enabled\nfeature-before disabled\n").FeatureBefore, "the first state of the feature");
-            Eq("leave", Logic.FeatureUndo(Journal.Read("trial " + N + "\nfeature-before disabled\nfeature-enable\nfeature-failed\n"), "enabled"), "a switch-on that failed");
-            Eq("disable", Logic.FeatureUndo(Journal.Read("trial " + N + "\nfeature-before disabled\nfeature-enable\nfeature-failed\nfeature-enable\n"), "enabled"), "a second one that worked");
-            Eq(Sid, Journal.Read("trial " + N + "\naccount\naccount-sid " + Sid + "\n").AccountSid, "the account that was made");
-            Throws(() => Journal.Read("trial " + N + "\naccount-sid S-1-1-0\n"), "no group is taken for the account");
-            var empty = Journal.Read("trial " + N + "\n");
+            Eq("leave", Logic.FeatureUndo(Journal.Read(Head + "feature-enable\nfeature-failed\n"), "enabled", "b2"), "a switch-on that failed");
+            Eq("disable", Logic.FeatureUndo(Journal.Read(Head + "feature-enable\nfeature-failed\nfeature-enable\n"), "enabled", "b2"), "a second one that worked");
+            Eq(Sid, Journal.Read(Head + "account\naccount-sid " + Sid + "\n").AccountSid, "the account that was made");
+            Throws(() => Journal.Read(Head + "account-sid S-1-1-0\n"), "no group is taken for the account");
+            var empty = Journal.Read(Head);
             Eq(false, empty.FeatureEnable || empty.Account || empty.Service, "nothing made yet");
             Eq("hdtrial-" + N, j.Owner, "the owner the VMs carry");
             Throws(() => Journal.Read(""), "no trial, nothing to put back");
             Throws(() => Journal.Read("trial ..\\x\n"), "a trial that is no number");
 
-            Func<string, string, string> undo = (lines, now) => Logic.FeatureUndo(Journal.Read("trial " + N + "\n" + lines), now);
+            Func<string, string, string> undo = (lines, now) => Logic.FeatureUndo(Journal.Read("trial " + N + "\n" + lines), now, "b2");
             const string on = "feature-before disabled\nfeature-enable\n";
             Eq("disable", undo(on, "enabled"), "turned on by the trial");
             Eq("disable", undo(on, "enable-pending"), "turned on, not restarted yet");
@@ -283,7 +288,7 @@ namespace HdTrial
             {
                 Eq(null, Journal.Load(file), "no journal");
                 Throws(() => Journal.Append(file, "account"), "nothing is noted before the trial has begun");
-                Journal.Append(file, "trial " + N);
+                Journal.Append(file, "trial " + N + "\nfeature-before disabled");
                 Journal.Append(file, "account");
                 Eq(true, Journal.Load(file).Account, "what was noted");
                 Throws(() => Journal.Append(file, "vm 12"), "a line that the journal could not be read with");
@@ -299,14 +304,14 @@ namespace HdTrial
         // Finding 3: the account and the service.
         static void Accounts()
         {
-            var j = Journal.Read("trial " + N + "\naccount\naccount-sid " + Sid + "\n");
-            var fresh = Journal.Read("trial " + N + "\naccount\n");
+            var j = Journal.Read(Head + "account\naccount-sid " + Sid + "\n");
+            var fresh = Journal.Read(Head + "account\n");
             var comment = "hdtrial " + N;
             Eq(true, Logic.AccountOurs(j, Sid, comment), "the account the trial made");
             Eq(false, Logic.AccountOurs(j, Sid.Replace("1001", "1002"), comment), "another account with the same comment");
             Eq(true, Logic.AccountOurs(fresh, Sid, comment), "no SID noted yet: the comment with the trial's number");
             Eq(false, Logic.AccountOurs(fresh, Sid, "x"), "somebody's own hdtest");
-            Eq(false, Logic.AccountOurs(Journal.Read("trial " + N + "\n"), Sid, comment), "the trial made none");
+            Eq(false, Logic.AccountOurs(Journal.Read(Head), Sid, comment), "the trial made none");
             int joined = 0;
             Func<int> join = () => { joined++; return 0; };
             Eq(0, Logic.AccountSteps(false, () => 0, join), "made and joined");
@@ -318,11 +323,54 @@ namespace HdTrial
             Eq(true, Logic.Up(1056, true), "ran already");
             Eq(false, Logic.Up(0, false), "the start was taken, but it does not run");
             Eq(false, Logic.Up(1053, false), "it did not start");
-            Eq(true, Logic.SwitchedOn(0, "unknown"), "DISM says done");
-            Eq(true, Logic.SwitchedOn(3010, "enable-pending"), "done, restart needed");
-            Eq(true, Logic.SwitchedOn(1, "enabled"), "an error, but it is on now");
-            Eq(false, Logic.SwitchedOn(50, "disabled"), "it failed");
-            Eq(false, Logic.SwitchedOn(87, "unknown"), "it failed, as far as anyone can tell");
+            // Third check: a try that was broken off saw no end of the VM, so what did not come proves nothing.
+            Eq("unbekannt", Logic.RunAnswer(false, false, Outcome.Broken("helper-silent", 0, true, "HDTRIAL start\n", "").Category), "broken off while the guest was at it");
+        }
+
+        // Third check, the feature: where DISM and the state disagree, nothing is settled before a restart.
+        static void Switches()
+        {
+            Eq("done", Logic.Switched(0, "enabled", true), "on");
+            Eq("done", Logic.Switched(3010, "enable-pending", true), "on after a restart");
+            Eq("failed", Logic.Switched(50, "disabled", true), "DISM failed and the feature is off");
+            Eq("open", Logic.Switched(0, "disabled", true), "done, says DISM; off, says the state");
+            Eq("open", Logic.Switched(1, "enabled", true), "an error, but on");
+            Eq("open", Logic.Switched(1, "enable-pending", true), "an error, but coming");
+            Eq("open", Logic.Switched(0, "unknown", true), "the state cannot be read");
+            Eq("open", Logic.Switched(87, "unknown", true), "neither says anything for sure");
+            Eq("done", Logic.Switched(0, "disabled", false), "off");
+            Eq("done", Logic.Switched(3010, "disable-pending", false), "off after a restart");
+            Eq("failed", Logic.Switched(50, "enabled", false), "still on");
+            Eq("open", Logic.Switched(50, "disabled", false), "an error, but off");
+            Eq("open", Logic.Switched(0, "enabled", false), "done, says DISM; on, says the state");
+
+            var open = Journal.Read(Head + "feature-enable\nfeature-open 20270102083000.500000+060\n");
+            foreach (var state in new[] { "enabled", "disabled", "unknown" })
+                Eq("restart", Logic.FeatureUndo(open, state, "20270102083000.500000+060"), "open and no restart since: " + state);
+            Eq("disable", Logic.FeatureUndo(open, "enabled", "20270102090000.500000+060"), "after a restart the state says: on");
+            Eq("done", Logic.FeatureUndo(open, "disabled", "20270102090000.500000+060"), "after a restart: off");
+            Eq("unclear", Logic.FeatureUndo(open, "unknown", "20270102090000.500000+060"), "still not to be read: kept");
+            var again = Journal.Read(Head + "feature-enable\nfeature-open b1\nfeature-enable\nfeature-failed\n");
+            Eq("disable", Logic.FeatureUndo(again, "enabled", "b2"), "a later failed try does not settle an open one");
+        }
+
+        // Third check: the end of waiting is not the end of the VM.
+        static void Waiting()
+        {
+            const string at = "Linux version\nHDTRIAL start\nHDTRIAL modprobe hv_sock exit=0\n";
+            Eq("timeout", Logic.Unconfirmed(0, false, at), "the guest still runs");
+            Eq("channel", Logic.Unconfirmed(0, true, at), "the VM ended without a message");
+            Eq("timeout", Logic.Unconfirmed(0, false, "Linux version\n"), "Linux still starts");
+            Eq("guest", Logic.Unconfirmed(0, true, "Linux version\n"), "Linux ended without the guest");
+            Eq("channel", Logic.Unconfirmed(0, false, at + "HDTRIAL connect-failed port=5001 errno=110\n"), "the guest said that it failed");
+            Eq("channel", Logic.Unconfirmed(0, false, at + "HDTRIAL reply port=5001 wrong\n"), "the guest said that the answer was wrong");
+            Eq("timeout", Logic.Unconfirmed(0, false, at + "HDTRIAL reply port=5001 ok\n"), "one channel done, the other still open");
+            Eq("driver-socket", Logic.Unconfirmed(0, false, "HDTRIAL start\nHDTRIAL modprobe hv_sock exit=1\n"), "the guest said that the driver did not load");
+            Eq("unbekannt", Logic.ChannelAnswer(false, "timeout"), "a time-out answers nothing");
+            Eq("unbekannt", Logic.RunAnswer(false, false, "timeout"), "in a series neither");
+            Eq("unbekannt", Logic.StartAnswer(false, false, "timeout"), "nor for the start");
+            Eq("create-timeout", Logic.WaitStep("create", unchecked((int)0x80370117)), "HCS says that the wait ran out");
+            Eq("create", Logic.WaitStep("create", unchecked((int)0x8037010D)), "Windows says that it failed");
         }
 
         // Finding 4: only what was proven is a "nein".

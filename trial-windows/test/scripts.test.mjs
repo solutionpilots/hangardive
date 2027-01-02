@@ -55,6 +55,8 @@ test("only putting back removes the folder, and only when nothing is left open",
   assert.ok(!/rmdir \/s|rd \/s/i.test(undo), "nothing is removed that the trial did not make");
   // The program goes first and is checked, then the journal: as long as anything stays, 9 can be run again.
   before(undo, "if errorlevel 1", 'del /f /q "%H%\\bin\\hdtrial.exe"');
+  // A report that some program holds open stops it before anything that a second run needs is gone.
+  before(undo, 'del /f /q "%H%\\ergebnis.txt" "%H%\\roh.txt"', "exit /b 1)\r\ndel /f /q \"%H%\\bin");
   before(undo, 'del /f /q "%H%\\bin\\hdtrial.exe"', 'if exist "%H%\\bin\\hdtrial.exe"');
   before(undo, 'if exist "%H%\\bin\\hdtrial.exe"', "zustand.txt");
   assert.equal(undo.match(/geloescht/g).length, 1);

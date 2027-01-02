@@ -24,6 +24,7 @@ namespace HdTrial
     class Journal
     {
         public string Trial, FeatureBefore, AccountSid;
+        public string FeatureOpen;                              // the start of Windows in which a switch was left unsettled
         public bool FeatureEnable, Account, Service;            // meant to be made: written before the change
         public readonly List<string> Vms = new List<string>();
 
@@ -48,13 +49,15 @@ namespace HdTrial
                 }
                 else if (p[0] == "feature-before" && (value == "enabled" || value == "disabled")) j.FeatureBefore = j.FeatureBefore ?? value;   // the first one stays
                 else if (entry == "feature-enable") j.FeatureEnable = true;
-                else if (entry == "feature-failed") j.FeatureEnable = false;                // so this switch-on is not the trial's
+                else if (p[0] == "feature-open" && value.Length > 0) j.FeatureOpen = value;
+                else if (entry == "feature-failed") j.FeatureEnable = j.FeatureOpen != null;     // not the trial's, unless an earlier try is still open
                 else if (entry == "account") j.Account = true;
                 else if (p[0] == "account-sid" && Logic.Person(value)) j.AccountSid = value;
                 else if (entry == "service") j.Service = true;
                 else if (p[0] == "vm" && Guid.TryParseExact(value, "D", out id)) j.Vms.Add(value);
                 else throw new InvalidDataException("a line of the journal that is no entry");
             }
+            if (j.FeatureBefore == null) throw new InvalidDataException("the first state of the feature is missing");
             return j;
         }
 
@@ -97,7 +100,7 @@ namespace HdTrial
         // A try that Windows or the helper broke off. Only a refused create or start is a failed start of a VM.
         public static Outcome Broken(string step, int hr, bool started, string console, string raw)
         {
-            return new Outcome { Refused = !started && (step == "create" || step == "start"), Category = Logic.Classify(hr, console), Console = console, Raw = raw };
+            return new Outcome { Refused = !started && (step == "create" || step == "start"), Category = Logic.Unconfirmed(hr, false, console), Console = console, Raw = raw };
         }
     }
 
@@ -274,9 +277,21 @@ namespace HdTrial
             if (has("HDTRIAL no-number-disk") || has("(initramfs)") || has("Unable to mount root")) return "driver-storage";
             if (has("HDTRIAL start")) return "channel";
             if (has("Linux version") || has("Run /init")) return "guest";
-            if (has("BdsDxe: failed") || has("No bootable") || has("Boot Failed")) return "boot";
+            if (has("No bootable")) return "boot";                  // one boot entry that failed says nothing: the firmware tries the next
             return "unknown";
         }
+
+        // Why a try without both confirmations did not succeed. While nobody saw the VM end, that something did not come proves
+        // nothing: only what the guest said to have failed counts.
+        public static string Unconfirmed(int hr, bool ended, string console)
+        {
+            var category = Classify(hr, console);
+            bool said = Regex.IsMatch(console, @"HDTRIAL (connect-failed|reply port=\d+ wrong)");
+            return !ended && !said && (category == "channel" || category == "guest") ? "timeout" : category;
+        }
+
+        // HCS_E_OPERATION_TIMEOUT: the wait ran out, Windows did not say that the call failed.
+        public static string WaitStep(string step, int hr) { return (uint)hr == 0x80370117 ? step + "-timeout" : step; }
 
         // The direct kernel start is the counter-check for a start that failed: not where Linux ran, or where Windows refused both alike.
         public static bool TryKernel(string category) { return category == "boot" || category == "unknown" || category == "configuration" || category == "driver-storage"; }
@@ -287,17 +302,23 @@ namespace HdTrial
             return JsonString(exit, "ExitType") == "GracefulExit" && Regex.IsMatch(exit, "\"Status\"\\s*:\\s*0\\s*[,}]");
         }
 
-        // What putting back does about the Windows feature.
-        public static string FeatureUndo(Journal j, string now)
+        // What putting back does about the Windows feature. "boot" names the present start of Windows.
+        public static string FeatureUndo(Journal j, string now, string boot)
         {
             if (!j.FeatureEnable || j.FeatureBefore != "disabled") return "leave";           // the trial did not turn it on
+            if (j.FeatureOpen == boot) return "restart";                                     // the state is not settled yet
             if (now == "enabled" || now == "enable-pending") return "disable";
             if (now == "disabled") return "done";
             return now == "disable-pending" ? "restart" : "unclear";
         }
 
-        // Did the switch-on of the feature happen? Not when DISM reports an error and the feature does not show as on.
-        public static bool SwitchedOn(int dism, string after) { return dism == 0 || dism == 3010 || after == "enabled" || after == "enable-pending"; }
+        // What a switch of the feature did: "done", "failed", or "open" where DISM's code and the state do not agree.
+        public static string Switched(int dism, string after, bool on)
+        {
+            bool ok = dism == 0 || dism == 3010;                                             // 3010: done, restart needed
+            if (ok && (after == (on ? "enabled" : "disabled") || after == (on ? "enable-pending" : "disable-pending"))) return "done";
+            return !ok && after == (on ? "disabled" : "enabled") ? "failed" : "open";
+        }
 
         public static string AccountComment(Journal j) { return Owner + " " + j.Trial; }       // set when the account is made
 
