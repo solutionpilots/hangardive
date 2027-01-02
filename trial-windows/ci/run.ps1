@@ -85,8 +85,10 @@ function As($who, $program, $arguments, $folder, $answer, $minutes) {
   Get-Content "$kept\out.txt", "$kept\err.txt" -Encoding UTF8 -ErrorAction SilentlyContinue
 }
 
-# Asks the helper for a sign of life, the way the program opens the connection.
-$probe = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes(@'
+# Asks the helper for a sign of life, the way the program opens the connection. A file, because Windows takes only a
+# short command line when it starts a program as another account.
+$probe = "$env:PUBLIC\hdprobe.ps1"
+Set-Content $probe -Encoding Ascii -Value @'
 $ProgressPreference = "SilentlyContinue"
 try {
   $p = New-Object System.IO.Pipes.NamedPipeClientStream(".", "hdtrial-helper", [System.IO.Pipes.PipeAccessRights]::ReadWrite,
@@ -97,10 +99,10 @@ try {
   "antwort=" + (New-Object System.IO.StreamReader($p)).ReadLine()
   $p.Dispose()
 } catch { "abgelehnt=" + $_.Exception.GetBaseException().GetType().Name }
-'@))
+'@
 
 function Ask-Helper($name, $who) {
-  $said = As $who "powershell.exe" @("-NoProfile", "-NonInteractive", "-EncodedCommand", $probe) $env:SystemRoot "" 2
+  $said = As $who "powershell.exe" @("-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", $probe) $env:SystemRoot "" 2
   Note "helfer gefragt als ${name}: $(@($said | Where-Object { $_ -match '^(antwort|abgelehnt)=' }) -join ' ')"
 }
 
