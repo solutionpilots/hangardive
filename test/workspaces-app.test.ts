@@ -52,7 +52,7 @@ before(async () => {
   await s.reload(); await s.evaluate(() => (document.querySelector("[data-tab=spaces]") as HTMLElement).click());
 });
 after(async () => { await app.close(); server.closeAllConnections(); server.close(); });
-afterEach((t: any) => tidy(app, win, t.name, [s]));      // a test that fails on the way must not take the next ones with it
+afterEach((t: any) => tidy(app, win, t, [s]));      // a test that fails on the way must not take the next ones with it
 
 test("the settings are drawn every time, also when the app answers before the page has loaded all its scripts", async () => {
   for (let n = 0; n < 15; n++) { await s.close(); const opened = app.waitForEvent("window"); await win.evaluate(() => (window as any).hangardive.settings("spaces")); s = await opened; await s.waitForSelector(".space", { timeout: 5000 }); }

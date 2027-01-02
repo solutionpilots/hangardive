@@ -24,7 +24,7 @@ before(async () => {
   await app.evaluate(({ dialog }) => { const g = globalThis as any; g.boxes = []; g.answers = []; dialog.showMessageBox = (async (...a: any[]) => { const o = a.at(-1); g.boxes.push({ message: o.message, detail: o.detail ?? "" }); return { response: g.answers.length ? g.answers.shift() : o.defaultId ?? 0, checkboxChecked: false }; }) as any; });
 });
 after(async () => { await app?.close(); models.close(); vnc?.close(); });
-afterEach((t: any) => tidy(app, win, t.name, [settings]));      // a test that fails on the way must not take the next ones with it
+afterEach((t: any) => tidy(app, win, t, [settings]));      // a test that fails on the way must not take the next ones with it
 
 test("a computer is added only after the notice, a test and a look at its screen", async () => {
   const opened = app.waitForEvent("window"); await win.evaluate(() => (window as any).hangardive.settings("machines")); settings = await opened;

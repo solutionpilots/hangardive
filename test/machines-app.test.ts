@@ -92,7 +92,7 @@ before(async () => {
   await launch();
 });
 after(async () => { await app.close(); for (const d of [data, work, files]) rmSync(d, { recursive: true, force: true }); });
-afterEach((t: any) => tidy(app, win, t.name, [settings]));      // a test that fails on the way must not take the next ones with it
+afterEach((t: any) => tidy(app, win, t, [settings]));      // a test that fails on the way must not take the next ones with it
 
 test("start page: Browser is chosen, the ready Linux desktop is one click away and works without settings", async () => {
   assert.equal(await win.textContent("#machine b"), "Browser");

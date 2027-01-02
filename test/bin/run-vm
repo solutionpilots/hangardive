@@ -7,15 +7,26 @@ J=$(mktemp -d "$HD_WORK/job-test-XXXXXX") || exit 1
 set -m
 HANGARDIVE_STDIO=1 python3 guest/executor.py "$CHROMIUM" --headless=new --no-first-run --use-mock-keychain --password-store=basic --window-size=1280,800 "--user-data-dir=$J" --proxy-server=127.0.0.1:9 "--proxy-bypass-list=<-loopback>" "file://$PWD/guest/fixture.html" <&3 >&3 3>&- & P=$!
 set +m
+# The app sends a signal 5 s after it closed the channel, if this is still there: the guest program has 5 s more, then its group is killed. A job that is
+# stopped ends its VM twice, so more signals follow. The handler never leaves the script, so that they cannot cut the deletion short.
+D=
+stop() {
+  [ -z "$D" ] || return 0
+  kill $P 2>/dev/null
+  { sleep 5; kill -9 -- -$P; } >/dev/null 2>&1 <&- 3>&- & D=$!
+}
+# What processes are still there may write into the profile, so it stays then, and the note makes the test fail (test/fake-vm.ts). The app and the tests
+# take any end of this script for a good one.
 gone() {
+  trap '' INT TERM
+  [ -z "$D" ] || kill $D 2>/dev/null
+  # Once, right after the guest program: as long as any process of the group is there, its number is given to nobody else.
   kill -9 -- -$P 2>/dev/null; n=0
   while kill -0 -- -$P 2>/dev/null; do
-    n=$((n+1)); [ $n -lt 200 ] || { echo "the processes of the test browser (group $P) did not end within 10 s, its profile may stay: $J" >&2; break; }; sleep 0.05
+    n=$((n+1)); [ $n -lt 200 ] || { echo "the processes of the test browser (group $P) did not end within 10 s, its profile stays: $J" | tee -a "$HD_WORK/left-behind" >&2; return; }; sleep 0.05
   done
   rm -rf "$J"
 }
 trap gone EXIT
-# A job that is stopped ends its VM more than once, and each time sends a signal later. The trap never leaves the script, so that a further signal
-# cannot cut the deletion short.
-trap 'kill $P 2>/dev/null' INT TERM
+trap stop INT TERM
 while kill -0 $P 2>/dev/null; do wait $P; done

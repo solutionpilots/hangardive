@@ -66,7 +66,7 @@ async function launch() {
   });
 }
 after(() => app.close());
-afterEach((t: any) => tidy(app, win, t.name));      // a test that fails on the way must not take the next ones with it
+afterEach((t: any) => tidy(app, win, t));      // a test that fails on the way must not take the next ones with it
 
 test("dark and light: the page follows the window", async () => {
   for (const [mode, dark] of [["dark", true], ["light", false], ["system", null]] as const) {

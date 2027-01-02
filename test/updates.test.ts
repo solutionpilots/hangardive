@@ -169,15 +169,17 @@ test("the app for other people opens no debugging port and no pipe, a test build
     const c = spawn(exe, ["--use-mock-keychain", `--user-data-dir=${mkdtempSync(join(dir, "d-"))}`, arg], { env: { PATH: process.env.PATH, HOME: dir, TMPDIR: dir }, stdio: ["pipe", "pipe", "pipe", "pipe", "pipe"] });
     let said = "", piped = ""; c.stdout!.on("data", (d) => { said += d; }); c.stderr!.on("data", (d) => { said += d; }); (c.stdio[4] as NodeJS.ReadableStream).on("data", (d) => { piped += d; }); (c.stdio[3] as NodeJS.WritableStream).on("error", () => {});
     let ended = ""; c.once("error", (e) => { ended ||= `it did not start: ${e.message}`; }); c.once("exit", (code, signal) => { ended ||= `it ended with code ${code}, signal ${signal}`; });
-    const gone = new Promise((r) => c.once("close", r)), until = async (f: () => unknown) => {
-      for (const end = Date.now() + 30000; !f(); await new Promise((r) => setTimeout(r, 20))) if (ended || Date.now() > end) {
+    let closed = false; const gone = new Promise<void>((r) => c.once("close", () => { closed = true; r(); })), until = async (f: () => unknown, over = () => ended) => {
+      for (const end = Date.now() + 30000; !f(); await new Promise((r) => setTimeout(r, 20))) if (over() || Date.now() > end) {
         const why = ended || "nothing after 30 s, still running"; c.kill("SIGKILL"); await gone;      // everything it said is here then
         assert.fail(`${arg}: ${why}\n${said}`);
       }
     };
     try {
       await until(() => said.includes("ready true")); (c.stdio[3] as NodeJS.WritableStream).write('{"id":1,"method":"Browser.getVersion"}\0'); if (answers) await until(() => (arg.includes("port") ? said.includes("DevTools listening") : piped.includes("product")));
-      c.stdin!.write("go\n"); await gone;
+      // The second page too has to load, and the app to end by itself.
+      c.stdin!.write("go\n"); await until(() => closed, () => "");
+      assert.ok(ended === "it ended with code 0, signal null" && said.split("[start] page loaded").length === 3, `${arg}: after "go" ${ended}\n${said}`);
     } finally { c.kill(); }
     return { port: said.includes("DevTools listening"), pipe: piped.includes("product") };
   };
