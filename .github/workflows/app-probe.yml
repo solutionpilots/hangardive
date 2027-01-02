@@ -9,13 +9,9 @@ concurrency:
   group: app-probe
   cancel-in-progress: true
 jobs:
-  probe:
-    strategy:
-      fail-fast: false
-      matrix:
-        what: [full]
+  rounds:
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       HANGARDIVE_TEST_WINDOWS: 1
     steps:
@@ -29,24 +25,47 @@ jobs:
       - run: node node_modules/electron/install.js
       - run: npx playwright-core install chromium
       - run: scripts/build.sh
-      - env:
-          WHAT: ${{ matrix.what }}
-        # A probe ends green whatever it finds: no -e here, and the last line says so.
-        shell: bash {0}
+      # A probe ends green whatever it finds: no -e, and the last line says so.
+      - shell: bash {0}
         run: |
           set +e
+          out="$RUNNER_TEMP/out.txt"
+          round() { perl -e 'alarm shift; exec @ARGV' 600 sh -c "$2" >"$out" 2>&1; echo "=== $1: exit $?, $(grep -E '^# (tests|pass|fail|skipped) ' "$out" | tr '\n' ' ')"; grep -E '^(# )?tidied|a copy stays|did not end' "$out" | cut -c1-250; grep -m2 -A40 '^not ok' "$out" | cut -c1-300 | head -60; }
+          for n in 1 2 3 4 5 6 7 8; do [ $SECONDS -lt 2400 ] || break; PART=1/2 round "app-1of2 $n" "npm run test:app"; done
+          exit 0
+  trace:
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      HANGARDIVE_TEST_WINDOWS: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: node node_modules/electron/install.js
+      - run: npx playwright-core install chromium
+      - run: scripts/build.sh
+      # A probe ends green whatever it finds: no -e, and the last line says so.
+      - shell: bash {0}
+        run: |
+          set +e
+          out="$RUNNER_TEMP/out.txt"
+          round() { perl -e 'alarm shift; exec @ARGV' 600 sh -c "$2" >"$out" 2>&1; echo "=== $1: exit $?, $(grep -E '^# (tests|pass|fail|skipped) ' "$out" | tr '\n' ' ')"; grep -E '^(# )?tidied|a copy stays|did not end' "$out" | cut -c1-250; grep -m2 -A40 '^not ok' "$out" | cut -c1-300 | head -60; }
+          export CHROMIUM="$(node -p 'require("playwright-core").chromium.executablePath()')"
+          for n in 1 2 3; do round "windowless $n" "scripts/test.sh 'node --test --test-force-exit test/browser-end.test.ts test/jobs.test.ts test/vm-hand-over.test.ts test/updates.test.ts'"; done
+          for n in 1 2; do PART=2/2 round "app-2of2 $n" "npm run test:app"; done
+          cp test/bin/run-vm "$RUNNER_TEMP/run-vm.real"; cp test/app.test.ts "$RUNNER_TEMP/app.real"
           cp .github/probe/run-vm test/bin/run-vm
           cat .github/probe/loop.ts .github/probe/each.ts >> test/app.test.ts
           export HD_TRACE="$RUNNER_TEMP/trace.txt"
-          one() { : > "$HD_TRACE"; perl -e 'alarm shift; exec @ARGV' "$1" sh scripts/test.sh "node --test --test-concurrency=1 --test-force-exit $2 $3" > "$RUNNER_TEMP/out.txt" 2>&1; echo "=== $4: exit $?, $(grep -E '^# (pass|fail) ' "$RUNNER_TEMP/out.txt" | tr '\n' ' ')"; }
-          show() { grep -E -A60 'a copy stays|did not end' "$RUNNER_TEMP/out.txt" | cut -c1-300 | head -150; grep -E '^(# )?tidied' "$RUNNER_TEMP/out.txt" | cut -c1-200; grep -m1 -A30 '^not ok' "$RUNNER_TEMP/out.txt" | cut -c1-300; }
-          end=$((SECONDS + 2100))
-          if [ "$WHAT" = full ]; then
-            for n in $(seq 1 12); do [ $SECONDS -lt $end ] || break; one 600 "--test-skip-pattern='^PROBE'" test/app.test.ts "full $n"; show; grep -q 'a copy stays' "$RUNNER_TEMP/out.txt" && break; done
-          else
-            for n in $(seq 1 60); do [ $SECONDS -lt $((end - 900)) ] || break; one 300 "--test-name-pattern='updates: told'" test/app.test.ts "updates $n" | grep -v 'pass 1 # fail 0'; show; grep -q 'a copy stays' "$RUNNER_TEMP/out.txt" && break; done
-            echo "updates test repeated $n times"
-            for n in $(seq 1 30); do [ $SECONDS -lt $end ] || break; one 300 "--test-name-pattern='a download comes'" test/app.test.ts "download $n"; if grep -q '^not ok' "$RUNNER_TEMP/out.txt"; then show; grep -E 'app.test.ts:[0-9]+' "$RUNNER_TEMP/out.txt" | head -5; break; fi; done
-            echo "download test repeated $n times"
-          fi
+          for n in 1 2 3 4 5 6; do
+            [ $SECONDS -lt 2300 ] || break
+            : >"$HD_TRACE"
+            round "traced $n" "scripts/test.sh \"node --test --test-concurrency=1 --test-force-exit --test-skip-pattern='^PROBE' test/app.test.ts\""
+            awk '/ starter /{who=$3" "$4} /TERM or INT/{s[who]++} /rm ended/{d[who]=$0} /: begins/{b++} END{for (w in s) if (s[w]>1) {two++; if (d[w] ~ /folder there: no/) ok++} for (w in d) del++; printf "    starters %d, deleted their copy %d, signalled twice or more %d, of these deleted it %d\n", b, del, two, ok}' "$HD_TRACE"
+          done
           exit 0
