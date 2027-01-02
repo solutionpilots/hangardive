@@ -35,7 +35,7 @@ namespace HdTrial
         public static int Run()
         {
             failed = passed = 0;
-            Channels(); Conversations(); Templates(); Requests(); Disks(); Partitions(); Classification(); Journals(); Results(); Layouts();
+            Channels(); Conversations(); Templates(); Requests(); Disks(); Partitions(); Classification(); Journals(); JournalFile(); Accounts(); Answers(); Limits(); Removal(); Results(); Layouts();
             Console.WriteLine(passed + " Prüfungen bestanden, " + failed + " fehlgeschlagen");
             return failed == 0 ? 0 : 1;
         }
@@ -228,13 +228,23 @@ namespace HdTrial
 
         static void Journals()
         {
-            var j = Journal.Read("trial " + N + "\nfeature-before disabled\nfeature-enable\nvm 3f2504e0-4f89-11d3-9a0c-0305e82c3301\naccount\nservice\nvm 3f2504e0");
+            var j = Journal.Read("trial " + N + "\nfeature-before disabled\nfeature-enable\nvm 3f2504e0-4f89-11d3-9a0c-0305e82c3301\naccount\nservice\n");
             Eq(N, j.Trial, "the trial");
             Eq("disabled", j.FeatureBefore, "the feature before");
             Eq(true, j.FeatureEnable && j.Account && j.Service, "what was meant to be made");
-            Eq(1, j.Vms.Count, "a line that was cut off does not count");
+            Eq(1, j.Vms.Count, "the VM");
+            // Finding 1 and 2: a journal that is not whole allows no change at all.
+            Throws(() => Journal.Read("trial " + N + "\naccount\nvm 3f2504e0"), "a line that was cut off");
+            Throws(() => Journal.Read("trial " + N + "\nacc"), "an entry that was cut off");
+            Throws(() => Journal.Read("trial " + N + "\nsomething\n"), "a line that is no entry");
+            Throws(() => Journal.Read("trial " + N + "\nvm 3f25\n"), "a VM without its id");
+            Throws(() => Journal.Read("account\ntrial " + N + "\n"), "the trial comes first");
+            // Finding 2: the first state of the feature stays, and a switch-on that failed is not the trial's.
+            Eq("enabled", Journal.Read("trial " + N + "\nfeature-before enabled\nfeature-before disabled\n").FeatureBefore, "the first state of the feature");
+            Eq("leave", Logic.FeatureUndo(Journal.Read("trial " + N + "\nfeature-before disabled\nfeature-enable\nfeature-failed\n"), "enabled"), "a switch-on that failed");
+            Eq("disable", Logic.FeatureUndo(Journal.Read("trial " + N + "\nfeature-before disabled\nfeature-enable\nfeature-failed\nfeature-enable\n"), "enabled"), "a second one that worked");
             Eq(Sid, Journal.Read("trial " + N + "\naccount\naccount-sid " + Sid + "\n").AccountSid, "the account that was made");
-            Eq(null, Journal.Read("trial " + N + "\naccount-sid S-1-1-0\n").AccountSid, "no group is taken for it");
+            Throws(() => Journal.Read("trial " + N + "\naccount-sid S-1-1-0\n"), "no group is taken for the account");
             var empty = Journal.Read("trial " + N + "\n");
             Eq(false, empty.FeatureEnable || empty.Account || empty.Service, "nothing made yet");
             Eq("hdtrial-" + N, j.Owner, "the owner the VMs carry");
@@ -263,6 +273,144 @@ namespace HdTrial
             Eq("unbekannt", Logic.KillAnswer(false, true, 0), "it was not running before");
             Eq("unbekannt", Logic.KillAnswer(true, null, 0), "the list could not be read");
             Eq("unbekannt", Logic.KillAnswer(true, true, -1), "the files could not be counted");
+        }
+
+        // Finding 2: no line is put behind a torn one, and a broken journal allows nothing.
+        static void JournalFile()
+        {
+            var file = Path.Combine(Path.GetTempPath(), "hdtrial-journal-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Eq(null, Journal.Load(file), "no journal");
+                Throws(() => Journal.Append(file, "account"), "nothing is noted before the trial has begun");
+                Journal.Append(file, "trial " + N);
+                Journal.Append(file, "account");
+                Eq(true, Journal.Load(file).Account, "what was noted");
+                Throws(() => Journal.Append(file, "vm 12"), "a line that the journal could not be read with");
+                File.AppendAllText(file, "account");
+                var torn = File.ReadAllText(file);
+                Throws(() => Journal.Append(file, "service"), "nothing behind a line without its end");
+                Eq(torn, File.ReadAllText(file), "the file is left as it is");
+                Eq(null, Journal.Load(file), "a torn journal is none");
+            }
+            finally { File.Delete(file); }
+        }
+
+        // Finding 3: the account and the service.
+        static void Accounts()
+        {
+            var j = Journal.Read("trial " + N + "\naccount\naccount-sid " + Sid + "\n");
+            var fresh = Journal.Read("trial " + N + "\naccount\n");
+            var comment = "hdtrial " + N;
+            Eq(true, Logic.AccountOurs(j, Sid, comment), "the account the trial made");
+            Eq(false, Logic.AccountOurs(j, Sid.Replace("1001", "1002"), comment), "another account with the same comment");
+            Eq(true, Logic.AccountOurs(fresh, Sid, comment), "no SID noted yet: the comment with the trial's number");
+            Eq(false, Logic.AccountOurs(fresh, Sid, "x"), "somebody's own hdtest");
+            Eq(false, Logic.AccountOurs(Journal.Read("trial " + N + "\n"), Sid, comment), "the trial made none");
+            int joined = 0;
+            Func<int> join = () => { joined++; return 0; };
+            Eq(0, Logic.AccountSteps(false, () => 0, join), "made and joined");
+            Eq(0, Logic.AccountSteps(true, () => 5, join), "there already: not made again, but joined");
+            Eq(2, joined, "the group membership is finished on a second try too");
+            Eq(5, Logic.AccountSteps(false, () => 5, join), "not made");
+            Eq(2, joined, "then nothing to join");
+            Eq(true, Logic.Up(0, true), "started and running");
+            Eq(true, Logic.Up(1056, true), "ran already");
+            Eq(false, Logic.Up(0, false), "the start was taken, but it does not run");
+            Eq(false, Logic.Up(1053, false), "it did not start");
+            Eq(true, Logic.SwitchedOn(0, "unknown"), "DISM says done");
+            Eq(true, Logic.SwitchedOn(3010, "enable-pending"), "done, restart needed");
+            Eq(true, Logic.SwitchedOn(1, "enabled"), "an error, but it is on now");
+            Eq(false, Logic.SwitchedOn(50, "disabled"), "it failed");
+            Eq(false, Logic.SwitchedOn(87, "unknown"), "it failed, as far as anyone can tell");
+        }
+
+        // Finding 4: only what was proven is a "nein".
+        static void Answers()
+        {
+            var denied = unchecked((int)0x80070005);
+            var o = Outcome.Broken("create", denied, false, "console", "raw");
+            Eq("rights", o.Category, "a try that was broken off says why");
+            Eq("console|raw", o.Console + "|" + o.Raw, "and keeps what was said");
+            Eq(false, o.Ok, "it is not ok");
+            Eq(true, o.Refused, "Windows did not create the VM");
+            Eq(true, Outcome.Broken("start", denied, false, "", "").Refused, "Windows did not start it");
+            Eq(false, Outcome.Broken("create", denied, true, "", "").Refused, "it had started");
+            foreach (var step in new[] { "copy-disk", "grant", "listen", "helper-silent", "create-timeout", "properties" })
+                Eq(false, Outcome.Broken(step, denied, false, "", "").Refused, "no proven failed start: " + step);
+
+            Eq("ja", Logic.StartAnswer(true, false, "ok"), "the guest said something");
+            Eq("nein", Logic.StartAnswer(false, true, "rights"), "Windows refused");
+            Eq("nein", Logic.StartAnswer(false, false, "boot"), "the firmware could not");
+            Eq("nein", Logic.StartAnswer(true, false, "network-card-present"), "it had a network card");
+            foreach (var unclear in new[] { "unknown", "configuration", "guest", "channel", "rights" })
+                Eq("unbekannt", Logic.StartAnswer(false, false, unclear), "not proven: " + unclear);
+            Eq("ja", Logic.ChannelAnswer(true, "ok"), "confirmed");
+            foreach (var no in new[] { "mixed-channels", "driver-socket", "channel" }) Eq("nein", Logic.ChannelAnswer(false, no), no);
+            foreach (var unclear in new[] { "rights", "unknown", "boot" }) Eq("unbekannt", Logic.ChannelAnswer(false, unclear), unclear);
+            Eq("ja", Logic.RightsAnswer(true, "ok"), "it worked without rights");
+            Eq("nein", Logic.RightsAnswer(false, "rights"), "refused for lack of rights");
+            Eq("unbekannt", Logic.RightsAnswer(false, "unknown"), "something else");
+
+            Eq("ja", Logic.RunAnswer(true, false, "ok"), "one start of the series");
+            Eq("nein", Logic.RunAnswer(false, true, "configuration"), "refused");
+            foreach (var no in new[] { "boot", "driver-socket", "driver-storage", "channel", "guest", "mixed-channels", "network-card-present" })
+                Eq("nein", Logic.RunAnswer(false, false, no), "it ran and did not deliver: " + no);
+            foreach (var unclear in new[] { "unknown", "rights", "configuration", "windows-feature" })
+                Eq("unbekannt", Logic.RunAnswer(false, false, unclear), "broken off: " + unclear);
+
+            Eq("ja", Logic.Either("nein", "ja"), "one way of starting is enough");
+            Eq("nein", Logic.Either("nein", "nein"), "both failed");
+            Eq("unbekannt", Logic.Either("nein", "unbekannt"), "the other may have worked");
+            Eq("antwort frage1=ja startweg=kernel", Logic.AnswerLine("frage1", "ja", "kernel"), "the way of starting is named");
+        }
+
+        // Finding 5: nobody waits for ever.
+        static void Limits()
+        {
+            long now = 0;
+            int runs;
+            Eq("ja", Logic.Series(20, 900000, () => now, i => { now += 30000; return "ja"; }, out runs), "twenty in time");
+            Eq(20, runs, "all twenty");
+            now = 0;
+            Eq("unbekannt", Logic.Series(20, 900000, () => now, i => { now += 120000; return "unbekannt"; }, out runs), "time-outs");
+            Eq(8, runs, "no start after the limit");
+            now = 0;
+            Eq("unbekannt", Logic.Series(20, 900000, () => now, i => { now += 60000; return "ja"; }, out runs), "all good, but not twenty of them");
+            now = 0;
+            Eq("nein", Logic.Series(20, 900000, () => now, i => { now += 60000; return i == 2 ? "nein" : "ja"; }, out runs), "one proven failure");
+
+            var text = "ping\n";
+            int at = 0;
+            var given = new List<int>();
+            Func<int, int> slow = left => { given.Add(left); now += 1000; return at < text.Length ? text[at++] : -1; };
+            now = 0;
+            Eq("ping", Logic.ReadLine(Logic.Within(slow, 10000, () => now), 100), "a message in time");
+            Eq("10000,9000,8000,7000,6000", string.Join(",", given.Select(g => g.ToString()).ToArray()), "each read gets what is left of the whole");
+            now = 0;
+            at = 0;
+            Eq(null, Logic.ReadLine(Logic.Within(slow, 3000, () => now), 100), "a byte at a time does not hold it for ever");
+        }
+
+        // Finding 1: step 9 removes what the trial made, and keeps what it needs to be run again.
+        static void Removal()
+        {
+            var home = Path.Combine(Path.GetTempPath(), "hdtrial-home-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                foreach (var file in new[] { "bin/hdtrial.exe", "zustand.txt", "ergebnis.txt", "roh.txt", "9-zurueck.cmd", "seed.iso", "ANLEITUNG.md", "0-einrichten.cmd",
+                    "7-helfer-abbruch.cmd", "disk/base.vhdx", "disk/dl/x.tar.xz.part", "copies/a.vhdx", "src/A.cs", "config/vm-uefi.json", "mine.txt", "own/file" })
+                {
+                    var path = Path.Combine(home, file.Replace('/', Path.DirectorySeparatorChar));
+                    Directory.CreateDirectory(Path.GetDirectoryName(path));
+                    File.WriteAllText(path, "x");
+                }
+                Eq(0, Logic.RemoveOwn(home).Count, "all of the trial's files are gone");
+                var rest = Directory.GetFiles(home, "*", SearchOption.AllDirectories).Select(f => f.Substring(home.Length + 1).Replace('\\', '/')).OrderBy(f => f, StringComparer.Ordinal);
+                Eq("9-zurueck.cmd|bin/hdtrial.exe|ergebnis.txt|mine.txt|own/file|roh.txt|zustand.txt", string.Join("|", rest.ToArray()), "what 9 still needs, and what the trial did not make");
+                Eq(false, Directory.Exists(Path.Combine(home, "disk")), "the folders too");
+            }
+            finally { Directory.Delete(home, true); }
         }
 
         static void Results()

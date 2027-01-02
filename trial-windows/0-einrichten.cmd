@@ -6,7 +6,7 @@ set "H=%ProgramFiles%\hdtrial"
 set "CSC=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 fltmc >nul 2>&1
 if errorlevel 1 (echo Bitte mit der rechten Maustaste und "Als Administrator ausfuehren". & pause & exit /b 1)
-if exist "%H%" (echo Den Ordner "%H%" gibt es schon. Nichts geaendert. Dort zuerst 9-zurueck.cmd. & pause & exit /b 1)
+if exist "%H%" (echo Den Ordner "%H%" gibt es schon. Nichts geaendert. Siehe ANLEITUNG, "Wenn etwas nicht geht". & pause & exit /b 1)
 sc query hdtrial-helper >nul 2>&1
 if not errorlevel 1 (echo Einen Dienst hdtrial-helper gibt es schon. Nichts geaendert. & pause & exit /b 1)
 net user hdtest >nul 2>&1

@@ -146,8 +146,14 @@ namespace HdTrial
                 Report.Line("FEHLER anfang schon_da=1");
                 return false;
             }
-            Place.Note("trial " + Guid.NewGuid().ToString("N"));
             var state = FeatureNow(Feature);
+            if (state != "enabled" && state != "disabled")
+            {
+                Console.WriteLine("Windows ist mit einer Änderung noch nicht fertig. Bitte den PC neu starten und 0-einrichten noch einmal.");
+                Report.Line("FEHLER anfang windows-funktion=" + state);
+                return false;
+            }
+            Place.Note("trial " + Guid.NewGuid().ToString("N"));
             Place.Note("feature-before " + state);
             Place.Make();
             Report.Line("angefangen windows-funktion=" + state);
@@ -162,11 +168,15 @@ namespace HdTrial
             if (state == "enable-pending") { AskRestart(); return true; }
             if (state != "disabled") { Report.Line("FEHLER windows-funktion zustand=" + state); return false; }
             if (!Ask("Die Windows-Funktion \"Plattform für virtuelle Computer\" jetzt einschalten?")) return false;
-            Place.Note("feature-before disabled");
             Place.Note("feature-enable");
-            int code = Run("dism.exe", "/online /enable-feature /featurename:" + Feature + " /norestart");
-            Report.Line("windows-funktion einschalten code=" + code);
-            if (code != 0 && code != 3010) return false;            // 3010: done, restart needed
+            int code = Run("dism.exe", "/online /enable-feature /featurename:" + Feature + " /norestart");      // 3010: done, restart needed
+            var after = FeatureNow(Feature);
+            Report.Line("windows-funktion einschalten code=" + code + " danach=" + after);
+            if (!Logic.SwitchedOn(code, after))
+            {
+                Place.Note("feature-failed");                       // not the trial's to switch off again
+                return false;
+            }
             AskRestart();
             return true;
         }
@@ -174,8 +184,11 @@ namespace HdTrial
         // Without force: an app with unsaved work holds the restart up.
         static void AskRestart()
         {
-            if (Ask("Der PC muss neu starten. Alles gespeichert und jetzt neu starten?")) Run("shutdown.exe", "/r /t 0");
-            else Console.WriteLine("Bitte später selbst neu starten.");
+            if (!Ask("Der PC muss neu starten. Alles gespeichert und jetzt neu starten?")) { Console.WriteLine("Bitte später selbst neu starten."); return; }
+            int code = Run("shutdown.exe", "/r /t 0");
+            if (code == 0) return;
+            Report.Line("neustart code=" + code);
+            Console.WriteLine("Der Neustart ging nicht. Bitte selbst neu starten (Start, Ein/Aus, Neu starten).");
         }
 
         static bool Sum(string file, string want)
@@ -218,8 +231,8 @@ namespace HdTrial
             File.Delete(raw);
         }
 
-        // One try to set the VM up in one of the two start modes. "ok" if both channels were confirmed and it shut down by itself.
-        static string Prepare(string mode, string vhd)
+        // One try to set the VM up in one of the two start modes. Ok if both channels were confirmed and it shut down by itself.
+        static Outcome Prepare(string mode, string vhd)
         {
             File.Delete(Place.Base);
             Console.WriteLine("Platte wird umgewandelt ...");
@@ -229,6 +242,7 @@ namespace HdTrial
             using (var host = new LocalHost())
             {
                 string id = null, console = "";
+                bool started = false;
                 try
                 {
                     var vm = host.Create(mode, true);
@@ -237,37 +251,54 @@ namespace HdTrial
                     {
                         channels.Started();
                         host.Start(vm.Id);
+                        started = true;
                         var got = channels.Wait(() => host.Look(vm.Id).Exited, 420);
                         bool heard = got.Count == Logic.Ports.Length && channels.Mixed == 0;
+                        bool alone = got.Values.All(m => Logic.OnlyLoopback(m.Hello));
                         var down = Stopwatch.StartNew();
                         VmState state;
                         while (!(state = host.Look(vm.Id)).Exited && heard && down.Elapsed.TotalSeconds < 300) Thread.Sleep(200);
                         console = state.Console;
                         bool whole = state.Exited && Logic.Graceful(state.Exit);      // shut down by itself, so the disk is whole
-                        var category = !heard ? Logic.Classify(0, console) : whole ? "ok" : "no-clean-shutdown";
+                        var category = !alone ? "network-card-present" : channels.Mixed > 0 ? "mixed-channels" : !heard ? Logic.Classify(0, console) : whole ? "ok" : "no-clean-shutdown";
                         host.Stop(vm.Id);
                         Report.Line("versuch=erster-start modus=" + mode + " ok=" + (category == "ok" ? 1 : 0) + " ursache=" + category + " dauer_s=" + (long)clock.Elapsed.TotalSeconds
                             + " konsole_verbunden=" + (state.Connected ? 1 : 0) + " beendet=" + (state.Exited ? 1 : 0) + " art=" + Logic.Word(Logic.JsonString(state.Exit, "ExitType")));
                         if (category != "ok") { Report.Raw(state.Exit); Report.Raw(console); }
-                        return category;
+                        return new Outcome { Ok = category == "ok", Heard = got.Count > 0, Category = category };
                     }
                 }
                 catch (TrialException e)
                 {
                     if (id != null) try { console = host.Look(id).Console; } catch (TrialException) { }
-                    var category = Logic.Classify(e.Hr, console);
-                    Report.Line("versuch=erster-start modus=" + mode + " ok=0 ursache=" + category + Report.Fields(e));
-                    Report.Raw(e.Detail);
-                    Report.Raw(console);
-                    return category;
+                    var broken = Outcome.Broken(e.Step, e.Hr, started, console, e.Detail);
+                    Report.Line("versuch=erster-start modus=" + mode + " ok=0 ursache=" + broken.Category + Report.Fields(e));
+                    Report.Raw(broken.Raw);
+                    Report.Raw(broken.Console);
+                    return broken;
                 }
             }
         }
 
+        // Whatever happens, the report gets an answer for the first question, with the way of starting that gave it.
         public static bool Disk()
+        {
+            string answer = "unbekannt", way = "-";
+            try { return Build(ref answer, ref way); }
+            finally { Report.Line(Logic.AnswerLine("frage1_start_ohne_netzwerkkarte", answer, way)); }
+        }
+
+        static bool Build(ref string answer, ref string way)
         {
             if (!Ask("Debian 13 von cloud.debian.org laden (307 MB), daraus die Platte bauen (etwa 8 GB) und die VM einmal starten?"
                 + (File.Exists(Place.Mode) ? " Die vorhandene Platte wird dabei ersetzt." : ""))) return false;
+            var state = FeatureNow(Feature);
+            Report.Line("windows-funktion vor_platte=" + state);
+            if (state != "enabled")
+            {
+                Console.WriteLine("Die Windows-Funktion ist noch nicht an. Erst Schritt 2, dann den PC neu starten.");
+                return false;
+            }
             if (new DriveInfo(Path.GetPathRoot(Place.Home)).AvailableFreeSpace < 10L << 30) { Report.Line("FEHLER platz unter_10_gb=1"); return false; }
             Place.Make();
             LocalHost.Sweep();
@@ -294,9 +325,16 @@ namespace HdTrial
             Footer(raw, vhd);
             // UEFI first, as planned. The direct kernel start is the counter-check.
             var mode = "uefi";
-            var category = Prepare(mode, vhd);
-            if (category != "ok" && Logic.TryKernel(category)) category = Prepare(mode = "kernel", vhd);
-            if (category != "ok") return false;                     // disk.vhd stays, for another look
+            var result = Prepare(way = mode, vhd);
+            answer = Logic.StartAnswer(result.Heard, result.Refused, result.Category);
+            if (!result.Ok && Logic.TryKernel(result.Category))
+            {
+                result = Prepare(mode = "kernel", vhd);
+                var second = Logic.StartAnswer(result.Heard, result.Refused, result.Category);
+                if (answer != "ja") way = second == "ja" ? "kernel" : "uefi+kernel";
+                answer = Logic.Either(answer, second);
+            }
+            if (!result.Ok) return false;                           // disk.vhd stays, for another look
             File.WriteAllText(Place.Mode, mode);
             File.Delete(vhd);
             Report.Line("platte fertig modus=" + mode + " grundplatte_mb=" + new FileInfo(Place.Base).Length / 1048576);
@@ -305,37 +343,64 @@ namespace HdTrial
 
         static string ServiceImage() { return Registry64(@"SYSTEM\CurrentControlSet\Services\" + Pipe.Name, "ImagePath"); }
 
-        public static int StartService() { return Run("sc.exe", "start " + Pipe.Name); }
+        // Started and running, or it does not count.
+        public static bool StartService()
+        {
+            int code = Run("sc.exe", "start " + Pipe.Name);
+            bool running = false;
+            if (code == 0 || code == 1056)                          // 1056: it runs already
+                using (var s = new ServiceController(Pipe.Name))
+                    try
+                    {
+                        s.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(30));
+                        running = true;
+                    }
+                    catch (System.ServiceProcess.TimeoutException) { }
+            Report.Line("helfer start code=" + code + " laeuft=" + (running ? 1 : 0));
+            return Logic.Up(code, running);
+        }
+
+        static bool ServiceRuns()
+        {
+            using (var s = new ServiceController(Pipe.Name)) return s.Status == ServiceControllerStatus.Running;
+        }
+
+        // Makes the account if it is not there, and finishes it: the group and the note of its SID.
+        static bool MakeAccount()
+        {
+            var j = Place.Read();
+            string sid, comment, password = null;
+            bool there = Account.Find(out sid, out comment);
+            if (there && !Logic.AccountOurs(j, sid, comment)) { Report.Line("FEHLER konto_nicht_vom_versuch=1"); return false; }
+            if (!there)
+            {
+                if (!Ask("Ein Konto \"hdtest\" anlegen (Standardbenutzer, für Schritt 6; danach zweimal ein neues Kennwort dafür eintippen)?")) return false;
+                password = Secret("Neues Kennwort für hdtest:");
+                if (password.Length == 0 || password != Secret("Noch einmal:")) { Console.WriteLine("Die beiden sind nicht gleich oder leer. Bitte Schritt 5 noch einmal."); return false; }
+                Place.Note("account");
+            }
+            int error = Logic.AccountSteps(there, () => Account.Make(j, password), Account.Join);
+            Report.Line("konto anlegen code=" + error);
+            if (Account.Find(out sid, out comment) && comment == Logic.AccountComment(j) && Place.Read().AccountSid != sid) Place.Note("account-sid " + sid);
+            return error == 0 && sid != null;
+        }
 
         public static bool InstallHelper()
         {
             if (!File.Exists(Place.Mode)) { Report.Line("FEHLER zuerst_schritt=3"); return false; }
-            var j = Place.Read();
+            if (!MakeAccount()) return false;
             if (ServiceThere(Pipe.Name))
             {
-                if (!j.Service || !Logic.ServiceOurs(ServiceImage(), Place.Exe)) { Report.Line("FEHLER dienst_nicht_vom_versuch=1"); return false; }
-                Report.Line("helfer schon_installiert start_code=" + StartService());        // 1056: it runs
-                return true;
+                if (!Place.Read().Service || !Logic.ServiceOurs(ServiceImage(), Place.Exe)) { Report.Line("FEHLER dienst_nicht_vom_versuch=1"); return false; }
+                if (ServiceRuns()) { Report.Line("helfer laeuft=1"); return true; }
+                if (!Ask("Der Dienst \"hdtrial-helper\" ist installiert, läuft aber nicht. Dienst wieder starten?")) return false;
+                return StartService();
             }
-            string sid, comment;
-            if (!Account.Find(out sid, out comment))
-            {
-                if (!Ask("Ein Konto \"hdtest\" anlegen (Standardbenutzer, für Schritt 6; danach zweimal ein neues Kennwort dafür eintippen)?")) return false;
-                var password = Secret("Neues Kennwort für hdtest:");
-                if (password.Length == 0 || password != Secret("Noch einmal:")) { Console.WriteLine("Die beiden sind nicht gleich oder leer. Bitte Schritt 5 noch einmal."); return false; }
-                Place.Note("account");
-                int added = Account.Make(j, password);
-                Report.Line("konto anlegen code=" + added);
-                if (added != 0 || !Account.Find(out sid, out comment)) return false;
-            }
-            else if (!j.Account || comment != Account.Comment(j)) { Report.Line("FEHLER konto_nicht_vom_versuch=1"); return false; }
-            Place.Note("account-sid " + sid);
             if (!Ask("Den Dienst \"hdtrial-helper\" (Systemrechte, nur Versuchs-VMs, nur für hdtest, startet nicht beim Hochfahren) installieren?")) return false;
             Place.Note("service");
             int code = Run("sc.exe", "create " + Pipe.Name + " binPath= \"\\\"" + Place.Exe + "\\\" dienst\" start= demand");
-            if (code == 0) code = StartService();
             Report.Line("helfer installiert code=" + code);
-            return code == 0;
+            return code == 0 && StartService();
         }
 
         // Putting back. Every step looks first at what is there now, so that it can be run again.
@@ -365,26 +430,51 @@ namespace HdTrial
             return true;
         }
 
+        static List<ManagementObject> Profiles(string sid)
+        {
+            using (var found = new ManagementObjectSearcher("SELECT * FROM Win32_UserProfile WHERE SID='" + sid + "'"))
+                return found.Get().Cast<ManagementObject>().ToList();
+        }
+
+        // Windows holds the registry of somebody who is signed in. It lets go a moment after the sign-out.
+        static bool SignedIn(string sid)
+        {
+            var clock = Stopwatch.StartNew();
+            while (true)
+            {
+                using (var held = Registry.Users.OpenSubKey(sid)) if (held == null) return false;
+                if (clock.Elapsed.TotalSeconds > 30) return true;
+                Thread.Sleep(500);
+            }
+        }
+
         static bool UndoAccount(Journal j)
         {
             if (!j.Account) return true;
             string sid, comment;
             bool there = Account.Find(out sid, out comment);
-            if (there && comment != Account.Comment(j)) { Report.Line("zurueck konto_nicht_vom_versuch bleibt=1"); return true; }
+            if (there && !Logic.AccountOurs(j, sid, comment)) { Report.Line("zurueck konto_nicht_vom_versuch bleibt=1"); return true; }
             var made = there ? sid : j.AccountSid;
             if (made == null) return true;                          // it was never made
-            var profiles = new ManagementObjectSearcher("SELECT * FROM Win32_UserProfile WHERE SID='" + made + "'").Get().Cast<ManagementObject>().ToList();
-            if (!there && profiles.Count == 0) return true;
-            if (!Ask("Das Konto \"hdtest\" und seinen Ordner löschen (auch seine ergebnis.txt: vorher kopieren)? hdtest muss abgemeldet sein.")) return false;
+            if (j.AccountSid == null) Place.Note("account-sid " + made);
+            if (!there && Profiles(made).Count == 0) return true;
+            if (SignedIn(made))
+            {
+                Console.WriteLine("\"hdtest\" ist noch angemeldet. Erst abmelden (oder den PC neu starten), dann 9 noch einmal.");
+                Report.Line("zurueck konto angemeldet=1");
+                return false;
+            }
+            if (!Ask("Das Konto \"hdtest\" und seinen Ordner löschen (auch seine ergebnis.txt: vorher kopieren)?")) return false;
             if (there)
             {
                 int code = Run("net.exe", "user hdtest /delete");
                 Report.Line("zurueck konto code=" + code);
                 if (code != 0) return false;
             }
-            foreach (var profile in profiles) profile.Delete();     // refused while it is signed in
-            Report.Line("zurueck konto_ordner geloescht=" + profiles.Count);
-            return true;
+            foreach (var profile in Profiles(made)) profile.Delete();
+            bool gone = !(Account.Find(out sid, out comment) && sid == made) && Profiles(made).Count == 0;
+            Report.Line("zurueck konto geloescht=" + (gone ? 1 : 0));
+            return gone;
         }
 
         static bool UndoFeature(Journal j)
@@ -417,14 +507,15 @@ namespace HdTrial
 
         public static bool Undo()
         {
-            if (!Place.Begun()) { Report.Line("zurueck nichts_angefangen=1"); return true; }
-            var j = Place.Read();
+            var j = Place.Read();                                  // without a journal nothing is put back and nothing removed
             if (!Ask("Alles zurücknehmen, was dieser Versuch angelegt hat? Vorher ergebnis.txt kopieren: der Ordner " + Place.Home + " wird danach gelöscht.")) return false;
             var open = new List<string>();
             Step(open, "dienst", () => UndoService(j));
             Step(open, "vm", () => UndoVms(j));
             Step(open, "konto", () => UndoAccount(j));
             Step(open, "funktion", () => UndoFeature(j));
+            // The files last, and only then. The program, the journal and the report go with 9-zurueck.cmd, at the very end.
+            if (open.Count == 0) Step(open, "dateien", () => Logic.RemoveOwn(Place.Home).Count == 0);
             Report.Line(open.Count == 0 ? "zurueck fertig=1" : "zurueck offen=" + string.Join(",", open.ToArray()));
             return open.Count == 0;
         }

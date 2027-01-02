@@ -54,13 +54,15 @@ namespace HdTrial
         public static string Run(string step, Func<IntPtr, int> call, int seconds)
         {
             var operation = Native.HcsCreateOperation(IntPtr.Zero, IntPtr.Zero);
+            var clock = Stopwatch.StartNew();
             try
             {
                 int hr = call(operation);
                 var document = IntPtr.Zero;
                 if (hr >= 0) hr = Native.HcsWaitForOperationResult(operation, (uint)seconds * 1000, out document);
                 var text = Take(document);
-                if (hr < 0) throw new TrialException(step, hr, text);
+                // Waited for the whole time: Windows did not say that it failed.
+                if (hr < 0) throw new TrialException(clock.Elapsed.TotalSeconds >= seconds ? step + "-timeout" : step, hr, text);
                 return text;
             }
             finally { Native.HcsCloseOperation(operation); }
@@ -285,15 +287,19 @@ namespace HdTrial
         // The files of one VM, or of all: the copy and the number disk.
         public static int Files(string id) { return Directory.Exists(Place.Copies) ? Directory.GetFiles(Place.Copies, (id ?? "*") + ".*").Length : 0; }
 
-        // Removes what a program left that ended without tidying up: the files whose VM no longer exists. A VM that just lost
-        // its owner takes a moment to go.
+        // Removes what a program left that ended without tidying up: the files of VMs that the journal names and that no
+        // longer exist. A VM that just lost its owner takes a moment to go.
         public static void Sweep()
         {
+            if (!Directory.Exists(Place.Copies)) return;
+            var made = new HashSet<string>(Place.Read().Vms, StringComparer.OrdinalIgnoreCase);
             var clock = Stopwatch.StartNew();
-            while (Files(null) > 0 && clock.Elapsed.TotalSeconds < 30)
+            while (clock.Elapsed.TotalSeconds < 30)
             {
+                var ours = Directory.GetFiles(Place.Copies).Where(f => made.Contains(Path.GetFileName(f).Split('.')[0])).ToList();
+                if (ours.Count == 0) return;
                 var list = Hcs.List();
-                foreach (var file in Directory.GetFiles(Place.Copies))
+                foreach (var file in ours)
                     if (list.IndexOf(Path.GetFileName(file).Split('.')[0], StringComparison.OrdinalIgnoreCase) < 0) Delete(file);
                 Thread.Sleep(200);
             }

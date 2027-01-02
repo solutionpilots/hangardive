@@ -20,7 +20,7 @@ namespace HdTrial
         public static readonly string Initrd = Path.Combine(Disk, "initrd.img");
         public static readonly string PartUuid = Path.Combine(Disk, "partuuid");
         public static readonly string Mode = Path.Combine(Disk, "mode");
-        static readonly string Written = Path.Combine(Home, "zustand.txt");
+        public static readonly string Written = Path.Combine(Home, "zustand.txt");
 
         public static void Make()
         {
@@ -30,30 +30,22 @@ namespace HdTrial
 
         public static bool Begun() { return File.Exists(Written); }
 
-        // The helper may be writing a line at the same moment.
+        // Throws for a journal that cannot be relied on: then nothing is done with what it says.
         public static Journal Read()
         {
-            using (var r = new StreamReader(new FileStream(Written, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))) return Journal.Read(r.ReadToEnd());
+            var j = Journal.Load(Written);
+            if (j == null) throw new InvalidDataException("no journal that can be relied on");
+            return j;
         }
 
         // Written through to the disk before the change it names is made.
-        public static void Note(string line)
-        {
-            var bytes = Encoding.ASCII.GetBytes(line + "\n");
-            using (var s = new FileStream(Written, FileMode.Append, FileAccess.Write, FileShare.ReadWrite, 4096, FileOptions.WriteThrough))
-            {
-                s.Write(bytes, 0, bytes.Length);
-                s.Flush(true);
-            }
-        }
+        public static void Note(string line) { Journal.Append(Written, line); }
     }
 
-    // The standard account of question 3. It is ours if it carries the trial's comment, set when it was made.
+    // The standard account of question 3. Logic.AccountOurs says whether it is the one the trial made.
     static class Account
     {
         public const string Name = "hdtest";
-
-        public static string Comment(Journal j) { return Logic.Owner + " " + j.Trial; }
 
         public static bool Find(out string sid, out string comment)
         {
@@ -67,16 +59,20 @@ namespace HdTrial
             return sid != null;
         }
 
-        // A standard account: a member of "Users", under whatever name this Windows has for that group. 0 or Windows' error.
+        // 0 or Windows' error, for both.
         public static int Make(Journal j, string password)
         {
             int field;
-            var user = new Native.UserInfo { Name = Name, Password = password, Privilege = 1, Comment = Comment(j), Flags = 0x0001 | 0x0200 };
-            int error = Native.NetUserAdd(null, 1, ref user, out field);
-            if (error != 0) return error;
+            var user = new Native.UserInfo { Name = Name, Password = password, Privilege = 1, Comment = Logic.AccountComment(j), Flags = 0x0001 | 0x0200 };
+            return Native.NetUserAdd(null, 1, ref user, out field);
+        }
+
+        // A standard account: a member of "Users", under whatever name this Windows has for that group.
+        public static int Join()
+        {
             var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null).Translate(typeof(NTAccount)).Value;
             var member = new Native.GroupMember { Name = Environment.MachineName + "\\" + Name };
-            error = Native.NetLocalGroupAddMembers(null, users.Substring(users.IndexOf('\\') + 1), 3, ref member, 1);
+            int error = Native.NetLocalGroupAddMembers(null, users.Substring(users.IndexOf('\\') + 1), 3, ref member, 1);
             return error == 1378 ? 0 : error;                      // 1378: a member already
         }
 
@@ -84,7 +80,7 @@ namespace HdTrial
         public static string Ours(Journal j)
         {
             string sid, comment;
-            return j.Account && Find(out sid, out comment) && comment == Comment(j) ? sid : null;
+            return Find(out sid, out comment) && Logic.AccountOurs(j, sid, comment) ? sid : null;
         }
     }
 }

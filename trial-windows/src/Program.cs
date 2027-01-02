@@ -36,6 +36,13 @@ namespace HdTrial
                     Console.WriteLine("Bitte mit der rechten Maustaste auf die Datei und \"Als Administrator ausführen\".");
                     return 1;
                 }
+                // A journal that cannot be read in full allows nothing: no further change, and no putting back either.
+                if (command != "anfang" && command != "pruefen" && Journal.Load(Place.Written) == null)
+                {
+                    Console.WriteLine("Die Aufzeichnung " + Place.Written + " fehlt oder ist nicht vollständig. Es wird nichts geändert und nichts gelöscht. Siehe ANLEITUNG.");
+                    Report.Line("FEHLER aufzeichnung_gueltig=0");
+                    return 1;
+                }
                 if (command == "ohne-rechte" && !Setup.OrdinaryTrialAccount())
                 {
                     Console.WriteLine("Dieser Schritt zählt nur im Konto \"hdtest\" aus Schritt 5, ohne Administratorrechte gestartet.");
@@ -68,9 +75,10 @@ namespace HdTrial
             }
             if (command == "helfer-abbruch")
             {
-                if (!Setup.Ask("Den Dienst jetzt abbrechen, während eine VM läuft?")) return false;
-                var answer = Trials.KillHelper(mode);
-                Report.Line("antwort frage4_alles_weg_nach_helfer_abbruch=" + answer);
+                if (!Setup.Ask("Den Dienst jetzt abbrechen, während eine VM läuft? Danach wird er einmal neu gestartet.")) return false;
+                var answer = "unbekannt";
+                try { answer = Trials.KillHelper(mode); }
+                finally { Report.Line(Logic.AnswerLine("frage4_alles_weg_nach_helfer_abbruch", answer, mode)); }
                 return true;
             }
             if (!Setup.Ask("Versuch starten (startet kleine VMs, einige Minuten)?")) return false;

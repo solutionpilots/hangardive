@@ -52,12 +52,39 @@ test("only putting back removes the folder, and only when nothing is left open",
   for (const n of cmds.filter((n) => !["0-einrichten.cmd", "9-zurueck.cmd"].includes(n))) assert.ok(!/rmdir|rd \//i.test(read(n)), n);
   const undo = read("9-zurueck.cmd");
   before(undo, '"%~dp0bin\\hdtrial.exe" zurueck', "if errorlevel 1");
-  before(undo, "if errorlevel 1", "rmdir /s /q");
+  assert.ok(!/rmdir \/s|rd \/s/i.test(undo), "nothing is removed that the trial did not make");
+  // The program goes first and is checked, then the journal: as long as anything stays, 9 can be run again.
+  before(undo, "if errorlevel 1", 'del /f /q "%H%\\bin\\hdtrial.exe"');
+  before(undo, 'del /f /q "%H%\\bin\\hdtrial.exe"', 'if exist "%H%\\bin\\hdtrial.exe"');
+  before(undo, 'if exist "%H%\\bin\\hdtrial.exe"', "zustand.txt");
+  assert.equal(undo.match(/geloescht/g).length, 1);
+  before(undo, 'if exist "%H%" (', "geloescht");
+  assert.match(undo, /if exist "%H%" \([^\r\n]*\) else \([^\r\n]*geloescht/, "only when the folder is gone");
+});
+
+test("step 9 removes every script that setting up copies, and keeps itself", () => {
+  const logic = read("src/Logic.cs");
+  for (const n of cmds) assert.equal(logic.includes(`"${n}"`), n !== "9-zurueck.cmd", n);
+});
+
+test("setting up never sends anyone to a script in a folder that was there already", () => {
+  const line = read("0-einrichten.cmd").split("\n").find((l) => l.startsWith('if exist "%H%"'));
+  assert.ok(!/\.cmd/i.test(line), line);
+});
+
+test("no statement has slipped behind a comment", () => {
+  for (const n of readdirSync(at("src")))
+    for (const line of read(`src/${n}`).split("\n")) assert.ok(!/\/\/.*\b[A-Z]\w* = [^=].*,\s*$/.test(line), `${n}: ${line.trim()}`);
+});
+
+test("no change to the PC without a journal that can be read", () => {
+  before(program, "Journal.Load(", "Run(command)");
 });
 
 test("turning on the feature, the restart, the account and the service are asked first", () => {
   for (const [question, change] of [["jetzt einschalten?", "/enable-feature"], ["Wieder ausschalten?", "/disable-feature"],
-    ["jetzt neu starten?", '"/r /t 0"'], ["Konto \\\"hdtest\\\" anlegen", "Account.Make("], ["installieren?", '"create "']]) before(setup, question, change);
+    ["jetzt neu starten?", '"/r /t 0"'], ["Konto \\\"hdtest\\\" anlegen", "Account.Make("], ["installieren?", '"create "'],
+    ["Dienst wieder starten?", "return StartService();"]]) before(setup, question, change);
 });
 
 test("the restart forces nothing and the service starts only when told", () => {

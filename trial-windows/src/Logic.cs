@@ -29,26 +29,75 @@ namespace HdTrial
 
         public string Owner { get { return Logic.Owner + "-" + Trial; } }       // what this trial's VMs carry
 
-        // One entry per line. A line without its end was cut off while it was written: the change it names never began.
+        // One entry per line. A journal with a line that was cut off or that says nothing is refused as a whole: then
+        // nothing more is changed and nothing is put back.
         public static Journal Read(string text)
         {
+            if (!text.EndsWith("\n", StringComparison.Ordinal)) throw new InvalidDataException("the journal ends in the middle of a line");
             var j = new Journal();
-            var lines = text.Split('\n');
-            for (int i = 0; i < lines.Length - 1; i++)
+            foreach (var line in text.Substring(0, text.Length - 1).Split('\n'))
             {
-                var p = lines[i].TrimEnd('\r').Split(' ');
-                var value = p.Length > 1 ? p[1] : "";
+                var entry = line.TrimEnd('\r');
+                var p = entry.Split(' ');
+                var value = p.Length == 2 ? p[1] : "";
                 Guid id;
-                if (p[0] == "trial" && Regex.IsMatch(value, "^[0-9a-f]{32}$")) j.Trial = value;
-                else if (p[0] == "feature-before") j.FeatureBefore = value;
-                else if (p[0] == "feature-enable") j.FeatureEnable = true;
-                else if (p[0] == "account") j.Account = true;
+                if (j.Trial == null)
+                {
+                    if (p[0] != "trial" || !Regex.IsMatch(value, "^[0-9a-f]{32}$")) throw new InvalidDataException("no journal of a trial");
+                    j.Trial = value;
+                }
+                else if (p[0] == "feature-before" && (value == "enabled" || value == "disabled")) j.FeatureBefore = j.FeatureBefore ?? value;   // the first one stays
+                else if (entry == "feature-enable") j.FeatureEnable = true;
+                else if (entry == "feature-failed") j.FeatureEnable = false;                // so this switch-on is not the trial's
+                else if (entry == "account") j.Account = true;
                 else if (p[0] == "account-sid" && Logic.Person(value)) j.AccountSid = value;
-                else if (p[0] == "service") j.Service = true;
+                else if (entry == "service") j.Service = true;
                 else if (p[0] == "vm" && Guid.TryParseExact(value, "D", out id)) j.Vms.Add(value);
+                else throw new InvalidDataException("a line of the journal that is no entry");
             }
-            if (j.Trial == null) throw new InvalidDataException("no journal of a trial");
             return j;
+        }
+
+        // The helper may be writing into it at the same moment.
+        static string Text(string file)
+        {
+            using (var r = new StreamReader(new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))) return r.ReadToEnd();
+        }
+
+        // The journal in this file, or null if there is none that can be relied on.
+        public static Journal Load(string file)
+        {
+            try { return Read(Text(file)); }
+            catch (IOException) { return null; }
+            catch (InvalidDataException) { return null; }
+        }
+
+        // Adds one line, written through to the disk before the change it names is made. Nothing is added to a journal
+        // that could not be read, or that could not be read afterwards.
+        public static void Append(string file, string line)
+        {
+            var before = File.Exists(file) ? Text(file) : "";
+            if (before.Length > 0) Read(before);
+            Read(before + line + "\n");
+            var bytes = Encoding.ASCII.GetBytes(line + "\n");
+            using (var s = new FileStream(file, FileMode.Append, FileAccess.Write, FileShare.ReadWrite, 4096, FileOptions.WriteThrough))
+            {
+                s.Write(bytes, 0, bytes.Length);
+                s.Flush(true);
+            }
+        }
+    }
+
+    class Outcome
+    {
+        public bool Ok = false, Heard = false, Refused = false;        // both channels confirmed; any of them; Windows did not start the VM
+        public string Category = "ok", Text = "", Console = "", Raw = "";
+        public long FirstMs = 0;
+
+        // A try that Windows or the helper broke off. Only a refused create or start is a failed start of a VM.
+        public static Outcome Broken(string step, int hr, bool started, string console, string raw)
+        {
+            return new Outcome { Refused = !started && (step == "create" || step == "start"), Category = Logic.Classify(hr, console), Console = console, Raw = raw };
         }
     }
 
@@ -247,6 +296,28 @@ namespace HdTrial
             return now == "disable-pending" ? "restart" : "unclear";
         }
 
+        // Did the switch-on of the feature happen? Not when DISM reports an error and the feature does not show as on.
+        public static bool SwitchedOn(int dism, string after) { return dism == 0 || dism == 3010 || after == "enabled" || after == "enable-pending"; }
+
+        public static string AccountComment(Journal j) { return Owner + " " + j.Trial; }       // set when the account is made
+
+        // The account is the trial's if it has the SID that was noted, or, before one was, the trial's number as its comment.
+        public static bool AccountOurs(Journal j, string sid, string comment)
+        {
+            if (!j.Account || sid == null) return false;
+            return j.AccountSid != null ? sid == j.AccountSid : comment == AccountComment(j);
+        }
+
+        // The account is made if it is not there, and put into "Users" every time: a try that stopped half way is finished.
+        public static int AccountSteps(bool there, Func<int> make, Func<int> join)
+        {
+            int error = there ? 0 : make();
+            return error != 0 ? error : join();
+        }
+
+        // A service start counts when "sc start" took it (1056: it runs already) and the service then runs.
+        public static bool Up(int start, bool running) { return (start == 0 || start == 1056) && running; }
+
         public static string ServiceCommand(string exe) { return "\"" + exe + "\" dienst"; }
 
         public static bool ServiceOurs(string imagePath, string exe) { return string.Equals(imagePath, ServiceCommand(exe), StringComparison.OrdinalIgnoreCase); }
@@ -256,6 +327,78 @@ namespace HdTrial
         {
             if (!ran || vmGone == null || filesLeft < 0) return "unbekannt";
             return vmGone.Value && filesLeft == 0 ? "ja" : "nein";
+        }
+
+        // What one try says about each question. "nein" only where a failure is proven, else "unbekannt".
+        public static string StartAnswer(bool heard, bool refused, string category)
+        {
+            if (category == "network-card-present") return "nein";          // it was to start without one
+            if (heard) return "ja";
+            return refused || category == "boot" ? "nein" : "unbekannt";
+        }
+
+        public static string ChannelAnswer(bool ok, string category)
+        {
+            return ok ? "ja" : category == "mixed-channels" || category == "driver-socket" || category == "channel" ? "nein" : "unbekannt";
+        }
+
+        public static string RightsAnswer(bool ok, string category) { return ok ? "ja" : category == "rights" ? "nein" : "unbekannt"; }
+
+        static readonly string[] Failures = { "boot", "driver-socket", "driver-storage", "channel", "guest", "mixed-channels", "network-card-present" };
+
+        // One start of a series: it failed if Windows refused it, or the VM ran and did not deliver.
+        public static string RunAnswer(bool ok, bool refused, string category) { return ok ? "ja" : refused || Failures.Contains(category) ? "nein" : "unbekannt"; }
+
+        // Two ways of starting, one question.
+        public static string Either(string first, string second) { return first == "ja" || second == "ja" ? "ja" : first == "nein" && second == "nein" ? "nein" : "unbekannt"; }
+
+        public static string AnswerLine(string question, string value, string mode) { return "antwort " + question + "=" + value + " startweg=" + mode; }
+
+        // Starts in a row, with a limit for all of them together. "ja" only for all of them.
+        public static string Series(int runs, long milliseconds, Func<long> now, Func<int, string> one, out int done)
+        {
+            long end = now() + milliseconds;
+            int good = 0;
+            bool failed = false;
+            for (done = 0; done < runs && now() < end; done++)
+            {
+                var answer = one(done + 1);
+                if (answer == "ja") good++;
+                if (answer == "nein") failed = true;
+            }
+            return failed ? "nein" : good == runs ? "ja" : "unbekannt";
+        }
+
+        // For reading one message: every read gets what is left of the time for the whole of it, and -1 once that is over.
+        public static Func<int> Within(Func<int, int> read, int milliseconds, Func<long> now)
+        {
+            long end = now() + milliseconds;
+            return () => { long left = end - now(); return left > 0 ? read((int)left) : -1; };
+        }
+
+        // What setting up and the trial put into the folder, without what step 9 still needs to be run again: the program,
+        // the journal, the report and 9-zurueck.cmd. Anything else there is not the trial's and stays.
+        static readonly string[] OwnFolders = { "disk", "copies", "src", "config" };
+        static readonly string[] OwnFiles = { "seed.iso", "ANLEITUNG.md", "0-einrichten.cmd", "1-pruefen.cmd", "2-windows-funktion.cmd", "3-platte.cmd",
+            "4-versuch.cmd", "5-helfer.cmd", "6-ohne-rechte.cmd", "7-helfer-abbruch.cmd" };
+
+        // Returns what is still there.
+        public static List<string> RemoveOwn(string home)
+        {
+            var left = new List<string>();
+            foreach (var name in OwnFolders.Concat(OwnFiles))
+            {
+                var path = Path.Combine(home, name);
+                try
+                {
+                    if (Directory.Exists(path)) Directory.Delete(path, true);
+                    else File.Delete(path);
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                if (Directory.Exists(path) || File.Exists(path)) left.Add(name);
+            }
+            return left;
         }
 
         // For the report, which takes no free text: a short word as Windows or Debian writes them, or "-".

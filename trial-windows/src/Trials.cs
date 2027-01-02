@@ -12,13 +12,6 @@ using System.Threading;
 
 namespace HdTrial
 {
-    class Outcome
-    {
-        public bool Ok, Heard, Refused;           // both channels confirmed; any of them; Windows did not start the VM
-        public string Category = "ok", Text = "", Console = "", Raw = "";
-        public long FirstMs;
-    }
-
     static class Trials
     {
         public static IHost Host(bool helper)
@@ -58,15 +51,6 @@ namespace HdTrial
             return o;
         }
 
-        static Outcome Failed(TrialException e, string console, bool started)
-        {
-            return new Outcome
-            {
-                Refused = !started && e.Step != "listen",      // a refused socket says nothing about the start of a VM Category = Logic.Classify(e.Hr, console), Console = console, Raw = e.Detail,
-                Text = Report.Fields(e),
-            };
-        }
-
         public static Outcome One(IHost host, string mode, int seconds)
         {
             string id = null;
@@ -92,7 +76,9 @@ namespace HdTrial
             {
                 var console = "";
                 if (id != null) try { console = host.Look(id).Console; } catch (TrialException) { }
-                return Failed(e, console, started);
+                var o = Outcome.Broken(e.Step, e.Hr, started, console, e.Detail);
+                o.Text = Report.Fields(e);
+                return o;
             }
             finally { if (id != null) try { host.Stop(id); } catch (TrialException) { } }
         }
@@ -105,17 +91,21 @@ namespace HdTrial
             Report.Raw(o.Console);
         }
 
-        public static bool Twenty(IHost host, string mode)
+        // Twenty in a row, but not for ever: after a quarter of an hour none is started any more.
+        public static string Twenty(IHost host, string mode)
         {
             var times = new List<long>();
-            for (int i = 1; i <= 20; i++)
+            var clock = Stopwatch.StartNew();
+            int runs;
+            var answer = Logic.Series(20, 15 * 60000, () => clock.ElapsedMilliseconds, i =>
             {
                 var o = One(host, mode, 120);
                 if (o.Ok) times.Add(o.FirstMs);
                 Print("zwanzig lauf=" + i, mode, o);
-            }
-            Report.Line("versuch=zwanzig modus=" + mode + " gelungen=" + times.Count + "/20 erste_nachricht_ms " + Logic.Spread(times));
-            return times.Count == 20;
+                return Logic.RunAnswer(o.Ok, o.Refused, o.Category);
+            }, out runs);
+            Report.Line("versuch=zwanzig modus=" + mode + " gelungen=" + times.Count + "/20 gestartet=" + runs + " erste_nachricht_ms " + Logic.Spread(times));
+            return answer;
         }
 
         // "ja" or "nein" if the two could be tried, "unbekannt" if they never ran together.
@@ -273,13 +263,17 @@ namespace HdTrial
                 Report.Line("versuch=helfer-abbruch modus=" + mode + " lief_vorher=" + (ran ? 1 : 0) + " helfer_beendet=" + (dead ? 1 : 0)
                     + " vm_weg=" + Seen(vmGone) + " dateien_uebrig=" + files + " dauer_ms=" + clock.ElapsedMilliseconds);
                 // Apart from that: does the next start of the helper remove what was left?
-                int code = Setup.StartService();
-                using (var again = new PipeHost())
+                try
                 {
-                    int vms, left;
-                    again.Count(out vms, out left);
-                    Report.Line("nach_neustart_des_helfers code=" + code + " vms=" + vms + " dateien_uebrig=" + left);
+                    if (Setup.StartService())
+                        using (var again = new PipeHost())
+                        {
+                            int vms, left;
+                            again.Count(out vms, out left);
+                            Report.Line("nach_neustart_des_helfers vms=" + vms + " dateien_uebrig=" + left);
+                        }
                 }
+                catch (TrialException e) { Report.Failure(e); }       // the answer stands without it
                 return answer;
             }
             finally
@@ -290,7 +284,7 @@ namespace HdTrial
             }
         }
 
-        static void Answer(string question, string value) { Report.Line("antwort " + question + "=" + value); }
+        static void Answer(string question, string value, string mode) { Report.Line(Logic.AnswerLine(question, value, mode)); }
 
         // Step 4 as administrator, step 6 as an ordinary account through the helper.
         public static bool All(string mode, bool helper)
@@ -299,16 +293,14 @@ namespace HdTrial
             {
                 var first = One(host, mode, 180);
                 Print(helper ? "ohne-rechte-einzeln" : "einzeln", mode, first);
-                Answer("frage1_start_ohne_netzwerkkarte", first.Heard && first.Category != "network-card-present" ? "ja"
-                    : first.Refused || first.Category == "boot" || first.Category == "network-card-present" ? "nein" : "unbekannt");
-                Answer("frage2_nachricht_mit_bestaetigung", first.Ok ? "ja"
-                    : first.Category == "mixed-channels" || first.Category == "driver-socket" || first.Category == "channel" ? "nein" : "unbekannt");
-                if (helper) Answer("frage3_ohne_rechte_ueber_helfer", first.Ok ? "ja" : first.Category == "rights" ? "nein" : "unbekannt");
+                Answer("frage1_start_ohne_netzwerkkarte", Logic.StartAnswer(first.Heard, first.Refused, first.Category), mode);
+                Answer("frage2_nachricht_mit_bestaetigung", Logic.ChannelAnswer(first.Ok, first.Category), mode);
+                if (helper) Answer("frage3_ohne_rechte_ueber_helfer", Logic.RightsAnswer(first.Ok, first.Category), mode);
                 if (!first.Ok) return false;
-                Answer("frage4_zwanzig_starts", Twenty(host, mode) ? "ja" : "nein");
-                Answer("frage4_zwei_ohne_vertauschte_kanaele", Two(host, mode));
+                Answer("frage4_zwanzig_starts", Twenty(host, mode), mode);
+                Answer("frage4_zwei_ohne_vertauschte_kanaele", Two(host, mode), mode);
             }
-            Answer("frage4_alles_weg_nach_programm_abbruch", KillProgram(mode, helper));
+            Answer("frage4_alles_weg_nach_programm_abbruch", KillProgram(mode, helper), mode);
             // The other way of starting, once, as a counter-check.
             var other = mode == "uefi" ? "kernel" : "uefi";
             using (var host = Host(helper)) Print("gegenprobe", other, One(host, other, 180));

@@ -31,7 +31,7 @@ namespace HdTrial
 
     class HelperService : ServiceBase
     {
-        const int Quiet = 60;                          // seconds without a request, then the connection ends
+        const int Quiet = 60;                          // seconds for a whole request, and for a whole answer to be taken
         const int Longest = 30;                        // minutes for one connection
         const int Unused = 60;                         // minutes without anybody, then the service stops
 
@@ -84,13 +84,14 @@ namespace HdTrial
         {
             var since = Stopwatch.StartNew();
             var one = new byte[1];
-            Func<int> next = () =>
+            Func<int, int> next = left =>
             {
                 var read = pipe.ReadAsync(one, 0, 1);
-                return read.Wait(TimeSpan.FromSeconds(Quiet)) && read.Result == 1 ? one[0] : -1;
+                return read.Wait(left) && read.Result == 1 ? one[0] : -1;
             };
             using (var host = new LocalHost())
-                for (string line; since.Elapsed.TotalMinutes < Longest && (line = Logic.ReadLine(next, 100)) != null; )
+                for (string line; since.Elapsed.TotalMinutes < Longest
+                    && (line = Logic.ReadLine(Logic.Within(next, Quiet * 1000, () => since.ElapsedMilliseconds), 100)) != null; )
                 {
                     var answer = Encoding.ASCII.GetBytes(Answer(host, line) + "\n");
                     if (!pipe.WriteAsync(answer, 0, answer.Length).Wait(TimeSpan.FromSeconds(Quiet))) break;
@@ -123,25 +124,46 @@ namespace HdTrial
 
     class PipeHost : IHost
     {
+        const int Answers = 240;                   // seconds for a whole answer: a start alone may take two minutes
         readonly NamedPipeClientStream pipe;
-        StreamReader answers;                      // buffered: an answer carries the serial port's text
+        readonly byte[] taken = new byte[4096];    // an answer carries the serial port's text
+        int have, at;
+        bool silent;                               // an answer did not come: what follows could not be told apart
 
         public PipeHost()
         {
             // The helper may learn who asks, no more: it cannot act as this user.
-            pipe = new NamedPipeClientStream(".", Pipe.Name, PipeAccessRights.ReadWrite, PipeOptions.None, TokenImpersonationLevel.Identification, HandleInheritability.None);
+            pipe = new NamedPipeClientStream(".", Pipe.Name, PipeAccessRights.ReadWrite, PipeOptions.Asynchronous, TokenImpersonationLevel.Identification, HandleInheritability.None);
             try { pipe.Connect(90000); }           // it serves one at a time and may still be tidying up after the last
             catch (System.TimeoutException) { throw new TrialException("helper-silent", 0, ""); }
             var owner = pipe.GetAccessControl().GetOwner(typeof(SecurityIdentifier));
             if (!owner.Equals(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null))) throw new TrialException("not-our-helper", unchecked((int)0x80070005), "");
         }
 
+        // The next byte of an answer, or -1 if none comes in the time that is left.
+        int Next(int milliseconds)
+        {
+            if (at == have)
+            {
+                var read = pipe.ReadAsync(taken, 0, taken.Length);
+                if (!read.Wait(milliseconds) || read.Result == 0) return -1;
+                have = read.Result;
+                at = 0;
+            }
+            return taken[at++];
+        }
+
         Dictionary<string, string> Ask(string request)
         {
+            if (silent) throw new TrialException("helper-gone", 0, "");
             Pipe.WriteLine(pipe, request);
-            if (answers == null) answers = new StreamReader(pipe, Encoding.ASCII);
-            var line = answers.ReadLine();
-            if (line == null) throw new TrialException("helper-gone", 0, "");
+            var clock = Stopwatch.StartNew();
+            var line = Logic.ReadLine(Logic.Within(Next, Answers * 1000, () => clock.ElapsedMilliseconds), 1 << 19);
+            if (line == null)
+            {
+                silent = true;
+                throw new TrialException("helper-silent", 0, "");
+            }
             var parts = line.Split(' ');
             var values = new Dictionary<string, string>();
             for (int i = 1; i < parts.Length; i++)
