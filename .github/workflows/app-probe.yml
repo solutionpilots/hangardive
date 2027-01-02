@@ -9,9 +9,13 @@ concurrency:
   group: app-probe
   cancel-in-progress: true
 jobs:
-  rounds:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [stops, tests]
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 45
     env:
       HANGARDIVE_TEST_WINDOWS: 1
     steps:
@@ -25,49 +29,19 @@ jobs:
       - run: node node_modules/electron/install.js
       - run: npx playwright-core install chromium
       - run: scripts/build.sh
-      - run: |
-          git apply .github/probe/trace.patch
-          for r in 1 2 3 4 5 6 7 8; do
-            [ $SECONDS -lt 2300 ] || break
-            PART=1/2 sh .github/probe/round.sh "app-1of2-$r" "npm run test:app" || true
-          done
-  proof:
-    runs-on: macos-26
-    timeout-minutes: 60
-    env:
-      HANGARDIVE_TEST_WINDOWS: 1
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-      - run: npm ci
-      - run: node node_modules/electron/install.js
-      - run: npx playwright-core install chromium
-      - run: scripts/build.sh
-      - run: |
-          export CHROMIUM="$(node -p 'require("playwright-core").chromium.executablePath()')"
-          sh .github/probe/round.sh windowless "scripts/test.sh 'node --test --test-force-exit test/browser-end.test.ts test/jobs.test.ts test/vm-hand-over.test.ts test/updates.test.ts'" || true
-          git apply .github/probe/trace.patch
-          # A browser of which only the first start leaves a process behind, which goes on writing into the profile.
-          export HD_REAL="$CHROMIUM"
-          cat > "$RUNNER_TEMP/leaving" <<'END'
-          #!/bin/sh
-          for a; do case "$a" in --user-data-dir=*) P=${a#--user-data-dir=};; esac; done
-          if mkdir "$HD_ONCE" 2>/dev/null; then ( n=0; while [ $n -lt 1500 ]; do mkdir -p "$P/late"; : >"$P/late/$n"; n=$((n+1)); sleep 0.02; done ) 3>&- 4>&- </dev/null >/dev/null 2>&1 & fi
-          exec "$HD_REAL" "$@"
-          END
-          chmod +x "$RUNNER_TEMP/leaving"
-          cp test/bin/run-vm "$RUNNER_TEMP/run-vm.new"
-          cp .github/probe/run-vm.old test/bin/run-vm
-          sed -i '' 's|^J=\(.*\)$|J=\1; echo "start $J" >>"${HD_TRACE:-/dev/null}"|' test/bin/run-vm
-          HD_ONCE="$RUNNER_TEMP/once-old" CHROMIUM="$RUNNER_TEMP/leaving" sh .github/probe/round.sh leftover-with-the-old-starter "scripts/test-app.sh test/app.test.ts" || true
-          cp "$RUNNER_TEMP/run-vm.new" test/bin/run-vm
-          HD_ONCE="$RUNNER_TEMP/once-new" CHROMIUM="$RUNNER_TEMP/leaving" sh .github/probe/round.sh leftover-with-the-new-starter "scripts/test-app.sh test/app.test.ts" || true
-          sed -i '' 's/assert.equal(copies().length, 1); await shot("no-answer")/assert.equal(copies().length, 99); await shot("no-answer")/' test/app.test.ts
-          grep -c 'copies().length, 99' test/app.test.ts
-          sh .github/probe/round.sh one-test-broken-on-purpose "scripts/test-app.sh test/app.test.ts" || true
-          git checkout -q test/app.test.ts test/bin/run-vm
-          for r in 1 2; do PART=2/2 sh .github/probe/round.sh "app-2of2-$r" "npm run test:app" || true; done
+      - env:
+          WHAT: ${{ matrix.what }}
+        run: |
+          cp .github/probe/run-vm test/bin/run-vm
+          cat .github/probe/loop.ts .github/probe/each.ts >> test/app.test.ts
+          export HD_TRACE="$RUNNER_TEMP/trace.txt"
+          one() { perl -e 'alarm shift; exec @ARGV' "$1" sh scripts/test.sh "node --test --test-concurrency=1 --test-force-exit --test-name-pattern='$2' $3" > "$RUNNER_TEMP/out.txt" 2>&1; echo "=== $4: exit $?, $(grep -E '^# (pass|fail) ' "$RUNNER_TEMP/out.txt" | tr '\n' ' ')"; }
+          show() { grep -E -A45 'LEFT job|a copy stays|did not end' "$RUNNER_TEMP/out.txt" | cut -c1-300 | head -120; grep -E '^PROBE|^# PROBE' "$RUNNER_TEMP/out.txt"; grep -m1 -B2 -A30 '^not ok' "$RUNNER_TEMP/out.txt" | cut -c1-400; }
+          if [ "$WHAT" = stops ]; then
+            ROUNDS=400 one 900 "PROBE stopped" test/app.test.ts stops; show
+            for n in $(seq 1 12); do one 120 "debugging port" test/updates.test.ts "port $n"; grep -q '^not ok' "$RUNNER_TEMP/out.txt" && { grep -A40 '^not ok' "$RUNNER_TEMP/out.txt" | cut -c1-400 | head -60; break; }; done
+          else
+            end=$((SECONDS + 1700))
+            for n in $(seq 1 40); do [ $SECONDS -lt $((end - 600)) ] || break; : > "$HD_TRACE"; one 300 "updates: told" test/app.test.ts "updates $n"; show; grep -q 'a copy stays' "$RUNNER_TEMP/out.txt" && break; done
+            for n in $(seq 1 30); do [ $SECONDS -lt $end ] || break; : > "$HD_TRACE"; one 300 "a download comes" test/app.test.ts "download $n"; grep -q '^not ok' "$RUNNER_TEMP/out.txt" && { show; grep -E 'app.test.ts:[0-9]+' "$RUNNER_TEMP/out.txt" | head -5; break; }; done
+          fi

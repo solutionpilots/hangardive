@@ -1,0 +1,2 @@
+// Appended to test/app.test.ts on the runner only: after a test, what stays of its copies once the last job is over.
+afterEach(async (t: any) => { for (let i = 0; copies().length && i < 150; i++) await win.waitForTimeout(100); for (const c of copies()) { console.log(`after "${t.name}" a copy stays, job ${await win.evaluate(async () => (await (window as any).hangardive.state())?.status ?? "")}`); dump(c); } });

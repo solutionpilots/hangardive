@@ -1,8 +1,0 @@
-#!/bin/sh
-# In place of scripts/run-vm.sh in the app tests, as GitHub's Macs cannot start a virtual machine: the real guest program with a Chromium of this computer, without a window. It is not cut off from the network: its proxy is a closed port, so that websites are not reached.
-# The channel is file descriptor 3, as with the real one. The copy of the disk is the profile of the browser, deleted at the end. The app does not take its name for one of the real script.
-J=$(mktemp -d "$HD_WORK/job-test-XXXXXX") || exit 1
-trap 'rm -rf "$J" 2>/dev/null || { sleep 1; rm -rf "$J"; }' EXIT
-HANGARDIVE_STDIO=1 python3 guest/executor.py "$CHROMIUM" --headless=new --no-first-run --use-mock-keychain --password-store=basic --window-size=1280,800 "--user-data-dir=$J" --proxy-server=127.0.0.1:9 "--proxy-bypass-list=<-loopback>" "file://$PWD/guest/fixture.html" <&3 >&3 3>&- & P=$!
-trap 'kill $P 2>/dev/null; wait $P; exit 130' INT TERM
-wait $P
