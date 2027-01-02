@@ -369,7 +369,8 @@ namespace HdTrial
             Eq("unbekannt", Logic.ChannelAnswer(false, "timeout"), "a time-out answers nothing");
             Eq("unbekannt", Logic.RunAnswer(false, false, "timeout"), "in a series neither");
             Eq("unbekannt", Logic.StartAnswer(false, false, "timeout"), "nor for the start");
-            Eq("create-timeout", Logic.WaitStep("create", unchecked((int)0x80370117)), "HCS says that the wait ran out");
+            Eq("create-timeout", Logic.WaitStep("create", unchecked((int)0x80370118)), "HCS says that the wait ran out");
+            Eq("start-timeout", Logic.WaitStep("start", unchecked((int)0x80370117)), "HCS says that it is still running");
             Eq("create", Logic.WaitStep("create", unchecked((int)0x8037010D)), "Windows says that it failed");
         }
 

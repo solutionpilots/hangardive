@@ -290,8 +290,8 @@ namespace HdTrial
             return !ended && !said && (category == "channel" || category == "guest") ? "timeout" : category;
         }
 
-        // HCS_E_OPERATION_TIMEOUT: the wait ran out, Windows did not say that the call failed.
-        public static string WaitStep(string step, int hr) { return (uint)hr == 0x80370117 ? step + "-timeout" : step; }
+        // HCS_E_OPERATION_TIMEOUT and HCS_E_OPERATION_PENDING: the wait ran out, Windows did not say that the call failed.
+        public static string WaitStep(string step, int hr) { return (uint)hr == 0x80370118 || (uint)hr == 0x80370117 ? step + "-timeout" : step; }
 
         // The direct kernel start is the counter-check for a start that failed: not where Linux ran, or where Windows refused both alike.
         public static bool TryKernel(string category) { return category == "boot" || category == "unknown" || category == "configuration" || category == "driver-storage"; }
