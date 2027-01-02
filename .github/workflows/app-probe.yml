@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [full, updates]
+        what: [full]
     runs-on: macos-26
     timeout-minutes: 45
     env:
@@ -39,7 +39,7 @@ jobs:
           cat .github/probe/loop.ts .github/probe/each.ts >> test/app.test.ts
           export HD_TRACE="$RUNNER_TEMP/trace.txt"
           one() { : > "$HD_TRACE"; perl -e 'alarm shift; exec @ARGV' "$1" sh scripts/test.sh "node --test --test-concurrency=1 --test-force-exit $2 $3" > "$RUNNER_TEMP/out.txt" 2>&1; echo "=== $4: exit $?, $(grep -E '^# (pass|fail) ' "$RUNNER_TEMP/out.txt" | tr '\n' ' ')"; }
-          show() { grep -E -A45 'a copy stays|did not end' "$RUNNER_TEMP/out.txt" | cut -c1-300 | head -130; grep -E '^(# )?tidied' "$RUNNER_TEMP/out.txt" | cut -c1-200; grep -m1 -A30 '^not ok' "$RUNNER_TEMP/out.txt" | cut -c1-300; }
+          show() { grep -E -A60 'a copy stays|did not end' "$RUNNER_TEMP/out.txt" | cut -c1-300 | head -150; grep -E '^(# )?tidied' "$RUNNER_TEMP/out.txt" | cut -c1-200; grep -m1 -A30 '^not ok' "$RUNNER_TEMP/out.txt" | cut -c1-300; }
           end=$((SECONDS + 2100))
           if [ "$WHAT" = full ]; then
             for n in $(seq 1 12); do [ $SECONDS -lt $end ] || break; one 600 "--test-skip-pattern='^PROBE'" test/app.test.ts "full $n"; show; grep -q 'a copy stays' "$RUNNER_TEMP/out.txt" && break; done
