@@ -9,7 +9,7 @@ concurrency:
   group: app-probe
   cancel-in-progress: true
 jobs:
-  probe:
+  rounds:
     runs-on: macos-26
     timeout-minutes: 60
     env:
@@ -26,19 +26,48 @@ jobs:
       - run: npx playwright-core install chromium
       - run: scripts/build.sh
       - run: |
-          for load in "" load; do
-            perl -e 'alarm shift; exec @ARGV' 420 node test/probe-left.ts 100 $load || echo "::warning::probe-left did not finish"
-          done
-      - run: |
           git apply .github/probe/trace.patch
-          end=$((SECONDS + 2100))
-          for r in $(seq 1 14); do
-            [ $SECONDS -lt $end ] || break
-            export HD_TRACE="$RUNNER_TEMP/trace-$r.txt"
-            perl -e 'alarm shift; exec @ARGV' 480 sh scripts/test.sh "node --test --test-concurrency=1 --test-force-exit test/app.test.ts" > "$RUNNER_TEMP/out-$r.txt" 2>&1 || true
-            echo "=== round $r: $(grep -E '^# (pass|fail) ' "$RUNNER_TEMP/out-$r.txt" | tr '\n' ' ') starts $(grep -c ' start ' "$HD_TRACE") outlived $(grep -c 'naming it: [1-9]' "$HD_TRACE") failed-deletes $(grep -c 'DELETE FAILED' "$HD_TRACE")"
-            if grep -q 'DELETE FAILED\|TEST ENDED.*copies .' "$HD_TRACE" || grep -q '^not ok' "$RUNNER_TEMP/out-$r.txt"; then
-              echo "--- trace"; cat "$HD_TRACE" | cut -c1-220
-              echo "--- first failure"; grep -m1 -A14 '^not ok' "$RUNNER_TEMP/out-$r.txt" || true
-            fi
+          for r in 1 2 3 4 5 6 7 8; do
+            [ $SECONDS -lt 2300 ] || break
+            PART=1/2 sh .github/probe/round.sh "app-1of2-$r" "npm run test:app" || true
           done
+  proof:
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      HANGARDIVE_TEST_WINDOWS: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: node node_modules/electron/install.js
+      - run: npx playwright-core install chromium
+      - run: scripts/build.sh
+      - run: |
+          export CHROMIUM="$(node -p 'require("playwright-core").chromium.executablePath()')"
+          sh .github/probe/round.sh windowless "scripts/test.sh 'node --test --test-force-exit test/browser-end.test.ts test/jobs.test.ts test/vm-hand-over.test.ts test/updates.test.ts'" || true
+          git apply .github/probe/trace.patch
+          # A browser of which only the first start leaves a process behind, which goes on writing into the profile.
+          export HD_REAL="$CHROMIUM"
+          cat > "$RUNNER_TEMP/leaving" <<'END'
+          #!/bin/sh
+          for a; do case "$a" in --user-data-dir=*) P=${a#--user-data-dir=};; esac; done
+          if mkdir "$HD_ONCE" 2>/dev/null; then ( n=0; while [ $n -lt 1500 ]; do mkdir -p "$P/late"; : >"$P/late/$n"; n=$((n+1)); sleep 0.02; done ) 3>&- 4>&- </dev/null >/dev/null 2>&1 & fi
+          exec "$HD_REAL" "$@"
+          END
+          chmod +x "$RUNNER_TEMP/leaving"
+          cp test/bin/run-vm "$RUNNER_TEMP/run-vm.new"
+          cp .github/probe/run-vm.old test/bin/run-vm
+          sed -i '' 's|^J=\(.*\)$|J=\1; echo "start $J" >>"${HD_TRACE:-/dev/null}"|' test/bin/run-vm
+          HD_ONCE="$RUNNER_TEMP/once-old" CHROMIUM="$RUNNER_TEMP/leaving" sh .github/probe/round.sh leftover-with-the-old-starter "scripts/test-app.sh test/app.test.ts" || true
+          cp "$RUNNER_TEMP/run-vm.new" test/bin/run-vm
+          HD_ONCE="$RUNNER_TEMP/once-new" CHROMIUM="$RUNNER_TEMP/leaving" sh .github/probe/round.sh leftover-with-the-new-starter "scripts/test-app.sh test/app.test.ts" || true
+          sed -i '' 's/assert.equal(copies().length, 1); await shot("no-answer")/assert.equal(copies().length, 99); await shot("no-answer")/' test/app.test.ts
+          grep -c 'copies().length, 99' test/app.test.ts
+          sh .github/probe/round.sh one-test-broken-on-purpose "scripts/test-app.sh test/app.test.ts" || true
+          git checkout -q test/app.test.ts test/bin/run-vm
+          for r in 1 2; do PART=2/2 sh .github/probe/round.sh "app-2of2-$r" "npm run test:app" || true; done
