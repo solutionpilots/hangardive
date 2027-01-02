@@ -163,15 +163,18 @@ test("the app for other people opens no debugging port and no pipe, a test build
     const at = (what) => process.stderr.write("[start] " + what + "\\n"), failed = (e) => { at("failed: " + (e?.stack ?? e)); app.exit(1); };
     const page = async () => { const w = new BrowserWindow({ show: false }); at("loading a page"); await w.loadURL("data:text/html,x"); at("page loaded"); };
     at("waiting for ready");
-    app.whenReady().then(async () => { at("ready"); await page(); console.log("ready", app.isPackaged); process.stdin.once("data", () => page().then(() => app.quit(), failed)); }).catch(failed);`);
+    app.whenReady().then(async () => { at("ready"); await page(); console.log("ready", app.isPackaged); process.stdin.once("data", () => page().then(() => app.quit(), failed)); process.stdin.once("end", () => app.exit(1)); }).catch(failed);`);      // "end": the test is gone
   execFileSync("codesign", ["-f", "-s", "-", app], { stdio: "ignore" });
   const run = async (arg: string, answers: boolean) => {
-    const c = spawn(exe, ["--use-mock-keychain", `--user-data-dir=${mkdtempSync(join(dir, "d-"))}`, arg], { env: { PATH: process.env.PATH, HOME: dir, TMPDIR: dir }, stdio: ["pipe", "pipe", "pipe", "pipe", "pipe"] });
+    const c = spawn(exe, ["--use-mock-keychain", `--user-data-dir=${mkdtempSync(join(dir, "d-"))}`, arg], { env: { PATH: process.env.PATH, HOME: dir, TMPDIR: dir }, stdio: ["pipe", "pipe", "pipe", "pipe", "pipe"], detached: true });      // a group of its own, with all it starts
     let said = "", piped = ""; c.stdout!.on("data", (d) => { said += d; }); c.stderr!.on("data", (d) => { said += d; }); (c.stdio[4] as NodeJS.ReadableStream).on("data", (d) => { piped += d; }); (c.stdio[3] as NodeJS.WritableStream).on("error", () => {});
     let ended = ""; c.once("error", (e) => { ended ||= `it did not start: ${e.message}`; }); c.once("exit", (code, signal) => { ended ||= `it ended with code ${code}, signal ${signal}`; });
     let closed = false; const gone = new Promise<void>((r) => c.once("close", () => { closed = true; r(); })), until = async (f: () => unknown, over = () => ended) => {
       for (const end = Date.now() + 30000; !f(); await new Promise((r) => setTimeout(r, 20))) if (over() || Date.now() > end) {
-        const why = ended || "nothing after 30 s, still running"; c.kill("SIGKILL"); await gone;      // everything it said is here then
+        const why = ended || "nothing after 30 s, still running";
+        try { process.kill(-c.pid!, "SIGKILL"); } catch { /* nothing of it is there */ }
+        // Then everything it said is here. Whatever still holds its output is not waited for longer than this.
+        await Promise.race([gone, new Promise((r) => setTimeout(r, 5000))]); for (const s of c.stdio) (s as { destroy?: () => void } | null)?.destroy?.();
         assert.fail(`${arg}: ${why}\n${said}`);
       }
     };

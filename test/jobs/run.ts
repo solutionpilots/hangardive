@@ -118,6 +118,7 @@ export function ownGroup(p: ChildProcess, limit = 10000) {
     p.once("error", () => { clearTimeout(deadline); ok(); });
     p.once("exit", async () => {
       clearTimeout(deadline); signal("SIGKILL");      // once, right away: as long as any process of the group is there, its number is given to nobody else
+      // With none left, that it is given out again within this moment is too far-fetched for test code.
       for (const until = Date.now() + limit; signal(0); await sleep(20)) if (Date.now() > until) { left = `the processes of the test browser (group ${p.pid}) did not end within ${limit / 1000} s`; break; }
       ok();
     });
