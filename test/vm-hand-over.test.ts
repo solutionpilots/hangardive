@@ -16,7 +16,8 @@ const until = async (f: () => unknown) => { for (let n = 0; n < 600; n++) { if (
 const VM = `#!${process.execPath}
 const fs = require("fs"), crypto = require("crypto"), log = (s) => fs.appendFileSync(${JSON.stringify(log)}, s + "\\n");
 const line = new (require("net").Socket)({ fd: 3, readable: true, writable: true });
-log("up " + process.argv.slice(2).join(" "));
+// A job can be over before the test looks, so the copies of the disk are counted here, while this runs.
+log("up " + process.argv.slice(2).join(" ") + " copies=" + fs.readdirSync(${JSON.stringify(data)}).filter((f) => f.startsWith("job-")).length);
 let secret, run = "";
 require("readline").createInterface({ input: line }).on("line", (l) => {
   const m = JSON.parse(l);
@@ -70,12 +71,13 @@ test("jobs run through the real starter of the VM, and Stop, the end of a job an
   const start = (what: string) => call("job", what, agreed, "", []), status = async () => (await call("state"))?.status;
   const said = (what: RegExp) => readFileSync(log, "utf8").split("\n").filter((l) => what.test(l)).length, copies = () => readdirSync(data).filter((f) => f.startsWith("job-")).length;
   /** The VM of the job runs: started by the script with a copy of the disk and the channel. */
-  const up = async (n: number) => { await until(() => said(/^up /) === n); assert.equal(copies(), 1); assert.match(readFileSync(log, "utf8"), /^up --disk \S+\/job-\w+\/disk\.raw --work \S+ --channel$/m); };
+  const up = async (n: number) => { await until(() => said(/^up /) === n); assert.match(readFileSync(log, "utf8").split("\n").filter((l) => /^up /.test(l))[n - 1]!, /^up --disk \S+\/job-\w+\/disk\.raw --work \S+ --channel copies=1$/); };
   /** Gone because its channel was closed, not ended by force, and the copy of the disk with it. */
   const gone = async (n: number) => { await until(() => said(/^channel closed$/) === n && !copies()); assert.equal(said(/^killed$/), 0); };
 
   await start("Count the invoices"); await up(1); await until(async () => /^(done|open)$/.test(await status())); await gone(1);
-  await start("Wait for me"); await up(2); await until(async () => (await status()) === "waiting"); await call("stop"); await gone(2); assert.equal(await status(), "stopped");
+  await start("Wait for me"); await up(2); await until(async () => (await status()) === "waiting"); await call("stop"); await gone(2);
+  await until(async () => (await status()) === "stopped");      // the job is over once the script has ended, a moment after the copy is gone
   await start("Wait again"); await up(3); await until(async () => (await status()) === "waiting");
   events.get("before-quit")({ preventDefault: quiet }); await gone(3); await until(() => quits > 0);
 });
