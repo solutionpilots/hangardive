@@ -1,0 +1,11 @@
+#cloud-config
+# The first start only: the guest program is put in place, then the VM shuts down. It has no network card.
+ssh_pwauth: false
+disable_root: true
+users: []
+output: {all: '| tee -a /var/log/cloud-init-output.log > /dev/ttyS0'}
+runcmd:
+  - systemctl disable systemd-networkd-wait-online.service apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service || true
+  # One chain: the host only hears from the program if all of it worked.
+  - mkdir -p /mnt && mount -o ro /dev/disk/by-label/cidata /mnt && cp /mnt/guest.py /usr/local/sbin/hdtrial-guest && cp /mnt/hdtrial.service /etc/systemd/system/ && umount /mnt && echo hv_sock > /etc/modules-load.d/hdtrial.conf && systemctl enable hdtrial.service && touch /etc/cloud/cloud-init.disabled && python3 -I /usr/local/sbin/hdtrial-guest
+power_state: {mode: poweroff, condition: true}

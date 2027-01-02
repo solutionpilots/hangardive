@@ -1,0 +1,35 @@
+{
+  "Owner": "{{owner}}",
+  "SchemaVersion": { "Major": 2, "Minor": 3 },
+  "ShouldTerminateOnLastHandleClosed": true,
+  "VirtualMachine": {
+    "StopOnReset": true,
+    "Chipset": {
+      "Uefi": {
+        "ApplySecureBootTemplate": "Skip",
+        "Console": "ComPort1",
+        "StopOnBootFailure": true,
+        "BootThis": { "DeviceType": "ScsiDrive", "DevicePath": "primary", "DiskNumber": 0 }
+      }
+    },
+    "ComputeTopology": {
+      "Memory": { "SizeInMB": 3072, "AllowOvercommit": true },
+      "Processor": { "Count": 2 }
+    },
+    "Devices": {
+      "ComPorts": { "0": { "NamedPipe": "{{console}}" } },
+      "Scsi": {
+        "primary": {
+          "Attachments": {
+            "0": { "Type": "VirtualDisk", "Path": "{{disk}}" },
+            "1": { "Type": "VirtualDisk", "Path": "{{nonce}}", "ReadOnly": true },
+            "2": { "Type": "Iso", "Path": "{{seed}}" }
+          }
+        }
+      },
+      "HvSocket": {
+        "HvSocketConfig": { "DefaultBindSecurityDescriptor": "{{sd}}", "DefaultConnectSecurityDescriptor": "{{sd}}" }
+      }
+    }
+  }
+}

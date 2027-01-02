@@ -1,0 +1,28 @@
+# The throwaway Windows trial on GitHub's Windows Server runner, for its own branch and nothing else. It ends green
+# whatever the trial finds, the findings are in the log and the summary: nobody gets a mail about a failed run.
+name: windows-trial
+on:
+  push:
+    branches: [maximilianredt/windows-trial]
+permissions:
+  contents: read
+jobs:
+  trial:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: trial
+        timeout-minutes: 24
+        continue-on-error: true
+        shell: powershell
+        run: .\trial-windows\ci\run.ps1
+      - name: findings
+        if: always()
+        timeout-minutes: 3
+        continue-on-error: true
+        shell: powershell
+        run: .\trial-windows\ci\report.ps1

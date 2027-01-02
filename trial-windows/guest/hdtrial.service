@@ -1,0 +1,12 @@
+[Unit]
+# As early as possible: the time to the first message is what is measured. No network is waited for, there is none.
+DefaultDependencies=no
+After=local-fs.target systemd-modules-load.service
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+ExecStart=/usr/bin/python3 -I /usr/local/sbin/hdtrial-guest
+
+[Install]
+WantedBy=sysinit.target

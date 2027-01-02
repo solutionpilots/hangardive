@@ -1,0 +1,281 @@
+// The logic that needs no Windows. "hdtrial selbsttest" runs it on the PC, test/logic.sh on a Mac.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+
+namespace HdTrial
+{
+    static class Tests
+    {
+        const string N = "0123456789abcdef0123456789abcdef";
+        const string Line = "HELLO 5001 0123456789abcdef0123456789abcdef lo 3000000 2800000 4200 hv_sock,vsock";   // as in test/hello.txt
+        const string Sid = "S-1-5-21-1111111111-2222222222-3333333333-1001";
+        static int failed, passed;
+
+        static void Eq(object want, object got, string what)
+        {
+            if (object.Equals(want, got)) { passed++; return; }
+            failed++;
+            Console.WriteLine("FEHLER " + what + ": erwartet <" + want + ">, bekommen <" + got + ">");
+        }
+
+        static void Throws(Action run, string what)
+        {
+            try { run(); }
+            catch (Exception) { passed++; return; }
+            failed++;
+            Console.WriteLine("FEHLER " + what + ": keine Ablehnung");
+        }
+
+        static uint Be32(byte[] b, int at) { return (uint)(b[at] << 24 | b[at + 1] << 16 | b[at + 2] << 8 | b[at + 3]); }
+        static long Be64(byte[] b, int at) { return (long)((ulong)Be32(b, at) << 32 | Be32(b, at + 4)); }
+
+        public static int Run()
+        {
+            failed = passed = 0;
+            Channels(); Conversations(); Templates(); Requests(); Disks(); Partitions(); Classification(); Journals(); Results(); Layouts();
+            Console.WriteLine(passed + " Prüfungen bestanden, " + failed + " fehlgeschlagen");
+            return failed == 0 ? 0 : 1;
+        }
+
+        static void Channels()
+        {
+            Eq(new Guid("00001389-facb-11e6-bd58-64006a7986d3"), Logic.ServiceId(5001), "service id of port 5001");
+            Eq(new Guid("0000138a-facb-11e6-bd58-64006a7986d3"), Logic.ServiceId(5002), "service id of port 5002");
+
+            var h = Logic.ParseHello(Line);
+            Eq(5001, h.Port, "port");
+            Eq(N, h.Nonce, "nonce");
+            Eq("lo", h.Interfaces, "interfaces");
+            Eq(3000000L, h.TotalKb, "total memory");
+            Eq(2800000L, h.AvailableKb, "available memory");
+            Eq(4200L, h.UptimeMs, "uptime");
+            Eq("hv_sock,vsock", h.Modules, "modules");
+            foreach (var bad in new[] { "", "HELLO 5001", Line + " more", Line.Replace("HELLO", "HALLO"), Line.Replace("5001", "x"), Line.Replace(N, "..\\..\\x"), Line.Replace("lo", "l\to") })
+                Eq(null, Logic.ParseHello(bad), "refused: " + bad);
+
+            Eq("OK " + N + "\n", Logic.Reply(N), "reply");
+            Eq(null, Logic.Mixed(h, 5001, N), "right VM and port");
+            Eq("other-vm", Logic.Mixed(h, 5001, new string('f', 32)), "another VM's number");
+            Eq("wrong-port", Logic.Mixed(h, 5002, N), "another channel");
+            Eq(true, Logic.OnlyLoopback(h), "lo alone");
+            Eq(false, Logic.OnlyLoopback(Logic.ParseHello(Line.Replace(" lo ", " eth0,lo "))), "a network card");
+        }
+
+        // A channel counts only after the guest has said that the answer reached it.
+        static void Conversations()
+        {
+            string mixed;
+            var sent = new List<string>();
+            Func<string[], Func<string>> says = lines => { var q = new Queue<string>(lines); return () => q.Count > 0 ? q.Dequeue() : null; };
+            Action<string> write = sent.Add;
+            Eq("DONE 5001 " + N, Logic.Done(5001, N), "the confirmation");
+            Eq(5001, Logic.Converse(says(new[] { Line, "DONE 5001 " + N }), write, 5001, N, out mixed).Port, "hello, answer, confirmation");
+            Eq("OK " + N + "\n", string.Join("|", sent.ToArray()), "one answer");
+            Eq(null, Logic.Converse(says(new[] { Line }), write, 5001, N, out mixed), "no confirmation");
+            Eq(null, Logic.Converse(says(new[] { Line, "DONE 5002 " + N }), write, 5001, N, out mixed), "confirmation of another channel");
+            Eq(null, Logic.Converse(says(new[] { Line, "DONE 5001 " + new string('f', 32) }), write, 5001, N, out mixed), "confirmation of another VM");
+            sent.Clear();
+            Eq(null, Logic.Converse(says(new[] { Line, "DONE 5002 " + N }), write, 5002, N, out mixed), "the wrong channel");
+            Eq("wrong-port", mixed, "is told");
+            Eq(0, sent.Count, "and gets no answer");
+            Eq(null, Logic.Converse(says(new string[0]), write, 5001, N, out mixed), "nothing at all");
+
+            Func<string, Func<int>> bytes = s => { var i = 0; return () => i < s.Length ? s[i++] : -1; };
+            Eq("ab", Logic.ReadLine(bytes("ab\ncd\n"), 10), "one line");
+            Eq(null, Logic.ReadLine(bytes("ab"), 10), "a line without its end");
+            Eq(null, Logic.ReadLine(bytes("abcdefghijkl\n"), 10), "a line that is too long");
+        }
+
+        static void Templates()
+        {
+            var filled = Logic.Fill("{\"Path\": \"{{disk}}\"}", new Dictionary<string, string> { { "disk", "C:\\a\\\"b\".vhdx" } });
+            Eq("{\"Path\": \"C:\\\\a\\\\\\\"b\\\".vhdx\"}", filled, "a path is escaped for JSON");
+            Throws(() => Logic.Fill("{{disk}}", new Dictionary<string, string>()), "a value that is missing");
+
+            Eq("D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;" + Sid + ")", Logic.SocketRights(Sid), "who may use the sockets");
+            Eq("D:P(A;;FA;;;SY)(A;;FA;;;BA)", Logic.SocketRights(null), "no account named yet");
+            Throws(() => Logic.SocketRights("WD"), "a group by its short name");
+            Throws(() => Logic.SocketRights("S-1-1-0"), "everyone");
+            Throws(() => Logic.SocketRights(Sid + ")(A;;FA;;;WD"), "more rules smuggled in");
+        }
+
+        static void Requests()
+        {
+            var id = "3f2504e0-4f89-11d3-9a0c-0305e82c3301";
+            Eq("ping", Logic.ParseRequest("ping").Verb, "ping");
+            Eq("count", Logic.ParseRequest("count").Verb, "count");
+            Eq("uefi", Logic.ParseRequest("create uefi").Argument, "create with UEFI");
+            Eq("kernel", Logic.ParseRequest("create kernel").Argument, "create with the kernel");
+            foreach (var verb in new[] { "start", "stop", "info" })
+                Eq(id, Logic.ParseRequest(verb + " " + id).Argument, verb + " with an id");
+            foreach (var bad in new[] { "", "create", "create C:\\x.vhdx", "create uefi C:\\x", "create {\"Owner\":\"x\"}", "start", "start ..", "start " + id + " x",
+                "stop *", "run cmd", "ping x", "create  uefi", new string('a', 4000) })
+                Eq(null, Logic.ParseRequest(bad), "refused: " + (bad.Length > 40 ? bad.Substring(0, 40) : bad));
+        }
+
+        static void Disks()
+        {
+            var f = Logic.VhdFooter(3L << 30, new Guid("3f2504e0-4f89-11d3-9a0c-0305e82c3301"));
+            Eq(512, f.Length, "footer length");
+            Eq("conectix", Encoding.ASCII.GetString(f, 0, 8), "cookie");
+            Eq(2u, Be32(f, 8), "features");
+            Eq(0x00010000u, Be32(f, 12), "version");
+            Eq(-1L, Be64(f, 16), "no dynamic header");
+            Eq(3L << 30, Be64(f, 40), "original size");
+            Eq(3L << 30, Be64(f, 48), "current size");
+            Eq(6241, f[56] << 8 | f[57], "cylinders");
+            Eq(16, (int)f[58], "heads");
+            Eq(63, (int)f[59], "sectors");
+            Eq(2u, Be32(f, 60), "a fixed disk");
+            uint sum = 0;
+            for (int i = 0; i < 512; i++) if (i < 64 || i >= 68) sum += f[i];
+            Eq(~sum, Be32(f, 64), "checksum");
+            var small = Logic.VhdFooter(1 << 20, Guid.Empty);
+            Eq(30, small[56] << 8 | small[57], "cylinders of 1 MiB");
+            Eq(4, (int)small[58], "heads of 1 MiB");
+            Eq(17, (int)small[59], "sectors of 1 MiB");
+            Throws(() => Logic.VhdFooter(1000, Guid.Empty), "a size that is no whole sector");
+
+            var d = Logic.NumberDisk(N);
+            Eq((4 << 20) + 512, d.Length, "number disk length: Windows takes nothing under 3 MB");
+            Eq("HDTRIAL1 " + N + "\n", Encoding.ASCII.GetString(d, 0, 42), "the mark and the number");
+            Eq("conectix", Encoding.ASCII.GetString(d, 4 << 20, 8), "footer at the end");
+            Eq((long)(4 << 20), Be64(d, (4 << 20) + 48), "size in the footer");
+        }
+
+        // A disk with a partition table and no file system: enough for the table. The file system is tried on a real image, see test/logic.sh.
+        static void Partitions()
+        {
+            var disk = new byte[64 * 512];
+            Encoding.ASCII.GetBytes("EFI PART").CopyTo(disk, 512);
+            BitConverter.GetBytes(2L).CopyTo(disk, 512 + 72);
+            BitConverter.GetBytes(4).CopyTo(disk, 512 + 80);
+            BitConverter.GetBytes(128).CopyTo(disk, 512 + 84);
+            var part = new Guid("11112222-3333-4444-5555-666677778888");
+            Guid.NewGuid().ToByteArray().CopyTo(disk, 1024);
+            part.ToByteArray().CopyTo(disk, 1024 + 16);
+            BitConverter.GetBytes(40L).CopyTo(disk, 1024 + 32);
+            var list = Ext4.Partitions(new MemoryStream(disk));
+            Eq(1, list.Count, "empty entries are left out");
+            Eq(40L * 512, list[0].Offset, "start of the partition");
+            Eq("11112222-3333-4444-5555-666677778888", list[0].PartUuid, "PARTUUID");
+            Throws(() => Ext4.Partitions(new MemoryStream(new byte[4096])), "no partition table");
+        }
+
+        // Where the fields of the structures for Windows lie, as the C headers put them. A wrong place would hand Windows garbage.
+        static void Layouts()
+        {
+            Func<string, int> at = field => (int)System.Runtime.InteropServices.Marshal.OffsetOf(typeof(Native.DiskParameters), field);
+            var names = new[] { "UniqueId", "MaximumSize", "BlockSizeInBytes", "ParentPath", "SourcePath", "OpenFlags", "ParentType", "SourceType", "ResiliencyId" };
+            var want = new[] { 8, 24, 32, 48, 56, 64, 68, 88, 108 };
+            for (int i = 0; i < names.Length; i++) Eq(want[i], at(names[i]), "offset of " + names[i]);
+            var ids = Logic.HvIds(new Guid("11112222-3333-4444-5555-666677778888"), Logic.ServiceId(5001));
+            Eq(32, ids.Length, "two ids in a Hyper-V socket address");
+            Eq(0x22, (int)ids[0], "first byte of the VM id");
+            Eq(0x89, (int)ids[16], "first byte of the service id");
+        }
+
+        static void Classification()
+        {
+            Func<int, string, string> c = (hr, console) => Logic.Classify(hr, console);
+            Eq("rights", c(unchecked((int)0x80070005), ""), "access denied");
+            Eq("rights", c(unchecked((int)0x8037011B), ""), "HCS access denied");
+            Eq("rights", c(unchecked((int)0x8007271D), ""), "socket access denied");
+            Eq("windows-feature", c(unchecked((int)0x80370102), ""), "Hyper-V not installed");
+            Eq("windows-feature", c(unchecked((int)0x80370114), ""), "service not available");
+            Eq("configuration", c(unchecked((int)0x8037010D), ""), "invalid JSON");
+            Eq("configuration", c(unchecked((int)0x80070057), ""), "invalid argument");
+            Eq("unknown", c(unchecked((int)0x80004005), ""), "a code that says nothing");
+            Eq("unknown", c(0, ""), "nothing on the serial port proves nothing");
+            Eq("boot", c(0, "BdsDxe: failed to load Boot0001"), "the firmware says it could not");
+            Eq("unknown", c(0, "BdsDxe: loading Boot0001"), "the firmware was still at it");
+            const string up = "[    0.000000] Linux version 6.12\n";
+            Eq("driver-storage", c(0, up + "ALERT!  PARTUUID=1 does not exist.  Dropping to a shell!\n(initramfs) "), "root disk not found");
+            Eq("driver-storage", c(0, up + "HDTRIAL start\nHDTRIAL no-number-disk"), "second disk not found");
+            Eq("driver-socket", c(0, up + "HDTRIAL start\nHDTRIAL modprobe hv_sock exit=1\n"), "no socket driver");
+            const string loaded = "Linux version\nHDTRIAL start\nHDTRIAL modprobe hv_sock exit=0\n";
+            Eq("driver-socket", c(0, loaded + "HDTRIAL connect-failed port=5001 errno=19\r\n"), "loaded, but no transport behind it");
+            Eq("driver-socket", c(0, loaded + "HDTRIAL connect-failed port=5001 errno=97\r\n"), "no socket family");
+            Eq("channel", c(0, loaded + "HDTRIAL connect-failed port=5001 errno=110\r\n"), "the host did not answer");
+            Eq("channel", c(0, loaded + "HDTRIAL connect-failed port=5001 errno=None\r\n"), "the connect timed out");
+            Eq("channel", c(0, loaded + "HDTRIAL reply port=5001 wrong"), "the answer was not right");
+            Eq("guest", c(0, up + "[    2.0] systemd[1]: started"), "the program did not run");
+            Eq("rights", c(unchecked((int)0x80070005), "Linux version"), "an error code wins over the console");
+
+            foreach (var yes in new[] { "boot", "unknown", "configuration", "driver-storage" }) Eq(true, Logic.TryKernel(yes), "the kernel start may tell more: " + yes);
+            foreach (var no in new[] { "rights", "windows-feature", "driver-socket", "channel", "guest" }) Eq(false, Logic.TryKernel(no), "the kernel start cannot help: " + no);
+
+            Eq(true, Logic.Graceful("{\"Status\":0,\"ExitType\":\"GracefulExit\"}"), "shut down by itself");
+            Eq(false, Logic.Graceful("{\"Status\":0,\"ExitType\":\"UnexpectedExit\"}"), "a crash");
+            Eq(false, Logic.Graceful("{\"Status\":-2143878895,\"ExitType\":\"GracefulExit\"}"), "with an error");
+            Eq(false, Logic.Graceful("{\"Status\":0,\"ExitType\":\"ForcedExit\"}"), "ended from outside");
+            Eq(false, Logic.Graceful(""), "no document");
+        }
+
+        static void Journals()
+        {
+            var j = Journal.Read("trial " + N + "\nfeature-before disabled\nfeature-enable\nvm 3f2504e0-4f89-11d3-9a0c-0305e82c3301\naccount\nservice\nvm 3f2504e0");
+            Eq(N, j.Trial, "the trial");
+            Eq("disabled", j.FeatureBefore, "the feature before");
+            Eq(true, j.FeatureEnable && j.Account && j.Service, "what was meant to be made");
+            Eq(1, j.Vms.Count, "a line that was cut off does not count");
+            Eq(Sid, Journal.Read("trial " + N + "\naccount\naccount-sid " + Sid + "\n").AccountSid, "the account that was made");
+            Eq(null, Journal.Read("trial " + N + "\naccount-sid S-1-1-0\n").AccountSid, "no group is taken for it");
+            var empty = Journal.Read("trial " + N + "\n");
+            Eq(false, empty.FeatureEnable || empty.Account || empty.Service, "nothing made yet");
+            Eq("hdtrial-" + N, j.Owner, "the owner the VMs carry");
+            Throws(() => Journal.Read(""), "no trial, nothing to put back");
+            Throws(() => Journal.Read("trial ..\\x\n"), "a trial that is no number");
+
+            Func<string, string, string> undo = (lines, now) => Logic.FeatureUndo(Journal.Read("trial " + N + "\n" + lines), now);
+            const string on = "feature-before disabled\nfeature-enable\n";
+            Eq("disable", undo(on, "enabled"), "turned on by the trial");
+            Eq("disable", undo(on, "enable-pending"), "turned on, not restarted yet");
+            Eq("restart", undo(on, "disable-pending"), "turned off, not restarted yet");
+            Eq("done", undo(on, "disabled"), "off again");
+            Eq("unclear", undo(on, "unknown"), "DISM gave no answer");
+            Eq("leave", undo("feature-before enabled\n", "enabled"), "it was on before");
+            Eq("leave", undo("feature-before disabled\n", "enabled"), "somebody else turned it on");
+
+            var exe = "C:\\Program Files\\hdtrial\\bin\\hdtrial.exe";
+            Eq("\"" + exe + "\" dienst", Logic.ServiceCommand(exe), "what the service runs");
+            Eq(true, Logic.ServiceOurs(Logic.ServiceCommand(exe).ToUpperInvariant(), exe), "our service");
+            Eq(false, Logic.ServiceOurs("\"C:\\Other\\hdtrial.exe\" dienst", exe), "another program of the same name");
+            Eq(false, Logic.ServiceOurs(null, exe), "no service");
+
+            Eq("ja", Logic.KillAnswer(true, true, 0), "ran, gone, no file left");
+            Eq("nein", Logic.KillAnswer(true, true, 2), "files left");
+            Eq("nein", Logic.KillAnswer(true, false, 0), "the VM is still there");
+            Eq("unbekannt", Logic.KillAnswer(false, true, 0), "it was not running before");
+            Eq("unbekannt", Logic.KillAnswer(true, null, 0), "the list could not be read");
+            Eq("unbekannt", Logic.KillAnswer(true, true, -1), "the files could not be counted");
+        }
+
+        static void Results()
+        {
+            Eq("24H2", Logic.Word("24H2"), "a short word from Windows");
+            Eq("6.12.123+deb13-amd64", Logic.Word("6.12.123+deb13-amd64"), "a kernel version");
+            foreach (var bad in new[] { null, "", "two words", "C:\\x", "a=b", "x\ny", new string('a', 41) })
+                Eq("-", Logic.Word(bad), "not a word: " + bad);
+            Eq("-", Logic.Number(null), "a number that is missing is not nought");
+            Eq("0", Logic.Number(0L), "nought is nought");
+
+            Eq("enabled", Logic.FeatureState("Feature Name : VirtualMachinePlatform\r\nState : Enabled\r\n"), "on");
+            Eq("disabled", Logic.FeatureState("State : Disabled\r\n"), "off");
+            Eq("enable-pending", Logic.FeatureState("State : Enable Pending\r\n"), "on after the restart");
+            Eq("unknown", Logic.FeatureState("Error: 740"), "no answer");
+
+            var json = "[{\"Id\":\"ab\",\"Owner\":\"hdtrial\",\"RuntimeId\":\"3f25\",\"Memory\":{\"AssignedMemory\": 12}}]";
+            Eq("3f25", Logic.JsonString(json, "RuntimeId"), "a text from the answer");
+            Eq(null, Logic.JsonString(json, "Missing"), "a field that is not there");
+            Eq(12L, Logic.JsonNumber(json, "AssignedMemory"), "a number");
+            Eq(2, Logic.Ids("[{\"Id\":\"a\",\"Owner\":\"hdtrial\"},{\"Id\":\"b\",\"Owner\":\"WSL\",\"x\":{\"y\":\"}\"}},{\"Owner\":\"hdtrial\",\"Id\":\"c\"}]", "hdtrial").Count, "only our VMs");
+
+            Eq("n=4 kleinste=1 mitte=3 groesste=10", Logic.Spread(new List<long> { 10, 1, 4, 2 }), "spread of the times");
+            Eq("n=0", Logic.Spread(new List<long>()), "no times");
+        }
+    }
+}

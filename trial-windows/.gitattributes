@@ -1,0 +1,3 @@
+# cmd.exe wants CRLF
+*.cmd text eol=crlf
+*.iso binary
