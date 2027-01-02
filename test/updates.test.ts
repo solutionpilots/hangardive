@@ -172,7 +172,7 @@ test("the app for other people opens no debugging port and no pipe, a test build
     let closed = false; const gone = new Promise<void>((r) => c.once("close", () => { closed = true; r(); })), until = async (f: () => unknown, over = () => ended) => {
       for (const end = Date.now() + 30000; !f(); await new Promise((r) => setTimeout(r, 20))) if (over() || Date.now() > end) {
         const why = ended || "nothing after 30 s, still running";
-        try { process.kill(-c.pid!, "SIGKILL"); } catch { /* nothing of it is there */ }
+        if (c.exitCode === null && !c.signalCode) try { process.kill(-c.pid!, "SIGKILL"); } catch { /* nothing of it is there */ }      // later its number may be somebody else's
         // Then everything it said is here. Whatever still holds its output is not waited for longer than this.
         await Promise.race([gone, new Promise((r) => setTimeout(r, 5000))]); for (const s of c.stdio) (s as { destroy?: () => void } | null)?.destroy?.();
         assert.fail(`${arg}: ${why}\n${said}`);
