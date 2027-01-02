@@ -1,4 +1,4 @@
-// The real app with the real VM. Needs scripts/build.sh and scripts/make-image.sh. Run: npm run test:app
+// The real app with jobs in the browser, the real guest program in a Chromium of this computer in place of the VM. Needs scripts/build.sh and CHROMIUM or `npx playwright-core install chromium`. Run: npm run test:app
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -7,15 +7,29 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { createServer } from "node:http";
 import { tmpdir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
-import { after, before, test } from "node:test";
+import { after, afterEach, before, test } from "node:test";
 import { _electron, type ElectronApplication, type Page } from "playwright-core";
+import { fakeVm } from "./fake-vm.ts";
+import { tidy } from "./tidy.ts";
 
 let app: ElectronApplication, win: Page;
 const data = mkdtempSync(join(tmpdir(), "hangardive-")); process.on("exit", () => rmSync(data, { recursive: true, force: true }));   // not the settings of the person
 const pictures = process.env.PICTURES;                     // a folder, to look at the window afterwards
 const shot = async (name: string) => { if (pictures) await win.screenshot({ path: `${pictures}/${name}.png` }); };
 const start = (kind: string) => win.evaluate((k) => (window as any).hangardive.start(k), kind);
-const copies = () => readdirSync(".work").filter((f) => f.startsWith("job-"));
+const vm = fakeVm();
+const copies = () => readdirSync(vm.work).filter((f) => f.startsWith("job-"));
+/** Chooses a menu item from a turn of the event loop, as a person's click comes, and once settings closed before are gone: else the item only shows them again.
+ *  An evaluate of the test can also run in the middle of one of the app's events, and a window made right then, while another one closes, ends Electron.
+ *  If settings are still open after 10 s, this fails and clicks nothing. */
+const choose = (label: string) => app.evaluate(({ Menu, BrowserWindow }, label) => new Promise<void>((ok, fail) => {
+  let n = 0;
+  const go = () => {
+    if (BrowserWindow.getAllWindows().some((w) => w.getTitle() === "Settings")) return void (n++ < 500 ? setTimeout(go, 20) : fail(new Error(`a Settings window is still open after 10 s, so “${label}” was not clicked`)));
+    try { Menu.getApplicationMenu()!.items.flatMap((i) => i.submenu?.items ?? []).find((i) => i.label === label)!.click(); ok(); } catch (e) { fail(e); }
+  };
+  setTimeout(go, 0);
+}), label);
 const status = (t: RegExp) => win.waitForFunction((r) => new RegExp(r).test(document.getElementById("status")!.textContent!), t.source, { timeout: 40000 });
 
 /** The small window above other programs. It is there from the first question on; in the tests it is transparent. */
@@ -39,7 +53,7 @@ before(async () => {
   await launch();
 });
 async function launch() {
-  app = await _electron.launch({ args: [".", "--background", "--use-mock-keychain", `--user-data-dir=${data}`], colorScheme: null, env: { ...process.env, HANGARDIVE_TEST_PAGE: "1", HANGARDIVE_VOICE_FILE: spoken, HANGARDIVE_RECOGNIZER: resolve("test/bin/fake-parakeet"), HANGARDIVE_SPEECH_MODEL: join(data, "speech.json"), HANGARDIVE_FAKE_LOG: join(data, "recognised.log"), HANGARDIVE_TEST_FEED: feedAt(), HANGARDIVE_OP: resolve("test/bin/op"), OP_LOG: join(data, "op.log"), HANGARDIVE_PROGRAMS: resolve("test/bin/programs"), PROGRAMS_LOG: join(data, "claude.log") } as Record<string, string> });      // follows the system like the real app
+  app = await _electron.launch({ args: [".", "--background", "--use-mock-keychain", `--user-data-dir=${data}`], colorScheme: null, env: { ...process.env, ...vm.env, HANGARDIVE_TEST_PAGE: "1", HANGARDIVE_VOICE_FILE: spoken, HANGARDIVE_RECOGNIZER: resolve("test/bin/fake-parakeet"), HANGARDIVE_SPEECH_MODEL: join(data, "speech.json"), HANGARDIVE_FAKE_LOG: join(data, "recognised.log"), HANGARDIVE_TEST_FEED: feedAt(), HANGARDIVE_OP: resolve("test/bin/op"), OP_LOG: join(data, "op.log"), HANGARDIVE_PROGRAMS: resolve("test/bin/programs"), PROGRAMS_LOG: join(data, "claude.log") } as Record<string, string> });      // follows the system like the real app
   app.context().setDefaultTimeout(20000); win = await app.firstWindow();
   // Whether the window is in front must not depend on what else happens on this Mac.
   await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0] as any; w.isFocused = () => false; w.emit("blur"); });
@@ -52,6 +66,7 @@ async function launch() {
   });
 }
 after(() => app.close());
+afterEach((t: any) => tidy(app, win, t));      // a test that fails on the way must not take the next ones with it
 
 test("dark and light: the page follows the window", async () => {
   for (const [mode, dark] of [["dark", true], ["light", false], ["system", null]] as const) {
@@ -83,9 +98,7 @@ test("the window has no access to Node", async () => {
 test("settings: key encrypted, never shown again, bound to its address; roles; test; same model warning", async () => {
   let heard = ""; const server = createServer((q, r) => { heard = String(q.headers.authorization); r.writeHead(401, { "content-type": "application/json" }); r.end("{}"); });
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok)); const url = `http://127.0.0.1:${(server.address() as any).port}/v1`;
-  const opened = app.waitForEvent("window");
-  await app.evaluate(({ Menu }) => { Menu.getApplicationMenu()!.items[0].submenu!.items.find((i) => i.label === "Settings…")!.click(); });
-  const s = await opened; await s.waitForSelector("form");
+  const s = await openSettings();
   assert.equal(await s.locator("form").count(), 3); assert.match((await s.textContent("#warnings"))!, /Choose a model that acts/);      // nothing is chosen that cannot be used
   assert.deepEqual(await s.evaluate(async () => { const w = (window as any).settings, a = (await w.save({ id: "gate", name: "Gate", style: "chat", url: "http://127.0.0.1:9/v1", models: ["gpt-6-luna", "anthropic/claude-haiku-5.5"] }, "")).ok, b = (await w.remove("gate")).ok; return [a.acts, a.checks, b.acts]; }), [{ provider: "gate", model: "anthropic/claude-haiku-5.5" }, null, null]);
   await s.click("#add"); const f = s.locator("form").nth(3); await f.locator("[name=name]").fill("Mine");
@@ -170,7 +183,7 @@ test("updates: told in the window, never in the middle of a job, and by choice",
   // Electron's own part is played by the test: this copy is not signed for release.
   await app.evaluate(({ autoUpdater }) => { const g = globalThis as any; g.up = []; autoUpdater.setFeedURL = ((o: any) => g.up.push(o.url)) as any; autoUpdater.checkForUpdates = () => g.up.push("check"); autoUpdater.quitAndInstall = () => g.up.push("install"); });
   const up = () => app.evaluate(() => (globalThis as any).up);
-  const opened = app.waitForEvent("window"); await app.evaluate(({ Menu }) => { Menu.getApplicationMenu()!.items[0].submenu!.items.find((i) => i.label === "Check for Updates…")!.click(); });
+  const opened = app.waitForEvent("window"); await choose("Check for Updates…");
   const s = await opened, says = (t: string) => s.waitForFunction((t) => document.getElementById("update-text")!.textContent!.includes(t), t);
   await says("Version 9.8.7 is available"); assert.deepEqual(await up(), []); if (pictures) await s.screenshot({ path: `${pictures}/update-found.png` });
   await s.click("#update-skip"); await says("9.8.7 is skipped"); assert.equal(await s.isVisible("#update-skip"), false);
@@ -196,8 +209,7 @@ test("updates: told in the window, never in the middle of a job, and by choice",
   await s.close();
 });
 const openSettings = async () => {
-  const opened = app.waitForEvent("window");
-  await app.evaluate(({ Menu }) => { Menu.getApplicationMenu()!.items[0].submenu!.items.find((i) => i.label === "Settings…")!.click(); });
+  const opened = app.waitForEvent("window"); await choose("Settings…");
   const s = await opened; await s.waitForSelector("form").catch(async (e) => { throw new Error(`${s.url()} ${(await s.textContent("body").catch(String))?.slice(0, 300)} ${e.message}`); }); return s;
 };
 test("a job in words: without keys it says what is missing; with models one acts, one checks, harmless steps run by themselves", async () => {
@@ -228,7 +240,13 @@ test("a job in words: without keys it says what is missing; with models one acts
   if (!real) { assert.equal(calls.filter((c) => c === "judgement").length, 3); assert.equal(calls.filter((c) => c === "next_step").length, 4); }
   server.closeAllConnections(); server.close();
 });
-test("logins: from 1Password and into the Keychain, no secret in the settings file or the window", async () => {
+test("logins: from 1Password and into the Keychain, no secret in the settings file or the window", async (t) => {
+  // The made-up logins that the settings name leave the Keychain of this computer, also when the test fails on the way. Each one is tried.
+  t.after(() => {
+    const failed: string[] = [];
+    for (const l of JSON.parse(readFileSync(join(data, "settings.json"), "utf8")).more?.logins ?? []) if (l.source === "keychain") try { execFileSync(".build/release/HangarDive", ["--keychain", "delete", l.ref], { stdio: "pipe" }); } catch (e) { failed.push(`${l.ref}: ${(e as Error).message.split("\n").join(" ")}`); }
+    if (failed.length) throw new Error(`made-up logins are still in the Keychain: ${failed.join("; ")}`);
+  });
   const s = await openSettings(); await s.click("[data-tab=signin]"); await s.click("#from-op"); await s.waitForSelector("#vault", { state: "visible" });
   await s.fill("#find", "bob shop"); assert.equal(await s.locator("#found .row span").count(), 1); await s.click("#found button"); await s.waitForFunction(() => document.getElementById("login-notice")!.textContent === "Added."); assert.match((await s.textContent("#logins"))!, /user name, password, one-time code/);
   await s.click("#from-op"); await s.waitForSelector("#vault", { state: "visible" }); await s.fill("#find", "no site"); await s.click("#found button"); await s.waitForFunction(() => /at least one website/.test(document.getElementById("login-notice")!.textContent!));
@@ -497,14 +515,16 @@ test("live view, question with details, approval, done, nothing left", async () 
 });
 test("About names the maker and opens only its own link, outside", async () => {
   const opened = app.waitForEvent("window");
-  await app.evaluate(({ Menu, shell }) => { const g = globalThis as any; g.went = []; shell.openExternal = async (u: string) => { g.went.push(u); }; const m = Menu.getApplicationMenu()!.items[0].submenu!.items; g.labels = m.map((i) => i.label).join(); m.find((i) => i.label === "About HangarDive")!.click(); });
+  await app.evaluate(({ Menu, shell }) => { const g = globalThis as any; g.went = []; shell.openExternal = async (u: string) => { g.went.push(u); }; g.labels = Menu.getApplicationMenu()!.items[0].submenu!.items.map((i) => i.label).join(); });
+  await choose("About HangarDive");
   const a = await opened; await a.waitForSelector("a"); assert.match((await a.textContent("body"))!, /Version \d+\.\d+\.\d+.*Made by Solution Pilots/s); if (pictures) await a.screenshot({ path: `${pictures}/about.png` });
   await a.click("a"); await a.evaluate(() => { window.open("https://evil.example/"); }); assert.deepEqual(await app.evaluate(() => (globalThis as any).went), ["https://solutionpilots.com/"]);
   assert.doesNotMatch(await app.evaluate(() => (globalThis as any).labels), /electron/i); await a.close();
 });
 test("Report a Problem: from the Help menu, shows what goes out, and only the button opens the form", async () => {
   const opened = app.waitForEvent("window");
-  await app.evaluate(({ Menu, shell }) => { const g = globalThis as any; g.went = []; shell.openExternal = async (u: string) => { g.went.push(u); }; Menu.getApplicationMenu()!.items.flatMap((i) => i.submenu?.items ?? []).find((i) => i.label === "Report a Problem…")!.click(); });
+  await app.evaluate(({ shell }) => { const g = globalThis as any; g.went = []; shell.openExternal = async (u: string) => { g.went.push(u); }; });
+  await choose("Report a Problem…");
   const r = await opened; await r.waitForSelector("#open:enabled"); const text = (await r.textContent("#text"))!; if (pictures) await r.screenshot({ path: `${pictures}/report.png` });
   assert.match(text, /^HangarDive \d+\.\d+\.\d+, macOS [\d.]+, \S+\nFree space: \d+ GB\n/); assert.ok(!text.includes(userInfo().username)); assert.deepEqual(await app.evaluate(() => (globalThis as any).went), []);
   await r.click("#open"); await r.waitForFunction(() => /public once you submit/.test(document.getElementById("result")!.textContent!));
@@ -708,7 +728,7 @@ test("Activity: what happened in a job and what another program did, with who de
 });
 
 
-test("voice: a question before the first recording goes to a provider, both ways put text into the field, cancel does not, and no page gets the microphone", async () => {
+test("voice: a question before the first recording goes to a provider, both ways put text into the field, cancel does not, and no page gets the microphone", async (here) => {
   // Asked, not opened: this never touches the microphone.
   assert.deepEqual(await win.evaluate(async () => Promise.all(["microphone", "camera"].map(async (name) => (await navigator.permissions.query({ name: name as PermissionName })).state))), ["denied", "denied"]);
   let sent = 0, got = "";
@@ -732,7 +752,19 @@ test("voice: a question before the first recording goes to a provider, both ways
   await win.click("#mic"); await label("Stop · 0:01"); await win.press("#what", "Escape"); await label("Voice fake"); assert.equal(sent, 1);
   await win.click("#mic"); await label("Stop"); await win.click("#mic-cancel"); await label("Voice fake"); assert.equal(sent, 1);
   await s.selectOption("#voice-kind", "apple"); await label("This Mac"); await s.waitForFunction(() => /cannot use/.test(document.getElementById("voice-note")!.textContent!));
-  await s.selectOption("#voice-lang", "en_US"); await win.fill("#what", ""); await speak(); await holds(/open the orders page/);
+  // A language chosen and the words taken over, with a stand-in for what is asked of Apple, so on every computer the same.
+  await app.evaluate((_, fake) => {
+    const g = globalThis as any, cp = (process as any).getBuiltinModule("node:child_process"), real = cp.spawn, apple = (file: string, args: string[]) => file.endsWith("/hangardive-voice") && args[0] !== "record";
+    g.realSpawn = real; cp.spawn = (file: string, args: string[], o: object) => real(apple(file, args) ? fake : file, args, o);
+    (process as any).getBuiltinModule("node:module").syncBuiltinESMExports();
+  }, resolve("test/bin/fake-apple-voice"));
+  const apple = async () => { await s.selectOption("#voice-kind", ""); await win.waitForSelector("#mic", { state: "hidden" }); await s.selectOption("#voice-kind", "apple"); await label("This Mac"); await s.selectOption("#voice-lang", "en_US"); await win.fill("#what", ""); await speak(); };
+  await apple(); await holds(/^words from Apple's stand-in in en_US$/);
+  await app.evaluate(() => { (process as any).getBuiltinModule("node:child_process").spawn = (globalThis as any).realSpawn; (process as any).getBuiltinModule("node:module").syncBuiltinESMExports(); });
+  // Apple's own recognition, wherever it has a language: asked of the program itself, not of the window. A virtual Mac such as GitHub's has none.
+  const languages = JSON.parse(execFileSync(".build/release/hangardive-voice", ["languages"], { encoding: "utf8" })).languages as string[];
+  if (languages.length) { await apple(); await holds(/open the orders page/); }
+  else here.diagnostic("not checked here: Apple's speech recognition has no language on this computer");
   // A model on this Mac: without it nothing is recorded. It is downloaded with its size on show, and can be deleted there.
   await s.selectOption("#voice-kind", "model"); await s.waitForSelector("#voice-get", { state: "visible" });
   await win.click("#mic"); await win.waitForFunction(() => /Download the speech model/.test(document.getElementById("models")!.textContent!));

@@ -2,6 +2,6 @@
 
 **How did you test it?**
 
-- [ ] `npm test` passes (GitHub runs it for every pull request)
-- [ ] For changes to the machines, their network or the app: `npm run test:vm` and `npm run test:app` pass on a Mac, GitHub cannot run them
+- [ ] `npm test` and the app tests pass (GitHub runs both for every pull request, you need not run the app tests yourself)
+- [ ] For changes to the machines or their network: `npm run test:vm` passes on a Mac, GitHub cannot run it
 - [ ] The docs and the changelog say what changed
