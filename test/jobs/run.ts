@@ -4,6 +4,7 @@ import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, w
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Duplex } from "node:stream";
+import { setTimeout as sleep } from "node:timers/promises";
 import { DesktopJob } from "../../src/core/desktop.ts";
 import { judgeWith, planWith, real, type Ask, type Log, type Model } from "../../src/core/engine.ts";
 import type { Action, Facts } from "../../src/core/guest.ts";
@@ -107,6 +108,12 @@ function filesIn(dir: string, at = ""): Record<string, string> {
   return Object.fromEntries(readdirSync(join(dir, at), { withFileTypes: true }).flatMap((d) => (d.name.startsWith(".") ? [] : d.isDirectory() ? [[`${at}${d.name}/`, ""], ...Object.entries(filesIn(dir, `${at}${d.name}/`))] : d.isFile() ? [[at + d.name, lstatSync(join(dir, at, d.name)).size > 100000 ? "(a long file)" : readFileSync(join(dir, at, d.name), "utf8")]] : [])));
 }
 
+/** The browser is more processes than the one the guest program ends, and they still write into the profile for a moment. The guest program runs in a
+ *  process group of its own; this ends what is left of it and waits until none of it is there. */
+async function endGroup(leader: number, limit = 10000) {
+  const left = () => { try { process.kill(-leader, "SIGKILL"); return true; } catch (e) { return (e as NodeJS.ErrnoException).code !== "ESRCH"; } };
+  for (const until = Date.now() + limit; left(); await sleep(20)) if (Date.now() > until) return console.error(`the processes of the test browser (group ${leader}) did not end within ${limit / 1000} s, its profile may stay`);
+}
 const START_MS = 240000;
 export const nameOf = (m: Model) => `${m.model}${m.provider.decides?.includes(m.model) ? " decides" : ""} (${m.provider.style}, ${m.provider.url.replace(/^https?:\/\//, "")})`;
 /** `limitMs`: so long the job may run once the browser or the machine is there. */
@@ -126,8 +133,8 @@ export async function runCase(c: Case, pair: Pair, o: { chromium?: string; desk?
       if (!o.chromium) throw new Error("A job in the browser needs CHROMIUM.");
       const flags = ["--headless=new", "--no-first-run", "--use-mock-keychain", "--window-size=1280,800", "--disable-features=HttpsUpgrades", `--proxy-server=127.0.0.1:${site!.port}`, "--proxy-bypass-list=<-loopback>", `--user-data-dir=${join(dir, "profile")}`];
       const start = () => {
-        const p = spawn("python3", [resolve(import.meta.dirname, "../../guest/executor.py"), o.chromium!, ...flags, `http://${c.start}`], { env: { PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: process.env.TMPDIR, PYTHONDONTWRITEBYTECODE: "1", HANGARDIVE_STDIO: "1" }, stdio: ["pipe", "pipe", "pipe"] }), line = Duplex.from({ readable: p.stdout, writable: p.stdin } as any); line.on("error", () => {}); p.stderr.setEncoding("utf8").on("data", (t) => { said = (said + t).slice(-1000); });
-        return { line, gone: new Promise<void>((ok) => { p.once("exit", () => ok()); p.once("error", () => { line.destroy(); ok(); }); }), end: () => { p.kill(); } };
+        const p = spawn("python3", [resolve(import.meta.dirname, "../../guest/executor.py"), o.chromium!, ...flags, `http://${c.start}`], { env: { PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: process.env.TMPDIR, PYTHONDONTWRITEBYTECODE: "1", HANGARDIVE_STDIO: "1" }, stdio: ["pipe", "pipe", "pipe"], detached: true }), line = Duplex.from({ readable: p.stdout, writable: p.stdin } as any); line.on("error", () => {}); p.stderr.setEncoding("utf8").on("data", (t) => { said = (said + t).slice(-1000); });
+        return { line, gone: new Promise<void>((ok) => { p.once("exit", () => void endGroup(p.pid!).then(ok)); p.once("error", () => { line.destroy(); ok(); }); }), end: () => { p.kill(); } };
       };
       const login: Login = { id: "1", name: LOGIN.name, sites: [c.login ?? ""], source: "keychain", ref: "1", has: ["user", "password"] };
       const extra: Extra = c.login ? { logins: () => [login], read: async (_, part) => (part === "user" ? LOGIN.user : LOGIN.password) } : {};
@@ -159,7 +166,7 @@ export async function runCase(c: Case, pair: Pair, o: { chromium?: string; desk?
     r.tried = steps; r.right = r.how === "done" && !off; r.claimed = r.how === "done" && !!off; r.why ||= [...new Set([s.why, off])].filter(Boolean).join("; ");
     if (r.right) r.why = "";
     return r;
-  } finally { clearTimeout(timer); clearInterval(watch); site?.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 15, retryDelay: 200 }); }      // on a busy Mac the last processes of the browser write into it for some seconds more
+  } finally { clearTimeout(timer); clearInterval(watch); site?.close(); rmSync(dir, { recursive: true, force: true }); }
 }
 
 const middle = (n: number[]) => { const s = [...n].sort((a, b) => a - b), h = s.length >> 1; return !s.length ? 0 : s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2; };

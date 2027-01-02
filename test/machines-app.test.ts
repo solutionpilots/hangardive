@@ -8,8 +8,9 @@ import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { after, before, test } from "node:test";
+import { after, afterEach, before, test } from "node:test";
 import { _electron, type ElectronApplication, type Page } from "playwright-core";
+import { tidy } from "./tidy.ts";
 
 let app: ElectronApplication, win: Page, settings: Page;
 const folder = (name: string) => realpathSync(mkdtempSync(join(tmpdir(), name)));     // as the app names them
@@ -91,6 +92,7 @@ before(async () => {
   await launch();
 });
 after(async () => { await app.close(); for (const d of [data, work, files]) rmSync(d, { recursive: true, force: true }); });
+afterEach((t: any) => tidy(app, win, t.name, [settings]));      // a test that fails on the way must not take the next ones with it
 
 test("start page: Browser is chosen, the ready Linux desktop is one click away and works without settings", async () => {
   assert.equal(await win.textContent("#machine b"), "Browser");

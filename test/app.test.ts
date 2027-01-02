@@ -7,9 +7,10 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { createServer } from "node:http";
 import { tmpdir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
-import { after, before, test } from "node:test";
+import { after, afterEach, before, test } from "node:test";
 import { _electron, type ElectronApplication, type Page } from "playwright-core";
 import { fakeVm } from "./fake-vm.ts";
+import { tidy } from "./tidy.ts";
 
 let app: ElectronApplication, win: Page;
 const data = mkdtempSync(join(tmpdir(), "hangardive-")); process.on("exit", () => rmSync(data, { recursive: true, force: true }));   // not the settings of the person
@@ -19,11 +20,12 @@ const start = (kind: string) => win.evaluate((k) => (window as any).hangardive.s
 const vm = fakeVm();
 const copies = () => readdirSync(vm.work).filter((f) => f.startsWith("job-"));
 /** Chooses a menu item from a turn of the event loop, as a person's click comes, and once settings closed before are gone: else the item only shows them again.
- *  An evaluate of the test can also run in the middle of one of the app's events, and a window made right then, while another one closes, ends Electron. */
+ *  An evaluate of the test can also run in the middle of one of the app's events, and a window made right then, while another one closes, ends Electron.
+ *  If settings are still open after 10 s, this fails and clicks nothing. */
 const choose = (label: string) => app.evaluate(({ Menu, BrowserWindow }, label) => new Promise<void>((ok, fail) => {
   let n = 0;
   const go = () => {
-    if (BrowserWindow.getAllWindows().some((w) => w.getTitle() === "Settings") && n++ < 500) return void setTimeout(go, 20);
+    if (BrowserWindow.getAllWindows().some((w) => w.getTitle() === "Settings")) return void (n++ < 500 ? setTimeout(go, 20) : fail(new Error(`a Settings window is still open after 10 s, so “${label}” was not clicked`)));
     try { Menu.getApplicationMenu()!.items.flatMap((i) => i.submenu?.items ?? []).find((i) => i.label === label)!.click(); ok(); } catch (e) { fail(e); }
   };
   setTimeout(go, 0);
@@ -64,6 +66,7 @@ async function launch() {
   });
 }
 after(() => app.close());
+afterEach((t: any) => tidy(app, win, t.name));      // a test that fails on the way must not take the next ones with it
 
 test("dark and light: the page follows the window", async () => {
   for (const [mode, dark] of [["dark", true], ["light", false], ["system", null]] as const) {
@@ -238,8 +241,12 @@ test("a job in words: without keys it says what is missing; with models one acts
   server.closeAllConnections(); server.close();
 });
 test("logins: from 1Password and into the Keychain, no secret in the settings file or the window", async (t) => {
-  // The made-up logins leave the Keychain of this computer, also when the test fails on the way.
-  t.after(() => { for (const l of JSON.parse(readFileSync(join(data, "settings.json"), "utf8")).more?.logins ?? []) if (l.source === "keychain") execFileSync(".build/release/HangarDive", ["--keychain", "delete", l.ref]); });
+  // The made-up logins that the settings name leave the Keychain of this computer, also when the test fails on the way. Each one is tried.
+  t.after(() => {
+    const failed: string[] = [];
+    for (const l of JSON.parse(readFileSync(join(data, "settings.json"), "utf8")).more?.logins ?? []) if (l.source === "keychain") try { execFileSync(".build/release/HangarDive", ["--keychain", "delete", l.ref], { stdio: "pipe" }); } catch (e) { failed.push(`${l.ref}: ${(e as Error).message.split("\n").join(" ")}`); }
+    if (failed.length) throw new Error(`made-up logins are still in the Keychain: ${failed.join("; ")}`);
+  });
   const s = await openSettings(); await s.click("[data-tab=signin]"); await s.click("#from-op"); await s.waitForSelector("#vault", { state: "visible" });
   await s.fill("#find", "bob shop"); assert.equal(await s.locator("#found .row span").count(), 1); await s.click("#found button"); await s.waitForFunction(() => document.getElementById("login-notice")!.textContent === "Added."); assert.match((await s.textContent("#logins"))!, /user name, password, one-time code/);
   await s.click("#from-op"); await s.waitForSelector("#vault", { state: "visible" }); await s.fill("#find", "no site"); await s.click("#found button"); await s.waitForFunction(() => /at least one website/.test(document.getElementById("login-notice")!.textContent!));

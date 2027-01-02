@@ -159,13 +159,22 @@ test("the app for other people opens no debugging port and no pipe, a test build
   execFileSync("plutil", ["-replace", "CFBundleExecutable", "-string", "HangarDive", join(app, "Contents/Info.plist")]); mkdirSync(join(code, "src/app"), { recursive: true }); copyFileSync("src/app/packaged.ts", join(code, "src/app/packaged.ts")); writeFileSync(join(code, "package.json"), '{"type":"module","main":"main.mjs"}');
   // "ready" after a page is there, and after each line on stdin another one: by then Chromium has had time for what came before.
   writeFileSync(join(code, "main.mjs"), `import "./src/app/packaged.ts"; import { app, BrowserWindow } from "electron";
-    const page = async () => { const w = new BrowserWindow({ show: false }); await w.loadURL("data:text/html,x"); };
-    app.whenReady().then(async () => { await page(); console.log("ready", app.isPackaged); process.stdin.once("data", async () => { await page(); app.quit(); }); });`);
+    // Where the start is, on stderr: if this fails or hangs, the test can say how far it came.
+    const at = (what) => process.stderr.write("[start] " + what + "\\n"), failed = (e) => { at("failed: " + (e?.stack ?? e)); app.exit(1); };
+    const page = async () => { const w = new BrowserWindow({ show: false }); at("loading a page"); await w.loadURL("data:text/html,x"); at("page loaded"); };
+    at("waiting for ready");
+    app.whenReady().then(async () => { at("ready"); await page(); console.log("ready", app.isPackaged); process.stdin.once("data", () => page().then(() => app.quit(), failed)); }).catch(failed);`);
   execFileSync("codesign", ["-f", "-s", "-", app], { stdio: "ignore" });
   const run = async (arg: string, answers: boolean) => {
     const c = spawn(exe, ["--use-mock-keychain", `--user-data-dir=${mkdtempSync(join(dir, "d-"))}`, arg], { env: { PATH: process.env.PATH, HOME: dir, TMPDIR: dir }, stdio: ["pipe", "pipe", "pipe", "pipe", "pipe"] });
     let said = "", piped = ""; c.stdout!.on("data", (d) => { said += d; }); c.stderr!.on("data", (d) => { said += d; }); (c.stdio[4] as NodeJS.ReadableStream).on("data", (d) => { piped += d; }); (c.stdio[3] as NodeJS.WritableStream).on("error", () => {});
-    const gone = new Promise((r) => c.once("close", r)), until = async (f: () => unknown) => { for (const end = Date.now() + 30000; !f(); await new Promise((r) => setTimeout(r, 20))) if (Date.now() > end || c.exitCode !== null) assert.fail(`${arg}: ${said}`); };
+    let ended = ""; c.once("error", (e) => { ended ||= `it did not start: ${e.message}`; }); c.once("exit", (code, signal) => { ended ||= `it ended with code ${code}, signal ${signal}`; });
+    const gone = new Promise((r) => c.once("close", r)), until = async (f: () => unknown) => {
+      for (const end = Date.now() + 30000; !f(); await new Promise((r) => setTimeout(r, 20))) if (ended || Date.now() > end) {
+        const why = ended || "nothing after 30 s, still running"; c.kill("SIGKILL"); await gone;      // everything it said is here then
+        assert.fail(`${arg}: ${why}\n${said}`);
+      }
+    };
     try {
       await until(() => said.includes("ready true")); (c.stdio[3] as NodeJS.WritableStream).write('{"id":1,"method":"Browser.getVersion"}\0'); if (answers) await until(() => (arg.includes("port") ? said.includes("DevTools listening") : piped.includes("product")));
       c.stdin!.write("go\n"); await gone;

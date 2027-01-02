@@ -18,9 +18,9 @@ A **test build** can be driven from outside with `--inspect` and Chromium’s de
 
 `npm test` also runs on GitHub for every pull request, see `.github/workflows/test.yml`. There the slow tests are split among three computers, with `PART=1/3` to `PART=3/3` (`test/part.ts`), and the app tests run on two more, with `PART=1/2` and `PART=2/2` (`scripts/test-app.sh`). The tests with a virtual machine do not run there, as those computers cannot start one.
 
-The **app tests** (`test:app`) open windows and start programs by the hundreds, for many minutes. That does not belong on a Mac somebody works at, so they run on GitHub for every pull request. `npm run test:app` starts only with `HANGARDIVE_TEST_WINDOWS=1`, on whichever computer. Set it only on a Mac nobody works at: run `scripts/build.sh` first and then `HANGARDIVE_TEST_WINDOWS=1 npm run test:app`, with the files you want after `--` if not all of them. Screenshots go to the folder in `PICTURES`.
+The **app tests** (`test:app`) open windows and start programs by the hundreds, for many minutes. That does not belong on a Mac somebody works at, so they run on GitHub for every pull request. `npm run test:app` starts only with `HANGARDIVE_TEST_WINDOWS=1`, on whichever computer. Set it only on a Mac nobody works at: run `scripts/build.sh` first and then `HANGARDIVE_TEST_WINDOWS=1 npm run test:app`, with the files you want after `--` if not all of them. Screenshots go to the folder in `PICTURES`. The tests of a file share one app, so after each one the jobs that are still open are ended and extra windows closed, and the run says so (`test/tidy.ts`).
 
-Their jobs in the browser need no virtual machine: `test/bin/run-vm` stands where `scripts/run-vm.sh` does and runs the real `guest/executor.py` in a Chromium without a window (`CHROMIUM`, or the one of `npx playwright-core install chromium`). Pages, clicks and answers are real. That Chromium runs on the computer itself. Its proxy is set to a closed port, so that websites are not reached, but that does not cut it off from the network. The app reads `HANGARDIVE_TEST_VM` only for tests, and the released app removes it.
+Their jobs in the browser need no virtual machine: `test/bin/run-vm` stands where `scripts/run-vm.sh` does and runs the real `guest/executor.py` in a Chromium without a window (`CHROMIUM`, or the one of `npx playwright-core install chromium`). Pages, clicks and answers are real. That Chromium runs on the computer itself. Its proxy is set to a closed port, so that websites are not reached, but that does not cut it off from the network. The browser and all it starts run in a process group of their own, which the stand-in ends and waits for before it deletes the profile, as `test/jobs/run.ts` does for the fixed jobs (`test/browser-end.test.ts`). The app reads `HANGARDIVE_TEST_VM` only for tests, and the released app removes it.
 
 Only a real virtual machine shows the following. GitHub cannot start one, so run `npm run test:vm` on a Mac after a change to one of these:
 
@@ -35,7 +35,7 @@ The tests for connected computers use a small VNC server of their own (`test/fak
 
 Tests never use the microphone. With `HANGARDIVE_VOICE_FILE` set to a sound file, the app hears that file instead, and `say` can make one. `HANGARDIVE_RECOGNIZER` and `HANGARDIVE_SPEECH_MODEL` put a stand-in in the place of the speech recogniser and of the list of model files. For the real one, run `scripts/build-parakeet.sh` once.
 
-Tests never use your settings, keys or 1Password. `test:app` stores two made-up logins in the Keychain of the computer it runs on, and removes them also when their test fails.
+Tests never use your settings, keys or 1Password. `test:app` stores two made-up logins in the Keychain of the computer it runs on. If their test fails, it removes those that the app’s settings name by then, and says which it could not remove. One that reached the Keychain right before the app failed to write its settings stays.
 
 To compare checking models: `KEY=… node test/judge/bench.ts ADDRESS MODEL [decides]`. This costs money with a paid provider.
 
